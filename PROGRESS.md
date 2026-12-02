@@ -12,8 +12,9 @@ add a short entry there when you finish; don't read it unless you need the why.
   action, the requester's reply → «В работе»; the title says «обновлено ЧЧ:ММ» / «не удалось обновить». The panel reads
   the selected card's conversation (400 ms, cached 2 min). The «don't bring back» list in the prototype's own
   `autosync-rs.json` (united with settings.json's). A double click on a card opens its ticket in the browser. Round:
-  three cards + wiring + a fix card (tester + builder), four reviews — 10 findings fixed with a red check each; the lead's
-  final check: 3 of 4 fixed (one rejected as a deliberate difference); mutant gaps closed (`docs/HISTORY.md`, 2026-12-02).
+  three cards + wiring + a fix card (tester + builder), four reviews — 10 findings and 7 test gaps fixed with a red check
+  each; the lead's final check: 4 of 5 fixed (one rejected as a deliberate difference); mutant gaps closed, the rest
+  equivalent or Windows-only (`docs/HISTORY.md`, 2026-12-02).
   Not verified: the real balloon and its click on Windows (ponytail on Slint 1.18's tray window), the timer, focus.
   **Next:** the user's Windows check (0л below); then layer 6 — the two writes to Intraservice, a comment
   and a status on a hand move (`docs/ROADMAP.md`).
