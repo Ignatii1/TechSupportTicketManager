@@ -1243,7 +1243,9 @@ impl App {
             // пустое название разбор списка уже заменил на «Заявка #N»
             t.title = f.name.clone();
             let key = t.id.clone();
+            let id = f.id;
             st.board.insert(t);
+            App::allow_on_sync(st, &[id]); // вернули руками удалённую — автообновление снова её ведёт
             key
         };
         w.set_selected_key(key.as_str().into());

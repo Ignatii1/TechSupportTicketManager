@@ -63,10 +63,14 @@ enum Message {
     /// читал: сменили сервер, пока шёл запрос, — ответ не про эту доску.
     QuietRead {
         key: String,
-        card: Result<Box<intraservice::Task>, String>,
-        mark: Mark,
+        card: Option<Result<Box<intraservice::Task>, String>>,
+        mark: Option<Mark>,
+        /// Переписка — когда её не было в памяти (`LoadComments` после паузы).
+        life: Option<Result<intraservice::LifetimePage, String>>,
         client: Arc<intraservice::Client>,
     },
+    /// Заход автообновления прочитан (`app/autosync.rs`): что прочитал и его память.
+    AutoSynced(Box<(crate::autosync::Fetched, crate::autosync::Memory)>),
 }
 
 /// Ответ F5: карточки (ключ, номер, ответ), справочник статусов, переписка открытой карточки — если её показывали.
@@ -165,6 +169,14 @@ struct State {
     export_line: String,
     /// Куда отдать новую подсказку трея: трей создаёт main.rs.
     tray_sink: Option<TraySink>,
+    /// Автообновление (`app/autosync.rs`).
+    sync: autosync::AutoSync,
+    /// Переписка в памяти (`_commentCache`): ключ карточки → когда прочитана и страница; живёт `COMMENT_CACHE`.
+    lifetimes: HashMap<String, (Instant, intraservice::LifetimePage)>,
+    /// Чья переписка показана в панели (прочиталась) и самый новый её комментарий — для «прочитано» (`_commentsShownFor`).
+    shown: Option<(String, Option<Date>)>,
+    /// Чем открывать ссылку: оболочка Windows (`open_url`); проверки подменяют.
+    opener: Rc<dyn Fn(&str)>,
 }
 
 /// Карточку начали читать (⟳, тихое чтение): когда и какая отметка была до того — не прочиталась, вернётся прежняя.
@@ -424,7 +436,16 @@ impl App {
             card_read: HashMap::new(),
             notice,
             save_problem: String::new(),
+            sync: autosync::AutoSync::default(),
+            lifetimes: HashMap::new(),
+            shown: None,
+            opener: Rc::new(open_url),
         };
+        // список «не возвращать на доску» и смена учётной записи — только у своей доски с прочитанными настройками: настройки
+        // по умолчанию — не «другая учётная запись»
+        if writable && problem.is_empty() {
+            App::start_skip(&mut st);
+        }
         if !problem.is_empty() {
             log(&st, &problem);
         }
@@ -459,12 +480,17 @@ impl App {
     /// пока заход идёт, ничего не делает (замок занят — `MainViewModel._autoExporting`).
     /// Возвращает, начался ли заход (false — клиента нет, автовыгрузка не идёт или предыдущий заход ещё идёт).
     pub fn auto_export_now(&self) -> bool {
+        App::start_auto_export(&self.window, &self.state, &self.inbox)
+    }
+
+    /// Начать заход автовыгрузки (`auto_export_now`, тик таймера после захода автообновления).
+    fn start_auto_export(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) -> bool {
         let (client, export, stop) = {
-            let st = self.state.borrow();
+            let st = state.borrow();
             let Ok(client) = st.client.clone() else { return false };
             (client, st.export.clone(), st.export_stop.clone())
         };
-        let (weak, inbox) = (self.window.as_weak(), self.inbox.clone());
+        let (weak, inbox) = (w.as_weak(), inbox.clone());
         // замок берёт поток (его хранитель не переходит между потоками), а окну он сообщает, взял ли: ответ — не от времени
         let (started, answer) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -684,12 +710,36 @@ impl App {
         });
 
         let (weak, state, inbox, lookup) = (self.window.as_weak(), self.state.clone(), self.inbox.clone(), self.lookup_timer.clone());
+        let timer = self.save_timer.clone();
         self.window.on_select(move |key| {
             let Some(w) = weak.upgrade() else { return };
             w.set_selected_key(key.clone());
             w.set_panel_open(true);
+            App::cached_conversation(&mut state.borrow_mut(), &key);
             App::show_panel_in(&w, &state.borrow(), true);
+            App::mark_seen(&w, &state, &timer); // выбрали — значит, смотрят: переписка, если уже на экране, прочитана
             App::look_up(&w, &state, &inbox, &lookup, &key);
+        });
+
+        // любая клавиша на доске — «прочитано» открытой переписки; щелчок по уведомлению; двойной щелчок по карточке
+        let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
+        self.window.on_acted(move || {
+            if let Some(w) = weak.upgrade() {
+                App::mark_seen(&w, &state, &timer);
+            }
+        });
+        let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
+        self.window.on_notification_clicked(move || {
+            if let Some(w) = weak.upgrade() {
+                App::clicked(&w, &state, &timer);
+            }
+        });
+        let state = self.state.clone();
+        self.window.on_open_card(move |key| {
+            let st = state.borrow();
+            if let Some(t) = st.board.find(&key).filter(|t| is_web(&t.url)) {
+                (st.opener)(t.url.trim());
+            }
         });
 
         // название — одной строкой, как у C#: перевод строки (вставка) — пробел, и в поле тоже
@@ -774,7 +824,14 @@ impl App {
             let asked = std::mem::replace(&mut state.borrow_mut().asking, Ask::Nothing);
             match asked {
                 Ask::Delete(key) => {
-                    let removed = state.borrow_mut().board.remove(&key).is_some();
+                    let removed = {
+                        let mut st = state.borrow_mut();
+                        let removed = st.board.remove(&key);
+                        if let Some(t) = &removed {
+                            App::skip_on_sync(&mut st, t.intraservice_id);
+                        }
+                        removed.is_some()
+                    };
                     if removed {
                         w.set_selected_key(SharedString::new());
                         w.set_panel_open(false);
@@ -845,8 +902,9 @@ impl App {
         let (weak, state) = (self.window.as_weak(), self.state.clone());
         self.window.on_open_link(move || {
             let Some(w) = weak.upgrade() else { return };
-            if let Some(t) = state.borrow().board.find(&w.get_selected_key()) {
-                open_url(&t.url);
+            let st = state.borrow();
+            if let Some(t) = st.board.find(&w.get_selected_key()).filter(|t| is_web(&t.url)) {
+                (st.opener)(t.url.trim());
             }
         });
 
@@ -889,7 +947,7 @@ impl App {
             let (Some(w), Some(c)) = (weak.upgrade(), cw.upgrade()) else { return };
             let messages = std::mem::take(&mut *inbox.lock().unwrap_or_else(|e| e.into_inner()));
             for m in messages {
-                App::receive(&w, &c, &state, &timer, m);
+                App::receive(&w, &c, &state, &inbox, &timer, m);
             }
         });
 
@@ -932,7 +990,9 @@ impl App {
                 }
                 let t = capture::add_from_capture(&text, st.capture.priority, &st.parser, &st.settings, now());
                 let key = t.id.clone();
+                let id = t.intraservice_id;
                 st.board.insert(t);
+                App::allow_on_sync(&mut st, &id.into_iter().collect::<Vec<_>>()); // вернули руками удалённую — снова ведём
                 key
             };
             w.set_selected_key(key.as_str().into());
@@ -947,7 +1007,14 @@ impl App {
     }
 
     /// Ответ потока — в доску и в окно.
-    fn receive(w: &MainWindow, c: &CaptureWindow, state: &Rc<RefCell<State>>, timer: &Rc<Timer>, m: Message) {
+    fn receive(
+        w: &MainWindow,
+        c: &CaptureWindow,
+        state: &Rc<RefCell<State>>,
+        inbox: &Arc<Mutex<Vec<Message>>>,
+        timer: &Rc<Timer>,
+        m: Message,
+    ) {
         match m {
             Message::Title { generation, result } => {
                 state.borrow_mut().capture.answer(generation, result);
@@ -977,32 +1044,49 @@ impl App {
                 w.set_importing(false);
                 let Some(r) = report else { return };
                 if !r.added.is_empty() {
+                    App::allow_on_sync(&mut state.borrow_mut(), &r.added);
                     App::changed(w, state, timer, Scope::Board, "");
                 }
                 App::tell(w, &mut state.borrow_mut(), IMPORT_TITLE, &r.text);
             }
             Message::Refreshed(r) => App::refreshed(w, state, timer, *r),
-            Message::QuietRead { key, card, mark, client } => {
+            Message::QuietRead { key, card, mark, life, client } => {
                 let changed = {
                     let mut st = state.borrow_mut();
                     let current = st.client.as_ref().is_ok_and(|c| Arc::ptr_eq(c, &client));
                     let writable = st.store.is_some() && current;
-                    match &card {
-                        Ok(task) => st.board.find_mut(&key).filter(|_| writable).is_some_and(|t| {
+                    let changed = match (&card, mark) {
+                        (Some(Ok(task)), _) => st.board.find_mut(&key).filter(|_| writable).is_some_and(|t| {
                             let before = t.clone();
                             sync::apply_card(t, task);
                             *t != before
                         }),
-                        Err(_) => {
+                        (Some(Err(_)), Some(mark)) => {
                             st.unmark_read(&key, mark); // откроют снова — спросим снова
                             false
                         }
+                        _ => false,
+                    };
+                    // переписка — в память и, если карточка всё ещё выбрана, в панель (`LoadComments`)
+                    if let Some(life) = life.filter(|_| current) {
+                        if let Ok(page) = &life {
+                            st.lifetimes.insert(key.clone(), (Instant::now(), page.clone()));
+                        }
+                        if w.get_selected_key() == key.as_str() {
+                            App::show_conversation(&mut st, &key, &life);
+                        }
                     }
+                    changed
                 };
                 if changed {
                     App::changed(w, state, timer, Scope::Card, &key);
                 }
+                if w.get_selected_key() == key.as_str() {
+                    App::show_panel_in(w, &state.borrow(), false);
+                    App::mark_seen(w, state, timer); // выбрали её — значит, смотрят
+                }
             }
+            Message::AutoSynced(r) => App::auto_synced(w, state, inbox, timer, *r),
             Message::Synced { key, n, card, life, mark } => {
                 let applied = {
                     let mut st = state.borrow_mut();
@@ -1013,7 +1097,10 @@ impl App {
                     };
                     st.sync_message = (key.clone(), message);
                     if let Some(life) = &life {
-                        st.conversation = (key.clone(), conversation_text(life));
+                        if let Ok(page) = life {
+                            st.lifetimes.insert(key.clone(), (Instant::now(), page.clone()));
+                        }
+                        App::show_conversation(&mut st, &key, life);
                     }
                     let writable = st.store.is_some();
                     let applied = match (&card, st.board.find_mut(&key)) {
@@ -1035,6 +1122,7 @@ impl App {
                 }
                 if w.get_selected_key() == key.as_str() {
                     App::show_panel_in(w, &state.borrow(), applied);
+                    App::mark_seen(w, state, timer); // ⟳ нажали — переписку смотрят
                 }
             }
         }
@@ -1176,8 +1264,12 @@ impl App {
             for key in &fresh {
                 st.card_read.insert(key.clone(), Instant::now());
             }
+            st.lifetimes.clear(); // статусы сменились — переписка, скорее всего, тоже (`_commentCache.Clear()`)
             if let Some((key, life)) = &r.life {
-                st.conversation = (key.clone(), conversation_text(life));
+                if let Ok(page) = life {
+                    st.lifetimes.insert(key.clone(), (Instant::now(), page.clone()));
+                }
+                App::show_conversation(&mut st, key, life);
             }
             let closed = refresh::closed_names(&st.settings, &r.statuses);
             let status_error = r.statuses.as_ref().err().map(String::as_str);
@@ -1215,24 +1307,45 @@ impl App {
     fn look_up(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, timer: &Timer, key: &str) {
         let (weak, state, inbox, key) = (w.as_weak(), state.clone(), inbox.clone(), key.to_string());
         timer.start(TimerMode::SingleShot, PANEL_PAUSE, move || {
-            let Some(w) = weak.upgrade() else { return };
-            let mut st = state.borrow_mut();
-            if w.get_selected_key() != key.as_str() || st.store.is_none() {
-                return;
+            if let Some(w) = weak.upgrade()
+                && w.get_selected_key() == key.as_str()
+            {
+                App::quiet_read(&w, &state, &inbox, &key, false);
             }
-            let Some(n) = st.board.find(&key).and_then(|t| t.intraservice_id) else { return };
-            let Ok(client) = st.client.clone() else { return };
-            if st.fresh(&key) {
-                return;
-            }
-            let mark = st.mark_read(&key);
-            let (weak, inbox, key) = (w.as_weak(), inbox.clone(), key.clone());
-            std::thread::spawn(move || {
-                let card = client.get_task(n).map(Box::new);
-                inbox.lock().unwrap_or_else(|e| e.into_inner()).push(Message::QuietRead { key, card, mark, client });
-                let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver());
-            });
         });
+    }
+
+    /// Тихое чтение карточки в панели: карточка — если не свежая (или `force_card`: автообновление видело новый комментарий,
+    /// а с ним часто приходит снимок), переписка — если её нет в памяти; ответ — `Message::QuietRead`.
+    fn quiet_read(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, key: &str, force_card: bool) {
+        let mut st = state.borrow_mut();
+        if st.store.is_none() {
+            return;
+        }
+        let Some(n) = st.board.find(key).and_then(|t| t.intraservice_id) else { return };
+        let Ok(client) = st.client.clone() else { return };
+        let read_card = force_card || !st.fresh(key);
+        let read_life = !st.lifetimes.get(key).is_some_and(|(at, _)| at.elapsed() < autosync::COMMENT_CACHE);
+        if !read_card && !read_life {
+            return;
+        }
+        let mark = read_card.then(|| st.mark_read(key));
+        let (weak, inbox, key) = (w.as_weak(), inbox.clone(), key.to_string());
+        std::thread::spawn(move || {
+            let card = read_card.then(|| client.get_task(n).map(Box::new));
+            let life = read_life.then(|| client.get_lifetime_page(n, 1));
+            inbox.lock().unwrap_or_else(|e| e.into_inner()).push(Message::QuietRead { key, card, mark, life, client });
+            let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver());
+        });
+    }
+
+    /// Переписка выбранной карточки из памяти, если она там свежая (`LoadComments` без паузы); нет — останется прежней, пока
+    /// тихое чтение не принесёт новую (панель показывает только переписку выбранной).
+    fn cached_conversation(st: &mut State, key: &str) {
+        let page = st.lifetimes.get(key).filter(|(at, _)| at.elapsed() < autosync::COMMENT_CACHE).map(|(_, page)| page.clone());
+        if let Some(page) = page {
+            App::show_conversation(st, key, &Ok(page));
+        }
     }
 
     /// ⟳ карточки (`SyncAsync`): номер и API есть — прочитать в потоке, «обновляю…» пока; ответ — `receive`.
@@ -1293,6 +1406,8 @@ impl App {
         if !matches!(scope, Scope::Nothing) {
             App::show_panel_in(w, &state.borrow(), false);
         }
+        // перенесли, оставили, F5 — счётчик закрытых в заголовке заново (`ShowAutoSyncState`)
+        App::show_sync_state(w, &state.borrow());
         let (weak, state) = (w.as_weak(), state.clone());
         timer.start(TimerMode::SingleShot, SAVE_DELAY, move || {
             if let Some(w) = weak.upgrade() {

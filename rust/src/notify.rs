@@ -9,8 +9,16 @@
 /// Текст для поля Windows фиксированной длины: не больше `max` единиц UTF-16 (знак, что не влезает целиком, не режем
 /// пополам), без завершающего нуля.
 pub fn fit(text: &str, max: usize) -> Vec<u16> {
-    let _ = (text, max);
-    Vec::new() // заготовка обвязки слоя 5: код — после проверок
+    let mut out = Vec::new();
+    for c in text.chars() {
+        let mut buf = [0u16; 2];
+        let units = c.encode_utf16(&mut buf);
+        if out.len() + units.len() > max {
+            break;
+        }
+        out.extend_from_slice(units);
+    }
+    out
 }
 
 #[cfg(windows)]

@@ -134,16 +134,32 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
             t.set_tip(tip.into());
         }
     });
-    // автовыгрузка: первый заход через 15 с после запуска, дальше — по периоду автообновления (нет сервера, выключена, доска
+    // автообновление и автовыгрузка — один таймер (`timer.Tick` у C#): первый заход через 15 с после запуска, дальше — по
+    // периоду автообновления; сначала заход автообновления, после него — автовыгрузки (нет сервера, оба выключены, доска
     // только для чтения — таймера нет)
-    let export = Rc::new(Timer::default());
-    if let Some(every) = app.auto_export_every() {
-        let (runner, timer) = (app.clone(), export.clone());
-        export.start(TimerMode::Repeated, FIRST_PASS, move || {
-            runner.auto_export_now();
+    let auto = Rc::new(Timer::default());
+    if let Some(every) = app.auto_every() {
+        let (runner, timer) = (app.clone(), auto.clone());
+        auto.start(TimerMode::Repeated, FIRST_PASS, move || {
+            runner.auto_tick();
             timer.set_interval(every); // первый заход был один — дальше по периоду
         });
     }
+    // уведомление автообновления — у значка трея; щелчок — доска на экране, потом действие (`App.Notify` у C#)
+    let weak = app.window.as_weak();
+    app.use_notify(move |note| {
+        let weak = weak.clone();
+        ticketboard::notify::show(
+            &note.title,
+            &note.text,
+            Box::new(move || {
+                if let Some(w) = weak.upgrade() {
+                    toggle(&w, true);
+                    w.invoke_notification_clicked();
+                }
+            }),
+        )
+    });
 
     #[cfg(windows)]
     let _hotkey = match hotkey::register(&app) {
