@@ -962,6 +962,10 @@ fn a_new_service_list_applies_the_text_without_choosing(jobs: &Jobs) {
     );
     assert_eq!(f.get_service_index(), 0, "список из ответа сам ничего не выбирает");
     assert_eq!(f.get_service_search(), "mark", "текст на месте");
+    // для сравнения: такое же окно без текста — «устарел» после открытия у него такой же (условия положены кодом)
+    let plain = tree_env("svc-late-plain", jobs);
+    plain.open_and_load();
+    assert_eq!(f.get_stale(), plain.app.finder.get_stale(), "список из ответа не делает список заявок устаревшим");
 }
 
 /// Пункт 16: после фильтра номер строки показанного списка — нужный сервис, и запомненное условие возвращается на ту же строку.

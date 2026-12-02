@@ -18,3 +18,5 @@
 {"Tasks":[],"Paginator":{"Count":0,"Page":1,"PageCount":1}}	-
 {"Что-то":1}	НЕ РАЗОБРАН
 {"TaskList":{"Tasks":[{"Id":1,"Name":"З1","Creator":"Петрова А.","CreatorId":11}]}}	11:Петрова А.
+{"Tasks":[{"Id":1,"Name":"З1","Executors":"А, , Б","ExecutorIds":"1, 2"}]}	1:А \u2016 2:Б
+{"Tasks":[{"Id":1,"Name":"З1","Executors":"А, Б,","ExecutorIds":"1, 2"}]}	1:А \u2016 2:Б

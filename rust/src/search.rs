@@ -364,7 +364,7 @@ fn find_people_in_tasks(
     notes: &mut Vec<String>,
     code: u16,
 ) -> Result<Vec<i32>, String> {
-    let rows = client.get_task_people(rest).map_err(|e| {
+    let (rows, _more) = client.get_task_people(rest).map_err(|e| {
         format!(
             "{label} «{text}»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP {code}), а заявки не прочитались:\n{e}"
         )

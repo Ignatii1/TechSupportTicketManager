@@ -276,7 +276,7 @@ public sealed partial class HttpIntraserviceClient
     /// <summary>Люди последних заявок по условиям query — когда справочник сотрудников закрыт, а заявки видны: имя ищется среди
     /// инициаторов, исполнителей и наблюдателей. Одна страница в 1000 (как GetTaskServicesAsync), без счёта; не принят — со
     /// счётом. Свои поля — только без сохранённого фильтра: с ним ToUrl уже просит RowFields, где они есть.</summary>
-    public async Task<(IReadOnlyList<IntraserviceFound> Rows, string Error)> GetTaskPeopleAsync(TaskQuery query, CancellationToken ct = default,
+    public async Task<(IReadOnlyList<IntraserviceFound> Rows, bool More, string Error)> GetTaskPeopleAsync(TaskQuery query, CancellationToken ct = default,
         [CallerMemberName] string caller = "")
     {
         Task<(string? Json, string Error)> Page(bool counted) =>
@@ -285,12 +285,13 @@ public sealed partial class HttpIntraserviceClient
                 "по этому адресу нет API", ct, caller, TimeSpan.FromSeconds(30));
         var (json, error) = await Page(counted: false).ConfigureAwait(false);
         if (json is null && HttpCode(error) == 400) (json, error) = await Page(counted: true).ConfigureAwait(false);
-        if (json is null) return (NoFound, error);
+        if (json is null) return (NoFound, false, error);
         try
         {
-            return ParseSearch(json) is { } r ? (r.Found, "") : (NoFound, Unparsed(json, caller));
+            // заглушка карточки 0.26-F: More всегда false
+            return ParseSearch(json) is { } r ? (r.Found, false, "") : (NoFound, false, Unparsed(json, caller));
         }
-        catch (JsonException) { return (NoFound, Unparsed(json, caller)); }
+        catch (JsonException) { return (NoFound, false, Unparsed(json, caller)); }
     }
 
     /// <summary>Типы заявок для условия «тип» (док., стр. 60-61), с архивными.</summary>

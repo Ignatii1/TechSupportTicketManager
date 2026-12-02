@@ -973,6 +973,30 @@ internal static class SearchWindowCheck
             Check("«Сбросить»: поле очищено, весь список, сервис — «любой»", vmW.ServiceSearch == "" && Ids(vmW) == "0,840,844,850,84,9" && vmW.SelectedService?.Id == 0,
                 () => $"«{vmW.ServiceSearch}» {Ids(vmW)} выбран {vmW.SelectedService?.Id}");
 
+            // F1 (0.26-F). запомненный сервис, который текст «часть названия» скрывает, возвращается после «быстрого» поиска с доски:
+            // он показан сразу после «— любой —» и выбран, а «Найти» шлёт его номер — поиск молча не шире
+            foreach (var typedBeforeQuick in new[] { true, false })
+            {
+                var sRq = NewSettings();
+                var vmRq = Watched(new SearchViewModel(Board(), sRq, NewClient(sRq)));
+                WireLikeComboBox(vmRq);
+                await vmRq.OpenAsync();
+                vmRq.SelectedService = vmRq.ServiceChoices.First(c => c.Id == 84);
+                vmRq.Words = "vpn";
+                await vmRq.SearchCommand.ExecuteAsync(null);
+                var how = typedBeforeQuick ? "текст до «быстрого» поиска" : "текст во время «быстрого» поиска";
+                Check($"восстановление сервиса ({how}): поиск запомнил 84", sRq.LastSearch is { ServiceId: 84 });
+                if (typedBeforeQuick) vmRq.ServiceSearch = "приложение";   // два найденных — 84 скрыт, одного для автовыбора нет
+                await vmRq.StartWithAsync("принтер");
+                if (!typedBeforeQuick) vmRq.ServiceSearch = "приложение";
+                await vmRq.OpenAsync(restoreQuick: true);
+                Check($"восстановление сервиса ({how}): скрытый текстом 84 показан сразу после «— любой —» и выбран",
+                    Ids(vmRq) == "0,84,840,844,850" && vmRq.SelectedService?.Id == 84, () => Ids(vmRq) + " / выбран " + vmRq.SelectedService?.Id);
+                await vmRq.SearchCommand.ExecuteAsync(null);
+                Check($"восстановление сервиса ({how}): «Найти» шлёт номер 84, а не любой сервис", Last("/api/task?").Contains("ServiceIds=84&"),
+                    () => Last("/api/task?"));
+            }
+
             // новый список сервисов приходит, когда в поле уже есть текст: фильтр применяется к нему, но ничего не выбирается
             var sSvcLate = NewSettings();
             var vmSvcLate = Watched(new SearchViewModel(Board(), sSvcLate, NewClient(sSvcLate)));

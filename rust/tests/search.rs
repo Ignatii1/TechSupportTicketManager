@@ -1219,9 +1219,9 @@ fn filtered(list: &[Ref], text: &str, partial: bool) -> String {
 
 #[test]
 fn service_filter_agrees_with_csharp_on_every_table_row() {
-    // второй вход: «да» — справочник полный (родители найденных показываются), «нет» — неполный
+    // второй вход: «да» — справочник полный (родители найденных показываются), всё иное — неполный (как ParityCheck.cs: partial = ячейка != «да»)
     let wrong = common::parity_mismatches("search-service-filter", |inputs| match parsed_services(&inputs[0]) {
-        Some(items) => filtered(&items, &inputs[2], inputs[1] == "нет"),
+        Some(items) => filtered(&items, &inputs[2], inputs[1] != "да"),
         None => "НЕ РАЗОБРАН".to_string(),
     });
     assert!(wrong.is_empty(), "расхождений с C#: {}\n{}", wrong.len(), wrong.join("\n"));
@@ -1332,6 +1332,39 @@ fn a_typed_name_does_not_match_a_different_one() {
     ] {
         assert!(!name_matches(typed, name), "«{typed}» ~ «{name}» не должно подойти");
     }
+}
+
+// F2 (0.26-F): полное слово запроса — не начало чужой фамилии; «начинается с» — только у последнего слова запроса
+#[test]
+fn a_full_typed_word_is_not_the_start_of_another_surname() {
+    for (typed, name) in [
+        ("Иванов Иван Иванович", "Иванова И. И."),
+        ("Иванов И", "Иванова И. И."),
+        ("Макс Максим", "Максимов М. С."),
+        ("Иван Иванов", "Иванов Иванов"),
+        ("𝐀б", "𝐀"), // U+1D400 — две единицы UTF-16: не «одна буква» ни у имени, ни у запроса
+    ] {
+        assert!(!name_matches(typed, name), "«{typed}» ~ «{name}» не должно подойти");
+    }
+    for (typed, name) in [
+        ("Иванов", "Иванова И. И."),
+        ("Максимов М С", "Максимов Максим Сергеевич"),
+        ("Максимов М Сергеевич", "Максимов Максим Сергеевич"),
+        ("Иванов Иван", "Иванов Иван Иванович"),
+        ("𝐀", "𝐀 Б."),
+    ] {
+        assert!(name_matches(typed, name), "«{typed}» ~ «{name}» должно подойти");
+    }
+}
+
+// F4/T5 (0.26-F): номер в списке повторён — свой номер в пути не родитель; родитель — первый из повторённых
+#[test]
+fn a_repeated_service_number_is_not_its_own_parent() {
+    let twin = vec![rf(5, "Альфа", Some("5|"), false), rf(5, "Бета", Some("5|"), false)];
+    assert_eq!(filtered(&twin, "альфа", false), "5 | 5");
+    assert_eq!(filtered(&twin, "альфа", true), "5 | 5");
+    let twins = vec![rf(5, "Альфа", Some("5|"), false), rf(5, "Гамма", Some("5|"), false), rf(6, "Бета", Some("5|6|"), false)];
+    assert_eq!(filtered(&twins, "альфа бета", false), "5,6 | 6", "родитель — первый из повторённых");
 }
 
 // порт PeopleOfSelfCheck C# (пункт 3)
@@ -1453,7 +1486,12 @@ fn task_row(
 }
 
 fn tasks_page(rows: &[String]) -> String {
-    format!(r#"{{"Tasks":[{}],"Paginator":{{"Page":1,"HasNextPage":false}}}}"#, rows.join(","))
+    tasks_page_with(rows, r#""Page":1,"HasNextPage":false"#)
+}
+
+/// Страница с чужим Paginator: «есть следующая» или счёт без HasNextPage.
+fn tasks_page_with(rows: &[String], paginator: &str) -> String {
+    format!(r#"{{"Tasks":[{}],"Paginator":{{{paginator}}}}}"#, rows.join(","))
 }
 
 fn svc3() -> Vec<Ref> {
@@ -1639,7 +1677,8 @@ fn nobody_in_the_tickets_says_the_directory_is_closed_how_many_were_read_and_wha
     // пункт 8
     let (client, seen, fake) = fake();
     fake.deny("никто", 403, DENIED);
-    let page = sample_page();
+    // F3 (0.26-F): совет «сузьте условия» — когда прочитана лишь часть заявок (HasNextPage true)
+    let page = sample_page().replace(r#""HasNextPage":false"#, r#""HasNextPage":true"#);
     fake.tickets(move |_| (200, page.clone()));
     let e = resolve_in(&client, &seen, &filter(|f| f.observer = "никто".into())).unwrap_err();
     assert_eq!(
@@ -1648,9 +1687,158 @@ fn nobody_in_the_tickets_says_the_directory_is_closed_how_many_were_read_and_wha
          по остальным условиям (просмотрено: 2) такого нет — сузьте условия (сервис, период) или задайте его сохранённым фильтром Интрасервиса"
     );
     assert!(!e.contains('\n'), "одна строка");
-    fake.tickets(|_| (200, tasks_page(&[])));
+    fake.tickets(|_| (200, tasks_page_with(&[], r#""Page":1,"HasNextPage":true"#)));
     let e = resolve_in(&client, &seen, &filter(|f| f.observer = "никто".into())).unwrap_err();
     assert!(e.contains("(просмотрено: 0)"), "{e}");
+}
+
+fn whole(rows: usize) -> String {
+    format!(
+        "Наблюдатель «никто»: справочник сотрудников вашей учётной записи закрыт (HTTP 403), а во всех заявках по остальным условиям \
+         (их {rows}) такого нет — проверьте фамилию или задайте его сохранённым фильтром Интрасервиса"
+    )
+}
+
+fn partial(rows: usize) -> String {
+    format!(
+        "Наблюдатель «никто»: справочник сотрудников вашей учётной записи закрыт (HTTP 403), а в последних заявках по остальным условиям \
+         (просмотрено: {rows}) такого нет — сузьте условия (сервис, период) или задайте его сохранённым фильтром Интрасервиса"
+    )
+}
+
+/// Ошибка поиска наблюдателя «никто» при справочнике, закрытом кодом 403, и заявках, которые отдаёт `answer`.
+fn nobody_told(answer: impl Fn(&str) -> (u16, String) + Send + 'static) -> String {
+    let (client, seen, fake) = fake();
+    fake.deny("никто", 403, DENIED);
+    fake.tickets(answer);
+    resolve_in(&client, &seen, &filter(|f| f.observer = "никто".into())).unwrap_err()
+}
+
+fn two_rows() -> Vec<String> {
+    vec![
+        task_row(1, Some("Петрова А."), Some(11), None, None, None, None),
+        task_row(2, Some("Максимов М."), Some(38472), None, None, None, None),
+    ]
+}
+
+fn many_rows(n: i32) -> Vec<String> {
+    (1..=n).map(|i| task_row(i, None, None, None, None, None, None)).collect()
+}
+
+#[test]
+fn when_every_ticket_was_read_the_text_says_so_and_does_not_tell_to_narrow() {
+    // F3: HasNextPage false — все заявки прочитаны
+    let page = tasks_page(&two_rows());
+    let e = nobody_told(move |_| (200, page.clone()));
+    assert_eq!(e, whole(2));
+    assert!(!e.contains('\n'), "одна строка");
+    let page = tasks_page(&[]);
+    assert_eq!(nobody_told(move |_| (200, page.clone())), whole(0), "пустая страница без продолжения");
+    let page = tasks_page(&two_rows()).replace(r#""HasNextPage":false"#, r#""HasNextPage":true"#);
+    assert_eq!(nobody_told(move |_| (200, page.clone())), partial(2), "HasNextPage true — просмотрена часть");
+}
+
+#[test]
+fn without_has_next_page_the_total_and_the_thousand_decide() {
+    // повтор со счётом (400 на count=false): общее число против прочитанных строк
+    let counted = |count: i32, rows: Vec<String>| {
+        let page = tasks_page_with(&rows, &format!(r#""Count":{count},"Page":1"#));
+        nobody_told(move |p| {
+            if p.contains("count=false") { (400, r#"{"errors":{"count":["bad"]},"status":400}"#.to_string()) } else { (200, page.clone()) }
+        })
+    };
+    assert_eq!(counted(1500, two_rows()), partial(2), "всего 1500 больше прочитанных 2");
+    assert_eq!(counted(2, two_rows()), whole(2), "всего 2 = прочитанные 2, меньше 1000");
+    // без HasNextPage и без повтора: строк не меньше 1000 — «столько или больше»
+    let page = tasks_page_with(&many_rows(1000), r#""Count":1000,"Page":1"#);
+    assert_eq!(nobody_told(move |_| (200, page.clone())), partial(1000), "ровно 1000 строк — потолок");
+    let page = tasks_page_with(&many_rows(999), r#""Count":999,"Page":1"#);
+    assert_eq!(nobody_told(move |_| (200, page.clone())), whole(999), "999 строк и всего 999");
+    let page = tasks_page(&many_rows(1000));
+    assert_eq!(nobody_told(move |_| (200, page.clone())), whole(1000), "HasNextPage false важнее числа строк");
+}
+
+#[test]
+fn unparsed_tickets_say_so_with_the_directorys_code() {
+    // T3: 200, а тело не разбирается — не «просмотрено: 0»; код — справочника
+    let (client, seen, fake) = fake();
+    fake.deny("максимов", 403, DENIED);
+    fake.tickets(|_| (200, r#"{"Foo":1}"#.to_string()));
+    let tickets_error = client.get_task_people(&TaskQuery::default()).unwrap_err();
+    assert!(tickets_error.starts_with("непонятный ответ сервера"), "клиент: {tickets_error}");
+    let e = resolve_in(&client, &seen, &filter(|f| f.executor = "максимов".into())).unwrap_err();
+    assert_eq!(
+        e,
+        format!(
+            "Исполнитель «максимов»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP 403), а заявки не прочитались:\n{tickets_error}"
+        )
+    );
+    assert!(!e.contains("просмотрено"), "{e}");
+}
+
+#[test]
+fn the_rest_query_carries_the_changed_and_closed_periods_and_no_archive_when_not_asked() {
+    // T1: точный адрес заявок «по остальным условиям»
+    let (client, seen, fake) = fake();
+    let page = sample_page();
+    fake.tickets(move |_| (200, page.clone()));
+    fake.deny("максимов", 401, DENIED);
+    resolve_in(
+        &client,
+        &seen,
+        &filter(|f| {
+            f.executor = "максимов".into();
+            f.changed_from = "03.02.2026".into();
+            f.changed_to = "05.02.2026".into();
+            f.closed_from = "10.03.2026".into();
+            f.include_archived = false;
+        }),
+    )
+    .expect("поиск собрался");
+    assert_eq!(
+        task_requests(&seen),
+        vec![format!(
+            "/api/task?ChangedMoreThan=2026-02-03%2000%3A00&ChangedLessThan=2026-02-06%2000%3A00&ClosedMoreThan=2026-03-10%2000%3A00\
+             &include=status&count=false&sort=Changed%20desc&pagesize=1000&page=1{PEOPLE_FIELDS}"
+        )]
+    );
+}
+
+#[test]
+fn three_refused_names_ask_the_tickets_the_same_way_each_time() {
+    // T2: найденные раньше номера не просачиваются в следующий запрос
+    let (client, seen, fake) = fake();
+    fake.deny("максимов", 401, DENIED);
+    fake.deny("иванов", 401, DENIED);
+    fake.deny("сидоров", 500, DENIED);
+    fake.tickets(|_| {
+        (
+            200,
+            tasks_page(&[task_row(
+                1,
+                Some("Иванов И. И."),
+                Some(5),
+                Some("Максимов М. С."),
+                Some("38472"),
+                Some("Сидоров С."),
+                Some("21"),
+            )]),
+        )
+    });
+    resolve_in(
+        &client,
+        &seen,
+        &filter(|f| {
+            f.executor = "максимов".into();
+            f.creator = "иванов".into();
+            f.observer = "сидоров".into();
+        }),
+    )
+    .expect("поиск собрался");
+    let sent = task_requests(&seen);
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(sent.iter().all(|u| u == &sent[0]), "три запроса заявок одинаковы: {sent:?}");
+    assert!(!sent[0].contains("ExecutorIds=") && !sent[0].contains("CreatorIds=") && !sent[0].contains("ObserverIds="), "{}", sent[0]);
 }
 
 #[test]

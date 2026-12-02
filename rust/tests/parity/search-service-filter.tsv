@@ -102,3 +102,6 @@
 {"ServiceList":{"Services":[],"Paginator":{"Count":0,"Page":1,"PageCount":1}}}	да		- | -
 {"ServiceList":{"Services":[],"Paginator":{"Count":0,"Page":1,"PageCount":1}}}	нет		- | -
 {"Что-то":1}	да	mark	НЕ РАЗОБРАН
+{"ServiceList":{"Services":[{"Id":5,"Name":"Альфа","Path":"5|"},{"Id":5,"Name":"Гамма","Path":"5|"},{"Id":6,"Name":"Бета","Path":"5|6|"}]}}	да	альфа бета	5,6 | 6
+{"ServiceList":{"Services":[{"Id":5,"Name":"Альфа","Path":"5|"},{"Id":5,"Name":"Бета","Path":"5|"}]}}	да	альфа	
+{"ServiceList":{"Services":[{"Id":5,"Name":"Альфа","Path":"5|"},{"Id":5,"Name":"Бета","Path":"5|"}]}}	нет	альфа	

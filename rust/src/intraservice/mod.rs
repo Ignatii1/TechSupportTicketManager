@@ -634,7 +634,7 @@ impl Client {
     /// Люди последних заявок по условиям — когда справочник сотрудников закрыт, а заявки видны (`GetTaskPeopleAsync`):
     /// одна страница в `TASK_SERVICE_ROWS`, без счёта (400 — со счётом), срок 30 с. Свои поля — только без сохранённого
     /// фильтра: с ним `to_url` уже просит `ROW_FIELDS`, где они есть.
-    pub fn get_task_people(&self, query: &query::TaskQuery) -> Result<Vec<Found>, String> {
+    pub fn get_task_people(&self, query: &query::TaskQuery) -> Result<(Vec<Found>, bool), String> {
         let fields =
             if query.filter_id.is_none() { "&fields=Id,Creator,CreatorId,Executors,ExecutorIds,Observers,ObserverIds" } else { "" };
         let page = |counted: bool| {
@@ -646,7 +646,8 @@ impl Client {
             json = page(true);
         }
         let json = json?;
-        parse::search(&json).map(|r| r.found).ok_or_else(|| self.unparsed(&json, "get_task_people"))
+        // заглушка карточки 0.26-F: More всегда false
+        parse::search(&json).map(|r| (r.found, false)).ok_or_else(|| self.unparsed(&json, "get_task_people"))
     }
 
     /// Типы заявок, с архивными (`GetTaskTypesAsync`).
