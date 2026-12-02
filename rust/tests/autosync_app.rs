@@ -16,7 +16,7 @@ use common::window::Jobs;
 use common::{Reply, route};
 use slint::{ComponentHandle, Model};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -155,6 +155,10 @@ struct World {
     lives: HashMap<i32, String>,
     /// История отвечает этим кодом (0 — как обычно).
     life_code: u16,
+    /// Автор заявки в ответе «карточка по номеру»: по нему видно, что карточку прочитали (в панели — «Создал»).
+    creators: HashMap<i32, String>,
+    /// Эти карточки по номеру отвечают сбоем (500).
+    card_fail: HashSet<i32>,
 }
 
 type Seen = Arc<Mutex<Vec<String>>>;
@@ -193,9 +197,13 @@ fn serve() -> (String, Seen, Arc<Mutex<World>>) {
             }
             p if p.starts_with("/api/task/") => {
                 let id = id_after(p, "/api/task/");
+                if w.card_fail.contains(&id) {
+                    return Reply::new(500, "application/json", r#"{"Message":"сбой"}"#);
+                }
                 let (status, changed) = w.cards.get(&id).cloned().unwrap_or(("Открыта".into(), String::new()));
                 let changed = if changed.is_empty() { String::new() } else { format!(r#","Changed":"{changed}""#) };
-                Reply::json(&format!(r#"{{"Task":{{"Id":{id},"Name":"Заявка {id}","StatusName":"{status}"{changed}}}}}"#))
+                let creator = w.creators.get(&id).map_or(String::new(), |c| format!(r#","Creator":"{c}""#));
+                Reply::json(&format!(r#"{{"Task":{{"Id":{id},"Name":"Заявка {id}","StatusName":"{status}"{changed}{creator}}}}}"#))
             }
             p if p.starts_with("/api/task?") && p.contains("ChangedMoreThan") => Reply::json(EMPTY_LIST), // автовыгрузка: закрытых нет
             p if p.starts_with("/api/task?") && p.contains("search=") => Reply::json(
@@ -260,6 +268,8 @@ struct Opts {
     skip_account: Option<String>,
     /// Весь `settings.json` вместо обычного.
     settings: Option<String>,
+    /// `settings.json` нет совсем.
+    no_settings: bool,
 }
 
 struct Env {
@@ -288,7 +298,9 @@ impl Env {
                 o.minutes.unwrap_or(5)
             )
         });
-        fs::write(dir.join("settings.json"), settings).unwrap();
+        if !o.no_settings {
+            fs::write(dir.join("settings.json"), settings).unwrap();
+        }
         if let Some(ids) = &o.skip {
             let account = o.skip_account.clone().unwrap_or_else(|| account_of(&url));
             fs::write(dir.join(skip::FILE), serde_json::json!({"account": account, "skip": ids}).to_string()).unwrap();
@@ -320,6 +332,16 @@ impl Env {
         assert!(self.app.auto_sync_now(), "заход автообновления начат");
         until(&self.jobs, "итог захода в заголовке окна", || !self.app.window.get_sync_state().is_empty());
         (before, chrono::Local::now())
+    }
+
+    /// Ещё один заход: итог прошлого стирается, ждём новый (заголовок — признак, что заход применён).
+    #[track_caller]
+    fn pass_again(&self) {
+        self.app.window.set_sync_state("".into());
+        assert!(self.app.auto_sync_now(), "ещё один заход начат");
+        until(&self.jobs, "итог ещё одного захода в заголовке окна", || {
+            !self.app.window.get_sync_state().is_empty()
+        });
     }
 
     fn state(&self) -> String {
@@ -367,6 +389,25 @@ fn card_data(app: &App, key: &str) -> ticketboard::CardData {
 
 fn unread(app: &App, n: i32) -> i32 {
     card_data(app, &key(n)).unread
+}
+
+/// Кто создал заявку по панели (выбранной карточки).
+fn panel_creator(app: &App) -> String {
+    app.window.get_panel().creator.to_string()
+}
+
+fn conversation(app: &App) -> String {
+    app.window.get_conversation().to_string()
+}
+
+/// Подождать, пока ответ потока захода уйдёт в очередь окна (не выполняя его): окно ещё «не знает» ответа.
+#[track_caller]
+fn wait_for_the_answer_in_the_queue(jobs: &Jobs) {
+    let limit = Instant::now() + Duration::from_secs(6);
+    while jobs.lock().unwrap().is_empty() {
+        assert!(Instant::now() < limit, "ответ потока не пришёл в очередь окна");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Окно поверх доски: (заголовок, текст, действие, отказ).
@@ -781,12 +822,20 @@ fn comment_arrives_into_the_open_panel(tag: &str, jobs: &Jobs) -> Env {
     env.select(101);
     until(jobs, "старая переписка в панели", || env.app.window.get_conversation().contains("Старый вопрос"));
     assert_eq!(unread(&env.app, 101), 0, "старый комментарий — не новость");
+    let before = count(&env.seen, "/api/task/101");
     env.with(|w| {
+        w.creators.insert(101, "Перечитана после захода".into());
         w.lives
             .insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Новый вопрос"), ("2026-09-30T09:30:00", "Сидоров С.", 9, "Старый вопрос")]));
     });
     env.first_pass();
     until(jobs, "новая переписка в панели", || env.app.window.get_conversation().contains("Новый вопрос"));
+    // заход принёс комментарий выбранной карточке при открытой панели — карточку перечитывают (с комментарием часто приходит снимок);
+    // ждём, пока это чтение дойдёт до окна: бейдж гасит только действие человека, а не чтение
+    until(jobs, "перечитанная карточка в панели (после захода)", || {
+        panel_creator(&env.app) == "Перечитана после захода"
+    });
+    assert_eq!(count(&env.seen, "/api/task/101"), before + 1, "карточку перечитали после захода: {:?}", env.seen.lock().unwrap());
     assert_eq!(unread(&env.app, 101), 1, "бейдж остался: человек ещё ничего не сделал");
     assert_eq!(env.ticket(101).unread_comments, 1, "и в файле");
     env
@@ -803,6 +852,7 @@ fn new_comments_in_the_open_panel_are_read_by_a_key_on_the_board(jobs: &Jobs) {
 fn new_comments_in_the_open_panel_are_read_by_the_sync_button(jobs: &Jobs) {
     let env = comment_arrives_into_the_open_panel("seen-sync", jobs);
     env.app.window.invoke_sync();
+    assert!(env.app.window.get_syncing(), "⟳ пошёл: «обновляю…»");
     until(jobs, "⟳ ответил", || !env.app.window.get_syncing());
     assert_eq!(unread(&env.app, 101), 0, "⟳ — «прочитано»");
     assert_eq!(env.ticket(101).comments_seen_at, Some(date(COMMENT_AT)));
@@ -829,8 +879,9 @@ fn a_failed_history_read_is_never_seen(jobs: &Jobs) {
     env.with(|w| w.life_code = 500);
     let seen_before = env.ticket(101).comments_seen_at;
     env.select(101);
-    until(jobs, "история запрошена", || lives(&env.seen, 101) > 0);
-    settle(jobs, Duration::from_millis(300)); // ответ потока с ошибкой — применить; другого признака у «не случилось» нет
+    until(jobs, "в панели сказано, что переписка не прочиталась", || {
+        conversation(&env.app).contains("Переписка не прочиталась")
+    });
     env.app.window.invoke_acted();
     assert_eq!(unread(&env.app, 101), 2, "история не прочиталась — бейдж не гаснет");
     let t = env.ticket(101);
@@ -838,7 +889,354 @@ fn a_failed_history_read_is_never_seen(jobs: &Jobs) {
 }
 
 // =====================================================================================================================
-// 27. Список «не возвращать на доску»
+// 5-F. Исправления после рецензий слоя 5
+// =====================================================================================================================
+
+/// Выбрана 101, панель закрыта, в панели — переписка (старый комментарий); заход принёс новый комментарий: бейдж горит,
+/// переписка в памяти новая, карточку заход не перечитывал. Дальше — что сделает человек.
+fn closed_panel_with_a_new_comment(tag: &str, jobs: &Jobs) -> Env {
+    let env = commented_board(tag, jobs);
+    env.with(|w| {
+        w.list = vec![row(101, "Заявка", "Открыта", NEW)];
+        w.lives.insert(101, life(&[("2026-09-30T09:30:00", "Сидоров С.", 9, "Старый вопрос")]));
+    });
+    env.select(101);
+    until(jobs, "старая переписка в панели", || conversation(&env.app).contains("Старый вопрос"));
+    env.app.window.set_panel_open(false);
+    env.with(|w| {
+        w.creators.insert(101, "Прочитана при открытии панели".into());
+        w.lives
+            .insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Новый вопрос"), ("2026-09-30T09:30:00", "Сидоров С.", 9, "Старый вопрос")]));
+    });
+    env.first_pass();
+    assert_eq!(unread(&env.app, 101), 1, "заход принёс чужой комментарий — бейдж");
+    assert!(!env.app.window.get_panel_open(), "панель закрыта");
+    env
+}
+
+// A. заход с новым комментарием перечитывает открытую карточку и бейдж не гасит
+fn a_pass_with_a_new_comment_rereads_the_open_card_and_leaves_the_badge(jobs: &Jobs) {
+    let env = comment_arrives_into_the_open_panel("reread", jobs);
+    assert_eq!(count(&env.seen, "/api/task/101"), 2, "первый раз — выбор карточки, второй — заход: {:?}", env.seen.lock().unwrap());
+    assert_eq!(unread(&env.app, 101), 1, "перечитанная карточка бейдж не гасит");
+}
+
+// B. щелчок «показать карточку» читает карточку и её переписку
+fn a_click_that_shows_a_new_card_reads_the_card_and_its_history_after_the_pause(jobs: &Jobs) {
+    let env =
+        Env::open("click-reads", jobs, Opts { tickets: vec![card(101, "Старая", "Inbox", "")], skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| {
+        w.list = vec![row(101, "Старая", "Открыта", NEW), row(106, "Не работает VPN", "Открыта", NEW)];
+        w.lives.insert(106, life(&[(COMMENT_AT, "Сидоров С.", 9, "Пишу про VPN")]));
+        w.creators.insert(106, "Прочитана при щелчке".into());
+    });
+    env.first_pass();
+    assert_eq!((count(&env.seen, "/api/task/106"), lives(&env.seen, 106)), (0, 0), "заход новую карточку не читал");
+    let clicked = Instant::now();
+    env.app.window.invoke_notification_clicked();
+    until(jobs, "карточка и её история прочитаны", || {
+        count(&env.seen, "/api/task/106") >= 1 && lives(&env.seen, 106) >= 1
+    });
+    assert!(clicked.elapsed() >= PANEL_PAUSE, "прочитаны после паузы, а не сразу");
+    until(jobs, "переписка новой карточки в панели", || conversation(&env.app).contains("Пишу про VPN"));
+    until(jobs, "карточка в панели прочитана", || panel_creator(&env.app) == "Прочитана при щелчке");
+}
+
+fn a_click_that_shows_a_commented_card_whose_history_is_gone_reads_it_and_marks_it_seen(jobs: &Jobs) {
+    let env = commented_board("click-after-f5", jobs);
+    env.first_pass();
+    assert_eq!((unread(&env.app, 101), lives(&env.seen, 101)), (1, 1), "заход принёс комментарий и прочитал историю");
+    env.app.window.invoke_refresh_all(); // F5 забывает переписку в памяти
+    until(jobs, "конец F5", || !env.app.window.get_refreshing());
+    env.app.window.invoke_dialog_close();
+    assert_eq!(unread(&env.app, 101), 1, "F5 бейдж не гасит");
+    env.app.window.invoke_notification_clicked();
+    until(jobs, "история прочитана после щелчка", || lives(&env.seen, 101) >= 2);
+    until(jobs, "бейдж погас после щелчка", || unread(&env.app, 101) == 0);
+    assert_eq!(env.ticket(101).comments_seen_at, Some(date(COMMENT_AT)));
+}
+
+// E. «прочитано»: ответ F5 с перепиской выбранной карточки; открытие панели
+fn the_f5_answer_that_shows_the_conversation_marks_it_seen(jobs: &Jobs) {
+    let env = comment_arrives_into_the_open_panel("seen-f5", jobs); // бейдж 1, панель открыта, переписка показана
+    env.app.window.invoke_refresh_all(); // самой клавиши F5 здесь нет: «прочитано» — от ответа
+    until(jobs, "конец F5", || !env.app.window.get_refreshing());
+    assert_eq!(unread(&env.app, 101), 0, "F5 показал переписку выбранной карточки — «прочитано»");
+    assert_eq!(env.ticket(101).comments_seen_at, Some(date(COMMENT_AT)));
+}
+
+fn opening_the_panel_marks_the_shown_conversation_seen(jobs: &Jobs) {
+    let env = closed_panel_with_a_new_comment("seen-open", jobs);
+    env.app.window.set_panel_open(true); // как Enter на доске: панель открыта, ни выбора, ни ключа
+    until(jobs, "бейдж погас при открытии панели", || unread(&env.app, 101) == 0);
+    assert_eq!(env.ticket(101).comments_seen_at, Some(date(COMMENT_AT)), "«прочитано до» — самый свежий показанный комментарий");
+}
+
+fn reopening_the_panel_reads_the_card_that_the_pass_left_unfresh(jobs: &Jobs) {
+    // T5: заход с новым комментарием при закрытой панели карточку не читает; открыли панель — читают (она уже не свежая)
+    let env = closed_panel_with_a_new_comment("reopen-reads", jobs);
+    let before = count(&env.seen, "/api/task/101");
+    settle(jobs, Duration::from_millis(300)); // «запроса нет» без другого признака: у потока нет способа сказать, что он ничего не делает
+    assert_eq!(count(&env.seen, "/api/task/101"), before, "панель закрыта — карточку заход не читал: {:?}", env.seen.lock().unwrap());
+    env.app.window.set_panel_open(true);
+    until(jobs, "карточка прочитана после открытия панели", || {
+        count(&env.seen, "/api/task/101") == before + 1
+    });
+    until(jobs, "карточка в панели прочитана", || panel_creator(&env.app) == "Прочитана при открытии панели");
+}
+
+// T4. панель закрыта — действие человека «прочитано» не ставит
+fn an_action_with_the_panel_closed_marks_nothing(jobs: &Jobs) {
+    let env = closed_panel_with_a_new_comment("acted-closed", jobs);
+    env.app.window.invoke_acted();
+    assert_eq!(unread(&env.app, 101), 1, "панель закрыта — переписку не видно, клавиша «прочитано» не ставит");
+    assert_eq!(env.ticket(101).unread_comments, 1, "и в файле");
+}
+
+// H. выбор карточки без свежей переписки очищает показанное, пока тихое чтение не принесёт новую
+fn selecting_a_card_without_a_fresh_history_clears_the_shown_conversation(jobs: &Jobs) {
+    let env = Env::open(
+        "select-clears",
+        jobs,
+        Opts {
+            tickets: vec![card(101, "Заявка", "Inbox", OLD_STAMP), own_card(900, "Своя")], skip: Some(vec![]), ..Opts::default()
+        },
+    );
+    env.with(|w| {
+        w.list = vec![row(101, "Заявка", "Открыта", NEW)];
+        w.lives.insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Первый вопрос")]));
+    });
+    env.first_pass();
+    env.select(101); // переписка из памяти захода — показана и «прочитана»
+    assert_eq!((unread(&env.app, 101), conversation(&env.app).contains("Первый вопрос")), (0, true));
+    env.select(900); // карточка без номера: читать нечего
+    // второй комментарий — заход (панель на другой карточке: показывать нечего) …
+    env.with(|w| {
+        w.list = vec![row(101, "Заявка", "Открыта", "2026-10-06T10:00:00")];
+        w.lives.insert(
+            101,
+            life(&[("2026-10-06T09:30:00", "Сидоров С.", 9, "Второй вопрос"), (COMMENT_AT, "Сидоров С.", 9, "Первый вопрос")]),
+        );
+    });
+    env.pass_again();
+    assert_eq!(unread(&env.app, 101), 1, "второй комментарий — бейдж");
+    // … и F5, который забывает переписку в памяти
+    env.app.window.invoke_refresh_all();
+    until(jobs, "конец F5", || !env.app.window.get_refreshing());
+    env.app.window.invoke_dialog_close();
+    assert_eq!(unread(&env.app, 101), 1);
+    // выбрали снова: свежей переписки нет — прежняя «показанная» не годится; ответ сервера ещё не пришёл (окно его не получило)
+    env.select(101);
+    assert_eq!(conversation(&env.app), "", "панель очищена до прихода новой переписки");
+    assert_eq!(unread(&env.app, 101), 1, "выбор без свежей переписки «прочитано» не ставит");
+    env.app.window.invoke_acted();
+    assert_eq!(unread(&env.app, 101), 1, "и клавиша до прихода переписки — тоже");
+}
+
+// T3. переписка пришла по тихому чтению — «прочитано» без клавиши
+fn a_quiet_read_that_brings_the_conversation_marks_it_seen_without_a_key(jobs: &Jobs) {
+    let env = Env::open(
+        "quiet-marks",
+        jobs,
+        Opts {
+            tickets: vec![card(101, "Заявка", "Inbox", r#","UnreadComments":2,"CommentsSeenAt":"2026-10-01T10:00:00+00:00""#)],
+            ..Opts::default()
+        },
+    );
+    env.with(|w| {
+        w.lives.insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Вопрос")]));
+    });
+    env.select(101);
+    assert_eq!(unread(&env.app, 101), 2, "переписки в памяти нет — пока бейдж горит");
+    until(jobs, "бейдж погас, когда переписка пришла", || unread(&env.app, 101) == 0);
+    assert_eq!(env.ticket(101).comments_seen_at, Some(date(COMMENT_AT)));
+}
+
+// I. ответ F5 и ⟳ — в панель только если карточку всё ещё выбирают
+fn the_f5_answer_does_not_replace_the_conversation_of_another_selected_card(jobs: &Jobs) {
+    let env = Env::open(
+        "f5-moved-on",
+        jobs,
+        Opts { tickets: vec![card(101, "Первая", "Inbox", ""), card(102, "Вторая", "Inbox", "")], ..Opts::default() },
+    );
+    env.with(|w| {
+        w.lives.insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Ответ по первой")]));
+        w.lives.insert(102, life(&[(COMMENT_AT, "Сидоров С.", 9, "Ответ по второй")]));
+    });
+    env.select(102);
+    until(jobs, "переписка второй", || conversation(&env.app).contains("Ответ по второй"));
+    env.select(101);
+    until(jobs, "переписка первой", || conversation(&env.app).contains("Ответ по первой"));
+    env.app.window.invoke_refresh_all(); // F5 с первой выбранной: её переписку и прочтёт
+    env.select(102); // …а выбрали вторую: её переписка — из памяти
+    assert!(conversation(&env.app).contains("Ответ по второй"), "вторая выбрана — её переписка на экране");
+    until(jobs, "конец F5", || !env.app.window.get_refreshing());
+    assert!(
+        conversation(&env.app).contains("Ответ по второй") && !conversation(&env.app).contains("Ответ по первой"),
+        "ответ F5 по первой карточке переписку второй не трогает: «{}»",
+        conversation(&env.app)
+    );
+}
+
+fn the_sync_answer_does_not_replace_the_conversation_of_another_selected_card(jobs: &Jobs) {
+    let env = Env::open(
+        "sync-moved-on",
+        jobs,
+        Opts { tickets: vec![card(101, "Первая", "Inbox", ""), card(102, "Вторая", "Inbox", "")], ..Opts::default() },
+    );
+    env.with(|w| {
+        w.lives.insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Ответ по первой")]));
+        w.lives.insert(102, life(&[(COMMENT_AT, "Сидоров С.", 9, "Ответ по второй")]));
+    });
+    env.select(102);
+    until(jobs, "переписка второй", || conversation(&env.app).contains("Ответ по второй"));
+    env.select(101);
+    until(jobs, "переписка первой", || conversation(&env.app).contains("Ответ по первой"));
+    env.with(|w| {
+        w.creators.insert(101, "Перечитана ⟳".into()); // по автору видно, что ответил именно ⟳, а не выбор карточки
+    });
+    env.app.window.invoke_sync(); // ⟳ первой …
+    env.select(102); // … а выбрали вторую
+    until(jobs, "⟳ первой ответил", || env.ticket(101).creator.as_deref() == Some("Перечитана ⟳"));
+    assert!(
+        conversation(&env.app).contains("Ответ по второй"),
+        "ответ ⟳ по первой переписку второй не трогает: «{}»",
+        conversation(&env.app)
+    );
+    assert!(!conversation(&env.app).contains("Ответ по первой"));
+}
+
+// M1. карточка свежая (прочитана ⟳ или F5), а переписки в памяти нет — читается только переписка
+fn a_fresh_card_without_a_history_in_memory_reads_only_the_history(jobs: &Jobs) {
+    let env = Env::open("fresh-no-life", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], ..Opts::default() });
+    env.with(|w| {
+        w.lives.insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Ответ по заявке")]));
+    });
+    env.app.window.invoke_refresh_all(); // читает карточку и забывает переписку
+    until(jobs, "конец F5", || !env.app.window.get_refreshing());
+    env.app.window.invoke_dialog_close();
+    assert_eq!((count(&env.seen, "/api/task/101"), lives(&env.seen, 101)), (1, 0));
+    env.select(101);
+    until(jobs, "переписка в панели", || conversation(&env.app).contains("Ответ по заявке"));
+    assert_eq!(lives(&env.seen, 101), 1, "переписку прочитали");
+    assert_eq!(count(&env.seen, "/api/task/101"), 1, "карточка свежая — второй раз не читается: {:?}", env.seen.lock().unwrap());
+}
+
+// G. перемена только в отметках — всё равно записывается
+fn a_pass_whose_only_change_is_the_assigned_flag_still_saves_the_board(jobs: &Jobs) {
+    let env = Env::open(
+        "save-flag",
+        jobs,
+        Opts { tickets: vec![card(101, "Заявка", "Done", r#","AssignedToMe":true"#)], skip: Some(vec![]), ..Opts::default() },
+    );
+    env.first_pass(); // список пуст: «Готово» выпала из моих, ничего другого не меняется
+    assert_eq!(env.ticket(101).assigned_to_me, Some(false), "перемену записали в tickets.json");
+}
+
+// J. нет settings.json — настройки по умолчанию, это не другая учётная запись
+fn missing_settings_json_forgets_nothing(jobs: &Jobs) {
+    let got = assigned_after_start(
+        "account-no-settings",
+        jobs,
+        Opts {
+            tickets: mine_tickets(),
+            skip: Some(vec![1]),
+            skip_account: Some("https://other.example.ru|someone".into()),
+            no_settings: true,
+            ..Opts::default()
+        },
+    );
+    assert_eq!(got, [Some(true), Some(true), Some(false)], "settings.json нет — «была моей» не забыто");
+}
+
+// T1. память между заходами
+fn the_same_list_error_is_logged_once_over_two_failed_passes(jobs: &Jobs) {
+    let env = Env::open("memory-error", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], ..Opts::default() });
+    env.with(|w| w.list_code = 503);
+    env.first_pass();
+    env.pass_again();
+    assert_eq!(my_lists(&env.seen), 2, "заходов было два");
+    assert_eq!(env.state(), "не удалось обновить");
+    let lines = env.log().lines().filter(|l| l.contains("503")).count();
+    assert_eq!(lines, 1, "та же ошибка — в журнале один раз: {}", env.log());
+}
+
+fn who_am_i_is_asked_once_over_two_passes(jobs: &Jobs) {
+    let env = Env::open("memory-me", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| w.list = vec![row(101, "Заявка", "Открыта", NEW)]);
+    env.first_pass();
+    env.pass_again();
+    assert_eq!(my_lists(&env.seen), 2, "заходов было два");
+    assert_eq!(count(&env.seen, "/api/user?getcurrentuserinfo"), 1, "«кто я» — раз за запуск: {:?}", env.seen.lock().unwrap());
+}
+
+fn the_reread_rotation_continues_in_the_second_pass(jobs: &Jobs) {
+    // 25 выпавших из моих, и все отвечают сбоем: первый заход читает 20, второй — начинает с тех, до кого не дошёл
+    let tickets: Vec<String> = (201..=225).map(|n| card(n, "Выпавшая", "InProgress", r#","AssignedToMe":true"#)).collect();
+    let env = Env::open("memory-rotation", jobs, Opts { tickets, skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| w.card_fail = (201..=225).collect());
+    env.first_pass();
+    let first: Vec<i32> = (201..=225).filter(|n| count(&env.seen, &format!("/api/task/{n}")) > 0).collect();
+    assert_eq!(first.len(), 20, "первый заход читает не больше 20: {first:?}");
+    env.pass_again();
+    let all: Vec<i32> = (201..=225).filter(|n| count(&env.seen, &format!("/api/task/{n}")) > 0).collect();
+    assert_eq!(all.len(), 25, "второй заход дочитал тех, до кого первый не дошёл: прочитаны {all:?}");
+}
+
+fn f5_running_at_apply_time_means_no_closed_news(jobs: &Jobs) {
+    let env = Env::open(
+        "memory-f5",
+        jobs,
+        Opts {
+            tickets: vec![card(101, "Заявка", "Inbox", ""), card(102, "Принтер", "Inbox", "")], skip: Some(vec![]), ..Opts::default()
+        },
+    );
+    env.with(|w| {
+        w.list = vec![row(101, "Заявка", "Открыта", NEW)];
+        w.cards.insert(102, ("Закрыта".into(), NEW.into()));
+    });
+    assert!(env.app.auto_sync_now());
+    wait_for_the_answer_in_the_queue(jobs); // ответ захода готов, окно его ещё не применило
+    env.app.window.invoke_refresh_all(); // идёт F5: он сам спросит о закрытых
+    assert!(env.app.window.get_refreshing());
+    until(jobs, "итог захода в заголовке", || !env.state().is_empty());
+    assert!(env.notes.borrow().is_empty(), "во время F5 о закрытых не объявляем: {:?}", env.notes.borrow());
+    until(jobs, "конец F5", || !env.app.window.get_refreshing());
+    assert_eq!(dialog(&env.app).0, MOVE_TITLE, "о закрытых спросил F5");
+}
+
+fn the_selected_cards_history_is_read_first_when_more_than_ten_are_due(jobs: &Jobs) {
+    let tickets: Vec<String> = (101..=112).map(|n| card(n, &format!("Заявка {n}"), "Inbox", OLD_STAMP)).collect();
+    let env = Env::open("memory-selected", jobs, Opts { tickets, skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| w.list = (101..=112).map(|n| row(n, &format!("Заявка {n}"), "Открыта", NEW)).collect());
+    env.app.window.set_selected_key(key(112).into()); // без обратного вызова: тихое чтение не запускается
+    env.first_pass();
+    let read: Vec<i32> = (101..=112).filter(|n| lives(&env.seen, *n) > 0).collect();
+    assert_eq!(read.len(), 10, "историй читается не больше десяти: {read:?}");
+    assert!(read.contains(&112), "выбранная карточка — первой в очереди: прочитаны {read:?}");
+}
+
+// T7. уведомление не показалось — в журнал один раз
+fn a_notification_that_could_not_be_shown_is_logged_once_over_two_passes(jobs: &Jobs) {
+    let env =
+        Env::open("notify-failed", jobs, Opts { tickets: vec![card(101, "Старая", "Inbox", "")], skip: Some(vec![]), ..Opts::default() });
+    let tries = Rc::new(RefCell::new(0));
+    let counter = tries.clone();
+    env.app.use_notify(move |_| {
+        *counter.borrow_mut() += 1;
+        false
+    });
+    env.with(|w| w.list = vec![row(101, "Старая", "Открыта", NEW), row(106, "Первая новая", "Открыта", NEW)]);
+    env.first_pass();
+    env.with(|w| w.list.push(row(107, "Вторая новая", "Открыта", NEW)));
+    env.pass_again();
+    assert_eq!(*tries.borrow(), 2, "оба захода принесли новости — уведомление пробовали дважды");
+    let lines = env.log().lines().filter(|l| l.contains("Автообновление: уведомление не показалось")).count();
+    assert_eq!(lines, 1, "а в журнале одна строка: {}", env.log());
+}
+
+// =====================================================================================================================
+// 27. Список «не возвращать на доску'
 // =====================================================================================================================
 
 fn deleting_a_numbered_card_adds_its_number_to_the_skip_list(jobs: &Jobs) {
@@ -1063,6 +1461,47 @@ fn the_board_window_with_auto_sync() {
         ("26. новый комментарий в открытой панели — ⟳", new_comments_in_the_open_panel_are_read_by_the_sync_button),
         ("26. щелчок по уведомлению — «прочитано»", a_click_on_the_notification_that_shows_the_card_marks_it_seen),
         ("26. сбой истории — не «прочитано»", a_failed_history_read_is_never_seen),
+        (
+            "5-F A. заход с новым комментарием перечитывает карточку, бейдж горит",
+            a_pass_with_a_new_comment_rereads_the_open_card_and_leaves_the_badge,
+        ),
+        (
+            "5-F B. щелчок читает новую карточку и её переписку",
+            a_click_that_shows_a_new_card_reads_the_card_and_its_history_after_the_pause,
+        ),
+        (
+            "5-F B. щелчок после F5 читает переписку и гасит бейдж",
+            a_click_that_shows_a_commented_card_whose_history_is_gone_reads_it_and_marks_it_seen,
+        ),
+        ("5-F E. ответ F5 с перепиской — «прочитано»", the_f5_answer_that_shows_the_conversation_marks_it_seen),
+        ("5-F E. открытие панели — «прочитано»", opening_the_panel_marks_the_shown_conversation_seen),
+        ("5-F T5. открытие панели читает карточку, что заход не читал", reopening_the_panel_reads_the_card_that_the_pass_left_unfresh),
+        ("5-F T4. панель закрыта — клавиша не «прочитано»", an_action_with_the_panel_closed_marks_nothing),
+        ("5-F H. выбор без свежей переписки очищает показанное", selecting_a_card_without_a_fresh_history_clears_the_shown_conversation),
+        (
+            "5-F T3. тихое чтение с перепиской — «прочитано» без клавиши",
+            a_quiet_read_that_brings_the_conversation_marks_it_seen_without_a_key,
+        ),
+        (
+            "5-F I. ответ F5 не подменяет переписку другой карточки",
+            the_f5_answer_does_not_replace_the_conversation_of_another_selected_card,
+        ),
+        (
+            "5-F I. ответ ⟳ не подменяет переписку другой карточки",
+            the_sync_answer_does_not_replace_the_conversation_of_another_selected_card,
+        ),
+        (
+            "5-F M1. свежая карточка без переписки — читается только переписка",
+            a_fresh_card_without_a_history_in_memory_reads_only_the_history,
+        ),
+        ("5-F G. перемена только в «моя» — запись доски", a_pass_whose_only_change_is_the_assigned_flag_still_saves_the_board),
+        ("5-F J. нет settings.json — «была моей» помнится", missing_settings_json_forgets_nothing),
+        ("5-F T1. одна ошибка списка — один раз в журнале", the_same_list_error_is_logged_once_over_two_failed_passes),
+        ("5-F T1. «кто я» — один раз за два захода", who_am_i_is_asked_once_over_two_passes),
+        ("5-F T1. перечитывание идёт по кругу", the_reread_rotation_continues_in_the_second_pass),
+        ("5-F T1. идёт F5 — о закрытых не объявляется", f5_running_at_apply_time_means_no_closed_news),
+        ("5-F T1. выбранная карточка — первой в очереди переписки", the_selected_cards_history_is_read_first_when_more_than_ten_are_due),
+        ("5-F T7. уведомление не показалось — в журнал один раз", a_notification_that_could_not_be_shown_is_logged_once_over_two_passes),
         ("27. удаление — в пропуски", deleting_a_numbered_card_adds_its_number_to_the_skip_list),
         ("27. удаление до первого захода — файла нет", deleting_before_the_first_pass_writes_no_skip_file),
         ("27. импорт — из пропусков", import_takes_the_imported_numbers_out_of_the_skip_list_and_rewrites_only_on_change),

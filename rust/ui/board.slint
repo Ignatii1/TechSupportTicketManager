@@ -836,6 +836,13 @@ export component MainWindow inherits Window {
     callback notification-clicked();
     // человек что-то сделал на доске (клавиша): «прочитано» для переписки в открытой панели
     callback acted();
+    // панель открыли (кнопкой, клавишей Enter, выбором): «прочитано» и тихое чтение выбранной карточки
+    callback panel-opened();
+    changed panel-open => {
+        if self.panel-open {
+            root.panel-opened();
+        }
+    }
     callback drop-card(data-transfer, int);
     callback check-connection();
     // отбор доски: слова, приоритет (0 — все, 1 — высокий, 2 — средний, 3 — низкий), старые «Готово»

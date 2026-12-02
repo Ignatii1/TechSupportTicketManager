@@ -112,6 +112,17 @@ fn nothing_anywhere_means_the_first_pass_counts() {
 }
 
 #[test]
+fn default_settings_without_an_address_are_not_another_account() {
+    // settings.json нет — настройки по умолчанию, учётная запись пустая: это не «другая», «была моей» не забывается
+    let dir = Tmp::new("no-settings");
+    own_file(&dir, &current(), &[7, 3]);
+    assert_eq!(start(dir.path(), &Settings::default()), started(None, false), "свой список — от учётной записи с адресом; пустая — не она");
+    // и без своего файла — тоже ничего не забыто
+    let empty = Tmp::new("no-settings-no-file");
+    assert_eq!(start(empty.path(), &Settings::default()), started(None, false));
+}
+
+#[test]
 fn the_own_file_of_this_account_is_the_list() {
     let dir = Tmp::new("own");
     own_file(&dir, &current(), &[7, 3]);

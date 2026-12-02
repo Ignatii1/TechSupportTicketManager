@@ -842,6 +842,46 @@ fn a_whole_pass_does_not_reopen_what_was_taken_out_of_done_meanwhile() {
     assert!(r.news.reopened.is_empty() && !r.moved, "вынули сами — не трогаем");
 }
 
+// ---------- что заход записывает: `Applied.changed` ----------
+
+#[test]
+fn a_cards_first_sight_baseline_alone_counts_as_changed() {
+    // не в списке, не перечитана, статус и «моя» не меняются: единственная перемена — отметки первой встречи
+    let mut c = card(104, Status::Done);
+    c.assigned_to_me = Some(false);
+    c.server_changed = Some(t(150));
+    let mut board = Board::new(vec![c]);
+    let r = run(&mut board, list(vec![]), &mut Memory::default(), SAVED_EMPTY);
+    let k = key(&board, 104);
+    assert_eq!(card_of(&board, 104).comments_checked_for, Some(t(150)), "отсчёт поставлен");
+    assert!(card_of(&board, 104).comments_seen_at.is_some(), "и «прочитано до» тоже");
+    assert_eq!(r.changed, [k], "отметки менялись — карточку надо записать и перерисовать");
+}
+
+#[test]
+fn a_cards_assigned_flag_alone_counts_as_changed() {
+    // выпавшая из моих «Готово» на целом списке: не перечитывается, ничего не читается — меняется только «моя»
+    let mut c = card(105, Status::Done);
+    c.assigned_to_me = Some(true);
+    let mut board = Board::new(vec![c]);
+    let r = run(&mut board, list(vec![]), &mut Memory::default(), SAVED_EMPTY);
+    let k = key(&board, 105);
+    assert_eq!(card_of(&board, 105).assigned_to_me, Some(false), "«моя» снята");
+    assert_eq!(r.changed, [k], "перемена только в «моя» — тоже записывается");
+}
+
+#[test]
+fn a_card_changed_only_by_a_history_read_counts_as_changed() {
+    // не в списке, не перечитана; единственная перемена — бейдж от прочитанной истории
+    let mut board = Board::new(vec![watched(105, Status::Waiting)]);
+    let reply = comment(REQUESTER, Some(5), t(170), "Можно закрывать");
+    let mut f = list(vec![]);
+    f.lifetimes = vec![(105, t(200), Ok(page(vec![reply])))];
+    let r = run(&mut board, f, &mut Memory::default(), SAVED_EMPTY);
+    assert_eq!(card_of(&board, 105).unread_comments, 1);
+    assert_eq!(r.changed, [key(&board, 105)], "бейдж изменился — карточка в списке перемен");
+}
+
 // ---------- «прочитано» ----------
 
 #[test]
@@ -852,6 +892,17 @@ fn newest_comment_is_the_latest_date_among_events_with_a_comment() {
     assert_eq!(newest_comment(&p), Some(t(30)), "смена статуса без комментария и запись без даты не в счёт");
     assert_eq!(newest_comment(&page(vec![status_change])), None, "комментариев нет");
     assert_eq!(newest_comment(&page(vec![])), None, "история пуста");
+}
+
+#[test]
+fn newest_comment_ignores_events_whose_comment_is_empty_or_blank() {
+    // `ToRows`: `Text = IsNullOrWhiteSpace(e.Comment) ? null : …` — «прочитано до» только по комментариям с текстом
+    let blank = |at: Date, text: &str| Event { date: Some(at), author: COLLEAGUE.into(), comment: Some(text.into()), ..Default::default() };
+    for empty in ["", "  \n", "\t"] {
+        let p = page(vec![blank(t(40), empty), colleague(t(10), "текст")]);
+        assert_eq!(newest_comment(&p), Some(t(10)), "позже — запись с комментарием {empty:?} (картинка без текста): не в счёт");
+    }
+    assert_eq!(newest_comment(&page(vec![blank(t(40), ""), blank(t(50), "   ")])), None, "текста нет нигде — None");
 }
 
 #[test]

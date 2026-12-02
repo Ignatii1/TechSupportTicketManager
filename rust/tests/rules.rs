@@ -140,6 +140,23 @@ fn requester_and_names() {
 }
 
 #[test]
+fn same_name_does_not_fold_dotless_i_and_long_s() {
+    // .NET `OrdinalIgnoreCase`: «ı» (U+0131) и «ſ» (U+017F) заглавными не становятся «I» и «S» — имена с ними разные
+    assert!(!same_name("Yılmaz", "YILMAZ"), "«ı» не склеивается с «I»");
+    assert!(!same_name("YILMAZ", "Yılmaz"), "и в другую сторону");
+    assert!(same_name("Yılmaz", "yılmaz") && same_name("Yılmaz", "YıLMAZ"), "а регистр прочих букв по-прежнему не важен");
+    assert!(!same_name("Maſlov", "MASLOV") && !same_name("Maſlov", "maslov"), "«ſ» не склеивается с «S»");
+    assert!(same_name("Maſlov", "MAſLOV"), "«ſ» с самой собой — то же");
+}
+
+#[test]
+fn closed_names_do_not_fold_dotless_i_either() {
+    let closed = ClosedNames::new(&["Kapalı".to_string()]);
+    assert!(closed.contains("kapalı") && closed.contains("KAPALı"), "тот же знак — найдено при любом регистре остальных");
+    assert!(!closed.contains("KAPALI") && !closed.contains("Kapali"), "«ı» ≠ «I»/«i»: другое название");
+}
+
+#[test]
 fn closed_names() {
     // список правят руками: пустые строки и пробелы — не в счёт, регистр — тоже
     let closed = ClosedNames::new(&[" Закрыта ".to_string(), "".into(), "  ".into(), "выполнена".into()]);

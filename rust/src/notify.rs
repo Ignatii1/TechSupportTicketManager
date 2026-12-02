@@ -21,6 +21,11 @@ pub fn fit(text: &str, max: usize) -> Vec<u16> {
     out
 }
 
+/// Заглушка карточки 5-F: настоящий `clip` — как `Cut` у C# (в единицах UTF-16, «…», без невидимых знаков).
+pub fn clip(_text: &str, _max: usize) -> String {
+    String::new()
+}
+
 #[cfg(windows)]
 mod imp {
     use super::fit;

@@ -1,7 +1,7 @@
 //! Уведомление у значка трея (`notify.rs`, `App.ShowTrayNotification`): текст для полей Windows фиксированной длины и —
 //! только на Windows — страховка от смены устройства трея в Slint.
 
-use ticketboard::notify::fit;
+use ticketboard::notify::{clip, fit};
 
 fn units(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
@@ -41,6 +41,65 @@ fn fit_drops_a_character_that_does_not_fit_whole_at_the_edge() {
 fn fit_with_zero_room_is_empty() {
     assert!(fit("abc", 0).is_empty());
     assert!(fit("", 0).is_empty());
+}
+
+// ---------- clip: `Cut` у C# (`App.xaml.cs`: `s.Length <= max ? s : s[..(max - 1)] + "…"`) ----------
+
+fn len16(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+#[test]
+fn clip_keeps_a_title_of_63_units_and_cuts_one_of_64() {
+    let fits = "а".repeat(63);
+    assert_eq!(clip(&fits, 63), fits, "ровно 63 единицы — целиком, без «…»");
+    let long = "а".repeat(64);
+    assert_eq!(clip(&long, 63), format!("{}…", "а".repeat(62)), "64 единицы — 62 и «…»");
+    assert_eq!(len16(&clip(&long, 63)), 63, "в итоге ровно 63 единицы");
+}
+
+#[test]
+fn clip_keeps_a_text_of_250_units_and_cuts_one_of_251() {
+    let fits = "б".repeat(250);
+    assert_eq!(clip(&fits, 250), fits, "250 единиц — целиком");
+    assert_eq!(clip(&"б".repeat(251), 250), format!("{}…", "б".repeat(249)), "251 единица — 249 и «…»");
+}
+
+#[test]
+fn clip_of_empty_and_of_tiny_limits() {
+    assert_eq!(clip("", 63), "", "пустой — пустой");
+    assert_eq!(clip("abc", 1), "…", "max 1: ноль знаков и «…» (s[..0] + «…»)");
+    assert_eq!(clip("a", 1), "a", "влезает — целиком");
+}
+
+#[test]
+fn clip_removes_invisible_characters_before_counting() {
+    // RLO и нулевой пробел в заголовке уведомления — сервером присланный текст не должен выдать exe за pdf
+    let rlo = "\u{202E}";
+    let zwsp = "\u{200B}";
+    assert_eq!(clip(&format!("Отчёт{rlo}fdp.exe"), 63), "Отчётfdp.exe", "RLO убран");
+    assert_eq!(clip(&format!("Заяв{zwsp}ка"), 63), "Заявка", "нулевой пробел убран");
+    // считается уже без них: 63 видимых знака и три невидимых — не длиннее предела, «…» нет
+    let padded = format!("{}{zwsp}{}{rlo}{zwsp}{}", "в".repeat(20), "в".repeat(20), "в".repeat(23));
+    assert_eq!(clip(&padded, 63), "в".repeat(63), "невидимые убраны до подсчёта длины");
+    // и обрезка — по видимым
+    let padded = format!("{}{zwsp}{}", "в".repeat(40), "в".repeat(24));
+    assert_eq!(clip(&padded, 63), format!("{}…", "в".repeat(62)), "64 видимых — 62 и «…»");
+}
+
+#[test]
+fn clip_never_cuts_an_emoji_in_half_it_goes_whole() {
+    // «😀» — две единицы; от границы 62 единиц (max − 1) она не влезает целой — уходит вся
+    let text = format!("{}😀bbb", "a".repeat(61));
+    let got = clip(&text, 63);
+    assert_eq!(got, format!("{}…", "a".repeat(61)), "пара на краю — вся долой");
+    assert!(len16(&got) <= 63 && String::from_utf16(&got.encode_utf16().collect::<Vec<_>>()).is_ok());
+    // влезает целой в 62 единицы — остаётся
+    let text = format!("{}😀bbb", "a".repeat(60));
+    assert_eq!(clip(&text, 63), format!("{}😀…", "a".repeat(60)), "пара влезла — остаётся");
+    // и ровно по границе предела — без «…»
+    let text = format!("{}😀", "a".repeat(61));
+    assert_eq!(clip(&text, 63), text, "63 единицы вместе с парой — целиком");
 }
 
 /// Платформа Slint — у каждого процесса одна; окно трея Slint создаёт сам при `Tray::new()`.
