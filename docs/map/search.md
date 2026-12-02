@@ -26,7 +26,8 @@ names the condition in the export's summary and the window's warning; `RowFields
 saved filters), `search`, `Created`/`Changed`/`Closed` `…MoreThan`/`…LessThan`, `filterid`, `archive`+`inactive`,
 `Sort` = «Поле asc|desc» (default `Changed desc`; `StableSort` = `Created asc, Id asc` for reading everything);
 `Outside`/`PastEnd` = the guards for a silently ignored date filter). Form → query: `Services/TicketSearch.cs`
-(`SearchFilter` is what `AppSettings.LastSearch` stores; names → ids through `api/user?search=`, service + children by
+(`SearchFilter` is what `AppSettings.LastSearch` stores; names → ids through `api/user?search=` (refused → by tickets,
+§ 0.26.0 below), service + children by
 `Path`, closed/open statuses as in F5, dates `дд.мм.гггг` → period). Reference lists (services, task types, saved
 filters, users): `HttpIntraserviceClient.GetServicesAsync`/`GetTaskTypesAsync`/`GetSavedFiltersAsync`/`FindUsersAsync` +
 `ParseRefs`; services fall back (refused **or empty**) to `for=filtertasks`, then to the `Services` block of the
@@ -39,3 +40,27 @@ and a search with children says that children come only from that list; a 500 on
 the background; the other lists' failures go to `Notes` at the top of the conditions. Totals: `FoundNum` shows a
 capped total as «1 000+», the export button and the confirm question (`ConfirmTitle`/`ConfirmText`/`ExportCount`)
 don't invent a number then. The board's quick search and the relay's `TB search` still use `SearchAsync` (20 newest).
+
+## A service by part of its name; a person without the user directory (0.26.0)
+
+- `TicketSearch.FilterServices(services, text, partial)` → (Shown, Matched): every word (whitespace-split) is a
+  substring of the chain «ancestor names from the list (by `Path`, own id excluded) + own name», `OrdinalIgnoreCase`,
+  «ё» = «е» (`Fold`); Shown keeps the list's order and, in a full list only, adds the ancestors of a match. The window's
+  `SearchViewModel.ServiceSearch` («часть названия» over the service ComboBox) is not a query field and not saved:
+  `FillChoices` shows `Shown` (the wanted service, if hidden, right after «— любой —»; the lost «Сервис №…» row as
+  before); typing refills under `_filling` and then selects a unique match outside it (a choice like a click — `_wanted`
+  and `IsStale` follow); a refill from code never auto-selects; «Сбросить» empties it. Checks: `resolve`
+  (`ServiceFilterSelfCheck`), `search` (block 23); table `search-service-filter`.
+- `FindPeopleAsync`: the directory (`api/user?search=`) refused with HTTP 401, 403 or 500 → `FindPeopleInTasksAsync`:
+  `GetTaskPeopleAsync(rest)` — one page of 1000 tickets under the form's other conditions (`rest`, built in
+  `ResolveAsync` before any person lookup: statuses, services, type, dates, words, saved filter, archived), `count=false`
+  (400 → once with the count), `fields=Id,Creator,CreatorId,Executors,ExecutorIds,Observers,ObserverIds` unless a
+  saved filter already sends `RowFields`, 30 s. `PeopleOf` pairs ids with names (creator; executors and observers by
+  position, only equal counts); `NameMatches` — tokens split on whitespace and dots, each typed token the start of the
+  name's token at that place, or the name's token an initial the typed one starts with; per id the longest matching
+  name. 1–10 → a note «… (по заявкам — справочник сотрудников закрыт)»; > 10 → «уточните»; none → the closed
+  directory (code), how many tickets were looked at, what to do; tickets failed too → both answers. Other directory
+  failures → as before. Live: the user's account got 401 «Authorization has been denied for this request» on the
+  directory while tickets were readable (2026-12-02). ponytail: a person outside the latest 1000 tickets of those
+  conditions isn't found — the text says to narrow them. Checks: `resolve` (`NameMatchSelfCheck`, `PeopleOfSelfCheck`,
+  `PeopleFallbackSelfCheck`); tables `people-name-match`, `people-of`.
