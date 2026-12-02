@@ -386,3 +386,31 @@ fn redact_edges() {
     assert_eq!(redact("пароль 12345 и abc", &["12345", "abc"]), "пароль *** и abc", "секрет короче 4 знаков не прячем: он в любом тексте");
     assert_eq!(redact("Ёж basic Zm9vYmFy", &[]), "Ёж basic ***", "кириллица перед — смещения те же");
 }
+
+#[test]
+fn my_open_as_known_user_skips_the_user_request() {
+    // «кто я» заход спрашивает раз за запуск (`_me`): известного — не спрашивает, список — по его номеру
+    let known = User { id: 777, name: "Известный Я".into() };
+    let (url, seen) = route(|path| match path {
+        "/api/taskstatus" => Reply::json(STATUSES),
+        p if p.ends_with("&page=1") => Reply::json(r#"{"Tasks":[{"Id":1,"Name":"a"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}"#),
+        _ => Reply::new(500, "application/json", r#"{"Message":"сбой"}"#),
+    });
+    let mine = client(&url).my_open_as(Some(&known), &closed());
+    assert_eq!((mine.error.as_str(), mine.rows.len(), mine.complete), ("", 1, true));
+    assert_eq!(mine.me, Some(known), "кто я — тот, кого передали");
+    assert_eq!(
+        paths(&seen),
+        ["/api/taskstatus", "/api/task?ExecutorIds=777&StatusIds=31,38&include=status&sort=Changed%20desc&pagesize=200&page=1"],
+        "api/user не спрашивали"
+    );
+    // неизвестного — спрашивает, как my_open
+    let (url, seen) = route(|path| match path {
+        "/api/user?getcurrentuserinfo=true" => Reply::json(r#"{"Id":40800,"Name":"Иванов Иван Иванович"}"#),
+        "/api/taskstatus" => Reply::json(STATUSES),
+        _ => Reply::json(r#"{"Tasks":[],"Paginator":{"Count":0,"Page":1,"PageCount":1}}"#),
+    });
+    let mine = client(&url).my_open_as(None, &closed());
+    assert_eq!(mine.me, Some(User { id: 40800, name: "Иванов Иван Иванович".into() }));
+    assert_eq!(paths(&seen)[0], "/api/user?getcurrentuserinfo=true");
+}

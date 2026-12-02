@@ -193,3 +193,14 @@ fn closed_ones_the_question_keep_and_move() {
     assert_eq!((t.status, t.completed_at), (Status::Done, Some(now)));
     assert_eq!(numbers(&board, Status::Done), [101, 105], "наверх «Готово»");
 }
+
+#[test]
+fn a_new_card_knows_the_changed_of_its_row() {
+    // `NewCard`: `ServerChanged = f.Changed` — следующий заход сравнит с ним, не сдвинулось ли
+    let now = at("2026-10-10T12:00:00+03:00");
+    let changed = at("2026-10-09T15:00:00+03:00");
+    let with = new_card(&Found { changed: Some(changed), ..row(101, "a") }, &settings(), now);
+    assert_eq!(with.server_changed, Some(changed));
+    let without = new_card(&row(102, "b"), &settings(), now);
+    assert_eq!(without.server_changed, None, "в строке нет Changed — и у карточки нет");
+}

@@ -381,3 +381,14 @@ fn panel_lines_and_net_precision() {
     let n = now();
     assert!(n.timestamp_subsec_nanos().is_multiple_of(100) && (chrono::Local::now().fixed_offset() - n).num_milliseconds().abs() < 1000);
 }
+
+#[test]
+fn server_changed_lives_in_memory_only() {
+    // `[JsonIgnore] ServerChanged`: из tickets.json не читается (даже если кто-то его туда записал) и в него не пишется
+    let mut t = card(r#"{"Id":"9b2f6c1e-0000-4000-8000-000000000002","Title":"x","ServerChanged":"2026-10-09T15:00:00+03:00"}"#);
+    assert_eq!(t.server_changed, None, "не читается");
+    t.other.remove("ServerChanged"); // чужой ключ из файла — «прочее», его судьба здесь не проверяется
+    t.server_changed = Some(at("2026-10-09T15:00:00+03:00"));
+    let written = tickets_json(&Board::new(vec![t])).unwrap();
+    assert!(!written.contains("ServerChanged") && !written.contains("server_changed"), "не пишется: {written}");
+}

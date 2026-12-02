@@ -108,3 +108,22 @@ fn people_card_fields_and_files() {
     assert!(t.files.is_some());
     let _ = TicketFile { id: 0, name: None, other: Default::default() };
 }
+
+#[test]
+fn server_changed_is_taken_from_the_answer_and_kept_when_it_has_none() {
+    // `Apply`: `if (x.Changed is not null) t.ServerChanged = x.Changed;` — по нему автообновление решает, читать ли переписку
+    let now = at("2026-10-10T12:00:00+03:00");
+    let mut t = ticket("x");
+    assert_eq!(t.server_changed, None, "новая карточка своего Changed не знает");
+    apply(&mut t, 70114, &card(r#","Changed":"2026-10-09T15:00:00""#), now);
+    let first = t.server_changed.expect("Changed ответа запомнен");
+    assert_eq!(Some(first), card(r#","Changed":"2026-10-09T15:00:00""#).changed, "ровно то, что прислал сервер");
+    // ответ без Changed — прежний остаётся
+    apply(&mut t, 70114, &card(""), now);
+    assert_eq!(t.server_changed, Some(first), "нет Changed в ответе — прежний");
+    // новый Changed — заменяет
+    let x = card(r#","Changed":"2026-10-10T08:30:00""#);
+    apply(&mut t, 70114, &x, now);
+    assert_eq!(t.server_changed, x.changed);
+    assert_ne!(t.server_changed, Some(first));
+}
