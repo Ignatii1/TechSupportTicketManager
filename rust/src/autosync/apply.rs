@@ -2,7 +2,7 @@
 //! `AutoSyncSkip`, `AutoSyncFailed`): одним шагом, в потоке окна, по доске такой, какая она в конце захода.
 
 use super::{Fetched, Memory, News, Outcome};
-use crate::board::{Board, Date};
+use crate::board::{Board, Date, Ticket};
 use crate::intraservice::LifetimePage;
 use crate::settings::Settings;
 
@@ -43,5 +43,27 @@ pub struct Applied {
 /// закрытые для заголовка).
 pub fn apply(board: &mut Board, fetched: Fetched, memory: &mut Memory, ctx: &Context) -> Applied {
     let _ = (board, fetched, memory, ctx);
-    todo!("карточка 5-2")
+    // заглушка карточки 5-2: заведомо неверный итог — код пишет строитель
+    Applied {
+        outcome: Outcome::Done,
+        news: News::default(),
+        log: Vec::new(),
+        skip: None,
+        changed: Vec::new(),
+        moved: false,
+        lifetimes: Vec::new(),
+    }
+}
+
+/// Самая свежая дата среди записей истории с комментарием (`MarkCommentsSeen`: `Max` по тем, у кого `Text` не null); записей
+/// с комментарием нет, или у них нет даты, — None.
+pub fn newest_comment(page: &LifetimePage) -> Option<Date> {
+    let _ = page;
+    None // заглушка карточки 5-2
+}
+
+/// «Прочитано» одной карточки (`MarkCommentsSeen`): «прочитано до» — не раньше `newest` (нет его или он не новее — как было),
+/// бейдж всегда гаснет.
+pub fn mark_seen(t: &mut Ticket, newest: Option<Date>) {
+    let _ = (t, newest); // заглушка карточки 5-2
 }
