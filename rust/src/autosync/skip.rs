@@ -2,6 +2,8 @@
 //! начало `ApplySettings`). Прототип не пишет `settings.json` (одно приложение за раз — пользователь, 2026-11-26): список —
 //! в своём файле `autosync-rs.json` рядом с exe, как отметка автовыгрузки; нет его — берётся то, что записал TicketBoard.exe.
 
+use crate::autoexport::account_key;
+use crate::export::files::write_atomic;
 use crate::settings::Settings;
 use std::io;
 use std::path::Path;
@@ -18,14 +20,16 @@ pub struct Saved {
 
 /// `autosync-rs.json`; нет файла или он не читается — None.
 pub fn read(data_dir: &Path) -> Option<Saved> {
-    let _ = data_dir;
-    Some(Saved { account: "?".into(), skip: vec![] })
+    let text = std::fs::read_to_string(data_dir.join(FILE)).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let skip = json.get("skip")?.as_array()?.iter().map(|n| n.as_i64().and_then(|n| i32::try_from(n).ok())).collect::<Option<Vec<_>>>()?;
+    Some(Saved { account: json.get("account")?.as_str()?.to_string(), skip })
 }
 
 /// Записать атомарно (временный файл и замена).
 pub fn write(data_dir: &Path, saved: &Saved) -> io::Result<()> {
-    let _ = (data_dir, saved);
-    Ok(())
+    let json = serde_json::json!({"account": saved.account, "skip": saved.skip});
+    write_atomic(&data_dir.join(FILE), &serde_json::to_string_pretty(&json).map_err(io::Error::other)?)
 }
 
 /// С чего начинает запуск (`ApplySettings`): список пропусков (None — автообновление этой учётной записи ещё не
@@ -39,20 +43,44 @@ pub struct Start {
 /// Свой файл, а нет его — `AutoSyncSkipIds` и `AutoSyncAccount` из `settings.json` (их записал TicketBoard.exe). Учётная
 /// запись записана и не та — пропуски заново и «была моей» забыть; не записана — пропуски, какие есть.
 pub fn start(data_dir: &Path, settings: &Settings) -> Start {
-    let _ = (data_dir, settings);
-    Start { saved: Some(vec![]), forget_assigned: false }
+    let me = account_key(settings);
+    let own = read(data_dir);
+    // списки обоих приложений складываются: ходят по очереди, и удалённое в любом из них не должно вернуться
+    let own_list = own.as_ref().filter(|o| o.account == me).map(|o| o.skip.as_slice());
+    let exe_list = settings.auto_sync_skip_ids.as_deref().filter(|_| settings.auto_sync_account.as_ref().is_none_or(|a| *a == me));
+    let saved = match (own_list, exe_list) {
+        (None, None) => None,
+        (None, Some(exe)) => Some(exe.to_vec()), // только запись TicketBoard.exe — как есть
+        (a, b) => {
+            let mut all = [a.unwrap_or_default(), b.unwrap_or_default()].concat();
+            all.sort_unstable();
+            all.dedup();
+            Some(all)
+        }
+    };
+    let forget_assigned = match &own {
+        Some(o) => o.account != me,
+        None => settings.auto_sync_account.as_ref().is_some_and(|a| *a != me),
+    };
+    Start { saved, forget_assigned }
 }
 
 /// Карточку удалили с доски — не возвращать её (`SkipOnAutoSync`): новый список, если поменялся; автообновление ещё не
 /// запускалось (None) — ничего: первый заход учтёт её сам.
 pub fn forget(saved: Option<&[i32]>, id: i32) -> Option<Vec<i32>> {
-    let _ = (saved, id);
-    Some(vec![])
+    let mut list = saved?.to_vec();
+    if list.contains(&id) {
+        return None;
+    }
+    list.push(id);
+    list.sort_unstable();
+    Some(list)
 }
 
 /// Вернули на доску руками (импорт, быстрое добавление, номер в карточке) — автообновление снова их ведёт
 /// (`AllowAutoSync`): новый список, если поменялся.
 pub fn allow(saved: Option<&[i32]>, ids: &[i32]) -> Option<Vec<i32>> {
-    let _ = (saved, ids);
-    Some(vec![])
+    let saved = saved?;
+    let list: Vec<i32> = saved.iter().copied().filter(|n| !ids.contains(n)).collect();
+    (list.len() != saved.len()).then_some(list)
 }

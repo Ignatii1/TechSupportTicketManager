@@ -158,6 +158,9 @@ struct File {
     #[serde(deserialize_with = "reach")]
     auto_export_reach: crate::export::closed::ExportReach,
     auto_sync_minutes: i32,
+    /// null и нет поля — автообновление не запускалось; пустой список — список
+    auto_sync_skip_ids: Option<Vec<i32>>,
+    auto_sync_account: Option<String>,
 }
 
 impl Default for File {
@@ -178,6 +181,8 @@ impl Default for File {
             auto_export_closed: d.auto_export_closed,
             auto_export_reach: d.auto_export_reach,
             auto_sync_minutes: d.auto_sync_minutes,
+            auto_sync_skip_ids: None,
+            auto_sync_account: None,
         }
     }
 }
@@ -251,8 +256,8 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         auto_export_closed: f.auto_export_closed,
         auto_export_reach: f.auto_export_reach,
         auto_sync_minutes: f.auto_sync_minutes,
-        auto_sync_skip_ids: None,
-        auto_sync_account: None,
+        auto_sync_skip_ids: f.auto_sync_skip_ids,
+        auto_sync_account: f.auto_sync_account,
     })
 }
 
