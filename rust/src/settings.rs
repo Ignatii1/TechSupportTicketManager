@@ -30,6 +30,10 @@ pub struct Settings {
     pub auto_export_reach: crate::export::closed::ExportReach,
     /// Период автообновления, минут (`AutoSyncMinutes`).
     pub auto_sync_minutes: i32,
+    /// Номера, которые автообновление не добавляет (`AutoSyncSkipIds`); None — TicketBoard.exe автообновление не запускал.
+    pub auto_sync_skip_ids: Option<Vec<i32>>,
+    /// Учётная запись, к которой относится список (`AutoSyncAccount`); None — ещё не запоминали.
+    pub auto_sync_account: Option<String>,
 }
 
 impl Default for Settings {
@@ -50,6 +54,8 @@ impl Default for Settings {
             auto_export_closed: false,
             auto_export_reach: crate::export::closed::ExportReach::Mine,
             auto_sync_minutes: 5,
+            auto_sync_skip_ids: None,
+            auto_sync_account: None,
         }
     }
 }
@@ -245,6 +251,8 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         auto_export_closed: f.auto_export_closed,
         auto_export_reach: f.auto_export_reach,
         auto_sync_minutes: f.auto_sync_minutes,
+        auto_sync_skip_ids: None,
+        auto_sync_account: None,
     })
 }
 

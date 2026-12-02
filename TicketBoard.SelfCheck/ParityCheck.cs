@@ -173,6 +173,8 @@ internal static class ParityCheck
         // автообновление: текст одной строкой не длиннее max (`OneLine`) — текст и max
         ["autosync-one-line"] = (2, c => MainViewModel.OneLine(c[0], int.Parse(c[1], CultureInfo.InvariantCulture))),
         // кто теперь на заявке (`WhoNow`) — исполнители, группа, моё имя (пусто — «кто я» неизвестно)
+        // ключ и значение в settings.json → «AutoSyncSkipIds|AutoSyncAccount» (null — «<null>») или «ОШИБКА»
+        ["settings-autosync"] = (2, SettingsAutoSync),
         ["autosync-who-now"] = (3, c => MainViewModel.WhoNow(new Models.Ticket { Executors = c[0], ExecutorGroup = c[1] },
             c[2] == "" ? null : new IntraserviceUser(7, c[2]))),
     };
@@ -273,6 +275,19 @@ internal static class ParityCheck
         catch (UriFormatException) { }
         finally { listener.Stop(); }
         return followed ?? "не переадресация";
+    }
+
+    private static string SettingsAutoSync(string[] c)
+    {
+        var dir = Directory.CreateTempSubdirectory("tb-parity-settings-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "settings.json"), $"{{\"{c[0]}\": {c[1]}}}", new UTF8Encoding(false));
+            var s = AppSettings.Load(dir, out var problem);
+            return problem.Length > 0 ? "ОШИБКА"
+                : $"{(s.AutoSyncSkipIds is { } ids ? string.Join(",", ids) : "<null>")}|{s.AutoSyncAccount ?? "<null>"}";
+        }
+        finally { Directory.Delete(dir, recursive: true); }
     }
 
     private static string SettingsAutoExport(string[] c)

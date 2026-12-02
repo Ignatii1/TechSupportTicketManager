@@ -1,5 +1,7 @@
 //! `settings.json` TicketBoard.exe — как его читает `AppSettings.Load`.
 
+mod common;
+
 use std::fs;
 use ticketboard::settings::*;
 
@@ -111,4 +113,56 @@ fn hotkey_pattern_and_ticket_links() {
     assert_eq!(with(" https://hd/ "), "https://hd/Task/View/70114");
     assert_eq!(with("https://hd//"), "https://hd/Task/View/70114");
     assert_eq!(with("  "), "");
+}
+
+#[test]
+fn the_autosync_list_and_its_account_as_tickets_exe_wrote_them() {
+    // `AutoSyncSkipIds` (int[]?) и `AutoSyncAccount` (string?): нет поля и null — «не запоминали»; пустой список — список
+    let d = Settings::default();
+    assert_eq!((d.auto_sync_skip_ids.clone(), d.auto_sync_account.clone()), (None, None));
+    let s = parse_settings("{}").unwrap();
+    assert_eq!((s.auto_sync_skip_ids, s.auto_sync_account), (None, None));
+    let s = parse_settings(r#"{"AutoSyncSkipIds": null, "AutoSyncAccount": null}"#).unwrap();
+    assert_eq!((s.auto_sync_skip_ids, s.auto_sync_account), (None, None));
+    let s = parse_settings(r#"{"AutoSyncSkipIds": [105, 3, 106], "AutoSyncAccount": "https://hd|me"}"#).unwrap();
+    assert_eq!(s.auto_sync_skip_ids, Some(vec![105, 3, 106]), "как записано, без сортировки");
+    assert_eq!(s.auto_sync_account.as_deref(), Some("https://hd|me"));
+    let s = parse_settings(r#"{"AutoSyncSkipIds": [], "AutoSyncAccount": ""}"#).unwrap();
+    assert_eq!((s.auto_sync_skip_ids, s.auto_sync_account), (Some(vec![]), Some(String::new())));
+    // правка руками: комментарий и висячая запятая внутри списка — не порча; остальные поля на месте
+    let s = parse_settings("{\n  \"AutoSyncSkipIds\": [\n    7, // удалена\n    9,\n  ],\n  \"WipLimit\": 4,\n}").unwrap();
+    assert_eq!((s.auto_sync_skip_ids, s.wip_limit), (Some(vec![7, 9]), 4));
+}
+
+#[test]
+fn a_wrong_typed_autosync_value_is_a_problem_as_in_net() {
+    // System.Text.Json не приводит типы: текст вместо числа, дробь, не влезшее в int, null в списке — ошибка чтения файла
+    for text in [
+        r#"{"AutoSyncSkipIds": "5"}"#,
+        r#"{"AutoSyncSkipIds": 5}"#,
+        r#"{"AutoSyncSkipIds": ["5"]}"#,
+        r#"{"AutoSyncSkipIds": [1.5]}"#,
+        r#"{"AutoSyncSkipIds": [3000000000]}"#,
+        r#"{"AutoSyncSkipIds": [1, null]}"#,
+        r#"{"AutoSyncSkipIds": {"a": 1}}"#,
+        r#"{"AutoSyncAccount": 5}"#,
+        r#"{"AutoSyncAccount": ["a"]}"#,
+        r#"{"AutoSyncAccount": true}"#,
+    ] {
+        assert!(parse_settings(text).is_err(), "{text}: файл не читается, а не молча пустой список");
+    }
+}
+
+#[test]
+fn the_autosync_fields_are_read_as_net_reads_them() {
+    // ключ и значение → «AutoSyncSkipIds|AutoSyncAccount» (null — «<null>») или ОШИБКА; ответы — C# (`settings-autosync`)
+    let wrong = common::parity_mismatches("settings-autosync", |c| match parse_settings(&format!("{{\"{}\": {}}}", c[0], c[1])) {
+        Ok(s) => format!(
+            "{}|{}",
+            s.auto_sync_skip_ids.map_or("<null>".to_string(), |ids| ids.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(",")),
+            s.auto_sync_account.unwrap_or_else(|| "<null>".into())
+        ),
+        Err(_) => "ОШИБКА".to_string(),
+    });
+    assert!(wrong.is_empty(), "поля автообновления читаются не как у C#:\n{}", wrong.join("\n"));
 }

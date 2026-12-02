@@ -19,13 +19,13 @@ pub struct Saved {
 /// `autosync-rs.json`; нет файла или он не читается — None.
 pub fn read(data_dir: &Path) -> Option<Saved> {
     let _ = data_dir;
-    todo!("карточка 5-3")
+    Some(Saved { account: "?".into(), skip: vec![] })
 }
 
 /// Записать атомарно (временный файл и замена).
 pub fn write(data_dir: &Path, saved: &Saved) -> io::Result<()> {
     let _ = (data_dir, saved);
-    todo!("карточка 5-3")
+    Ok(())
 }
 
 /// С чего начинает запуск (`ApplySettings`): список пропусков (None — автообновление этой учётной записи ещё не
@@ -40,19 +40,19 @@ pub struct Start {
 /// запись записана и не та — пропуски заново и «была моей» забыть; не записана — пропуски, какие есть.
 pub fn start(data_dir: &Path, settings: &Settings) -> Start {
     let _ = (data_dir, settings);
-    todo!("карточка 5-3")
+    Start { saved: Some(vec![]), forget_assigned: false }
 }
 
 /// Карточку удалили с доски — не возвращать её (`SkipOnAutoSync`): новый список, если поменялся; автообновление ещё не
 /// запускалось (None) — ничего: первый заход учтёт её сам.
 pub fn forget(saved: Option<&[i32]>, id: i32) -> Option<Vec<i32>> {
     let _ = (saved, id);
-    todo!("карточка 5-3")
+    Some(vec![])
 }
 
 /// Вернули на доску руками (импорт, быстрое добавление, номер в карточке) — автообновление снова их ведёт
 /// (`AllowAutoSync`): новый список, если поменялся.
 pub fn allow(saved: Option<&[i32]>, ids: &[i32]) -> Option<Vec<i32>> {
     let _ = (saved, ids);
-    todo!("карточка 5-3")
+    Some(vec![])
 }

@@ -1,0 +1,22 @@
+# ключ и значение в settings.json → «AutoSyncSkipIds|AutoSyncAccount» (null — «<null>»), как прочитал AppSettings.Load, или «ОШИБКА»; ответ пишет C#
+AutoSyncSkipIds	null	<null>|<null>
+AutoSyncSkipIds	[]	|<null>
+AutoSyncSkipIds	[105, 3, 106]	105,3,106|<null>
+AutoSyncSkipIds	"5"	ОШИБКА
+AutoSyncSkipIds	5	ОШИБКА
+AutoSyncSkipIds	["5"]	ОШИБКА
+AutoSyncSkipIds	[1.5]	ОШИБКА
+AutoSyncSkipIds	[1.0]	ОШИБКА
+AutoSyncSkipIds	[3000000000]	ОШИБКА
+AutoSyncSkipIds	[-1]	-1|<null>
+AutoSyncSkipIds	[1, null]	ОШИБКА
+AutoSyncSkipIds	{"a": 1}	ОШИБКА
+AutoSyncSkipIds	[7, 7]	7,7|<null>
+AutoSyncAccount	null	<null>|<null>
+AutoSyncAccount	""	<null>|
+AutoSyncAccount	"https://hd|me"	<null>|https://hd|me
+AutoSyncAccount	5	ОШИБКА
+AutoSyncAccount	["a"]	ОШИБКА
+AutoSyncAccount	true	ОШИБКА
+autosyncskipids	[4]	<null>|<null>
+AUTOSYNCACCOUNT	"x"	<null>|<null>

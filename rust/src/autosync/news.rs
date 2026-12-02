@@ -28,26 +28,26 @@ pub struct Note {
 /// на доске, пропускает. `closed` — закрытые названия захода (для щелчка по закрытым); `me` — себя в «кто теперь» не называем.
 pub fn note(news: &News, board: &Board, closed: &ClosedNames, me: Option<&User>) -> Option<Note> {
     let _ = (news, board, closed, me);
-    todo!("карточка 5-3")
+    Some(Note { title: "?".into(), text: "?".into(), click: None })
 }
 
 /// До трёх строк и «…и ещё N» (`Lines`): у Windows под весь текст уведомления 255 знаков.
 pub fn lines<T>(list: &[T], line: impl Fn(&T) -> String) -> String {
     let _ = (list, line);
-    todo!("карточка 5-3")
+    "?".into()
 }
 
 /// Кто теперь на заявке (`WhoNow`): исполнители (и группа в скобках), а без них — группа; себя не называем; никого — «—».
 pub fn who_now(executors: Option<&str>, group: Option<&str>, me: Option<&User>) -> String {
     let _ = (executors, group, me);
-    todo!("карточка 5-3")
+    "?".into()
 }
 
 /// Текст одной строкой, не длиннее `max` (`OneLine`): пробелы и переводы строк подряд — один пробел; длиннее — первые `max`
 /// единиц UTF-16 и «…».
 pub fn one_line(s: &str, max: usize) -> String {
     let _ = (s, max);
-    todo!("карточка 5-3")
+    "?".into()
 }
 
 /// Строка в заголовке доски (`ShowAutoSyncState`): «обновлено ЧЧ:ММ» и, если карточки закрыты в Интрасервисе и не в
@@ -55,5 +55,5 @@ pub fn one_line(s: &str, max: usize) -> String {
 /// не удался — «не удалось обновить»; заходов ещё не было — пусто.
 pub fn state_line(memory: &Memory, board: &Board) -> String {
     let _ = (memory, board);
-    todo!("карточка 5-3")
+    "?".into()
 }
