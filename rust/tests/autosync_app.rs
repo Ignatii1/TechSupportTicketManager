@@ -1,0 +1,1083 @@
+//! Автообновление в окне (карточка 5-W, пункты 22–28 слоя 5): таймер и когда заход не начинается, применение захода к доске
+//! и окну, уведомление и щелчок по нему, счётчик закрытых в заголовке, переписка в панели и «прочитано», список «не
+//! возвращать на доску» при удалении, импорте, быстром добавлении и «+ На доску», двойной щелчок по карточке.
+//! Сценарии — из `MainViewModel.AutoSync.cs`, `.Comments.cs` и `TicketBoard.SelfCheck/BoardCheck.cs` (разделы 3–12б).
+//!
+//! Правила захода и тексты уведомлений — `autosync_apply.rs`, `autosync_news.rs`, `autosync_skip.rs`; здесь — только то, что
+//! делает окно. Сам таймер (первый заход через `FIRST_PASS`, потом период) стоит в `main.rs` и без экрана не запускается:
+//! проверяется период (`auto_every`) и тик (`auto_tick`), а не то, что Slint его вызовет.
+//!
+//! Платформа Slint ставится один раз на процесс: окно — в одной проверке, её разделы идут под `catch_unwind`, упавшие
+//! называются все разом. Поддельный сервер — один на раздел, его ответы меняются из проверки между заходами.
+
+mod common;
+
+use common::window::Jobs;
+use common::{Reply, route};
+use slint::{ComponentHandle, Model};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use ticketboard::app::{App, PANEL_PAUSE};
+use ticketboard::autoexport::account_key;
+use ticketboard::autosync::news::{Click, Note};
+use ticketboard::autosync::skip::{self, Saved};
+use ticketboard::board::{Date, Status, Ticket, parse_tickets};
+use ticketboard::intraservice::{Client, parse};
+use ticketboard::refresh::MOVE_TITLE;
+use ticketboard::settings::Settings;
+
+// ---------- мелочи ----------
+
+/// Ключ карточки на доске по её номеру (у карточки без номера — свой, от 900).
+fn key(n: i32) -> String {
+    format!("00000000-0000-4000-8000-{n:012}")
+}
+
+/// Дата так, как её читает разбор ответов сервера.
+fn date(s: &str) -> Date {
+    parse::task(&format!(r#"{{"Id":1,"Name":"n","Changed":"{s}"}}"#), 1).unwrap().changed.unwrap()
+}
+
+/// Карточка в `tickets.json`: ключ по номеру, `extra` — лишние поля («,"UnreadComments":2»).
+fn card(n: i32, title: &str, status: &str, extra: &str) -> String {
+    format!(r#"{{"Id":"{}","Title":"{title}","Status":"{status}","IntraserviceId":{n}{extra}}}"#, key(n))
+}
+
+/// Карточка без номера.
+fn own_card(n: i32, title: &str) -> String {
+    format!(r#"{{"Id":"{}","Title":"{title}","Status":"InProgress"}}"#, key(n))
+}
+
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(tag: &str) -> Tmp {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!("tb-autosync-app-{tag}-{}-{}", std::process::id(), N.fetch_add(1, SeqCst)));
+        fs::create_dir_all(&path).unwrap();
+        Tmp(path)
+    }
+    fn path(&self) -> &Path {
+        &self.0
+    }
+    fn join(&self, rel: &str) -> PathBuf {
+        self.0.join(rel)
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Выполнять ответы потоков, пока не выполнится условие; не дождались за 6 с — сказать, чего. (У `pump_until` общего набора —
+/// 15 с и общие слова; здесь ждут многое, и красная проверка не должна стоить четверти минуты.)
+#[track_caller]
+fn until(jobs: &Jobs, what: &str, done: impl Fn() -> bool) {
+    let limit = Instant::now() + Duration::from_secs(6);
+    loop {
+        let pending = std::mem::take(&mut *jobs.lock().unwrap());
+        for job in pending {
+            job();
+        }
+        if done() {
+            return;
+        }
+        assert!(Instant::now() < limit, "не дождались: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+        slint::platform::update_timers_and_animations();
+    }
+}
+
+/// Дать окну `d` по часам: потоки отвечают, таймеры идут. Для «ничего не случилось» без другого признака — у потока нет
+/// способа сказать, что он закончил ничего не делать; зелёным такая проверка может стать зря на медленной машине, красным —
+/// нет. Каждый раз рядом стоит и признак, где он есть.
+fn settle(jobs: &Jobs, d: Duration) {
+    let end = Instant::now() + d;
+    let mut now = Instant::now();
+    while now < end {
+        let pending = std::mem::take(&mut *jobs.lock().unwrap());
+        for job in pending {
+            job();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        slint::platform::update_timers_and_animations();
+        now = Instant::now();
+    }
+}
+
+/// Пауза панели перед тихим чтением и запас на ответ потока.
+fn pause() -> Duration {
+    PANEL_PAUSE + Duration::from_millis(300)
+}
+
+// ---------- поддельный сервер ----------
+
+const USER: &str = r#"{"Id":40800,"Name":"Иванов Иван Иванович"}"#;
+const STATUSES: &str = r#"[{"Id":31,"Name":"Открыта"},{"Id":32,"Name":"В работе"},{"Id":28,"Name":"Закрыта","IsFinal":true}]"#;
+const NO_LIFE: &str = r#"{"TaskLifetimes":[],"Paginator":{"Page":1,"PageCount":1}}"#;
+const EMPTY_LIST: &str = r#"{"Tasks":[],"Paginator":{"Count":0,"Page":1,"PageCount":1}}"#;
+
+/// Заявка изменена недавно: дата сервера без пояса, как отдаёт Интрасервис.
+const NEW: &str = "2026-10-05T10:00:00";
+/// Комментарий новее «прочитано до» (`OLD`) на дни: пояс ПК его не переставит.
+const COMMENT_AT: &str = "2026-10-05T09:30:00";
+
+#[derive(Clone)]
+struct Row {
+    id: i32,
+    name: String,
+    status: String,
+    changed: String,
+}
+
+fn row(id: i32, name: &str, status: &str, changed: &str) -> Row {
+    Row { id, name: name.into(), status: status.into(), changed: changed.into() }
+}
+
+/// Что отвечает сервер; проверка меняет это между заходами.
+#[derive(Default)]
+struct World {
+    /// Мои открытые.
+    list: Vec<Row>,
+    /// Список отвечает этим кодом (0 — как обычно).
+    list_code: u16,
+    /// Карточка по номеру: статус и `Changed`; нет — «Открыта» без `Changed`.
+    cards: HashMap<i32, (String, String)>,
+    /// История по номеру (тело ответа); нет — пустая.
+    lives: HashMap<i32, String>,
+    /// История отвечает этим кодом (0 — как обычно).
+    life_code: u16,
+}
+
+type Seen = Arc<Mutex<Vec<String>>>;
+
+fn path_of(head: &str) -> &str {
+    head.split(' ').nth(1).unwrap_or("")
+}
+
+fn id_after(path: &str, marker: &str) -> i32 {
+    let rest = path.split(marker).nth(1).unwrap_or("");
+    rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)
+}
+
+/// История: записи свежими сверху — (дата, автор, номер автора, текст).
+fn life(events: &[(&str, &str, i32, &str)]) -> String {
+    let items: Vec<String> = events
+        .iter()
+        .map(|(at, who, id, text)| format!(r#"{{"Date":"{at}","Editor":"{who}","EditorId":{id},"Comments":"{text}"}}"#))
+        .collect();
+    format!(r#"{{"TaskLifetimes":[{}],"Paginator":{{"Page":1,"PageCount":1}}}}"#, items.join(","))
+}
+
+fn serve() -> (String, Seen, Arc<Mutex<World>>) {
+    let world = Arc::new(Mutex::new(World::default()));
+    let w = world.clone();
+    let (url, seen) = route(move |path| {
+        let w = w.lock().unwrap();
+        match path {
+            "/api/user?getcurrentuserinfo=true" => Reply::json(USER),
+            "/api/taskstatus" => Reply::json(STATUSES),
+            p if p.starts_with("/api/tasklifetime?") => {
+                if w.life_code != 0 {
+                    return Reply::new(w.life_code, "application/json", r#"{"Message":"сбой"}"#);
+                }
+                Reply::json(w.lives.get(&id_after(p, "taskid=")).map_or(NO_LIFE, String::as_str))
+            }
+            p if p.starts_with("/api/task/") => {
+                let id = id_after(p, "/api/task/");
+                let (status, changed) = w.cards.get(&id).cloned().unwrap_or(("Открыта".into(), String::new()));
+                let changed = if changed.is_empty() { String::new() } else { format!(r#","Changed":"{changed}""#) };
+                Reply::json(&format!(r#"{{"Task":{{"Id":{id},"Name":"Заявка {id}","StatusName":"{status}"{changed}}}}}"#))
+            }
+            p if p.starts_with("/api/task?") && p.contains("ChangedMoreThan") => Reply::json(EMPTY_LIST), // автовыгрузка: закрытых нет
+            p if p.starts_with("/api/task?") && p.contains("search=") => Reply::json(
+                r#"{"Tasks":[{"Id":700001,"Name":"Принтер не печатает","StatusId":28},{"Id":700002,"Name":"Принтер в бухгалтерии","StatusId":28}],
+                "Statuses":[{"Id":28,"Name":"Закрыта"}],"Paginator":{"Count":2,"Page":1,"PageCount":1}}"#,
+            ),
+            p if p.starts_with("/api/task?") => {
+                if w.list_code != 0 {
+                    return Reply::new(w.list_code, "application/json", r#"{"Message":"сбой"}"#);
+                }
+                let items: Vec<String> = w
+                    .list
+                    .iter()
+                    .map(|r| format!(r#"{{"Id":{},"Name":"{}","StatusName":"{}","Changed":"{}"}}"#, r.id, r.name, r.status, r.changed))
+                    .collect();
+                Reply::json(&format!(
+                    r#"{{"Tasks":[{}],"Paginator":{{"Count":{n},"Page":1,"PageCount":1}}}}"#,
+                    items.join(","),
+                    n = items.len()
+                ))
+            }
+            _ => Reply::new(404, "text/plain", "мимо"),
+        }
+    });
+    (url, seen, world)
+}
+
+fn count(seen: &Seen, prefix: &str) -> usize {
+    seen.lock().unwrap().iter().filter(|h| path_of(h).starts_with(prefix)).count()
+}
+
+/// Запросы списка «мои открытые» (автообновление и импорт): не поиск и не выгрузка по дате.
+fn my_lists(seen: &Seen) -> usize {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .filter(|h| {
+            let p = path_of(h);
+            p.starts_with("/api/task?") && !p.contains("ChangedMoreThan") && !p.contains("search=")
+        })
+        .count()
+}
+
+fn lives(seen: &Seen, n: i32) -> usize {
+    count(seen, &format!("/api/tasklifetime?taskid={n}&"))
+}
+
+// ---------- окно на доске ----------
+
+#[derive(Default)]
+struct Opts {
+    tickets: Vec<String>,
+    /// Доска не своя (только чтение).
+    read_only: bool,
+    /// Минуты автообновления; None — пять.
+    minutes: Option<i32>,
+    export: bool,
+    no_client: bool,
+    /// Свой `autosync-rs.json` — номера «не возвращать» (записан сжато, не как пишет код).
+    skip: Option<Vec<i32>>,
+    /// …и учётная запись в нём вместо этой.
+    skip_account: Option<String>,
+    /// Весь `settings.json` вместо обычного.
+    settings: Option<String>,
+}
+
+struct Env {
+    app: App,
+    dir: Tmp,
+    url: String,
+    seen: Seen,
+    world: Arc<Mutex<World>>,
+    jobs: Jobs,
+    /// Уведомления, что окно «показало» (вместо трея Windows).
+    notes: Rc<RefCell<Vec<Note>>>,
+    /// Ссылки, что окно «открыло» (вместо оболочки Windows).
+    opened: Rc<RefCell<Vec<String>>>,
+}
+
+impl Env {
+    fn open(tag: &str, jobs: &Jobs, o: Opts) -> Env {
+        let (url, seen, world) = serve();
+        let dir = Tmp::new(tag);
+        fs::write(dir.join("tickets.json"), format!("[{}]", o.tickets.join(","))).unwrap();
+        let kb = serde_json::to_string(&dir.join("kb").display().to_string()).unwrap();
+        let export = if o.export { format!(r#","AutoExportClosed":true,"KnowledgeDir":{kb}"#) } else { String::new() };
+        let settings = o.settings.clone().unwrap_or_else(|| {
+            format!(
+                r#"{{"WipLimit":0,"AutoSyncMinutes":{},"IntraserviceBaseUrl":"{url}","IntraserviceLogin":"me","IntraservicePasswordProtected":"AQAA"{export}}}"#,
+                o.minutes.unwrap_or(5)
+            )
+        });
+        fs::write(dir.join("settings.json"), settings).unwrap();
+        if let Some(ids) = &o.skip {
+            let account = o.skip_account.clone().unwrap_or_else(|| account_of(&url));
+            fs::write(dir.join(skip::FILE), serde_json::json!({"account": account, "skip": ids}).to_string()).unwrap();
+        }
+        let app = App::open(dir.path(), !o.read_only).unwrap();
+        if !o.no_client {
+            app.use_client(Some(Client::new(&url, "me", "p", Duration::from_secs(10))));
+        }
+        let notes = Rc::new(RefCell::new(Vec::new()));
+        let sink = notes.clone();
+        app.use_notify(move |note| {
+            sink.borrow_mut().push(note.clone());
+            true
+        });
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let sink = opened.clone();
+        app.use_opener(move |url| sink.borrow_mut().push(url.to_string()));
+        Env { app, dir, url, seen, world, jobs: jobs.clone(), notes, opened }
+    }
+
+    fn with(&self, change: impl FnOnce(&mut World)) {
+        change(&mut self.world.lock().unwrap());
+    }
+
+    /// Первый заход окна: начат и применён (в заголовке — итог). Часы ПК до и после — для «ЧЧ:ММ».
+    #[track_caller]
+    fn first_pass(&self) -> (chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>) {
+        let before = chrono::Local::now();
+        assert!(self.app.auto_sync_now(), "заход автообновления начат");
+        until(&self.jobs, "итог захода в заголовке окна", || !self.app.window.get_sync_state().is_empty());
+        (before, chrono::Local::now())
+    }
+
+    fn state(&self) -> String {
+        self.app.window.get_sync_state().to_string()
+    }
+
+    fn file(&self) -> Vec<Ticket> {
+        self.app.save_now();
+        parse_tickets(&fs::read_to_string(self.dir.join("tickets.json")).unwrap()).unwrap()
+    }
+
+    fn ticket(&self, n: i32) -> Ticket {
+        self.file().into_iter().find(|t| t.intraservice_id == Some(n)).unwrap_or_else(|| panic!("в файле нет заявки {n}"))
+    }
+
+    fn skip_file(&self) -> Option<Saved> {
+        skip::read(self.dir.path())
+    }
+
+    fn log(&self) -> String {
+        fs::read_to_string(self.dir.join("errors.log")).unwrap_or_default()
+    }
+
+    fn select(&self, n: i32) {
+        self.app.window.invoke_select(key(n).into());
+    }
+}
+
+fn account_of(url: &str) -> String {
+    account_key(&Settings { base_url: url.into(), login: "me".into(), ..Settings::default() })
+}
+
+fn keys(app: &App, column: usize) -> Vec<String> {
+    app.window.get_columns().row_data(column).expect("колонка есть").cards.iter().map(|c| c.key.to_string()).collect()
+}
+
+fn card_data(app: &App, key: &str) -> ticketboard::CardData {
+    app.window
+        .get_columns()
+        .iter()
+        .flat_map(|c| c.cards.iter().collect::<Vec<_>>())
+        .find(|c| c.key == key)
+        .unwrap_or_else(|| panic!("карточки {key} в окне нет"))
+}
+
+fn unread(app: &App, n: i32) -> i32 {
+    card_data(app, &key(n)).unread
+}
+
+/// Окно поверх доски: (заголовок, текст, действие, отказ).
+#[track_caller]
+fn dialog(app: &App) -> (String, String, String, String) {
+    let w = &app.window;
+    assert!(w.get_dialog_open(), "окна с вопросом нет");
+    (w.get_dialog_heading().into(), w.get_dialog_text().into(), w.get_dialog_action().into(), w.get_dialog_decline_text().into())
+}
+
+/// «обновлено ЧЧ:ММ» и хвост; ЧЧ:ММ — по часам ПК где-то между `before` и `after`.
+#[track_caller]
+fn assert_state(state: &str, tail: &str, at: &(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)) {
+    let time = state
+        .strip_prefix("обновлено ")
+        .and_then(|rest| rest.strip_suffix(tail))
+        .unwrap_or_else(|| panic!("в заголовке: «{state}», ждали «обновлено ЧЧ:ММ{tail}»"));
+    let fits = [at.0, at.1].iter().any(|d| d.format("%H:%M").to_string() == time);
+    assert!(fits, "время в заголовке «{time}» — не по часам ПК ({} … {})", at.0.format("%H:%M"), at.1.format("%H:%M"));
+}
+
+const CLOSED_TAIL: &str = " · закрыты в Интрасервисе: 1 — F5";
+
+// =====================================================================================================================
+// 22. Таймер: период, когда заход не идёт, второй заход, тик
+// =====================================================================================================================
+
+fn the_timer_period_follows_the_settings(jobs: &Jobs) {
+    // C# `NewAutoSyncTimer`: период — `AutoSyncMinutes` (не меньше минуты), пока автообновление может идти; иначе таймера нет
+    let every = |tag: &str, o: Opts| Env::open(tag, jobs, o).app.auto_every();
+    assert_eq!(every("every-5", Opts::default()), Some(Duration::from_secs(300)), "пять минут — раз в пять");
+    assert_eq!(every("every-1", Opts { minutes: Some(1), ..Opts::default() }), Some(Duration::from_secs(60)), "минута — раз в минуту");
+    assert_eq!(
+        every("every-export", Opts { export: true, ..Opts::default() }),
+        Some(Duration::from_secs(300)),
+        "автообновление и автовыгрузка идут на одном таймере"
+    );
+    assert_eq!(every("every-0", Opts { minutes: Some(0), ..Opts::default() }), None, "0 минут и автовыгрузка выключена — таймера нет");
+    assert_eq!(every("every-ro", Opts { read_only: true, ..Opts::default() }), None, "доска только для чтения — таймера нет");
+    assert_eq!(every("every-no-client", Opts { no_client: true, ..Opts::default() }), None, "сервера нет — таймера нет");
+}
+
+fn a_pass_that_cannot_run_is_not_started_and_asks_nothing(jobs: &Jobs) {
+    let usable = Env::open("gate-ok", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], ..Opts::default() });
+    // не может идти: чужая доска, 0 минут, нет сервера — ни заход, ни запрос
+    let read_only = Env::open("gate-ro", jobs, Opts { read_only: true, ..Opts::default() });
+    let zero = Env::open("gate-0", jobs, Opts { minutes: Some(0), ..Opts::default() });
+    let no_client = Env::open("gate-no-client", jobs, Opts { no_client: true, ..Opts::default() });
+    for (what, env) in [("чужая доска", &read_only), ("0 минут", &zero), ("нет сервера", &no_client)] {
+        assert!(!env.app.auto_sync_now(), "{what}: заход не начат");
+        assert_eq!(env.seen.lock().unwrap().len(), 0, "{what}: сервер не спрашивали");
+        assert_eq!(env.state(), "", "{what}: в заголовке ничего");
+    }
+    // а в обычных условиях тот же вызов заход начинает — отказы выше не от сломанной подготовки
+    assert!(usable.app.auto_sync_now(), "обычная доска: заход начат");
+}
+
+fn a_second_call_before_the_answer_is_applied_starts_nothing(jobs: &Jobs) {
+    // пока ответ прошлого захода не применён (его применяет окно, а окно здесь не крутится), второй заход не начинается
+    let env = Env::open("twice", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| w.list = vec![row(101, "Заявка", "Открыта", NEW)]);
+    assert!(env.app.auto_sync_now(), "первый заход начат");
+    assert!(!env.app.auto_sync_now(), "второй, пока первый не применён, — нет");
+    until(jobs, "итог первого захода", || !env.state().is_empty());
+    assert_eq!(my_lists(&env.seen), 1, "на сервере один запрос списка: {:?}", env.seen.lock().unwrap());
+    assert!(env.app.auto_sync_now(), "после применения — заход снова можно");
+}
+
+fn a_pass_is_skipped_while_import_runs(jobs: &Jobs) {
+    let env =
+        Env::open("busy-import", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| w.list = vec![row(101, "Заявка", "Открыта", NEW)]);
+    env.app.window.invoke_import_mine();
+    assert!(env.app.window.get_importing(), "импорт идёт");
+    assert!(!env.app.auto_sync_now(), "идёт импорт — заход пропущен");
+    until(jobs, "конец импорта", || !env.app.window.get_importing());
+    env.app.window.invoke_dialog_close();
+    assert_eq!(my_lists(&env.seen), 1, "список спросил только импорт: {:?}", env.seen.lock().unwrap());
+    assert_eq!(env.state(), "", "захода не было — заголовок прежний");
+    assert!(env.app.auto_sync_now(), "импорт кончился — заход можно");
+}
+
+fn a_pass_is_skipped_while_f5_runs(jobs: &Jobs) {
+    let env = Env::open("busy-f5", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| w.list = vec![row(101, "Заявка", "Открыта", NEW)]);
+    env.app.window.invoke_refresh_all();
+    assert!(env.app.window.get_refreshing(), "F5 идёт");
+    assert!(!env.app.auto_sync_now(), "идёт F5 — заход пропущен");
+    until(jobs, "конец F5", || !env.app.window.get_refreshing());
+    assert_eq!(my_lists(&env.seen), 0, "список не спрашивали: F5 читает карточки по одной");
+    assert_eq!(env.state(), "", "захода не было");
+    assert!(env.app.auto_sync_now(), "F5 кончился — заход можно");
+}
+
+fn the_tick_runs_the_sync_pass_and_after_it_the_export_pass(jobs: &Jobs) {
+    // C# `timer.Tick`: `await AutoSyncAsync(); await AutoExportAsync();`
+    let env = Env::open(
+        "tick",
+        jobs,
+        Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], skip: Some(vec![]), export: true, ..Opts::default() },
+    );
+    env.with(|w| w.list = vec![row(101, "Заявка", "Открыта", NEW)]);
+    env.app.auto_tick();
+    until(jobs, "строка автовыгрузки в подсказке трея", || env.app.tray_tip().contains("база знаний"));
+    assert!(!env.state().is_empty(), "заход автообновления применён: в заголовке итог");
+    let heads = env.seen.lock().unwrap().clone();
+    let first = |pred: &dyn Fn(&str) -> bool| heads.iter().position(|h| pred(path_of(h)));
+    let sync = first(&|p| p.starts_with("/api/task?") && !p.contains("ChangedMoreThan")).expect("список автообновления спрошен");
+    let export = first(&|p| p.starts_with("/api/task?") && p.contains("ChangedMoreThan")).expect("список автовыгрузки спрошен");
+    assert!(sync < export, "заход автообновления — раньше автовыгрузки: {heads:?}");
+}
+
+fn the_tick_runs_the_export_at_once_when_the_sync_pass_is_busy(jobs: &Jobs) {
+    // автообновление занято (идёт F5) — пропуск, но автовыгрузка идёт: у C# она после `AutoSyncAsync` в любом случае
+    let env = Env::open(
+        "tick-busy",
+        jobs,
+        Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], skip: Some(vec![]), export: true, ..Opts::default() },
+    );
+    env.with(|w| w.list = vec![row(101, "Заявка", "Открыта", NEW)]);
+    env.app.window.invoke_refresh_all();
+    assert!(env.app.window.get_refreshing());
+    env.app.auto_tick();
+    until(jobs, "строка автовыгрузки в подсказке трея", || env.app.tray_tip().contains("база знаний"));
+    assert_eq!(my_lists(&env.seen), 0, "список автообновления не спрашивали: оно занято F5");
+    assert_eq!(env.state(), "", "захода автообновления не было");
+    until(jobs, "конец F5", || !env.app.window.get_refreshing());
+}
+
+// =====================================================================================================================
+// 23. Применение захода
+// =====================================================================================================================
+
+fn a_new_ticket_goes_on_top_of_inbox_is_saved_and_announced_once(jobs: &Jobs) {
+    let env = Env::open("new", jobs, Opts { tickets: vec![card(101, "Старая", "Inbox", "")], skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| w.list = vec![row(101, "Старая", "Открыта", NEW), row(106, "Не работает VPN", "Открыта", NEW)]);
+    let at = env.first_pass();
+    let inbox = keys(&env.app, 0);
+    assert_eq!(inbox.len(), 2, "{inbox:?}");
+    assert_eq!(inbox[1], key(101), "старая — под новой");
+    let (number, title) = (card_data(&env.app, &inbox[0]).number, card_data(&env.app, &inbox[0]).title);
+    assert_eq!((number.as_str(), title.as_str()), ("#106", "Не работает VPN"), "новая — наверху «Входящих»");
+    assert_state(&env.state(), "", &at);
+    // одно уведомление на заход: заголовок и строка — как их строит 5-3
+    let notes = env.notes.borrow().clone();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!((notes[0].title.as_str(), notes[0].text.as_str()), ("Новая заявка на вас", "#106 Не работает VPN"));
+    assert_eq!(notes[0].click, Some(Click::Reveal(inbox[0].clone())), "щелчок — показать карточку");
+    // доска записывается: через паузу или сразу
+    assert!(env.app.dirty(), "доска изменилась — запись ждёт");
+    let new = env.ticket(106);
+    assert_eq!((new.title.as_str(), new.status, new.assigned_to_me), ("Не работает VPN", Status::Inbox, Some(true)));
+}
+
+fn statuses_reach_the_cards_and_a_pass_without_news_says_nothing(jobs: &Jobs) {
+    let env = Env::open("statuses", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| w.list = vec![row(101, "Заявка", "В работе", NEW)]);
+    let at = env.first_pass();
+    assert_state(&env.state(), "", &at);
+    assert_eq!(env.ticket(101).external_status.as_deref(), Some("В работе"), "статус с сервера — на карточке и в файле");
+    assert!(env.notes.borrow().is_empty(), "новостей нет — ничего не показано: {:?}", env.notes.borrow());
+    assert!(!env.dir.join("errors.log").exists(), "ошибок нет — журнала нет");
+    // щелчок после захода без новостей — нечего делать
+    env.app.notification_clicked();
+    assert!(!env.app.window.get_dialog_open() && env.app.window.get_selected_key() == "", "нет уведомления — нет действия");
+}
+
+fn a_ticket_closed_on_the_server_is_counted_in_the_title_and_announced(jobs: &Jobs) {
+    let env = Env::open(
+        "closed",
+        jobs,
+        Opts {
+            tickets: vec![card(101, "Заявка", "Inbox", ""), card(102, "Принтер", "Inbox", "")], skip: Some(vec![]), ..Opts::default()
+        },
+    );
+    env.with(|w| {
+        w.list = vec![row(101, "Заявка", "Открыта", NEW)];
+        w.cards.insert(102, ("Закрыта".into(), NEW.into()));
+    });
+    let at = env.first_pass();
+    assert_state(&env.state(), CLOSED_TAIL, &at);
+    assert_eq!(keys(&env.app, 0).len(), 2, "сама в «Готово» карточка не уходит");
+    let notes = env.notes.borrow().clone();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(
+        (notes[0].title.as_str(), notes[0].text.as_str()),
+        ("Заявка закрыта в Интрасервисе", "Щёлкните, чтобы перенести в «Готово»:\n#102 Принтер")
+    );
+    assert!(
+        matches!(&notes[0].click, Some(Click::MoveClosed(keys, _)) if *keys == [key(102)]),
+        "щелчок — вопрос о закрытых: {:?}",
+        notes[0].click
+    );
+}
+
+fn a_failed_list_says_so_in_the_title_and_the_log_and_leaves_the_board(jobs: &Jobs) {
+    let env = Env::open("failed", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], ..Opts::default() });
+    env.with(|w| w.list_code = 503);
+    env.first_pass();
+    assert_eq!(env.state(), "не удалось обновить");
+    let log = env.log();
+    assert!(log.contains("Автообновление: ") && log.contains("503"), "в errors.log — строка захода: {log}");
+    assert!(env.notes.borrow().is_empty(), "об ошибке уведомления нет: {:?}", env.notes.borrow());
+    assert!(!env.app.dirty(), "доска не тронута");
+    assert_eq!(keys(&env.app, 0), [key(101)]);
+    assert!(!env.dir.join(skip::FILE).exists(), "список не пришёл — список пропусков не пишется");
+}
+
+fn the_first_pass_with_a_whole_list_writes_the_skip_list(jobs: &Jobs) {
+    // C# `Skip`: первый заход — открытые мои, которых нет на доске, это «прошлое»: не добавляются, а номера — в файл
+    let env = Env::open("first", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], ..Opts::default() });
+    env.with(|w| w.list = vec![row(101, "Заявка", "Открыта", NEW), row(105, "Давняя", "Открыта", NEW)]);
+    let at = env.first_pass();
+    assert_state(&env.state(), "", &at);
+    assert_eq!(keys(&env.app, 0), [key(101)], "первый заход ничего не добавляет");
+    assert_eq!(env.skip_file(), Some(Saved { account: account_of(&env.url), skip: vec![105] }), "в файле — учётная запись и пропуски");
+    assert!(env.notes.borrow().is_empty(), "уведомления нет: {:?}", env.notes.borrow());
+}
+
+// =====================================================================================================================
+// 24–25. Щелчок по уведомлению и счётчик закрытых в заголовке
+// =====================================================================================================================
+
+/// Доска, где заход применён, а закрыты на сервере заявки `closed` (кроме 101, что в списке): окно у уведомления о закрытых.
+fn closed_board(tag: &str, jobs: &Jobs, closed: &[i32]) -> Env {
+    let mut tickets = vec![card(101, "Заявка", "Inbox", "")];
+    tickets.extend(closed.iter().map(|n| card(*n, &format!("Принтер {}", n - 101), "Inbox", "")));
+    let env = Env::open(tag, jobs, Opts { tickets, skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| {
+        w.list = vec![row(101, "Заявка", "Открыта", NEW)];
+        for n in closed {
+            w.cards.insert(*n, ("Закрыта".into(), NEW.into()));
+        }
+    });
+    env.first_pass();
+    assert_eq!(env.notes.borrow().len(), 1, "уведомление о закрытых показано");
+    env
+}
+
+fn a_click_on_closed_asks_like_f5_and_accept_moves_them_to_done(jobs: &Jobs) {
+    let env = closed_board("click-accept", jobs, &[102]);
+    env.app.notification_clicked();
+    let (heading, text, action, decline) = dialog(&env.app);
+    assert_eq!(heading, MOVE_TITLE);
+    assert_eq!(text, "Закрыты в Интрасервисе (1):\n#102  Принтер 1", "вопрос — как у F5, без итога обновления");
+    assert_eq!((action.as_str(), decline.as_str()), ("Перенести", "Оставить"));
+    env.app.window.invoke_dialog_accept();
+    assert!(!env.app.window.get_dialog_open());
+    assert_eq!(keys(&env.app, 3), [key(102)], "перенесена в «Готово»");
+    let state = env.state();
+    assert!(state.starts_with("обновлено ") && !state.contains("закрыты"), "счётчик пропал после переноса: «{state}»");
+    assert_eq!(env.ticket(102).status, Status::Done);
+}
+
+fn a_click_on_closed_with_keep_open_remembers_the_status_and_clears_the_counter(jobs: &Jobs) {
+    let env = closed_board("click-decline", jobs, &[102]);
+    env.app.notification_clicked();
+    assert_eq!(dialog(&env.app).0, MOVE_TITLE);
+    env.app.window.invoke_dialog_decline();
+    assert!(!env.app.window.get_dialog_open());
+    assert_eq!(keys(&env.app, 0).len(), 2, "осталась во «Входящих»");
+    assert_eq!(env.ticket(102).kept_open_status.as_deref(), Some("Закрыта"), "«Оставить» — карточка помнит статус");
+    let state = env.state();
+    assert!(state.starts_with("обновлено ") && !state.contains("закрыты"), "счётчик пропал после «Оставить»: «{state}»");
+    env.app.notification_clicked();
+    assert!(!env.app.window.get_dialog_open(), "оставленная больше не спрашивается");
+}
+
+fn a_hand_move_to_done_drops_the_counter_and_the_click_skips_that_card(jobs: &Jobs) {
+    let env = closed_board("click-hand", jobs, &[102, 103]);
+    assert!(env.state().ends_with(" · закрыты в Интрасервисе: 2 — F5"), "{}", env.state());
+    env.select(103);
+    env.app.window.invoke_move_to(3);
+    assert!(env.state().ends_with(CLOSED_TAIL), "руками перенесли одну — счётчик 1: «{}»", env.state());
+    env.app.notification_clicked();
+    let (heading, text, _, _) = dialog(&env.app);
+    assert_eq!(heading, MOVE_TITLE);
+    assert_eq!(text, "Закрыты в Интрасервисе (1):\n#102  Принтер 1", "о перенесённой руками не спрашиваем");
+}
+
+fn a_click_while_f5_runs_does_nothing(jobs: &Jobs) {
+    let env = closed_board("click-f5", jobs, &[102]);
+    env.app.window.invoke_refresh_all();
+    assert!(env.app.window.get_refreshing());
+    env.app.notification_clicked();
+    assert!(!env.app.window.get_dialog_open(), "идёт F5 — он спросит сам, щелчок молчит");
+    until(jobs, "конец F5", || !env.app.window.get_refreshing());
+    assert_eq!(dialog(&env.app).0, MOVE_TITLE, "вопрос — F5");
+}
+
+fn the_counter_is_recomputed_after_f5_keeps_a_ticket_open(jobs: &Jobs) {
+    let env = closed_board("counter-f5", jobs, &[102]);
+    assert!(env.state().ends_with(CLOSED_TAIL));
+    env.app.window.invoke_refresh_all();
+    until(jobs, "конец F5", || !env.app.window.get_refreshing());
+    assert_eq!(dialog(&env.app).0, MOVE_TITLE);
+    env.app.window.invoke_dialog_decline();
+    let state = env.state();
+    assert!(state.starts_with("обновлено ") && !state.contains("закрыты"), "после F5 с «Оставить» счётчика нет: «{state}»");
+}
+
+fn a_click_on_a_new_ticket_selects_it_and_opens_the_panel(jobs: &Jobs) {
+    let env =
+        Env::open("click-reveal", jobs, Opts { tickets: vec![card(101, "Старая", "Inbox", "")], skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| w.list = vec![row(101, "Старая", "Открыта", NEW), row(106, "Не работает VPN", "Открыта", NEW)]);
+    env.first_pass();
+    let new = keys(&env.app, 0)[0].clone();
+    assert_ne!(new, key(101));
+    env.app.window.set_panel_open(false);
+    env.app.window.invoke_notification_clicked(); // щелчок по уведомлению — callback окна
+    assert_eq!(env.app.window.get_selected_key(), new.as_str(), "выбрана карточка из уведомления");
+    assert!(env.app.window.get_panel_open(), "панель открыта");
+    // и прямой вызов: выбрали другую, закрыли панель — щелчок возвращает
+    env.select(101);
+    env.app.window.set_panel_open(false);
+    env.app.notification_clicked();
+    assert_eq!((env.app.window.get_selected_key().as_str(), env.app.window.get_panel_open()), (new.as_str(), true));
+}
+
+fn a_click_with_no_notification_does_nothing(jobs: &Jobs) {
+    // зелёная и на заготовке — держит «ничего» от неверной реализации: щелчок до первого уведомления не должен ни выбирать,
+    // ни спрашивать
+    let env = Env::open("click-none", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], ..Opts::default() });
+    env.app.notification_clicked();
+    env.app.window.invoke_notification_clicked();
+    assert!(!env.app.window.get_dialog_open(), "вопроса нет");
+    assert_eq!((env.app.window.get_selected_key().as_str(), env.app.window.get_panel_open()), ("", false), "ничего не выбрано");
+}
+
+// =====================================================================================================================
+// 26. Переписка в панели и «прочитано»
+// =====================================================================================================================
+
+const OLD_STAMP: &str = r#","CommentsCheckedFor":"2026-10-01T10:00:00+00:00","CommentsSeenAt":"2026-10-01T10:00:00+00:00""#;
+
+/// Доска с карточкой 101, у которой «прочитано до» — `OLD`; на сервере её `Changed` сдвинулся и под ним — новый чужой
+/// комментарий.
+fn commented_board(tag: &str, jobs: &Jobs) -> Env {
+    let env = Env::open(tag, jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", OLD_STAMP)], skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| {
+        w.list = vec![row(101, "Заявка", "Открыта", NEW)];
+        w.lives.insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Новый вопрос")]));
+    });
+    env
+}
+
+fn selecting_a_card_reads_its_history_after_the_pause_and_keeps_it_for_two_minutes(jobs: &Jobs) {
+    let env = Env::open(
+        "history",
+        jobs,
+        Opts { tickets: vec![card(101, "Первая", "Inbox", ""), card(102, "Вторая", "Inbox", "")], ..Opts::default() },
+    );
+    env.with(|w| {
+        w.lives.insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Ответ по первой")]));
+        w.lives.insert(102, life(&[(COMMENT_AT, "Сидоров С.", 9, "Ответ по второй")]));
+    });
+    let picked = Instant::now();
+    env.select(101);
+    assert_eq!(env.app.window.get_conversation(), "", "до паузы переписки нет");
+    until(jobs, "переписка первой в панели", || env.app.window.get_conversation().contains("Ответ по первой"));
+    assert!(picked.elapsed() >= PANEL_PAUSE, "прочитана после паузы, а не сразу");
+    assert_eq!(lives(&env.seen, 101), 1, "первая страница истории запрошена один раз: {:?}", env.seen.lock().unwrap());
+    assert!(
+        env.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|h| path_of(h) == "/api/tasklifetime?taskid=101&include=status&lastcommentsontop=true&pagesize=50"),
+        "это первая страница: {:?}",
+        env.seen.lock().unwrap()
+    );
+    env.select(102);
+    until(jobs, "переписка второй в панели", || env.app.window.get_conversation().contains("Ответ по второй"));
+    // вернулись меньше чем через две минуты: переписка — из памяти, запроса нет. Признак — переписка первой в панели;
+    // «запроса нет» без другого признака — по счёту запросов после паузы с запасом
+    env.select(101);
+    settle(jobs, pause());
+    assert!(env.app.window.get_conversation().contains("Ответ по первой"), "переписка первой — на месте");
+    assert_eq!(lives(&env.seen, 101), 1, "из памяти, без нового запроса");
+}
+
+fn a_pass_that_read_a_history_fills_the_memory_of_the_panel(jobs: &Jobs) {
+    let env = commented_board("history-pass", jobs);
+    env.first_pass();
+    assert_eq!(lives(&env.seen, 101), 1, "заход прочитал историю");
+    env.select(101);
+    until(jobs, "переписка в панели", || env.app.window.get_conversation().contains("Новый вопрос"));
+    settle(jobs, pause());
+    assert_eq!(lives(&env.seen, 101), 1, "панель взяла историю захода из памяти, а не спросила снова");
+}
+
+fn selecting_the_card_marks_its_comments_seen(jobs: &Jobs) {
+    let env = commented_board("seen-select", jobs);
+    env.first_pass();
+    assert_eq!(unread(&env.app, 101), 1, "заход принёс чужой комментарий — бейдж");
+    assert_eq!(env.notes.borrow()[0].title, "Новый комментарий в #101");
+    env.select(101);
+    until(jobs, "бейдж погас", || unread(&env.app, 101) == 0);
+    let t = env.ticket(101);
+    assert_eq!(t.unread_comments, 0);
+    assert_eq!(t.comments_seen_at, Some(date(COMMENT_AT)), "«прочитано до» — дата самого свежего показанного комментария");
+}
+
+/// Выбрана 101, панель открыта, переписка показана (старый комментарий); заход принёс новый — переписка в панели новая, а
+/// бейдж ещё горит: «прочитано» — только по действию.
+fn comment_arrives_into_the_open_panel(tag: &str, jobs: &Jobs) -> Env {
+    let env = commented_board(tag, jobs);
+    env.with(|w| {
+        w.list = vec![row(101, "Заявка", "Открыта", NEW)];
+        w.lives.insert(101, life(&[("2026-09-30T09:30:00", "Сидоров С.", 9, "Старый вопрос")]));
+    });
+    env.select(101);
+    until(jobs, "старая переписка в панели", || env.app.window.get_conversation().contains("Старый вопрос"));
+    assert_eq!(unread(&env.app, 101), 0, "старый комментарий — не новость");
+    env.with(|w| {
+        w.lives
+            .insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Новый вопрос"), ("2026-09-30T09:30:00", "Сидоров С.", 9, "Старый вопрос")]));
+    });
+    env.first_pass();
+    until(jobs, "новая переписка в панели", || env.app.window.get_conversation().contains("Новый вопрос"));
+    assert_eq!(unread(&env.app, 101), 1, "бейдж остался: человек ещё ничего не сделал");
+    assert_eq!(env.ticket(101).unread_comments, 1, "и в файле");
+    env
+}
+
+fn new_comments_in_the_open_panel_are_read_by_a_key_on_the_board(jobs: &Jobs) {
+    let env = comment_arrives_into_the_open_panel("seen-key", jobs);
+    env.app.window.invoke_acted(); // любая клавиша доски
+    assert_eq!(unread(&env.app, 101), 0, "клавиша — «прочитано»");
+    let t = env.ticket(101);
+    assert_eq!((t.unread_comments, t.comments_seen_at), (0, Some(date(COMMENT_AT))));
+}
+
+fn new_comments_in_the_open_panel_are_read_by_the_sync_button(jobs: &Jobs) {
+    let env = comment_arrives_into_the_open_panel("seen-sync", jobs);
+    env.app.window.invoke_sync();
+    until(jobs, "⟳ ответил", || !env.app.window.get_syncing());
+    assert_eq!(unread(&env.app, 101), 0, "⟳ — «прочитано»");
+    assert_eq!(env.ticket(101).comments_seen_at, Some(date(COMMENT_AT)));
+}
+
+fn a_click_on_the_notification_that_shows_the_card_marks_it_seen(jobs: &Jobs) {
+    let env = commented_board("seen-click", jobs);
+    env.first_pass();
+    assert_eq!(unread(&env.app, 101), 1);
+    env.app.window.invoke_notification_clicked();
+    until(jobs, "бейдж погас после щелчка", || unread(&env.app, 101) == 0);
+    assert_eq!(env.ticket(101).comments_seen_at, Some(date(COMMENT_AT)));
+}
+
+fn a_failed_history_read_is_never_seen(jobs: &Jobs) {
+    let env = Env::open(
+        "seen-failed",
+        jobs,
+        Opts {
+            tickets: vec![card(101, "Заявка", "Inbox", r#","UnreadComments":2,"CommentsSeenAt":"2026-10-01T10:00:00+00:00""#)],
+            ..Opts::default()
+        },
+    );
+    env.with(|w| w.life_code = 500);
+    let seen_before = env.ticket(101).comments_seen_at;
+    env.select(101);
+    until(jobs, "история запрошена", || lives(&env.seen, 101) > 0);
+    settle(jobs, Duration::from_millis(300)); // ответ потока с ошибкой — применить; другого признака у «не случилось» нет
+    env.app.window.invoke_acted();
+    assert_eq!(unread(&env.app, 101), 2, "история не прочиталась — бейдж не гаснет");
+    let t = env.ticket(101);
+    assert_eq!((t.unread_comments, t.comments_seen_at), (2, seen_before), "и «прочитано до» не сдвинулось");
+}
+
+// =====================================================================================================================
+// 27. Список «не возвращать на доску»
+// =====================================================================================================================
+
+fn deleting_a_numbered_card_adds_its_number_to_the_skip_list(jobs: &Jobs) {
+    let env = Env::open(
+        "skip-delete",
+        jobs,
+        Opts { tickets: vec![card(101, "Принтер", "Inbox", ""), own_card(900, "Своя")], skip: Some(vec![5]), ..Opts::default() },
+    );
+    env.select(101);
+    env.app.window.invoke_delete_card();
+    assert_eq!(dialog(&env.app).0, "Удалить заявку с доски?");
+    env.app.window.invoke_dialog_accept();
+    env.app.save_now();
+    assert_eq!(env.skip_file(), Some(Saved { account: account_of(&env.url), skip: vec![5, 101] }), "номер удалённой — в пропусках");
+    // без номера — в список нечего добавлять
+    let before = fs::read(env.dir.join(skip::FILE)).unwrap();
+    env.app.window.invoke_select(key(900).into());
+    env.app.window.invoke_delete_card();
+    env.app.window.invoke_dialog_accept();
+    env.app.save_now();
+    assert_eq!(fs::read(env.dir.join(skip::FILE)).unwrap(), before, "карточка без номера файл не меняет");
+}
+
+fn deleting_before_the_first_pass_writes_no_skip_file(jobs: &Jobs) {
+    // списка ещё нет (первый заход его заведёт): удаление ничего не пишет — первый заход учтёт карточку сам
+    let env = Env::open("skip-delete-early", jobs, Opts { tickets: vec![card(101, "Принтер", "Inbox", "")], ..Opts::default() });
+    env.select(101);
+    env.app.window.invoke_delete_card();
+    env.app.window.invoke_dialog_accept();
+    env.app.save_now();
+    assert_eq!(keys(&env.app, 0).len(), 0, "карточка удалена");
+    assert!(!env.dir.join(skip::FILE).exists(), "списка не было — и не появилось");
+}
+
+fn import_takes_the_imported_numbers_out_of_the_skip_list_and_rewrites_only_on_change(jobs: &Jobs) {
+    let env =
+        Env::open("skip-import", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], skip: Some(vec![7, 9]), ..Opts::default() });
+    let import = |env: &Env| {
+        env.app.window.invoke_import_mine();
+        until(&env.jobs, "конец импорта", || !env.app.window.get_importing());
+        env.app.window.invoke_dialog_close();
+    };
+    // импорт принёс 7 — её из пропусков; 9 остаётся
+    env.with(|w| w.list = vec![row(101, "Заявка", "Открыта", NEW), row(7, "Семь", "Открыта", NEW)]);
+    import(&env);
+    assert_eq!(env.skip_file(), Some(Saved { account: account_of(&env.url), skip: vec![9] }));
+    // импорт ничего нового не принёс — файл не трогается (байт в байт)
+    let before = fs::read(env.dir.join(skip::FILE)).unwrap();
+    import(&env);
+    assert_eq!(fs::read(env.dir.join(skip::FILE)).unwrap(), before, "список не менялся — файл не переписан");
+}
+
+fn quick_capture_of_a_numbered_ticket_takes_it_out_of_the_skip_list(jobs: &Jobs) {
+    let env = Env::open("skip-capture", jobs, Opts { tickets: vec![], skip: Some(vec![5, 70112]), ..Opts::default() });
+    let add = |text: &str| {
+        env.app.show_capture();
+        env.app.capture.set_text(text.into());
+        env.app.capture.invoke_edited(text.into());
+        env.app.capture.invoke_accepted();
+    };
+    add("Купить картридж"); // без номера — список не трогается
+    assert_eq!(
+        fs::read(env.dir.join(skip::FILE)).unwrap(),
+        serde_json::json!({"account": account_of(&env.url), "skip": [5, 70112]}).to_string().into_bytes()
+    );
+    add(&format!("{}/Task/View/70112", env.url.trim_end_matches('/')));
+    assert_eq!(
+        env.skip_file(),
+        Some(Saved { account: account_of(&env.url), skip: vec![5] }),
+        "добавили руками — автообновление снова ведёт её"
+    );
+}
+
+fn plus_on_board_in_the_search_window_takes_the_ticket_out_of_the_skip_list(jobs: &Jobs) {
+    let env = Env::open(
+        "skip-finder",
+        jobs,
+        Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], skip: Some(vec![5, 700001]), ..Opts::default() },
+    );
+    env.app.window.invoke_server_search("принтер".into());
+    until(jobs, "строки поиска", || env.app.finder.get_rows().row_count() == 2);
+    env.app.finder.invoke_add(0);
+    assert_eq!(env.skip_file(), Some(Saved { account: account_of(&env.url), skip: vec![5] }), "700001 — из пропусков");
+}
+
+/// Доска из трёх карточек с «моя» и свой файл пропусков (`account`) в папке; после правки и записи — что стало с «моя».
+fn assigned_after_start(tag: &str, jobs: &Jobs, o: Opts) -> Vec<Option<bool>> {
+    let env = Env::open(tag, jobs, o);
+    env.select(101);
+    env.app.window.invoke_edit_title("правка".into()); // следующая запись пишет все карточки
+    env.file().iter().filter(|t| t.intraservice_id.is_some()).map(|t| t.assigned_to_me).collect()
+}
+
+fn mine_tickets() -> Vec<String> {
+    vec![
+        card(101, "Раз", "Inbox", r#","AssignedToMe":true"#),
+        card(102, "Два", "Inbox", r#","AssignedToMe":true"#),
+        card(103, "Три", "Done", r#","AssignedToMe":false"#),
+    ]
+}
+
+fn another_account_forgets_who_was_mine_on_every_card(jobs: &Jobs) {
+    let got = assigned_after_start(
+        "account-other",
+        jobs,
+        Opts {
+            tickets: mine_tickets(),
+            skip: Some(vec![1]),
+            skip_account: Some("https://other.example.ru|someone".into()),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(got, [None, None, None], "список другой учётной записи — «была моей» забыто у всех карточек");
+}
+
+fn the_same_account_and_unreadable_settings_forget_nothing(jobs: &Jobs) {
+    let same = assigned_after_start("account-same", jobs, Opts { tickets: mine_tickets(), skip: Some(vec![1]), ..Opts::default() });
+    assert_eq!(same, [Some(true), Some(true), Some(false)], "та же учётная запись — всё помнится");
+    // settings.json не прочитан — настройки по умолчанию; это не «другая учётная запись»
+    let unreadable = assigned_after_start(
+        "account-unreadable",
+        jobs,
+        Opts {
+            tickets: mine_tickets(),
+            skip: Some(vec![1]),
+            skip_account: Some("https://other.example.ru|someone".into()),
+            settings: Some("{ \"WipLimit\": ".into()),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(unreadable, [Some(true), Some(true), Some(false)], "settings.json не прочитан — ничего не забыто");
+}
+
+// =====================================================================================================================
+// 28. Двойной щелчок по карточке
+// =====================================================================================================================
+
+fn double_click_opens_only_a_web_link(jobs: &Jobs) {
+    let url = |n: i32, u: &str| card(n, "Заявка", "Inbox", &format!(r#","Url":"{u}""#));
+    let env = Env::open(
+        "open-card",
+        jobs,
+        Opts {
+            tickets: vec![
+                url(101, "http://hd.example.ru/Task/View/101"),
+                url(102, "ftp://hd.example.ru/file"),
+                url(103, ""),
+                url(104, "file:///C:/Windows/notepad.exe"),
+                url(105, "HTTPS://hd.example.ru/Task/View/105"),
+            ],
+            ..Opts::default()
+        },
+    );
+    for n in [101, 102, 103, 104, 105] {
+        env.app.window.invoke_open_card(key(n).into());
+    }
+    assert_eq!(
+        *env.opened.borrow(),
+        ["http://hd.example.ru/Task/View/101", "HTTPS://hd.example.ru/Task/View/105"],
+        "в оболочку уходят только http(s): пустая ссылка, ftp и file — нет"
+    );
+    env.app.window.invoke_open_card("нет-такой-карточки".into());
+    assert_eq!(env.opened.borrow().len(), 2, "неизвестная карточка — ничего");
+}
+
+fn two_quick_clicks_on_a_card_open_its_link(jobs: &Jobs) {
+    // настоящие нажатия мыши в безэкранном окне: первый щелчок выбирает карточку, второй в пределах двойного — открывает ссылку
+    let env = Env::open(
+        "double-click",
+        jobs,
+        Opts { tickets: vec![card(101, "Принтер", "Inbox", r#","Url":"http://hd.example.ru/Task/View/101""#)], ..Opts::default() },
+    );
+    env.app.window.window().set_size(slint::PhysicalSize::new(1100, 720));
+    env.app.window.show().unwrap();
+    let click = || {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let w = env.app.window.window();
+        let position = slint::LogicalPosition::new(100.0, 110.0); // первая карточка «Входящих» (как в `ui.rs`)
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+        w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+        slint::platform::update_timers_and_animations();
+    };
+    click();
+    assert_eq!(env.app.window.get_selected_key(), key(101).as_str(), "первый щелчок выбрал карточку");
+    assert!(env.opened.borrow().is_empty(), "одного щелчка мало: {:?}", env.opened.borrow());
+    click();
+    assert_eq!(*env.opened.borrow(), ["http://hd.example.ru/Task/View/101"], "двойной щелчок — ссылка заявки");
+}
+
+// =====================================================================================================================
+
+type Section = (&'static str, fn(&Jobs));
+
+#[test]
+fn the_board_window_with_auto_sync() {
+    let (_windows, jobs) = common::window::install();
+    let sections: &[Section] = &[
+        ("22. период таймера", the_timer_period_follows_the_settings),
+        ("22. заход не начат и ничего не спрашивает", a_pass_that_cannot_run_is_not_started_and_asks_nothing),
+        ("22. второй вызов до применения — нет", a_second_call_before_the_answer_is_applied_starts_nothing),
+        ("22. идёт импорт — пропуск", a_pass_is_skipped_while_import_runs),
+        ("22. идёт F5 — пропуск", a_pass_is_skipped_while_f5_runs),
+        ("22. тик: обновление, потом выгрузка", the_tick_runs_the_sync_pass_and_after_it_the_export_pass),
+        ("22. тик: обновление занято — выгрузка сразу", the_tick_runs_the_export_at_once_when_the_sync_pass_is_busy),
+        ("23. новая заявка — наверх «Входящих», запись, одно уведомление", a_new_ticket_goes_on_top_of_inbox_is_saved_and_announced_once),
+        ("23. статусы — на карточки, без новостей — тишина", statuses_reach_the_cards_and_a_pass_without_news_says_nothing),
+        ("23. закрытая на сервере — счётчик и уведомление", a_ticket_closed_on_the_server_is_counted_in_the_title_and_announced),
+        ("23. список не пришёл — «не удалось», журнал", a_failed_list_says_so_in_the_title_and_the_log_and_leaves_the_board),
+        ("23. первый заход пишет пропуски", the_first_pass_with_a_whole_list_writes_the_skip_list),
+        ("24. щелчок по закрытым — вопрос, «Перенести»", a_click_on_closed_asks_like_f5_and_accept_moves_them_to_done),
+        ("24. щелчок по закрытым — «Оставить»", a_click_on_closed_with_keep_open_remembers_the_status_and_clears_the_counter),
+        ("24–25. руками в «Готово» — счётчик и вопрос без неё", a_hand_move_to_done_drops_the_counter_and_the_click_skips_that_card),
+        ("24. щелчок, пока идёт F5 — ничего", a_click_while_f5_runs_does_nothing),
+        ("25. счётчик после F5 и «Оставить»", the_counter_is_recomputed_after_f5_keeps_a_ticket_open),
+        ("24. щелчок по новой заявке — выбрана, панель открыта", a_click_on_a_new_ticket_selects_it_and_opens_the_panel),
+        ("24. щелчок без уведомления — ничего", a_click_with_no_notification_does_nothing),
+        ("26. история при выборе, пауза, кэш", selecting_a_card_reads_its_history_after_the_pause_and_keeps_it_for_two_minutes),
+        ("26. история захода — в память панели", a_pass_that_read_a_history_fills_the_memory_of_the_panel),
+        ("26. выбор — «прочитано»", selecting_the_card_marks_its_comments_seen),
+        ("26. новый комментарий в открытой панели — клавиша", new_comments_in_the_open_panel_are_read_by_a_key_on_the_board),
+        ("26. новый комментарий в открытой панели — ⟳", new_comments_in_the_open_panel_are_read_by_the_sync_button),
+        ("26. щелчок по уведомлению — «прочитано»", a_click_on_the_notification_that_shows_the_card_marks_it_seen),
+        ("26. сбой истории — не «прочитано»", a_failed_history_read_is_never_seen),
+        ("27. удаление — в пропуски", deleting_a_numbered_card_adds_its_number_to_the_skip_list),
+        ("27. удаление до первого захода — файла нет", deleting_before_the_first_pass_writes_no_skip_file),
+        ("27. импорт — из пропусков", import_takes_the_imported_numbers_out_of_the_skip_list_and_rewrites_only_on_change),
+        ("27. быстрое добавление — из пропусков", quick_capture_of_a_numbered_ticket_takes_it_out_of_the_skip_list),
+        ("27. «+ На доску» — из пропусков", plus_on_board_in_the_search_window_takes_the_ticket_out_of_the_skip_list),
+        ("27. другая учётная запись — «моя» забыта", another_account_forgets_who_was_mine_on_every_card),
+        ("27. та же запись и битые настройки — не забыто", the_same_account_and_unreadable_settings_forget_nothing),
+        ("28. двойной щелчок — только http(s)", double_click_opens_only_a_web_link),
+        ("28. два быстрых щелчка мышью по карточке", two_quick_clicks_on_a_card_open_its_link),
+    ];
+    let mut failed = Vec::new();
+    for (what, check) in sections {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&jobs))).is_err() {
+            failed.push(*what);
+        }
+    }
+    assert!(failed.is_empty(), "упали разделы окна ({} из {}; причины — выше): {failed:#?}", failed.len(), sections.len());
+}
