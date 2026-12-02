@@ -160,10 +160,13 @@ pub fn same_name(a: &str, b: &str) -> bool {
 }
 
 /// Строка для сравнения без учёта регистра, как `OrdinalIgnoreCase`: каждый символ — заглавным, если заглавная — один символ
-/// (у «ß» её нет — остаётся как есть).
+/// (у «ß», «ı» и «ſ» её нет — остаются как есть).
 pub fn fold(s: &str) -> String {
     s.chars()
         .map(|c| {
+            if matches!(c, '\u{131}' | '\u{17F}') {
+                return c; // «ı» и «ſ»: у .NET заглавной нет (в Юникоде есть — «I», «S»)
+            }
             let mut up = c.to_uppercase();
             match (up.next(), up.next()) {
                 (Some(u), None) => u,

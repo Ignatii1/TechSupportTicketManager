@@ -363,7 +363,7 @@ pub fn one_line(s: &str) -> String {
 }
 
 /// Без знаков форматирования Юникода (Cf): имя вложения пишет заявитель, и RLO выдал бы программу за pdf (`Visible`).
-fn visible(s: &str) -> String {
+pub(crate) fn visible(s: &str) -> String {
     const CF: [(u32, u32); 21] = [
         (0xAD, 0xAD),
         (0x600, 0x605),

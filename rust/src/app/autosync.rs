@@ -87,7 +87,7 @@ impl App {
 
     /// Щелчок по уведомлению: действие последнего (вопрос о закрытых, как F5, или выбранная карточка с открытой панелью).
     pub fn notification_clicked(&self) {
-        App::clicked(&self.window, &self.state, &self.save_timer);
+        App::clicked(&self.window, &self.state, &self.inbox, &self.save_timer, &self.lookup_timer);
     }
 
     /// Чем открывать ссылку (проверки — вместо оболочки Windows); открывается только http(s).
@@ -202,7 +202,7 @@ impl App {
 
     /// Щелчок по уведомлению: о закрытых — тот же вопрос, что у F5 (к щелчку что-то могли перенести руками; идёт F5 — у него
     /// свой такой же вопрос); иначе — показать карточку (`Reveal`): выбрать, открыть панель, «прочитано».
-    pub(super) fn clicked(w: &MainWindow, state: &Rc<RefCell<State>>, timer: &Rc<Timer>) {
+    pub(super) fn clicked(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, timer: &Rc<Timer>, lookup: &Timer) {
         let click = state.borrow().sync.click.clone();
         match click {
             Some(Click::MoveClosed(keys, closed)) => {
@@ -223,10 +223,11 @@ impl App {
                 }
                 w.set_selected_key(key.as_str().into());
                 w.set_panel_open(true);
-                // выбрали её — её переписка из памяти (заход её только что прочитал), как при выборе карточки
+                // выбрали её — её переписка из памяти (заход её только что прочитал), как при выборе карточки; нет — пусто
                 App::cached_conversation(&mut state.borrow_mut(), &key);
                 App::show_panel_in(w, &state.borrow(), true);
                 App::mark_seen(w, state, timer);
+                App::look_up(w, state, inbox, lookup, &key); // как выбор: карточка, если не свежая, и переписка, если её нет
             }
             None => {}
         }

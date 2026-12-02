@@ -44,6 +44,10 @@ pub struct Start {
 /// запись записана и не та — пропуски заново и «была моей» забыть; не записана — пропуски, какие есть.
 pub fn start(data_dir: &Path, settings: &Settings) -> Start {
     let me = account_key(settings);
+    // нет адреса (settings.json нет — пустые настройки): чей это список, неизвестно — ничего не читаем и не забываем
+    if me.split('|').next().is_none_or(str::is_empty) {
+        return Start { saved: None, forget_assigned: false };
+    }
     let own = read(data_dir);
     // списки обоих приложений складываются: ходят по очереди, и удалённое в любом из них не должно вернуться
     let own_list = own.as_ref().filter(|o| o.account == me).map(|o| o.skip.as_slice());

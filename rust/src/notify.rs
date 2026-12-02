@@ -21,14 +21,21 @@ pub fn fit(text: &str, max: usize) -> Vec<u16> {
     out
 }
 
-/// Заглушка карточки 5-F: настоящий `clip` — как `Cut` у C# (в единицах UTF-16, «…», без невидимых знаков).
-pub fn clip(_text: &str, _max: usize) -> String {
-    String::new()
+/// Как `Cut` у C# (`App.ShowTrayNotification`), только без невидимых знаков (RLO в тексте заявителя): не больше `max` единиц
+/// UTF-16 — иначе первые `max − 1` и «…»; знак, что не влезает целиком, отбрасывается.
+pub fn clip(text: &str, max: usize) -> String {
+    let text = crate::export::visible(text);
+    if text.encode_utf16().count() <= max {
+        return text;
+    }
+    let mut cut = String::from_utf16_lossy(&fit(&text, max.saturating_sub(1)));
+    cut.push('…');
+    cut
 }
 
 #[cfg(windows)]
 mod imp {
-    use super::fit;
+    use super::{clip, fit};
     use std::cell::RefCell;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -87,9 +94,9 @@ mod imp {
             dwInfoFlags: NIIF_INFO,
             ..Default::default()
         };
-        let t = fit(title, data.szInfoTitle.len() - 1);
+        let t = fit(&clip(title, 63), data.szInfoTitle.len() - 1);
         data.szInfoTitle[..t.len()].copy_from_slice(&t);
-        let b = fit(text, data.szInfo.len() - 1);
+        let b = fit(&clip(text, 250), data.szInfo.len() - 1);
         data.szInfo[..b.len()].copy_from_slice(&b);
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool()
     }

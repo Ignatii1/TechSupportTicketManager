@@ -217,6 +217,7 @@ fn apply_comments(
             // всё, что было до этого Changed, — прочитано
             t.comments_seen_at.get_or_insert_with(|| rules::seen_from(changed));
             t.comments_checked_for = Some(changed);
+            note_changed(&mut out.changed, key);
         }
     }
     let mut fresh = Vec::new();
@@ -257,7 +258,10 @@ fn apply_lifecycle(board: &mut Board, lifecycle: &[(String, Option<bool>, Lifecy
     let mut reopened = Vec::new();
     for (key, assigned, event) in lifecycle {
         let Some(t) = board.find_mut(key) else { continue };
-        t.assigned_to_me = *assigned;
+        if t.assigned_to_me != *assigned {
+            t.assigned_to_me = *assigned;
+            note_changed(&mut out.changed, key);
+        }
         match event {
             Lifecycle::Reopened if t.status == Status::Done => reopened.push(key.clone()),
             Lifecycle::Reassigned if t.status != Status::Done => out.news.reassigned.push(key.clone()),
@@ -301,7 +305,7 @@ fn apply_answers(board: &mut Board, fresh: Vec<(String, Vec<Event>)>, listed: &H
 /// Самая свежая дата среди записей истории с комментарием (`MarkCommentsSeen`: `Max` по тем, у кого `Text` не null); записей
 /// с комментарием нет, или у них нет даты, — None.
 pub fn newest_comment(page: &LifetimePage) -> Option<Date> {
-    page.events.iter().filter(|e| e.comment.is_some()).filter_map(|e| e.date).max()
+    page.events.iter().filter(|e| e.comment.as_deref().is_some_and(|c| !c.trim().is_empty())).filter_map(|e| e.date).max()
 }
 
 /// «Прочитано» одной карточки (`MarkCommentsSeen`): «прочитано до» — не раньше `newest` (нет его или он не новее — как было),

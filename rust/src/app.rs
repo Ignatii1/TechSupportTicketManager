@@ -68,6 +68,9 @@ enum Message {
         /// Переписка — когда её не было в памяти (`LoadComments` после паузы).
         life: Option<Result<intraservice::LifetimePage, String>>,
         client: Arc<intraservice::Client>,
+        /// Чтение начал человек (выбор, панель, щелчок по уведомлению) — тогда переписка «прочитана»; заход автообновления,
+        /// перечитавший открытую карточку сам, — нет.
+        by_person: bool,
     },
     /// Заход автообновления прочитан (`app/autosync.rs`): что прочитал и его память.
     AutoSynced(Box<(crate::autosync::Fetched, crate::autosync::Memory)>),
@@ -729,10 +732,20 @@ impl App {
             }
         });
         let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
+        let (inbox, lookup) = (self.inbox.clone(), self.lookup_timer.clone());
         self.window.on_notification_clicked(move || {
             if let Some(w) = weak.upgrade() {
-                App::clicked(&w, &state, &timer);
+                App::clicked(&w, &state, &inbox, &timer, &lookup);
             }
+        });
+        // панель открыли (`OnIsPanelOpenChanged`): «прочитано» и тихое чтение выбранной
+        let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
+        let (inbox, lookup) = (self.inbox.clone(), self.lookup_timer.clone());
+        self.window.on_panel_opened(move || {
+            let Some(w) = weak.upgrade() else { return };
+            App::mark_seen(&w, &state, &timer);
+            let key = w.get_selected_key();
+            App::look_up(&w, &state, &inbox, &lookup, &key);
         });
         let state = self.state.clone();
         self.window.on_open_card(move |key| {
@@ -1050,7 +1063,7 @@ impl App {
                 App::tell(w, &mut state.borrow_mut(), IMPORT_TITLE, &r.text);
             }
             Message::Refreshed(r) => App::refreshed(w, state, timer, *r),
-            Message::QuietRead { key, card, mark, life, client } => {
+            Message::QuietRead { key, card, mark, life, client, by_person } => {
                 let changed = {
                     let mut st = state.borrow_mut();
                     let current = st.client.as_ref().is_ok_and(|c| Arc::ptr_eq(c, &client));
@@ -1083,7 +1096,9 @@ impl App {
                 }
                 if w.get_selected_key() == key.as_str() {
                     App::show_panel_in(w, &state.borrow(), false);
-                    App::mark_seen(w, state, timer); // выбрали её — значит, смотрят
+                    if by_person {
+                        App::mark_seen(w, state, timer); // выбрали её — значит, смотрят
+                    }
                 }
             }
             Message::AutoSynced(r) => App::auto_synced(w, state, inbox, timer, *r),
@@ -1100,7 +1115,9 @@ impl App {
                         if let Ok(page) = life {
                             st.lifetimes.insert(key.clone(), (Instant::now(), page.clone()));
                         }
-                        App::show_conversation(&mut st, &key, life);
+                        if w.get_selected_key() == key.as_str() {
+                            App::show_conversation(&mut st, &key, life);
+                        }
                     }
                     let writable = st.store.is_some();
                     let applied = match (&card, st.board.find_mut(&key)) {
@@ -1245,6 +1262,7 @@ impl App {
 
     /// Ответ F5: `Apply` к каждой прочитанной, итог; закрытые — вопрос «Перенести закрытые в «Готово»?».
     fn refreshed(w: &MainWindow, state: &Rc<RefCell<State>>, timer: &Rc<Timer>, r: Refreshed) {
+        let r_life_key = r.life.as_ref().map(|(key, _)| key.clone());
         let (fresh, text, to_move) = {
             let mut st = state.borrow_mut();
             st.refreshing = false;
@@ -1269,7 +1287,9 @@ impl App {
                 if let Ok(page) = life {
                     st.lifetimes.insert(key.clone(), (Instant::now(), page.clone()));
                 }
-                App::show_conversation(&mut st, key, life);
+                if w.get_selected_key() == key.as_str() {
+                    App::show_conversation(&mut st, key, life);
+                }
             }
             let closed = refresh::closed_names(&st.settings, &r.statuses);
             let status_error = r.statuses.as_ref().err().map(String::as_str);
@@ -1291,6 +1311,11 @@ impl App {
         // быть перенос
         for key in &fresh {
             App::changed(w, state, timer, Scope::Card, key);
+        }
+        // F5 прочитал и переписку выбранной — показать и, как ⟳, считать прочитанной
+        if r_life_key.as_deref() == Some(w.get_selected_key().as_str()) {
+            App::show_panel_in(w, &state.borrow(), false);
+            App::mark_seen(w, state, timer);
         }
         let mut st = state.borrow_mut();
         if to_move.is_empty() {
@@ -1330,21 +1355,27 @@ impl App {
             return;
         }
         let mark = read_card.then(|| st.mark_read(key));
+        let by_person = !force_card;
         let (weak, inbox, key) = (w.as_weak(), inbox.clone(), key.to_string());
         std::thread::spawn(move || {
             let card = read_card.then(|| client.get_task(n).map(Box::new));
             let life = read_life.then(|| client.get_lifetime_page(n, 1));
-            inbox.lock().unwrap_or_else(|e| e.into_inner()).push(Message::QuietRead { key, card, mark, life, client });
+            inbox.lock().unwrap_or_else(|e| e.into_inner()).push(Message::QuietRead { key, card, mark, life, client, by_person });
             let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver());
         });
     }
 
-    /// Переписка выбранной карточки из памяти, если она там свежая (`LoadComments` без паузы); нет — останется прежней, пока
-    /// тихое чтение не принесёт новую (панель показывает только переписку выбранной).
+    /// Переписка выбранной карточки из памяти, если она там свежая (`LoadComments` без паузы); нет — панель пуста, пока тихое
+    /// чтение не принесёт новую.
     fn cached_conversation(st: &mut State, key: &str) {
         let page = st.lifetimes.get(key).filter(|(at, _)| at.elapsed() < autosync::COMMENT_CACHE).map(|(_, page)| page.clone());
-        if let Some(page) = page {
-            App::show_conversation(st, key, &Ok(page));
+        match page {
+            Some(page) => App::show_conversation(st, key, &Ok(page)),
+            // как `LoadComments`: чужая и устаревшая переписка с экрана уходит, пока не придёт новая
+            None => {
+                st.conversation = Default::default();
+                st.shown = None;
+            }
         }
     }
 
