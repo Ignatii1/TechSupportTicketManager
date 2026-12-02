@@ -262,10 +262,12 @@ fn apply_lifecycle(board: &mut Board, lifecycle: &[(String, Option<bool>, Lifecy
             t.assigned_to_me = *assigned;
             note_changed(&mut out.changed, key);
         }
+        // колонку `rules::track` уже видел ту, что в конце захода (заход меняет доску одним шагом): «снова открыта» бывает
+        // только у карточки в «Готово», «больше не на вас» — только не в «Готово» (у C# — проверка после запросов)
         match event {
-            Lifecycle::Reopened if t.status == Status::Done => reopened.push(key.clone()),
-            Lifecycle::Reassigned if t.status != Status::Done => out.news.reassigned.push(key.clone()),
-            _ => {}
+            Lifecycle::Reopened => reopened.push(key.clone()),
+            Lifecycle::Reassigned => out.news.reassigned.push(key.clone()),
+            Lifecycle::None => {}
         }
     }
     for key in &reopened {

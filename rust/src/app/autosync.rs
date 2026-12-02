@@ -250,7 +250,7 @@ impl App {
             let mut st = state.borrow_mut();
             let st = &mut *st;
             let newest = match &st.shown {
-                Some((shown, newest)) if *shown == key && w.get_panel_open() && st.store.is_some() => *newest,
+                Some((shown, newest)) if *shown == key && w.get_panel_open() => *newest,
                 _ => return,
             };
             st.board.find_mut(&key).is_some_and(|t| {
