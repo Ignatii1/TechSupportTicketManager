@@ -5,6 +5,15 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-02)
 
+- **Search: a service by part of its name, a person without the user directory — `v0.26.0` and `rust-0.14.0`** (the
+  user, preparing a workload report: the executor «Максимов Максим Сергеевич» gave «неверный логин или пароль (HTTP
+  401)» — the server refuses his account the user directory, tickets are readable; «почему нет поля чтобы ввести часть
+  названия сервиса?»). Both apps: a «часть названия» field narrows the service list (words in the name or its parents,
+  ё = е; the chosen one stays; nothing is chosen by typing); a name whose directory lookup is refused (401/403) is
+  looked for among the creators, executors and observers of the latest 1000 tickets under the form's other conditions
+  («Фамилия И. О.» in tickets: start of the surname, the full name, initials), and the texts say so. Round: two cards +
+  a fix card (tester + builder), three reviews (14 accepted), the lead's final check (4 code fixes). **Next:** the
+  user's Windows check (0м below), then Rust layer 6 — the two writes.
 - **Rust layer 5 `rust-0.13.0`** (pre-release, exe 13 217 792 bytes, +146 KB from 0.12.0): the board's auto-sync, as TicketBoard.exe does — every `AutoSyncMinutes`
   (first pass after 15 s, one timer with the auto-export) quietly: statuses and people on the cards, new tickets on me on
   top of «Входящие», closed ones → a Windows notification (click → the F5 question) and the title counter, reopened back
@@ -16,8 +25,7 @@ add a short entry there when you finish; don't read it unless you need the why.
   each; the lead's final check: 4 of 5 fixed (one rejected as a deliberate difference); mutant gaps closed, the rest
   equivalent or Windows-only (`docs/HISTORY.md`, 2026-12-02).
   Slint's tray window is found on Windows CI (check 29); not verified: the real balloon and its click, the timer, focus.
-  **Next:** the user's Windows check (0л below); then layer 6 — the two writes to Intraservice, a comment
-  and a status on a hand move (`docs/ROADMAP.md`).
+  **Next:** the user's Windows check (0л below).
 - **Rust layer 4.5 `rust-0.12.0`** (pre-release, exe 13 071 872 bytes, +150 KB from 0.11.0): the auto-export of closed tickets and the mirror, as
   TicketBoard.exe does — by its settings (on, «Какие», the auto-sync period; read once at start), on its own timer (15 s,
   then the period), one pass = one list page after the mark, current files free, 30 tickets with requests at most, «mine»
@@ -370,7 +378,18 @@ add a short entry there when you finish; don't read it unless you need the why.
   `Location: https:/x` — HttpClient бросает `UriFormatException` из `DownloadFileAsync` (ловятся только
   `HttpRequestException`, `IOException` и отмена), и она уходит выше `DownloadAsync`. Живой сервер так не отвечает;
   починить отдельной правкой: ловить и её — «сервер переадресовал запрос файла на непонятный адрес».
-- [ ] **Прототип на Rust** (`rust-0.13.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
+- [ ] **0.26.0 на рабочем ПК (TicketBoard.exe)** — 0м. Окно поиска: «часть названия» над «Сервис» — набрать «солярис»
+  или «маркировка»: в списке он и его родители, выбрать щелчком; «Исполнитель» — «Максимов Максим Сергеевич» (или
+  «Максимов»): над списком «… (по заявкам — справочник сотрудников закрыт)», поиск идёт. Не нашёлся — текст скажет,
+  сколько заявок просмотрено и что сделать. **Прислать:** текст над списком; если что-то не так — строки errors.log.
+  Нигде не проверено: принимает ли живой сервер `fields=Id,Creator,CreatorId,Executors,ExecutorIds,Observers,
+  ObserverIds` (не примет — текст «заявки не прочитались» с ответом сервера); порядок имён и номеров у двух исполнителей.
+- [ ] **Поиск человека по заявкам — отложено с итоговой проверки 0.26.0:** «Я» у исполнителя не сужает запрос людей
+  (при «Я» и заявителе по фамилии смотрятся последние 1000 заявок всех, а не мои); страница людей читается на каждую
+  роль заново (три фамилии — три одинаковых запроса); с сохранённым фильтром запрос людей просит его поля (с описаниями).
+- [ ] **Мутанты C#: 6 устаревших образцов в `export`/`files`** (`mutate.py --check`: «образец найден 0 раз»; были до
+  0.26.0) — обновить по нынешнему `KnowledgeExport.cs`.
+- [ ] **Прототип на Rust** (`rust-0.14.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
   справочники, текст заявки для агента, файлы базы знаний, выгрузка найденного и таблица, вложения, автовыгрузка,
   автообновление доски) — на рабочем ПК.
   0л. 0.13.0: TicketBoard.exe закрыт, в его настройках «Автообновление, мин» не 0. Запустить прототип: через 15 с в
