@@ -172,9 +172,9 @@ internal static class ParityCheck
         ["settings-autoexport"] = (2, SettingsAutoExport),
         // автообновление: текст одной строкой не длиннее max (`OneLine`) — текст и max
         ["autosync-one-line"] = (2, c => MainViewModel.OneLine(c[0], int.Parse(c[1], CultureInfo.InvariantCulture))),
-        // кто теперь на заявке (`WhoNow`) — исполнители, группа, моё имя (пусто — «кто я» неизвестно)
         // ключ и значение в settings.json → «AutoSyncSkipIds|AutoSyncAccount» (null — «<null>») или «ОШИБКА»
         ["settings-autosync"] = (2, SettingsAutoSync),
+        // кто теперь на заявке (`WhoNow`) — исполнители, группа, моё имя (пусто — «кто я» неизвестно)
         ["autosync-who-now"] = (3, c => MainViewModel.WhoNow(new Models.Ticket { Executors = c[0], ExecutorGroup = c[1] },
             c[2] == "" ? null : new IntraserviceUser(7, c[2]))),
     };
