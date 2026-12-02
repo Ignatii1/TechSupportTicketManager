@@ -23,7 +23,10 @@ cargo build --release              # exe: target/release/ticketboard-rs(.exe)
   по страницам, подписи строк и справочников; `src/app/finder.rs` — само окно (`SearchWindow` в `ui/board.slint`): Enter
   в поиске доски, кнопка «Поиск заявок», трей, справочники при первом показе, «Показать ещё», просмотр, «+ На доску».
   Проверки — `tests/search.rs`, `tests/query.rs`, `tests/directories.rs`, `tests/finder*.rs`, таблицы сверки
-  `tests/parity/search-*.tsv`.
+  `tests/parity/search-*.tsv`. С 0.14.0 (как TicketBoard.exe 0.26.0): поле «часть названия» над списком сервисов
+  (`filter_services`; в окне — `shown_services`, `apply_form`) и человек по заявкам, когда справочник сотрудников
+  закрыт (`find_people_in_tasks`, `name_matches`, `people_of`, `Client::get_task_people`); таблицы
+  `search-service-filter`, `people-name-match`, `people-of`.
 - `src/export.rs` — текст заявки для агента (слой 4, шаг 1): формат файла базы знаний 8 (`KnowledgeExport.Format`),
   скрытые пароли (`Secrets`), факты истории (`TicketHistory`), чтение карточки и всей переписки (`BuildAsync`); окно
   поиска показывает его в просмотре и кладёт в буфер («Копировать»). Проверки — `tests/export.rs`,

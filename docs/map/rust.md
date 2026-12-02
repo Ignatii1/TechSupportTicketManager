@@ -3,7 +3,7 @@
 `rust/` — see also `rust/README.md` (files, commands). The C# app is its oracle: a port keeps the C# behaviour rule by
 rule.
 
-## The Rust prototype (`rust/`, 2026-11-06; layer 1 — client and rules — `rust-0.2.0`; layer 2.1 — the board writes — `rust-0.3.0`; layer 2.2 — F5, import, the quiet read — `rust-0.4.0`; layer 3.1 — the toolbar and the board's search — `rust-0.5.0`; layer 3.2 — the search window — `rust-0.6.0`; layer 3.3 — its directories — `rust-0.7.0`; layer 4.1 — the agent text — `rust-0.8.0`; layer 4.2 — files of the knowledge base — `rust-0.9.0`; layer 4.3 — «Выгрузить найденные» and the table — `rust-0.10.0`; layer 4.4 — attachments downloaded — `rust-0.11.0`; layer 4.5 — auto-export and the mirror — `rust-0.12.0`; layer 5 — the board's auto-sync — `rust-0.13.0`)
+## The Rust prototype (`rust/`, 2026-11-06; layer 1 — client and rules — `rust-0.2.0`; layer 2.1 — the board writes — `rust-0.3.0`; layer 2.2 — F5, import, the quiet read — `rust-0.4.0`; layer 3.1 — the toolbar and the board's search — `rust-0.5.0`; layer 3.2 — the search window — `rust-0.6.0`; layer 3.3 — its directories — `rust-0.7.0`; layer 4.1 — the agent text — `rust-0.8.0`; layer 4.2 — files of the knowledge base — `rust-0.9.0`; layer 4.3 — «Выгрузить найденные» and the table — `rust-0.10.0`; layer 4.4 — attachments downloaded — `rust-0.11.0`; layer 4.5 — auto-export and the mirror — `rust-0.12.0`; layer 5 — the board's auto-sync — `rust-0.13.0`; the search window's service filter and people by tickets — `rust-0.14.0`)
 
 `rust/README.md` (files, commands). Layer 1: `src/intraservice/` (`parse.rs` = `.Parse.cs`, `html.rs` =
 `HtmlToText`/`PageText`/`HtmlDecode` as hand-written scanners with .NET's regex semantics — keep them linear,
@@ -134,6 +134,21 @@ per scenario):
   «Любой»), keeping «Закрытые»/«Открытые» — as C# `ApplySettings`.
 - Mutants: `tools/mutants.py` runs `cargo test --lib` too (the `#[cfg(test)]` modules inside `src`) for `src/app.rs`
   and `src/intraservice/mod.rs`.
+
+## The search window, 0.14.0: a service by part of its name, a person without the user directory
+
+The port of TicketBoard.exe 0.26.0 (`docs/map/search.md` § 0.26.0 — the rules). `src/search.rs`: `filter_services`
+(`FilterServices`; `fold_yo` + `rules::fold`), `name_matches`, `people_of`, `find_people` → `find_people_in_tasks` on
+HTTP 401/403/500 with the `rest` query built in `resolve` before any person lookup; `Client::get_task_people`
+(`GetTaskPeopleAsync`: like `get_task_services`, `fields=` only without a saved filter). Window (`src/app/finder.rs`,
+`ui/board.slint`): a LineEdit `service-search` (it doesn't call `edited()`; `service-search-edited`) over the service
+ComboBox; `Finder::shown_services` — the rows after «— любой —», the index of the window's list maps through it
+(`form_of`, `set_form`); `show_services(text, chosen)` keeps the chosen service right after «— любой —»;
+`apply_form` (the quick search's form and the restore of `last`) rebuilds the list keeping the restored service, as
+C# `_wanted` → `FillChoices`; a unique match different from the chosen one is chosen and makes the list stale; a new
+service list applies the text without choosing; «Очистить» empties it. Deliberate differences kept: no «Сервис №…»
+lost row. Checks: `tests/search.rs` (tables `search-service-filter`, `people-name-match`, `people-of` + the fake-server
+fallback), `tests/finder_lists.rs` (eight `часть названия` scenarios).
 
 ## Layer 4.1: the ticket's text as the agent gets it (`src/export.rs`; the search window's preview and «Копировать»)
 
