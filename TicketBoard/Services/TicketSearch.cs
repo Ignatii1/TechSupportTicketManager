@@ -704,6 +704,11 @@ public static class TicketSearch
             f.Ok(unparsedError.StartsWith("непонятный ответ сервера") && unparsed.Resolved is null && !unparsed.Error.Contains("просмотрено")
                     && unparsed.Error == "Исполнитель «максимов»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP 403), а заявки не прочитались:\n" + unparsedError,
                 "заявки 200, но не разобраны: «заявки не прочитались» + текст непонятного ответа, код — справочника (403)", () => unparsed.Error + " / клиент: " + unparsedError);
+            // и тело — вовсе не JSON (страница входа, обрыв): тоже «непонятный ответ», а не пустая страница (мутант 0.26-F)
+            tickets = _ => (200, "<html>вход</html>");
+            var notJson = client.GetTaskPeopleAsync(new TaskQuery()).GetAwaiter().GetResult();
+            f.Ok(notJson.Error.StartsWith("непонятный ответ сервера") && notJson.Rows.Count == 0,
+                "заявки 200, тело не JSON: непонятный ответ, не пустая страница", () => notJson.Error);
             special["максимов"] = (401, Denied);
             tickets = _ => (404, "{}");
             var ticketsError = client.GetTaskPeopleAsync(new TaskQuery()).GetAwaiter().GetResult().Error;
