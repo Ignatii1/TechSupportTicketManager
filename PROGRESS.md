@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-02)
 
-- **Rust layer 5 `rust-0.13.0`** (pre-release): the board's auto-sync, as TicketBoard.exe does — every `AutoSyncMinutes`
+- **Rust layer 5 `rust-0.13.0`** (pre-release, exe 13 217 792 bytes, +146 KB from 0.12.0): the board's auto-sync, as TicketBoard.exe does — every `AutoSyncMinutes`
   (first pass after 15 s, one timer with the auto-export) quietly: statuses and people on the cards, new tickets on me on
   top of «Входящие», closed ones → a Windows notification (click → the F5 question) and the title counter, reopened back
   from «Готово», handed over → «больше не на вас», foreign comments → badge + notification, «прочитано» only by a person's
@@ -15,7 +15,7 @@ add a short entry there when you finish; don't read it unless you need the why.
   three cards + wiring + a fix card (tester + builder), four reviews — 10 findings and 7 test gaps fixed with a red check
   each; the lead's final check: 4 of 5 fixed (one rejected as a deliberate difference); mutant gaps closed, the rest
   equivalent or Windows-only (`docs/HISTORY.md`, 2026-12-02).
-  Not verified: the real balloon and its click on Windows (ponytail on Slint 1.18's tray window), the timer, focus.
+  Slint's tray window is found on Windows CI (check 29); not verified: the real balloon and its click, the timer, focus.
   **Next:** the user's Windows check (0л below); then layer 6 — the two writes to Intraservice, a comment
   and a status on a hand move (`docs/ROADMAP.md`).
 - **Rust layer 4.5 `rust-0.12.0`** (pre-release, exe 13 071 872 bytes, +150 KB from 0.11.0): the auto-export of closed tickets and the mirror, as
