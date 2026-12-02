@@ -86,6 +86,9 @@ pub(super) struct Finder {
     services: Option<Vec<Ref>>,
     /// Сервисы — не весь справочник (назначенные, из заявок): подписи без отступов, вложенные могут не все войти.
     services_partial: bool,
+    /// Строки списка сервисов после «— любой —»: `services`, отфильтрованные «частью названия» (плюс выбранный, если скрыт).
+    /// Номер строки в окне — номер здесь, а не в `services` (`ServiceChoices` у C#).
+    shown_services: Vec<Ref>,
     /// Под полем сервиса: какой это список или почему он пуст.
     service_note: String,
     types: Option<Vec<Ref>>,
@@ -99,6 +102,20 @@ pub(super) struct Finder {
 }
 
 impl Finder {
+    /// Список сервисов под текст «части названия»: выбранный сервис остаётся в списке, даже когда под текст не подошёл, —
+    /// сразу после «— любой —» (`FillChoices`).
+    fn show_services(&mut self, text: &str, chosen: i32) {
+        let all = self.services.as_deref().unwrap_or_default();
+        let (mut shown, _) = search::filter_services(all, text, self.services_partial);
+        if chosen > 0
+            && shown.iter().all(|s| s.id != chosen)
+            && let Some(kept) = all.iter().find(|s| s.id == chosen)
+        {
+            shown.insert(0, kept.clone());
+        }
+        self.shown_services = shown;
+    }
+
     /// Справочник `name` прочитан (None) или нет (почему) — строка над условиями (`Notes` у C#) следует за этим.
     fn failed(&mut self, name: &'static str, why: Option<String>) {
         self.failures.retain(|(n, _)| *n != name);
@@ -237,9 +254,8 @@ pub(super) enum Found {
 
 /// Условия из окна; выбор в списках — номерами справочников (`Finder`).
 fn form_of(w: &SearchWindow, f: &Finder) -> SearchFilter {
-    let pick = |list: &Option<Vec<Ref>>, index: i32| -> i32 {
-        usize::try_from(index - 1).ok().and_then(|i| list.as_ref()?.get(i)).map_or(0, |r| r.id)
-    };
+    let pick = |list: &[Ref], index: i32| -> i32 { usize::try_from(index - 1).ok().and_then(|i| list.get(i)).map_or(0, |r| r.id) };
+    let list = |l: &Option<Vec<Ref>>| l.as_deref().unwrap_or_default().to_vec();
     let (status, status_id) = match w.get_status_index() {
         1 => (SearchStatus::Closed, 0),
         2 => (SearchStatus::Open, 0),
@@ -257,25 +273,24 @@ fn form_of(w: &SearchWindow, f: &Finder) -> SearchFilter {
         observer: w.get_observer().into(),
         status,
         status_id,
-        service_id: pick(&f.services, w.get_service_index()),
+        service_id: pick(&f.shown_services, w.get_service_index()),
         with_children: w.get_with_children(),
-        type_id: pick(&f.types, w.get_type_index()),
+        type_id: pick(&list(&f.types), w.get_type_index()),
         created_from: w.get_created_from().into(),
         created_to: w.get_created_to().into(),
         changed_from: w.get_changed_from().into(),
         changed_to: w.get_changed_to().into(),
         closed_from: w.get_closed_from().into(),
         closed_to: w.get_closed_to().into(),
-        saved_filter_id: pick(&f.filters, w.get_filter_index()),
+        saved_filter_id: pick(&list(&f.filters), w.get_filter_index()),
         include_archived: w.get_archived(),
     }
 }
 
 /// Условия — в окно; чего нет в списке (не загрузился, нет такого) — «любой» (`SelectWanted`).
 fn set_form(w: &SearchWindow, filter: &SearchFilter, f: &Finder) {
-    let place = |list: &Option<Vec<Ref>>, id: i32| -> i32 {
-        list.as_ref().and_then(|l| l.iter().position(|r| r.id == id && id > 0)).map_or(0, |i| i as i32 + 1)
-    };
+    let place = |list: &[Ref], id: i32| -> i32 { list.iter().position(|r| r.id == id && id > 0).map_or(0, |i| i as i32 + 1) };
+    let list = |l: &Option<Vec<Ref>>| l.as_deref().unwrap_or_default().to_vec();
     w.set_words(filter.words.as_str().into());
     w.set_mine(filter.mine);
     w.set_executor(filter.executor.as_str().into());
@@ -288,10 +303,10 @@ fn set_form(w: &SearchWindow, filter: &SearchFilter, f: &Finder) {
         SearchStatus::Open => 2,
         SearchStatus::One => f.statuses.as_ref().and_then(|l| l.iter().position(|s| s.id == filter.status_id)).map_or(0, |i| i as i32 + 3),
     });
-    w.set_service_index(place(&f.services, filter.service_id));
+    w.set_service_index(place(&f.shown_services, filter.service_id));
     w.set_with_children(filter.with_children);
-    w.set_type_index(place(&f.types, filter.type_id));
-    w.set_filter_index(place(&f.filters, filter.saved_filter_id));
+    w.set_type_index(place(&list(&f.types), filter.type_id));
+    w.set_filter_index(place(&list(&f.filters), filter.saved_filter_id));
     w.set_created_from(filter.created_from.as_str().into());
     w.set_created_to(filter.created_to.as_str().into());
     w.set_changed_from(filter.changed_from.as_str().into());
@@ -299,6 +314,14 @@ fn set_form(w: &SearchWindow, filter: &SearchFilter, f: &Finder) {
     w.set_closed_from(filter.closed_from.as_str().into());
     w.set_closed_to(filter.closed_to.as_str().into());
     w.set_archived(filter.include_archived);
+}
+
+/// Условия — в окно вместе со списком сервисов: условие, скрытое набранным текстом, остаётся в списке сразу после
+/// «— любой —» (`_wanted` → `FillChoices`), а не сужается молча до «любой».
+fn apply_form(w: &SearchWindow, filter: &SearchFilter, f: &mut Finder) {
+    f.show_services(&w.get_service_search(), filter.service_id);
+    show_choices(w, f);
+    set_form(w, filter, f);
 }
 
 /// Списки выбора из справочников (`FillChoices`): непрочитанные — только «любой» / «нет».
@@ -310,9 +333,8 @@ fn show_choices(w: &SearchWindow, f: &Finder) {
     let mut services = vec!["— любой —".to_string()];
     // неполный список: родителя в нём может не быть — без отступов, иначе вложенный выглядел бы вложенным в соседа
     services.extend(
-        f.services
+        f.shown_services
             .iter()
-            .flatten()
             .map(|s| if f.services_partial { search::service_label(&Ref { path: None, ..s.clone() }) } else { search::service_label(s) }),
     );
     w.set_service_choices(model(services));
@@ -358,7 +380,7 @@ impl App {
             match words {
                 Some(words) => {
                     st.finder.quick = true;
-                    set_form(s, &SearchFilter::quick(words), &st.finder);
+                    apply_form(s, &SearchFilter::quick(words), &mut st.finder);
                     s.set_limit(search::DEFAULT_LIMIT.into()); // «не больше» — тоже по умолчанию (`new SearchFilter(Words: …)`)
                 }
                 // показанное окно только выходит вперёд; спрятанное человеком после быстрого поиска — с условиями последнего
@@ -366,7 +388,7 @@ impl App {
                 None if st.finder.quick && !s.window().is_visible() => {
                     st.finder.quick = false;
                     let last = st.finder.last.clone().unwrap_or_else(SearchFilter::usual);
-                    set_form(s, &last, &st.finder);
+                    apply_form(s, &last, &mut st.finder);
                     s.set_limit(st.finder.last_limit.map_or_else(|| search::DEFAULT_LIMIT.into(), |l| l.to_string()).into());
                     st.finder.start_over();
                 }
@@ -958,6 +980,8 @@ impl App {
                         }
                         None => {}
                     }
+                    // пришедший список применяет текст поля, ничего не выбирая
+                    f.show_services(&s.get_service_search(), wanted.service_id);
                     let f = &*f;
                     show_choices(s, f);
                     set_form(s, &wanted, f);
@@ -1164,10 +1188,13 @@ impl App {
         let (sw, state) = (self.finder.as_weak(), self.state.clone());
         self.finder.on_clear(move || {
             let Some(s) = sw.upgrade() else { return };
-            set_form(&s, &SearchFilter::default(), &state.borrow().finder);
+            s.set_service_search("".into());
             s.set_limit(search::DEFAULT_LIMIT.into());
             {
                 let mut st = state.borrow_mut();
+                st.finder.show_services("", 0);
+                show_choices(&s, &st.finder);
+                set_form(&s, &SearchFilter::default(), &st.finder);
                 st.finder.stale = true; // условия сброшены, а список на экране — по прежним
                 st.finder.message.clear();
             }
@@ -1177,6 +1204,28 @@ impl App {
         self.finder.on_edited(move || {
             let Some(s) = sw.upgrade() else { return };
             state.borrow_mut().finder.stale = true;
+            App::show_finder_state(&s, &state.borrow());
+        });
+        // ввод в «часть названия»: список перестраивается, выбор остаётся; единственный найденный выбирается как щелчком
+        let (sw, state) = (self.finder.as_weak(), self.state.clone());
+        self.finder.on_service_search_edited(move |text| {
+            let Some(s) = sw.upgrade() else { return };
+            {
+                let mut st = state.borrow_mut();
+                let f = &mut st.finder;
+                let wanted = form_of(&s, f);
+                f.show_services(&text, wanted.service_id);
+                show_choices(&s, f);
+                set_form(&s, &wanted, f);
+                let all = f.services.as_deref().unwrap_or_default();
+                if let [only] = search::filter_services(all, &text, f.services_partial).1[..]
+                    && only != wanted.service_id
+                    && let Some(i) = f.shown_services.iter().position(|r| r.id == only)
+                {
+                    s.set_service_index(i as i32 + 1);
+                    f.stale = true;
+                }
+            }
             App::show_finder_state(&s, &state.borrow());
         });
         let sw = self.finder.as_weak();
@@ -1286,6 +1335,7 @@ impl App {
             f.statuses = None;
             f.services = None;
             f.services_partial = false;
+            f.shown_services.clear();
             f.service_note.clear();
             f.types = None;
             f.filters = None;

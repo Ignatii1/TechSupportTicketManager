@@ -1,11 +1,13 @@
 //! Форма поиска без окна (`TicketSearch.cs`): даты полей «с» и «по» → период.
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::{Days, NaiveDate};
 
-use crate::intraservice::errors::capped;
+use crate::intraservice::errors::{self, capped};
 use crate::intraservice::query::{DateSpan, TaskQuery};
 use crate::intraservice::{Client, Found, Ref, SearchPage, Status};
-use crate::rules::ClosedNames;
+use crate::rules::{self, ClosedNames};
 
 /// Число из цифр ASCII ровно такой длины (как точные форматы .NET: ни знака, ни пробела, ни чужих цифр).
 fn digits(s: &str, min: usize, max: usize) -> Option<u32> {
@@ -203,6 +205,19 @@ pub fn resolve(client: &Client, f: &SearchFilter, statuses: &[Status], services:
         Vec::new()
     };
 
+    // условия без людей: по ним ищется человек среди заявок, когда справочник сотрудников закрыт
+    let rest = TaskQuery {
+        status_ids: status_ids.clone(),
+        search: words.to_string(),
+        service_ids: service_ids.clone(),
+        type_ids: if f.type_id > 0 { vec![f.type_id] } else { Vec::new() },
+        created,
+        changed,
+        closed: closed_span,
+        filter_id: (f.saved_filter_id > 0).then_some(f.saved_filter_id),
+        include_archived: f.include_archived,
+        ..TaskQuery::default()
+    };
     let mut notes = Vec::new();
     let mut executors = Vec::new();
     let mut observers = Vec::new();
@@ -216,14 +231,14 @@ pub fn resolve(client: &Client, f: &SearchFilter, statuses: &[Status], services:
         }
     }
     if !f.executor.trim().is_empty() {
-        executors.extend(find_people(client, f.executor.trim(), "Исполнитель", &TaskQuery::default(), &mut notes)?);
+        executors.extend(find_people(client, f.executor.trim(), "Исполнитель", &rest, &mut notes)?);
     }
     let mut creators = Vec::new();
     if !f.creator.trim().is_empty() {
-        creators = find_people(client, f.creator.trim(), "Заявитель", &TaskQuery::default(), &mut notes)?;
+        creators = find_people(client, f.creator.trim(), "Заявитель", &rest, &mut notes)?;
     }
     if !f.observer.trim().is_empty() {
-        observers.extend(find_people(client, f.observer.trim(), "Наблюдатель", &TaskQuery::default(), &mut notes)?);
+        observers.extend(find_people(client, f.observer.trim(), "Наблюдатель", &rest, &mut notes)?);
     }
 
     let query = TaskQuery {
@@ -313,10 +328,18 @@ fn distinct(ids: Vec<i32>) -> Vec<i32> {
 }
 
 /// Номера сотрудников, чьё имя содержит text. Никого или слишком много — ошибка: молча искать «по всем Ивановым» или «ни по
-/// кому» значило бы показать не то, что просили (`FindPeopleAsync`).
-fn find_people(client: &Client, text: &str, label: &str, _rest: &TaskQuery, notes: &mut Vec<String>) -> Result<Vec<i32>, String> {
-    let (users, total) =
-        client.find_users(text, MAX_USERS_PER_NAME).map_err(|e| format!("{label} «{text}»: не удалось найти сотрудника\n{e}"))?;
+/// кому» значило бы показать не то, что просили. Справочник закрыт (401, 403, 500 — так сервер отказывает) — человек ищется
+/// среди людей последних заявок по остальным условиям (`rest`, без людей) (`FindPeopleAsync`).
+fn find_people(client: &Client, text: &str, label: &str, rest: &TaskQuery, notes: &mut Vec<String>) -> Result<Vec<i32>, String> {
+    let (users, total) = match client.find_users(text, MAX_USERS_PER_NAME) {
+        Ok(found) => found,
+        Err(e) => {
+            return match errors::http_code(&e) {
+                Some(code @ (401 | 403 | 500)) => find_people_in_tasks(client, text, label, rest, notes, code),
+                _ => Err(format!("{label} «{text}»: не удалось найти сотрудника\n{e}")),
+            };
+        }
+    };
     if users.is_empty() {
         return Err(format!("{label} «{text}»: такого сотрудника не нашёл — достаточно части фамилии, но верной"));
     }
@@ -332,19 +355,132 @@ fn find_people(client: &Client, text: &str, label: &str, _rest: &TaskQuery, note
     Ok(users.iter().map(|u| u.id).collect())
 }
 
-/// Сервисы по части названия (`TicketSearch.FilterServices`): (показанные, найденные). ЗАГЛУШКА карточки 0.26-2.
-pub fn filter_services(_services: &[Ref], _text: &str, _partial: bool) -> (Vec<Ref>, Vec<i32>) {
-    (Vec::new(), Vec::new())
+/// Человек среди людей последних заявок по условиям `rest` (`FindPeopleInTasksAsync`).
+fn find_people_in_tasks(
+    client: &Client,
+    text: &str,
+    label: &str,
+    rest: &TaskQuery,
+    notes: &mut Vec<String>,
+    code: u16,
+) -> Result<Vec<i32>, String> {
+    let rows = client.get_task_people(rest).map_err(|e| {
+        format!(
+            "{label} «{text}»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP {code}), а заявки не прочитались:\n{e}"
+        )
+    })?;
+    // номер — один человек, а имён у него в заявках бывает несколько («Иванов И.», «Иванов Иван»): берём самое полное
+    let mut found: Vec<(i32, String)> = Vec::new();
+    for (id, name) in people_of(&rows).into_iter().filter(|(_, n)| name_matches(text, n)) {
+        match found.iter_mut().find(|(i, _)| *i == id) {
+            Some(best) => {
+                if name.encode_utf16().count() > best.1.encode_utf16().count() {
+                    best.1 = name;
+                }
+            }
+            None => found.push((id, name)),
+        }
+    }
+    if found.is_empty() {
+        return Err(format!(
+            "{label} «{text}»: справочник сотрудников вашей учётной записи закрыт (HTTP {code}), а в последних заявках по остальным условиям \
+             (просмотрено: {}) такого нет — сузьте условия (сервис, период) или задайте его сохранённым фильтром Интрасервиса",
+            rows.len()
+        ));
+    }
+    if found.len() > MAX_USERS_PER_NAME as usize {
+        return Err(format!("{label} «{text}»: подходит больше {MAX_USERS_PER_NAME} сотрудников — уточните"));
+    }
+    notes.push(if found.len() == 1 {
+        format!("{label}: {} (по заявкам — справочник сотрудников закрыт)", found[0].1)
+    } else {
+        let names: Vec<&str> = found.iter().map(|(_, n)| n.as_str()).collect();
+        format!("{label} «{text}»: по заявкам подошли {} — {} (справочник сотрудников закрыт)", found.len(), names.join(", "))
+    });
+    Ok(found.into_iter().map(|(id, _)| id).collect())
 }
 
-/// Набранное имя подходит имени из заявки (`TicketSearch.NameMatches`). ЗАГЛУШКА карточки 0.26-2.
-pub fn name_matches(_typed: &str, _name: &str) -> bool {
-    false
+/// «ё» и «е» не различаются (`Fold`); регистр — потом, `rules::fold`.
+fn fold_yo(s: &str) -> String {
+    s.replace('ё', "е").replace('Ё', "Е")
 }
 
-/// Пары «номер — имя» из строк заявок (`TicketSearch.PeopleOf`). ЗАГЛУШКА карточки 0.26-2.
-pub fn people_of(_rows: &[Found]) -> Vec<(i32, String)> {
-    Vec::new()
+/// Сервисы по части названия (`TicketSearch.FilterServices`): каждое слово text — часть цепочки «названия родителей из
+/// списка, затем своё». Найденные — номера подошедших; показанные — они же и (в полном списке) их родители, в порядке
+/// списка. Пусто — всё как есть.
+pub fn filter_services(services: &[Ref], text: &str, partial: bool) -> (Vec<Ref>, Vec<i32>) {
+    let words: Vec<String> = text.split_whitespace().map(|w| rules::fold(&fold_yo(w))).collect();
+    if words.is_empty() {
+        return (services.to_vec(), Vec::new());
+    }
+    let mut by_id: HashMap<i32, &Ref> = HashMap::new();
+    for s in services {
+        by_id.entry(s.id).or_insert(s);
+    }
+    let mut matched = Vec::new();
+    let mut wanted: HashSet<i32> = HashSet::new();
+    for s in services {
+        let mut parents: Vec<i32> = Vec::new();
+        for part in s.path.as_deref().unwrap_or("").split('|') {
+            let id = part.trim().parse::<i32>().unwrap_or(0);
+            if id > 0 && id != s.id && !parents.contains(&id) && by_id.contains_key(&id) {
+                parents.push(id);
+            }
+        }
+        let names: Vec<&str> = parents.iter().map(|id| by_id[id].name.as_str()).chain([s.name.as_str()]).collect();
+        let chain = rules::fold(&fold_yo(&names.join(" ")));
+        if !words.iter().all(|w| chain.contains(w.as_str())) {
+            continue;
+        }
+        matched.push(s.id);
+        wanted.insert(s.id);
+        if !partial {
+            wanted.extend(parents);
+        }
+    }
+    let mut seen = HashSet::new();
+    (services.iter().filter(|s| wanted.contains(&s.id) && seen.insert(s.id)).cloned().collect(), matched)
+}
+
+/// Набранное имя подходит имени из заявки («Иванов И. И.»): слова по местам, слово имени начинается со слова запроса, а
+/// имя из одной буквы — инициал — подходит любому слову запроса на эту букву (`TicketSearch.NameMatches`).
+pub fn name_matches(typed: &str, name: &str) -> bool {
+    let tokens =
+        |s: &str| -> Vec<String> { fold_yo(s).split([' ', '\t', '\r', '\n', '.']).filter(|t| !t.is_empty()).map(rules::fold).collect() };
+    let (t, n) = (tokens(typed), tokens(name));
+    if t.is_empty() || t.len() > n.len() {
+        return false;
+    }
+    t.iter().zip(&n).all(|(t, n)| n.starts_with(t.as_str()) || (n.chars().count() == 1 && t.starts_with(n.as_str())))
+}
+
+/// Пары «номер — имя» из строк заявок: инициатор, исполнители, наблюдатели. Список имён («а, б») стоит рядом со списком
+/// номеров по месту — только когда их поровну; иначе этой роли в строке нет. Без повторов, в порядке появления
+/// (`TicketSearch.PeopleOf`).
+pub fn people_of(rows: &[Found]) -> Vec<(i32, String)> {
+    let mut people: Vec<(i32, String)> = Vec::new();
+    let mut add = |id: i32, name: &str| {
+        let pair = (id, name.to_string());
+        if !people.contains(&pair) {
+            people.push(pair);
+        }
+    };
+    for row in rows {
+        if let (Some(id), Some(name)) = (row.creator_id, row.creator.as_deref().filter(|c| !c.trim().is_empty())) {
+            add(id, name.trim());
+        }
+        for (names, ids) in [(&row.executors, &row.executor_ids), (&row.observers, &row.observer_ids)] {
+            let (Some(names), Some(ids)) = (names.as_deref().filter(|n| !n.trim().is_empty()), ids) else { continue };
+            let list: Vec<&str> = names.split(',').map(str::trim).collect();
+            if list.len() != ids.len() {
+                continue;
+            }
+            for (id, name) in ids.iter().zip(list) {
+                add(*id, name);
+            }
+        }
+    }
+    people
 }
 
 /// «Сервис · тип» строки списка (`FoundTicketViewModel.Service`).

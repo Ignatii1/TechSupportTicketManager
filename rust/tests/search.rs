@@ -349,11 +349,12 @@ fn a_total_above_ten_is_too_many_even_if_few_rows_came() {
 
 #[test]
 fn a_server_failure_while_looking_for_a_person_is_an_error_with_its_text() {
+    // 401, 403 и 500 — отказ справочника, тогда ищем по заявкам (раунд 0.26); другой сбой — ошибка с его текстом, как раньше
     let (url, seen) =
-        route(|path| if path.starts_with("/api/user?") { Reply::new(500, "text/plain", "") } else { Reply::json(EMPTY_TASKS) });
+        route(|path| if path.starts_with("/api/user?") { Reply::new(404, "text/plain", "") } else { Reply::json(EMPTY_TASKS) });
     let client = Client::new(&url, "u", "p", Duration::from_secs(10));
     let e = resolve(&client, &filter(|f| f.executor = "максимов".into()), &statuses(), &[], &closed_names()).unwrap_err();
-    assert_eq!(e, "Исполнитель «максимов»: не удалось найти сотрудника\nошибка сервера (HTTP 500)");
+    assert_eq!(e, "Исполнитель «максимов»: не удалось найти сотрудника\nпо этому адресу нет API (HTTP 404)");
     assert_eq!(paths(&seen).len(), 1);
 }
 

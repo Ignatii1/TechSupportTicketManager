@@ -911,12 +911,37 @@ fn clear_empties_the_service_text(jobs: &Jobs) {
     let e = tree_env("svc-clear", jobs);
     e.open_and_load();
     let f = &e.app.finder;
+    fresh(&e); // «устарел» окно показывает только над списком
     type_service(f, "mark");
     f.invoke_clear();
     assert_eq!(f.get_service_search(), "", "поле очищено");
     assert_eq!(strings(f.get_service_choices()), v(&FULL_TREE), "весь список");
     assert_eq!(f.get_service_index(), 0, "сервис — «любой»");
     assert!(f.get_stale(), "условия сброшены — список на экране по прежним");
+}
+
+/// Восстановленные условия с сервисом, которого «часть названия» не показывает: сервис остаётся выбранным — строкой сразу
+/// после «— любой —» (C#: `_wanted` → `FillChoices`), а не молча «любой» (поиск стал бы шире).
+fn a_restored_service_hidden_by_the_text_stays_chosen(jobs: &Jobs) {
+    let e = tree_env("svc-restore", jobs);
+    e.open_and_load();
+    let f = &e.app.finder;
+    let sent = e.find(|f| f.set_service_index(4)); // «Другой»
+    assert!(sent.contains("ServiceIds=84"), "{sent}");
+    // быстрый поиск с доски — его условия без сервиса; потом текст, под который «Другой» не подходит (три найденных — без выбора)
+    let before = e.lists().len();
+    e.app.window.invoke_server_search("принтер".into());
+    e.wait("быстрый поиск ответил", || e.lists().len() > before && !f.get_busy());
+    type_service(f, "тсд");
+    assert!(!strings(f.get_service_choices()).contains(&"Другой".to_string()), "«Другой» под текст не подходит");
+    // окно закрыли и открыли из трея — условия до быстрого поиска, с «Другой» (показанное окно только выходит вперёд)
+    e.app.finder.invoke_cancel();
+    e.app.window.invoke_open_search();
+    let choices = strings(f.get_service_choices());
+    assert_eq!(choices[f.get_service_index() as usize], "Другой", "восстановленный сервис выбран: {choices:?}");
+    assert_eq!(f.get_service_index(), 1, "сразу после «— любой —»");
+    let sent = e.find(|_| {});
+    assert!(sent.contains("ServiceIds=84"), "поиск — с ним: {sent}");
 }
 
 /// Текст набран, пока список сервисов ещё читается: пришедший список фильтруется по нему, ничего не выбирая.
@@ -1011,6 +1036,7 @@ fn the_search_window_lists() {
         ("часть названия: один найденный выбирается", a_single_match_is_chosen_like_a_click),
         ("часть названия: неполный список — без родителей", a_partial_list_is_filtered_without_parents),
         ("«Очистить» чистит часть названия", clear_empties_the_service_text),
+        ("восстановленный сервис, скрытый текстом, остаётся выбранным", a_restored_service_hidden_by_the_text_stays_chosen),
         ("новый список сервисов применяет текст, ничего не выбирая", a_new_service_list_applies_the_text_without_choosing),
         ("строка показанного списка — нужный сервис", a_row_of_the_shown_list_is_the_right_service),
     ];

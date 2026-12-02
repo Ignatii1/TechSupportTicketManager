@@ -1561,6 +1561,11 @@ export component SearchWindow inherits Window {
 
                             Labeled {
                                 label: "Сервис";
+                                LineEdit {
+                                    text <=> root.service-search;
+                                    placeholder-text: "часть названия";
+                                    edited(text) => { root.service-search-edited(text); }
+                                }
                                 ComboBox {
                                     model: root.service-choices;
                                     current-index <=> root.service-index;

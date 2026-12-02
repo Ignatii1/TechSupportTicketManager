@@ -631,9 +631,22 @@ impl Client {
         (ordered, r.rows, String::new())
     }
 
-    /// Люди последних заявок по условиям (`GetTaskPeopleAsync`). ЗАГЛУШКА карточки 0.26-2.
-    pub fn get_task_people(&self, _query: &query::TaskQuery) -> Result<Vec<Found>, String> {
-        Ok(Vec::new())
+    /// Люди последних заявок по условиям — когда справочник сотрудников закрыт, а заявки видны (`GetTaskPeopleAsync`):
+    /// одна страница в `TASK_SERVICE_ROWS`, без счёта (400 — со счётом), срок 30 с. Свои поля — только без сохранённого
+    /// фильтра: с ним `to_url` уже просит `ROW_FIELDS`, где они есть.
+    pub fn get_task_people(&self, query: &query::TaskQuery) -> Result<Vec<Found>, String> {
+        let fields =
+            if query.filter_id.is_none() { "&fields=Id,Creator,CreatorId,Executors,ExecutorIds,Observers,ObserverIds" } else { "" };
+        let page = |counted: bool| {
+            let path = format!("{}{fields}", query.to_url(1, TASK_SERVICE_ROWS, false, counted));
+            self.get_within(&path, "по этому адресу нет API", "get_task_people", TASK_SERVICES_TIMEOUT)
+        };
+        let mut json = page(false);
+        if matches!(&json, Err(e) if errors::http_code(e) == Some(400)) {
+            json = page(true);
+        }
+        let json = json?;
+        parse::search(&json).map(|r| r.found).ok_or_else(|| self.unparsed(&json, "get_task_people"))
     }
 
     /// Типы заявок, с архивными (`GetTaskTypesAsync`).
