@@ -19,6 +19,9 @@ pub fn apply(t: &mut Ticket, n: i32, x: &Task, now: Date) {
         t.description = d.to_string();
     }
     t.external_status = Some(x.status.clone());
+    if x.changed.is_some() {
+        t.server_changed = x.changed; // в памяти: по нему заход решает, чью переписку читать
+    }
     apply_card(t, x);
     t.last_sync_at = Some(now);
 }

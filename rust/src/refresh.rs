@@ -30,6 +30,7 @@ pub fn new_card(f: &Found, settings: &Settings, now: Date) -> Ticket {
     t.executors = f.executors.clone();
     t.executor_group = f.executor_group.clone();
     t.comments_checked_for = f.changed;
+    t.server_changed = f.changed;
     t.comments_seen_at = f.changed.map(seen_from);
     t.assigned_to_me = Some(true);
     t

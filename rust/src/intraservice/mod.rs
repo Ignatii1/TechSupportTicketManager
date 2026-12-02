@@ -479,10 +479,18 @@ impl Client {
     /// статус, не попавший в фильтр, выбросил бы свои заявки), открытые — не закрытые по признакам и по `closed`, страницы по
     /// 200, не больше 10. Только чтение.
     pub fn my_open(&self, closed: &ClosedNames) -> MyOpen {
+        self.my_open_as(None, closed)
+    }
+
+    /// Мои открытые с известным «кто я» (`me`) — его не спрашивают; нет его — как `my_open`.
+    pub fn my_open_as(&self, me: Option<&User>, closed: &ClosedNames) -> MyOpen {
         let fail = |error: String| MyOpen { error, ..MyOpen::default() };
-        let me = match self.get_current_user() {
-            Ok(me) => me,
-            Err(e) => return fail(e),
+        let me = match me {
+            Some(me) => me.clone(),
+            None => match self.get_current_user() {
+                Ok(me) => me,
+                Err(e) => return fail(e),
+            },
         };
         let statuses = match self.get_statuses() {
             Ok(s) => s,
