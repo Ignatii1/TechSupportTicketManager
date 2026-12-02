@@ -322,6 +322,10 @@ pub struct Ticket {
     pub unread_comments: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_to_me: Option<bool>,
+    /// `Changed` заявки, который видела доска (`ServerChanged`, `[JsonIgnore]`): только в памяти — ставит синхронизация
+    /// (`sync::apply`) и новая карточка из списка; по нему автообновление решает, перечитывать ли переписку.
+    #[serde(skip)]
+    pub server_changed: Option<Date>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -387,6 +391,7 @@ impl Ticket {
             comments_seen_at: None,
             unread_comments: 0,
             assigned_to_me: None,
+            server_changed: None,
             notes: Vec::new(),
             other: Map::new(),
         }

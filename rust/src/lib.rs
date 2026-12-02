@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod autoexport;
+pub mod autosync;
 pub mod board;
 pub mod capture;
 pub mod clipboard;

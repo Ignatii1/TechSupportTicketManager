@@ -350,7 +350,7 @@ public sealed partial class MainViewModel
 
     /// <summary>Кто теперь на заявке: исполнители (и группа), а без них — группа: вернули в очередь группы — тоже ответ.
     /// Себя не называем: раз передали, «я» в исполнителях — только не освежённое поле (сервер его не прислал).</summary>
-    private static string WhoNow(Ticket t, IntraserviceUser? me)
+    internal static string WhoNow(Ticket t, IntraserviceUser? me)
     {
         var others = (t.Executors ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .Where(name => me is null || !AutoSyncRules.SameName(name, me.Name)).ToList();
@@ -373,7 +373,7 @@ public sealed partial class MainViewModel
         Lines(commented, c => $"{c.Ticket.DisplayNumber} {c.Comments[0].Author}: {OneLine(c.Comments[0].Comment!, 80)}");
 
     /// <summary>Текст одной строкой, не длиннее max: переводы строк и повторные пробелы — в один пробел.</summary>
-    private static string OneLine(string s, int max)
+    internal static string OneLine(string s, int max)
     {
         var line = string.Join(" ", s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return line.Length > max ? line[..max] + "…" : line;

@@ -174,7 +174,7 @@ pub fn fold(s: &str) -> String {
 }
 
 /// Названия закрытых статусов (`ClosedStatusNames`; правятся руками: пустые и пробелы — не в счёт, регистр — тоже).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClosedNames(HashMap<String, String>);
 
 impl ClosedNames {
