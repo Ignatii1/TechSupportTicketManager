@@ -218,6 +218,20 @@ fn a_list_row_updates_status_and_people_but_not_the_card_fields() {
 }
 
 #[test]
+fn a_list_row_names_an_untitled_card_and_brings_the_requester_contacts() {
+    // `AsTask`: название (пока у карточки автоматическое «Заявка #N»), телефон и почта инициатора — из строки
+    let mut c = card(101, Status::Inbox);
+    c.title = ticketboard::intraservice::auto_title(101);
+    let mut board = Board::new(vec![c]);
+    let found =
+        Found { creator_phone: Some("+7 900 000-00-00".into()), creator_email: Some("petrova@example.ru".into()), ..row(101, Some(t(10))) };
+    run(&mut board, list(vec![found]), &mut Memory::default(), SAVED_EMPTY);
+    let c = card_of(&board, 101);
+    assert_eq!(c.title, "Моя 101");
+    assert_eq!((c.creator_phone.as_deref(), c.creator_email.as_deref()), (Some("+7 900 000-00-00"), Some("petrova@example.ru")));
+}
+
+#[test]
 fn a_cut_description_is_repaired_from_the_list_row() {
     let mut c = card(102, Status::InProgress);
     c.description = "Заказостаток  10".into(); // что оставил разбор до 0.15.1
@@ -624,6 +638,37 @@ fn a_badge_that_did_not_grow_is_not_news() {
     let r = run(&mut board, f, &mut Memory::default(), SAVED_EMPTY);
     assert_eq!(card_of(&board, 106).unread_comments, 1, "бейдж пересчитан");
     assert!(r.news.commented.is_empty(), "число не выросло — тихо");
+}
+
+#[test]
+fn a_badge_that_stayed_the_same_is_not_news() {
+    let mut w = watched(106, Status::Inbox);
+    w.unread_comments = 1;
+    let mut board = Board::new(vec![w]);
+    let mut f = list(vec![row(106, Some(t(200)))]);
+    f.lifetimes = vec![(106, t(200), Ok(page(vec![colleague(t(160), "Один")])))];
+    let r = run(&mut board, f, &mut Memory::default(), SAVED_EMPTY);
+    assert_eq!(card_of(&board, 106).unread_comments, 1);
+    assert_eq!(r.news.commented, [], "столько же, сколько было, — не новость");
+}
+
+#[test]
+fn a_negative_badge_from_the_file_counts_as_none() {
+    // `UnreadComments` в tickets.json правили руками: меньше нуля — как ноль (у C# `Skip` с отрицательным — все)
+    let pass = |events: Vec<Event>| {
+        let mut w = watched(106, Status::Inbox);
+        w.unread_comments = -3;
+        let mut board = Board::new(vec![w]);
+        let mut f = list(vec![row(106, Some(t(200)))]);
+        f.lifetimes = vec![(106, t(200), Ok(page(events)))];
+        let r = run(&mut board, f, &mut Memory::default(), SAVED_EMPTY);
+        (card_of(&board, 106).unread_comments, r.news.commented)
+    };
+    let e = colleague(t(160), "Один");
+    let (count, news) = pass(vec![e.clone()]);
+    assert_eq!((count, news.len()), (1, 1));
+    assert_eq!(news[0].1, [e], "новость — этот комментарий");
+    assert_eq!(pass(vec![]), (0, vec![]), "комментариев нет — бейдж ноль, тихо");
 }
 
 #[test]

@@ -170,9 +170,6 @@ impl App {
                 App::show_sync_state(w, &state.borrow());
             }
         }
-        if w.get_selected_key() == selected.as_str() {
-            App::show_panel_in(w, &state.borrow(), false);
-        }
         if reread {
             App::quiet_read(w, state, inbox, &selected, true);
         }
@@ -294,6 +291,9 @@ impl App {
                 }
             }
             st.dirty |= !keys.is_empty();
+            // свой файл — уже этой учётной записи, иначе следующий запуск забудет снова (у C# — `AutoSyncAccount` сразу на
+            // диск); списка ещё нет — запишет первый заход
+            save_skip(st);
         }
     }
 }

@@ -193,9 +193,12 @@ fn both_lists_count_because_the_two_apps_take_turns() {
     );
     assert_eq!(start(dir.path(), &settings(Some(&[8]), Some(OTHER))), started(Some(&[1, 3]), false), "его список — другой учётной записи");
     assert_eq!(start(dir.path(), &settings(None, Some(&current()))), started(Some(&[1, 3]), false), "у TicketBoard.exe списка нет");
-    // свой файл — другой учётной записи, а список TicketBoard.exe — этой: берётся он, «была моей» забывается
+    // свой файл — другой учётной записи, а TicketBoard.exe записал эту: берётся его список, а «была моей» он забыл сам, когда
+    // менял учётную запись (`ApplySettings`) — забыть снова значило бы забывать на каждом запуске (свой файл перепишется
+    // только с переменой списка)
     own_file(&dir, OTHER, &[1]);
-    assert_eq!(start(dir.path(), &settings(Some(&[5]), Some(&current()))), started(Some(&[5]), true));
+    assert_eq!(start(dir.path(), &settings(Some(&[5]), Some(&current()))), started(Some(&[5]), false));
+    assert_eq!(start(dir.path(), &settings(None, Some(&current()))), started(None, false), "сменил, а зайти ещё не успел");
 }
 
 // ---------- удалили с доски, вернули руками ----------

@@ -239,7 +239,7 @@ fn apply_comments(
         memory.comments_failed.remove(id);
         for key in keys {
             let Some(t) = board.find_mut(key) else { continue };
-            let before = t.unread_comments;
+            let before = t.unread_comments.max(0); // правили tickets.json руками — меньше нуля как ноль
             let u = rules::unread(&page.events, t.comments_seen_at, fetched.mine.me.as_ref());
             (t.comments_seen_at, t.unread_comments, t.comments_checked_for) = (u.seen, u.count as i32, Some(*changed));
             if u.count as i32 > before {
@@ -313,8 +313,6 @@ pub fn newest_comment(page: &LifetimePage) -> Option<Date> {
 /// «Прочитано» одной карточки (`MarkCommentsSeen`): «прочитано до» — не раньше `newest` (нет его или он не новее — как было),
 /// бейдж всегда гаснет.
 pub fn mark_seen(t: &mut Ticket, newest: Option<Date>) {
-    if let Some(n) = newest.filter(|n| t.comments_seen_at.is_none_or(|s| *n > s)) {
-        t.comments_seen_at = Some(n);
-    }
+    t.comments_seen_at = newest.max(t.comments_seen_at); // равные — прежняя (как `>` у C#)
     t.unread_comments = 0;
 }

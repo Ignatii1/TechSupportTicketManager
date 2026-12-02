@@ -52,7 +52,7 @@ impl Reply {
 }
 
 /// Поддельный сервер с маршрутами: `answer` получает путь запроса (с параметрами) и решает, что ответить. Заголовки
-/// каждого запроса записываются по порядку.
+/// каждого запроса записываются по порядку. Запросы — по одному: следующий ждёт, пока не ответят на прошлый.
 pub fn route(answer: impl Fn(&str) -> Reply + Send + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
@@ -60,55 +60,76 @@ pub fn route(answer: impl Fn(&str) -> Reply + Send + 'static) -> (String, Arc<Mu
     let seen2 = seen.clone();
     thread::spawn(move || {
         for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
-            let mut head = Vec::new();
-            let mut byte = [0u8; 1];
-            while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
-                head.push(byte[0]);
-            }
-            let head = String::from_utf8_lossy(&head).into_owned();
-            seen2.lock().unwrap().push(head.clone());
-            let path = head.split(' ').nth(1).unwrap_or("").to_string();
-            let reply = answer(&path);
-            thread::sleep(reply.delay);
-            let reason = match reply.code {
-                200 => "OK",
-                302 => "Found",
-                401 => "Unauthorized",
-                403 => "Forbidden",
-                404 => "Not Found",
-                _ => "Error",
-            };
-            let location = reply.location.as_deref().map(|l| format!("Location: {l}\r\n")).unwrap_or_default();
-            let _ = write!(
-                stream,
-                "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n",
-                reply.code,
-                reply.content_type,
-                reply.body.len()
-            );
-            match reply.sent {
-                None => {
-                    let _ = stream.write_all(&reply.body);
-                }
-                Some(n) if reply.hang_up => {
-                    let _ = stream.write_all(&reply.body[..n]);
-                    let _ = stream.flush();
-                    let _ = stream.shutdown(std::net::Shutdown::Both);
-                }
-                Some(n) => {
-                    let _ = stream.write_all(&reply.body[..n]);
-                    let _ = stream.flush();
-                    // замолчало, не закрыв соединение: срок клиента истечёт раньше
-                    thread::spawn(move || {
-                        thread::sleep(Duration::from_secs(10));
-                        drop(stream);
-                    });
-                }
-            }
+            let Ok(stream) = stream else { return };
+            reply_to(stream, &answer, &seen2);
         }
     });
     (url, seen)
+}
+
+/// То же, но каждый запрос — в своём потоке: ответ, который `answer` придержал, не задерживает остальные.
+pub fn route_parallel(answer: impl Fn(&str) -> Reply + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (seen2, answer) = (seen.clone(), Arc::new(answer));
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { return };
+            let (answer, seen) = (answer.clone(), seen2.clone());
+            thread::spawn(move || reply_to(stream, &*answer, &seen));
+        }
+    });
+    (url, seen)
+}
+
+/// Один запрос: заголовки — в `seen`, ответ — какой решил `answer`.
+fn reply_to(mut stream: std::net::TcpStream, answer: &dyn Fn(&str) -> Reply, seen: &Mutex<Vec<String>>) {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&head).into_owned();
+    seen.lock().unwrap().push(head.clone());
+    let path = head.split(' ').nth(1).unwrap_or("").to_string();
+    let reply = answer(&path);
+    thread::sleep(reply.delay);
+    let reason = match reply.code {
+        200 => "OK",
+        302 => "Found",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        _ => "Error",
+    };
+    let location = reply.location.as_deref().map(|l| format!("Location: {l}\r\n")).unwrap_or_default();
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        reply.code,
+        reply.content_type,
+        reply.body.len()
+    );
+    match reply.sent {
+        None => {
+            let _ = stream.write_all(&reply.body);
+        }
+        Some(n) if reply.hang_up => {
+            let _ = stream.write_all(&reply.body[..n]);
+            let _ = stream.flush();
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        Some(n) => {
+            let _ = stream.write_all(&reply.body[..n]);
+            let _ = stream.flush();
+            // замолчало, не закрыв соединение: срок клиента истечёт раньше
+            thread::spawn(move || {
+                thread::sleep(Duration::from_secs(10));
+                drop(stream);
+            });
+        }
+    }
 }
 
 /// Поддельный сервер: на каждый запрос — один и тот же ответ. `delay` — молчать перед ответом.

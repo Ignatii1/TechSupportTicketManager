@@ -13,14 +13,14 @@
 mod common;
 
 use common::window::Jobs;
-use common::{Reply, route};
+use common::{Reply, route_parallel};
 use slint::{ComponentHandle, Model};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use ticketboard::app::{App, PANEL_PAUSE};
@@ -159,6 +159,9 @@ struct World {
     creators: HashMap<i32, String>,
     /// Эти карточки по номеру отвечают сбоем (500).
     card_fail: HashSet<i32>,
+    /// Следующий запрос истории ответит, когда здесь станет true (тело — каким было при запросе); остальные запросы в это
+    /// время идут своим чередом.
+    life_hold: Option<Arc<AtomicBool>>,
 }
 
 type Seen = Arc<Mutex<Vec<String>>>;
@@ -184,8 +187,8 @@ fn life(events: &[(&str, &str, i32, &str)]) -> String {
 fn serve() -> (String, Seen, Arc<Mutex<World>>) {
     let world = Arc::new(Mutex::new(World::default()));
     let w = world.clone();
-    let (url, seen) = route(move |path| {
-        let w = w.lock().unwrap();
+    let (url, seen) = route_parallel(move |path| {
+        let mut w = w.lock().unwrap();
         match path {
             "/api/user?getcurrentuserinfo=true" => Reply::json(USER),
             "/api/taskstatus" => Reply::json(STATUSES),
@@ -193,7 +196,15 @@ fn serve() -> (String, Seen, Arc<Mutex<World>>) {
                 if w.life_code != 0 {
                     return Reply::new(w.life_code, "application/json", r#"{"Message":"сбой"}"#);
                 }
-                Reply::json(w.lives.get(&id_after(p, "taskid=")).map_or(NO_LIFE, String::as_str))
+                let body = w.lives.get(&id_after(p, "taskid=")).map_or(NO_LIFE, String::as_str).to_string();
+                if let Some(gate) = w.life_hold.take() {
+                    drop(w);
+                    let asked = Instant::now();
+                    while !gate.load(SeqCst) && asked.elapsed() < Duration::from_secs(30) {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+                Reply::json(&body)
             }
             p if p.starts_with("/api/task/") => {
                 let id = id_after(p, "/api/task/");
@@ -270,6 +281,8 @@ struct Opts {
     settings: Option<String>,
     /// `settings.json` нет совсем.
     no_settings: bool,
+    /// Ещё поля в обычный `settings.json` (с запятой впереди).
+    more_settings: String,
 }
 
 struct Env {
@@ -294,8 +307,9 @@ impl Env {
         let export = if o.export { format!(r#","AutoExportClosed":true,"KnowledgeDir":{kb}"#) } else { String::new() };
         let settings = o.settings.clone().unwrap_or_else(|| {
             format!(
-                r#"{{"WipLimit":0,"AutoSyncMinutes":{},"IntraserviceBaseUrl":"{url}","IntraserviceLogin":"me","IntraservicePasswordProtected":"AQAA"{export}}}"#,
-                o.minutes.unwrap_or(5)
+                r#"{{"WipLimit":0,"AutoSyncMinutes":{},"IntraserviceBaseUrl":"{url}","IntraserviceLogin":"me","IntraservicePasswordProtected":"AQAA"{export}{}}}"#,
+                o.minutes.unwrap_or(5),
+                o.more_settings
             )
         });
         if !o.no_settings {
@@ -858,6 +872,38 @@ fn new_comments_in_the_open_panel_are_read_by_the_sync_button(jobs: &Jobs) {
     assert_eq!(env.ticket(101).comments_seen_at, Some(date(COMMENT_AT)));
 }
 
+// 5-G (2). Тихое чтение, начатое выбором, вернулось после захода: переписка захода новее — она и остаётся, а «прочитано»
+// не ставится (выбор был до нового комментария; гасит действие человека после него)
+fn a_slow_read_started_by_a_person_does_not_replace_the_newer_history_of_a_pass(jobs: &Jobs) {
+    let env = commented_board("seen-stale", jobs);
+    let release = Arc::new(AtomicBool::new(false));
+    env.with(|w| {
+        w.lives.insert(101, life(&[("2026-09-30T09:30:00", "Сидоров С.", 9, "Старый вопрос")]));
+        w.creators.insert(101, "Прочитана при выборе".into());
+        w.life_hold = Some(release.clone());
+    });
+    env.select(101);
+    until(jobs, "чтение при выборе дошло до истории (её придержали)", || {
+        lives(&env.seen, 101) == 1
+    });
+    env.with(|w| {
+        w.creators.insert(101, "Перечитана после захода".into());
+        w.lives
+            .insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Новый вопрос"), ("2026-09-30T09:30:00", "Сидоров С.", 9, "Старый вопрос")]));
+    });
+    env.first_pass();
+    until(jobs, "переписка захода в панели", || env.app.window.get_conversation().contains("Новый вопрос"));
+    until(jobs, "перечитанная после захода карточка в панели", || {
+        panel_creator(&env.app) == "Перечитана после захода"
+    });
+    assert_eq!(unread(&env.app, 101), 1, "заход принёс чужой комментарий — бейдж");
+    release.store(true, SeqCst);
+    until(jobs, "придержанное чтение дошло до окна", || panel_creator(&env.app) == "Прочитана при выборе");
+    assert!(env.app.window.get_conversation().contains("Новый вопрос"), "старая страница не заменила новую: {:?}", conversation(&env.app));
+    assert_eq!(unread(&env.app, 101), 1, "бейдж горит: человек ничего не сделал после нового комментария");
+    assert_eq!(env.ticket(101).unread_comments, 1, "и в файле");
+}
+
 fn a_click_on_the_notification_that_shows_the_card_marks_it_seen(jobs: &Jobs) {
     let env = commented_board("seen-click", jobs);
     env.first_pass();
@@ -1352,6 +1398,34 @@ fn another_account_forgets_who_was_mine_on_every_card(jobs: &Jobs) {
     assert_eq!(got, [None, None, None], "список другой учётной записи — «была моей» забыто у всех карточек");
 }
 
+// 5-G (1). Забыли «была моей» — записано сразу, без других правок, и свой файл — уже этой учётной записи: следующий запуск
+// не забывает снова. Доска только для чтения — ничего не пишется.
+fn forgetting_who_was_mine_is_saved_at_once_and_only_once(jobs: &Jobs) {
+    // список TicketBoard.exe без учётной записи (до неё) берётся; свой файл — другой
+    let opts = |read_only| Opts {
+        tickets: mine_tickets(),
+        skip: Some(vec![1]),
+        skip_account: Some("https://other.example.ru|someone".into()),
+        more_settings: r#","AutoSyncSkipIds":[5]"#.into(),
+        read_only,
+        ..Opts::default()
+    };
+    let env = Env::open("account-once", jobs, opts(false));
+    let got: Vec<_> = env.file().iter().filter(|t| t.intraservice_id.is_some()).map(|t| t.assigned_to_me).collect();
+    assert_eq!(got, [None, None, None], "забытое записано без других правок");
+    assert_eq!(
+        env.skip_file(),
+        Some(Saved { account: account_of(&env.url), skip: vec![5] }),
+        "свой файл — этой учётной записи: следующий запуск не забудет снова"
+    );
+    let env = Env::open("account-once-ro", jobs, opts(true));
+    assert_eq!(
+        env.skip_file(),
+        Some(Saved { account: "https://other.example.ru|someone".into(), skip: vec![1] }),
+        "доска только для чтения — свой файл не тронут"
+    );
+}
+
 fn the_same_account_and_unreadable_settings_forget_nothing(jobs: &Jobs) {
     let same = assigned_after_start("account-same", jobs, Opts { tickets: mine_tickets(), skip: Some(vec![1]), ..Opts::default() });
     assert_eq!(same, [Some(true), Some(true), Some(false)], "та же учётная запись — всё помнится");
@@ -1509,6 +1583,11 @@ fn the_board_window_with_auto_sync() {
         ("27. «+ На доску» — из пропусков", plus_on_board_in_the_search_window_takes_the_ticket_out_of_the_skip_list),
         ("27. другая учётная запись — «моя» забыта", another_account_forgets_who_was_mine_on_every_card),
         ("27. та же запись и битые настройки — не забыто", the_same_account_and_unreadable_settings_forget_nothing),
+        ("5-G 1. «была моей» забыто — записано сразу и один раз", forgetting_who_was_mine_is_saved_at_once_and_only_once),
+        (
+            "5-G 2. медленное чтение при выборе не заменяет переписку захода",
+            a_slow_read_started_by_a_person_does_not_replace_the_newer_history_of_a_pass,
+        ),
         ("28. двойной щелчок — только http(s)", double_click_opens_only_a_web_link),
         ("28. два быстрых щелчка мышью по карточке", two_quick_clicks_on_a_card_open_its_link),
     ];

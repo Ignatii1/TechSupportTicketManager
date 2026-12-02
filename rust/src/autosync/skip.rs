@@ -41,7 +41,8 @@ pub struct Start {
 }
 
 /// Свой файл, а нет его — `AutoSyncSkipIds` и `AutoSyncAccount` из `settings.json` (их записал TicketBoard.exe). Учётная
-/// запись записана и не та — пропуски заново и «была моей» забыть; не записана — пропуски, какие есть.
+/// запись записана и не та — пропуски заново и «была моей» забыть; не записана — пропуски, какие есть. Свой файл другой
+/// учётной записи, а TicketBoard.exe записал эту — он сменил её и «была моей» забыл сам (`ApplySettings`): снова не забываем.
 pub fn start(data_dir: &Path, settings: &Settings) -> Start {
     let me = account_key(settings);
     // нет адреса (settings.json нет — пустые настройки): чей это список, неизвестно — ничего не читаем и не забываем
@@ -63,7 +64,7 @@ pub fn start(data_dir: &Path, settings: &Settings) -> Start {
         }
     };
     let forget_assigned = match &own {
-        Some(o) => o.account != me,
+        Some(o) => o.account != me && settings.auto_sync_account.as_ref() != Some(&me),
         None => settings.auto_sync_account.as_ref().is_some_and(|a| *a != me),
     };
     Start { saved, forget_assigned }

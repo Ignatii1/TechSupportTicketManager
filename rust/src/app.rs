@@ -71,6 +71,8 @@ enum Message {
         /// Чтение начал человек (выбор, панель, щелчок по уведомлению) — тогда переписка «прочитана»; заход автообновления,
         /// перечитавший открытую карточку сам, — нет.
         by_person: bool,
+        /// Когда спросили: переписка, что пришла в память позже (заход, ⟳, F5), новее этой.
+        asked: Instant,
     },
     /// Заход автообновления прочитан (`app/autosync.rs`): что прочитал и его память.
     AutoSynced(Box<(crate::autosync::Fetched, crate::autosync::Memory)>),
@@ -1063,7 +1065,10 @@ impl App {
                 App::tell(w, &mut state.borrow_mut(), IMPORT_TITLE, &r.text);
             }
             Message::Refreshed(r) => App::refreshed(w, state, timer, *r),
-            Message::QuietRead { key, card, mark, life, client, by_person } => {
+            Message::QuietRead { key, card, mark, life, client, by_person, asked } => {
+                // пока шёл запрос, переписку принёс кто-то другой — она новее: эта не нужна, и «прочитано» не ставим (человек
+                // выбирал карточку до неё)
+                let stale = state.borrow().lifetimes.get(&key).is_some_and(|(at, _)| *at > asked);
                 let changed = {
                     let mut st = state.borrow_mut();
                     let current = st.client.as_ref().is_ok_and(|c| Arc::ptr_eq(c, &client));
@@ -1081,7 +1086,7 @@ impl App {
                         _ => false,
                     };
                     // переписка — в память и, если карточка всё ещё выбрана, в панель (`LoadComments`)
-                    if let Some(life) = life.filter(|_| current) {
+                    if let Some(life) = life.filter(|_| current && !stale) {
                         if let Ok(page) = &life {
                             st.lifetimes.insert(key.clone(), (Instant::now(), page.clone()));
                         }
@@ -1096,7 +1101,7 @@ impl App {
                 }
                 if w.get_selected_key() == key.as_str() {
                     App::show_panel_in(w, &state.borrow(), false);
-                    if by_person {
+                    if by_person && !stale {
                         App::mark_seen(w, state, timer); // выбрали её — значит, смотрят
                     }
                 }
@@ -1356,11 +1361,11 @@ impl App {
         }
         let mark = read_card.then(|| st.mark_read(key));
         let by_person = !force_card;
-        let (weak, inbox, key) = (w.as_weak(), inbox.clone(), key.to_string());
+        let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.to_string(), Instant::now());
         std::thread::spawn(move || {
             let card = read_card.then(|| client.get_task(n).map(Box::new));
             let life = read_life.then(|| client.get_lifetime_page(n, 1));
-            inbox.lock().unwrap_or_else(|e| e.into_inner()).push(Message::QuietRead { key, card, mark, life, client, by_person });
+            inbox.lock().unwrap_or_else(|e| e.into_inner()).push(Message::QuietRead { key, card, mark, life, client, by_person, asked });
             let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver());
         });
     }
