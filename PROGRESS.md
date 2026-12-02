@@ -5,7 +5,8 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-02)
 
-- **Search: a service by part of its name, a person without the user directory — `v0.26.0` and `rust-0.14.0`** (the
+- **Search: a service by part of its name, a person without the user directory — `v0.26.0` (released) and `rust-0.14.0`
+  (pre-release, exe 13 251 072 bytes, +33 KB)** (the
   user, preparing a workload report: the executor «Максимов Максим Сергеевич» gave «неверный логин или пароль (HTTP
   401)» — the server refuses his account the user directory, tickets are readable; «почему нет поля чтобы ввести часть
   названия сервиса?»). Both apps: a «часть названия» field narrows the service list (words in the name or its parents,
