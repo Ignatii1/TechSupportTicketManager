@@ -364,7 +364,7 @@ fn find_people_in_tasks(
     notes: &mut Vec<String>,
     code: u16,
 ) -> Result<Vec<i32>, String> {
-    let (rows, _more) = client.get_task_people(rest).map_err(|e| {
+    let (rows, more) = client.get_task_people(rest).map_err(|e| {
         format!(
             "{label} «{text}»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP {code}), а заявки не прочитались:\n{e}"
         )
@@ -382,11 +382,20 @@ fn find_people_in_tasks(
         }
     }
     if found.is_empty() {
-        return Err(format!(
-            "{label} «{text}»: справочник сотрудников вашей учётной записи закрыт (HTTP {code}), а в последних заявках по остальным условиям \
-             (просмотрено: {}) такого нет — сузьте условия (сервис, период) или задайте его сохранённым фильтром Интрасервиса",
-            rows.len()
-        ));
+        let rest = if more {
+            format!(
+                "а в последних заявках по остальным условиям (просмотрено: {}) такого нет — сузьте условия (сервис, период) или \
+                 задайте его сохранённым фильтром Интрасервиса",
+                rows.len()
+            )
+        } else {
+            format!(
+                "а во всех заявках по остальным условиям (их {}) такого нет — проверьте фамилию или задайте его сохранённым \
+                 фильтром Интрасервиса",
+                rows.len()
+            )
+        };
+        return Err(format!("{label} «{text}»: справочник сотрудников вашей учётной записи закрыт (HTTP {code}), {rest}"));
     }
     if found.len() > MAX_USERS_PER_NAME as usize {
         return Err(format!("{label} «{text}»: подходит больше {MAX_USERS_PER_NAME} сотрудников — уточните"));
@@ -442,8 +451,9 @@ pub fn filter_services(services: &[Ref], text: &str, partial: bool) -> (Vec<Ref>
     (services.iter().filter(|s| wanted.contains(&s.id) && seen.insert(s.id)).cloned().collect(), matched)
 }
 
-/// Набранное имя подходит имени из заявки («Иванов И. И.»): слова по местам, слово имени начинается со слова запроса, а
-/// имя из одной буквы — инициал — подходит любому слову запроса на эту букву (`TicketSearch.NameMatches`).
+/// Набранное имя подходит имени из заявки («Иванов И. И.»): слова по местам. Инициал (одна буква) подходит слову запроса на
+/// эту букву; одна буква запроса — началу слова имени; последнее слово запроса — началу слова имени; остальные слова
+/// должны совпасть целиком. Буква — одна единица UTF-16 (`TicketSearch.NameMatches`).
 pub fn name_matches(typed: &str, name: &str) -> bool {
     let tokens =
         |s: &str| -> Vec<String> { fold_yo(s).split([' ', '\t', '\r', '\n', '.']).filter(|t| !t.is_empty()).map(rules::fold).collect() };
@@ -451,7 +461,16 @@ pub fn name_matches(typed: &str, name: &str) -> bool {
     if t.is_empty() || t.len() > n.len() {
         return false;
     }
-    t.iter().zip(&n).all(|(t, n)| n.starts_with(t.as_str()) || (n.chars().count() == 1 && t.starts_with(n.as_str())))
+    let (letter, last) = (|s: &str| s.encode_utf16().count() == 1, t.len() - 1);
+    t.iter().zip(&n).enumerate().all(|(i, (t, n))| {
+        if letter(n) {
+            t.starts_with(n.as_str())
+        } else if letter(t) || i == last {
+            n.starts_with(t.as_str())
+        } else {
+            n == t
+        }
+    })
 }
 
 /// Пары «номер — имя» из строк заявок: инициатор, исполнители, наблюдатели. Список имён («а, б») стоит рядом со списком
@@ -471,6 +490,8 @@ pub fn people_of(rows: &[Found]) -> Vec<(i32, String)> {
         }
         for (names, ids) in [(&row.executors, &row.executor_ids), (&row.observers, &row.observer_ids)] {
             let (Some(names), Some(ids)) = (names.as_deref().filter(|n| !n.trim().is_empty()), ids) else { continue };
+            // ponytail: имена и номера в паре — по месту; порядок Executors и ExecutorIds при двух и больше людях на живом сервере не
+            // видели — при расхождении в примечании будет верное имя, а искать станут по номеру другого
             let list: Vec<&str> = names.split(',').map(str::trim).collect();
             if list.len() != ids.len() {
                 continue;

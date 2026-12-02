@@ -428,7 +428,7 @@ public sealed partial class SearchViewModel : ObservableObject
         try { FillForm(f); }
         finally { _applying = false; }
         _wanted = f;
-        SelectWanted();
+        FillReferences();   // не только выбрать: сервис, скрытый «частью названия», должен снова стоять в списке
     }
 
     /// <summary>У исполнителя «Я» стоит по умолчанию, а условия склеиваются по «И»: «Я» у наблюдателя его снимает — иначе нашлись

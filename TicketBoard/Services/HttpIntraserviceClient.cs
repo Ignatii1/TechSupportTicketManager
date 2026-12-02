@@ -288,8 +288,9 @@ public sealed partial class HttpIntraserviceClient
         if (json is null) return (NoFound, false, error);
         try
         {
-            // заглушка карточки 0.26-F: More всегда false
-            return ParseSearch(json) is { } r ? (r.Found, false, "") : (NoFound, false, Unparsed(json, caller));
+            // «ещё есть» — по HasNextPage; без него (ответ со счётом) — общее число больше прочитанного или страница полная
+            return ParseSearch(json) is { } r ? (r.Found, r.HasNext ?? (r.Total > r.Found.Count || r.Found.Count >= TaskServiceRows), "")
+                : (NoFound, false, Unparsed(json, caller));
         }
         catch (JsonException) { return (NoFound, false, Unparsed(json, caller)); }
     }

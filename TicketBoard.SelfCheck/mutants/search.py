@@ -139,4 +139,7 @@ MUTANTS = [
     ('service search: reset keeps the text', SEARCHVIEWMODEL,
      '        ServiceSearch = "";\n',
      ''),
+    ('restore only re-selects (hidden service → «любой»)', SEARCHVIEWMODEL,
+     '        FillReferences();   // не только выбрать: сервис, скрытый «частью названия», должен снова стоять в списке',
+     '        SelectWanted();'),
 ]

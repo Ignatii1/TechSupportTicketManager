@@ -144,15 +144,16 @@ public static class TicketSearch
         TaskQuery rest, List<string> notes, int code, CancellationToken ct)
     {
         const string closed = "(справочник сотрудников закрыт)";
-        var (rows, _, ticketsError) = await client.GetTaskPeopleAsync(rest, ct);
+        var (rows, more, ticketsError) = await client.GetTaskPeopleAsync(rest, ct);
         if (ticketsError.Length > 0)
             return (new(), $"{label} «{text}»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP {code}), а заявки не прочитались:\n{ticketsError}");
         // номер — один человек, а имён у него в заявках бывает несколько («Иванов И.», «Иванов Иван»): берём самое полное
         var found = PeopleOf(rows).Where(p => NameMatches(text, p.Name)).GroupBy(p => p.Id)
             .Select(g => (Id: g.Key, Name: g.Aggregate((best, p) => p.Name.Length > best.Name.Length ? p : best).Name)).ToList();
         if (found.Count == 0)
-            return (new(), $"{label} «{text}»: справочник сотрудников вашей учётной записи закрыт (HTTP {code}), а в последних заявках по остальным условиям "
-                + $"(просмотрено: {rows.Count}) такого нет — сузьте условия (сервис, период) или задайте его сохранённым фильтром Интрасервиса");
+            return (new(), $"{label} «{text}»: справочник сотрудников вашей учётной записи закрыт (HTTP {code}), " + (more
+                ? $"а в последних заявках по остальным условиям (просмотрено: {rows.Count}) такого нет — сузьте условия (сервис, период) или задайте его сохранённым фильтром Интрасервиса"
+                : $"а во всех заявках по остальным условиям (их {rows.Count}) такого нет — проверьте фамилию или задайте его сохранённым фильтром Интрасервиса"));
         if (found.Count > MaxUsersPerName)
             return (new(), $"{label} «{text}»: подходит больше {MaxUsersPerName} сотрудников — уточните");
         notes.Add(found.Count == 1 ? $"{label}: {found[0].Name} (по заявкам — справочник сотрудников закрыт)"
@@ -179,9 +180,9 @@ public static class TicketSearch
         if (words.Count == 0) return (services.ToList(), new());
         var byId = new Dictionary<int, IntraserviceRef>();
         foreach (var s in services) byId.TryAdd(s.Id, s);
-        // номера пути; свой среди них не мешает: своё название в цепочке дважды — то же совпадение, а сам он и так в Shown
+        // номера пути без своего: при повторе номера в списке «свой» был бы родителем другой строки с тем же номером
         List<int> Ancestors(IntraserviceRef s) => (s.Path ?? "").Split('|').Select(p => int.TryParse(p.Trim(), out var id) ? id : 0)
-            .Where(id => id > 0).Distinct().ToList();
+            .Where(id => id > 0 && id != s.Id).Distinct().ToList();
         var matched = new List<int>();
         var wanted = new HashSet<int>();
         foreach (var s in services)
@@ -199,8 +200,9 @@ public static class TicketSearch
 
     private static string Fold(string s) => s.Replace('ё', 'е').Replace('Ё', 'Е');
 
-    /// <summary>Набранное имя подходит имени из заявки («Иванов И. И.»): слова по местам, слово имени начинается со слова запроса,
-    /// а имя из одной буквы — инициал — подходит любому слову запроса на эту букву.</summary>
+    /// <summary>Набранное имя подходит имени из заявки («Иванов И. И.»): слова по местам. Инициал (одна буква) подходит слову
+    /// запроса на эту букву; одна буква запроса — началу слова имени; последнее слово запроса — началу слова имени; остальные
+    /// слова должны совпасть целиком («Иванов Иван» не подходит «Иванова И.»). Буква — одна единица UTF-16 (Length).</summary>
     internal static bool NameMatches(string typed, string name)
     {
         static string[] Tokens(string s) => Fold(s).Split(new[] { ' ', '\t', '\r', '\n', '.' }, StringSplitOptions.RemoveEmptyEntries);
@@ -208,8 +210,12 @@ public static class TicketSearch
         var n = Tokens(name);
         if (t.Length == 0 || t.Length > n.Length) return false;
         for (var i = 0; i < t.Length; i++)
-            if (!n[i].StartsWith(t[i], StringComparison.OrdinalIgnoreCase)
-                && !(n[i].Length == 1 && t[i].StartsWith(n[i], StringComparison.OrdinalIgnoreCase))) return false;
+        {
+            var ok = n[i].Length == 1 ? t[i].StartsWith(n[i], StringComparison.OrdinalIgnoreCase)
+                : t[i].Length == 1 || i == t.Length - 1 ? n[i].StartsWith(t[i], StringComparison.OrdinalIgnoreCase)
+                : string.Equals(n[i], t[i], StringComparison.OrdinalIgnoreCase);
+            if (!ok) return false;
+        }
         return true;
     }
 
@@ -228,6 +234,8 @@ public static class TicketSearch
             foreach (var (names, ids) in new[] { (row.Executors, row.ExecutorIds), (row.Observers, row.ObserverIds) })
             {
                 if (string.IsNullOrWhiteSpace(names) || ids is null) continue;
+                // ponytail: имена и номера в паре — по месту; порядок Executors и ExecutorIds при двух и больше людях на живом сервере не
+                // видели — при расхождении в примечании будет верное имя, а искать станут по номеру другого
                 var list = names.Split(',').Select(x => x.Trim()).ToList();
                 if (list.Count != ids.Count) continue;
                 for (var i = 0; i < ids.Count; i++) Add(ids[i], list[i]);

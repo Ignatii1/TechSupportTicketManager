@@ -646,8 +646,10 @@ impl Client {
             json = page(true);
         }
         let json = json?;
-        // заглушка карточки 0.26-F: More всегда false
-        parse::search(&json).map(|r| (r.found, false)).ok_or_else(|| self.unparsed(&json, "get_task_people"))
+        // «ещё есть» — по HasNextPage; без него (ответ со счётом) — общее число больше прочитанного или страница полная
+        let page = parse::search(&json).ok_or_else(|| self.unparsed(&json, "get_task_people"))?;
+        let more = page.has_next.unwrap_or(page.total as usize > page.found.len() || page.found.len() >= TASK_SERVICE_ROWS as usize);
+        Ok((page.found, more))
     }
 
     /// Типы заявок, с архивными (`GetTaskTypesAsync`).
