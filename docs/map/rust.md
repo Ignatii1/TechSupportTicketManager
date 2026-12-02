@@ -3,7 +3,7 @@
 `rust/` — see also `rust/README.md` (files, commands). The C# app is its oracle: a port keeps the C# behaviour rule by
 rule.
 
-## The Rust prototype (`rust/`, 2026-11-06; layer 1 — client and rules — `rust-0.2.0`; layer 2.1 — the board writes — `rust-0.3.0`; layer 2.2 — F5, import, the quiet read — `rust-0.4.0`; layer 3.1 — the toolbar and the board's search — `rust-0.5.0`; layer 3.2 — the search window — `rust-0.6.0`; layer 3.3 — its directories — `rust-0.7.0`; layer 4.1 — the agent text — `rust-0.8.0`; layer 4.2 — files of the knowledge base — `rust-0.9.0`; layer 4.3 — «Выгрузить найденные» and the table — `rust-0.10.0`; layer 4.4 — attachments downloaded — `rust-0.11.0`; layer 4.5 — auto-export and the mirror — `rust-0.12.0`)
+## The Rust prototype (`rust/`, 2026-11-06; layer 1 — client and rules — `rust-0.2.0`; layer 2.1 — the board writes — `rust-0.3.0`; layer 2.2 — F5, import, the quiet read — `rust-0.4.0`; layer 3.1 — the toolbar and the board's search — `rust-0.5.0`; layer 3.2 — the search window — `rust-0.6.0`; layer 3.3 — its directories — `rust-0.7.0`; layer 4.1 — the agent text — `rust-0.8.0`; layer 4.2 — files of the knowledge base — `rust-0.9.0`; layer 4.3 — «Выгрузить найденные» and the table — `rust-0.10.0`; layer 4.4 — attachments downloaded — `rust-0.11.0`; layer 4.5 — auto-export and the mirror — `rust-0.12.0`; layer 5 — the board's auto-sync — `rust-0.13.0`)
 
 `rust/README.md` (files, commands). Layer 1: `src/intraservice/` (`parse.rs` = `.Parse.cs`, `html.rs` =
 `HtmlToText`/`PageText`/`HtmlDecode` as hand-written scanners with .NET's regex semantics — keep them linear,
@@ -333,3 +333,53 @@ read-only board refuses («Доска только для чтения: …») a
   export, with the auto-sync period and its «not 0» condition; inherited ceilings (C# the same): a download without a
   total deadline can hold a pass (and the turn) for hours; errors.log grows when the error text changes every pass; a
   ticket read or downloaded at the very moment of a stop isn't written (4.4).
+
+## Layer 5: the board's auto-sync (`src/autosync.rs`, `src/autosync/*.rs`, `src/app/autosync.rs`, `src/notify.rs`)
+
+- A pass in three parts (`MainViewModel.AutoSync.cs`): `Snapshot::of(board, selected)` on the window thread →
+  `read::fetch` on a worker thread (never touches the board) → `apply::apply` once on the window thread. The pass's
+  `Memory` (who am I, the attempt queues, the failures already logged, «обновлено», the closed names) travels with the
+  worker: `State.sync.memory` is `None` while a pass runs, so a second one doesn't start. Settings are read once at start:
+  C#'s `StillCurrent`/`Dropped` doesn't exist here.
+- `read.rs` (checks `tests/autosync_read.rs`, `LimitsAsync` ported): `recheck_queue` (not «Готово», not listed; by
+  attempt, then «just dropped out of mine» on a complete list, then `last_sync_at`; ≤ 20), `comments_due` (the Changed is
+  the list row's, else the re-read task's, else `Ticket.server_changed` — in memory, `#[serde(skip)]`, set by
+  `sync::apply` and `new_card`; first sight is not due; the selected card first, then by attempt; ≤ 10), `fetch`
+  (`Client::my_open_as` with the remembered user — «who am I» once per run; 4 requests at a time; a failed list stops).
+- `apply.rs` (checks `tests/autosync_apply.rs`, `BoardCheck` 3–12б): the C# steps in order — listed cards `sync::apply` +
+  `rules::track`; the «no Changed» log once per run (also on a cut list, as C#); skip and new cards on top of «Входящие»;
+  re-reads, their failures logged once per ticket; closed news only when the status became closed and not during F5;
+  lifecycle of the unlisted (a stub status decides nothing); comments (baselines, `rules::unread`, history failures
+  logged once); reopened back to «Входящие», reassigned news; the requester's reply moves «Ждёт ответа» to «В работе»;
+  outcome and memory. The board is the one at the end of the pass: a card deleted meanwhile isn't found, one moved by
+  hand is judged by its column then. `newest_comment` + `mark_seen` = `MarkCommentsSeen`.
+- `news.rs` (checks `tests/autosync_news.rs`, parity tables `autosync-one-line`, `autosync-who-now`): one notification per
+  pass, sections and texts as `NotifyChanges`; `state_line` = `ShowAutoSyncState`. Deliberate difference: `one_line`
+  drops a character that doesn't fit whole (C# cuts a surrogate pair in half).
+- `skip.rs` (checks `tests/autosync_skip.rs`, `tests/settings.rs` + table `settings-autosync`): the «don't bring back»
+  list in the prototype's own `autosync-rs.json` (`{account, skip}`, atomic); at start the **union** of it and
+  settings.json's `AutoSyncSkipIds` (same or unrecorded account) — the apps run in turn, and a card deleted in
+  TicketBoard.exe would otherwise come back here; another account → `AssignedToMe` forgotten. Not read when settings.json
+  was unreadable (defaults aren't another account).
+- The window (`src/app/autosync.rs`, checks `tests/autosync_app.rs` — one window test, 35 sections under `catch_unwind`):
+  `auto_every` (the timer exists when sync or export can run), `auto_tick` (sync, then — after its apply — the export;
+  sync can't run or is busy → the export at once), `auto_sync_now`; the apply writes errors.log and `autosync-rs.json`,
+  redraws only the changed cards unless something moved, sets the title's `sync-state`; `changed()` recomputes the state
+  line after every edit (moves, «Оставить», F5). The notification goes through `State.sync.notify` (main.rs:
+  `notify::show`; checks: `use_notify`); its click = the last one's (`Click::MoveClosed` → the F5 question for those still
+  to move, nothing during F5; `Click::Reveal` → select, panel, the cached conversation, «прочитано»). Panel
+  conversation: the quiet read (400 ms) also reads the first lifetime page unless `State.lifetimes` has it < 2 min old
+  (`COMMENT_CACHE`; ⟳, F5, quiet reads and passes fill it, F5 clears it). «Прочитано» (`mark_seen`): the selected card's
+  conversation is shown (`State.shown`, only after a successful read) in the open panel and a person acts — select, ⟳
+  answered, the selection's quiet read arriving, any key in the board window (`acted`, from the root FocusScope's
+  `capture-key-pressed`), the reveal click; a pass showing new comments never marks them. Skip hooks: delete →
+  `skip::forget`; import, quick capture, «+ На доску» → `skip::allow`. Double click on a card → `open-card` →
+  `State.opener` (http(s) only; checks: `use_opener`).
+- `notify.rs` (checks `tests/notify.rs`; the Windows part by clippy for the Windows target and one `#[cfg(windows)]` check
+  on CI): **ponytail** — Slint's `SystemTrayIcon` has no notifications, so the balloon goes on its own icon
+  (`NIM_MODIFY` + `NIF_INFO` on the message-only window of class `SlintSystemTrayWindow` in this process, uID 1) and the
+  click (`NIN_BALLOONUSERCLICK` in `WM_APP + 1`) is caught by a subclass of that window. Upgrading Slint → re-check those
+  three constants (`i-slint-core/items/system_tray/windows.rs`); the CI check finds the window. Not found → no
+  notification, one log line, the title still shows the state.
+- Not verified headless: the timer itself, the real balloon and its click, focus. `tools/mutants.py` maps the new files
+  to their checks (`CHECKS`).

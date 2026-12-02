@@ -48,6 +48,14 @@ cargo build --release              # exe: target/release/ticketboard-rs(.exe)
   записи (одна выгрузка за раз) и учёт по заявкам — `src/export/run.rs`. Проверки — `tests/autoexport_rules.rs`,
   `tests/autoexport_pass.rs`, `tests/autoexport_app.rs`, `tests/export_turn.rs`, таблицы сверки `autoexport-*`,
   `settings-autoexport`.
+- Автообновление доски (слой 5, `MainViewModel.AutoSync.cs`): заход в три части — снимок доски, чтение в потоке
+  (`src/autosync/read.rs`: мои открытые, выпавшие по одной — не больше 20 за заход, переписка, чей `Changed` сдвинулся, —
+  не больше 10), одно применение в потоке окна (`src/autosync/apply.rs`: статусы, новые во «Входящие», закрытые, снова
+  открытые, переданные, бейдж, ответ инициатора, лог по разу); тексты уведомления и строка заголовка —
+  `src/autosync/news.rs`; список «не возвращать на доску» — `src/autosync/skip.rs` (`autosync-rs.json` рядом с exe +
+  то, что записал TicketBoard.exe); окно — `src/app/autosync.rs` (один таймер с автовыгрузкой, уведомление и щелчок,
+  «прочитано»), уведомление Windows — `src/notify.rs`. Проверки — `tests/autosync_*.rs`, `tests/notify.rs`, таблицы
+  сверки `autosync-one-line`, `autosync-who-now`, `settings-autosync`.
 - `src/settings.rs` — `settings.json` (с комментариями и висячими запятыми, как `AppSettings`).
 - `src/dpapi.rs` — пароль: DPAPI CurrentUser, без энтропии, base64.
 - `src/intraservice/` — клиент Интрасервиса (слой 1, перенос `HttpIntraserviceClient`): `mod.rs` — типы и запросы
@@ -61,8 +69,9 @@ cargo build --release              # exe: target/release/ticketboard-rs(.exe)
 - Отбор доски (3.1) — `Filter` и `Ticket::matches` в `src/board.rs` (как `Matches`), время запуска по этапам —
   `metrics::startup_text` и отметки в `src/main.rs`.
 - `src/app.rs` — доска → модели Slint, выбор, правки (запись через 600 мс и при выходе), панель, окно добавления, ⟳ с
-  перепиской, импорт и F5 в потоках, окна поверх доски по очереди, тихое чтение открытой карточки (пауза 400 мс,
-  свежесть 2 мин), «Проверить подключение»; `src/main.rs` — окно, трей, клавиша, мьютекс.
+  перепиской, импорт и F5 в потоках, окна поверх доски по очереди, тихое чтение открытой карточки и её переписки (пауза
+  400 мс, свежесть 2 мин), двойной щелчок по карточке — ссылка, «Проверить подключение»; `src/main.rs` — окно, трей,
+  клавиша, мьютекс, таймер автообновления и автовыгрузки.
 - **Таблицы сверки** — `tests/parity/*.tsv`: входы и ответ кода C# на них. Ответы пишет сам C#
   (`dotnet run --project TicketBoard.SelfCheck -- parity --write` из корня) и он же сверяет таблицу с собой (область
   `parity`); здесь таблицу читает `common::parity_mismatches` и называет все строки, где перенос ответил иначе
