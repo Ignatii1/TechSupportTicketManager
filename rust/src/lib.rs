@@ -16,6 +16,7 @@ pub mod journal;
 pub mod keys;
 pub mod link;
 pub mod metrics;
+pub mod notify;
 pub mod refresh;
 pub mod rules;
 pub mod search;

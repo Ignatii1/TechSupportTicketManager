@@ -16,6 +16,7 @@ use crate::{
     sync,
 };
 
+mod autosync;
 mod finder;
 use chrono::Local;
 use slint::{

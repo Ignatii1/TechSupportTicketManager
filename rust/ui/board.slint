@@ -122,6 +122,8 @@ component Card inherits Rectangle {
     in property <image> drag-image;
     pure callback payload(string) -> data-transfer;
     callback clicked;
+    // двойной щелчок — заявка в браузере (`OnCardDoubleClick`); первый щелчок её уже выбрал
+    callback double-clicked;
 
     border-radius: 8px;
     background: Theme.layer;
@@ -140,6 +142,9 @@ component Card inherits Rectangle {
             mouse-cursor: pointer;
             clicked => {
                 root.clicked();
+            }
+            double-clicked => {
+                root.double-clicked();
             }
         }
     }
@@ -251,6 +256,7 @@ component Column inherits Rectangle {
     in property <bool> hint-toggles;
     pure callback payload(string) -> data-transfer;
     callback select(string);
+    callback open-card(string);
     callback dropped(data-transfer);
     callback hint-clicked();
 
@@ -330,6 +336,9 @@ component Column inherits Rectangle {
                         }
                         clicked => {
                             root.select(card.key);
+                        }
+                        double-clicked => {
+                            root.open-card(card.key);
                         }
                     }
                 }
@@ -768,8 +777,11 @@ component Panel inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    // идут импорт или F5 — сказано в заголовке окна, как `BoardTitle` у C#
-    title: root.importing ? "Заявки — импорт…" : root.refreshing ? "Заявки — обновляю статусы…" : "Заявки — прототип на Rust";
+    // идут импорт или F5 — сказано в заголовке окна, как `BoardTitle` у C#; иначе — итог автообновления («обновлено 12:05»)
+    title: root.importing ? "Заявки — импорт…" : root.refreshing ? "Заявки — обновляю статусы…"
+        : root.sync-state != "" ? "Заявки — прототип на Rust · " + root.sync-state : "Заявки — прототип на Rust";
+    // строка автообновления (`AutoSyncState`): «обновлено 12:05 · закрыты в Интрасервисе: 2 — F5», «не удалось обновить»
+    in property <string> sync-state;
     icon: @image-url("app.png");
     preferred-width: 1100px;
     preferred-height: 720px;
@@ -818,6 +830,12 @@ export component MainWindow inherits Window {
     in property <bool> notice-problem;
     pure callback payload(string) -> data-transfer;
     callback select(string);
+    // двойной щелчок по карточке — её заявка в браузере
+    callback open-card(string);
+    // щелчок по уведомлению автообновления (`notify.rs`): действие последнего
+    callback notification-clicked();
+    // человек что-то сделал на доске (клавиша): «прочитано» для переписки в открытой панели
+    callback acted();
     callback drop-card(data-transfer, int);
     callback check-connection();
     // отбор доски: слова, приоритет (0 — все, 1 — высокий, 2 — средний, 3 — низкий), старые «Готово»
@@ -866,6 +884,8 @@ export component MainWindow inherits Window {
         keys := FocusScope {
             // Esc в поле поиска — очистить и вернуться к доске (панель не закрывается), как у C#
             capture-key-pressed(event) => {
+                // любая клавиша в окне доски — человек у экрана: переписка открытой карточки прочитана (`MarkCommentsSeen`)
+                root.acted();
                 if event.text == Key.Escape && search.has-focus && !root.dialog-open {
                     root.search-text = "";
                     root.filter-text("");
@@ -1037,6 +1057,9 @@ export component MainWindow inherits Window {
                         select(key) => {
                             root.select(key);
                             keys.focus();
+                        }
+                        open-card(key) => {
+                            root.open-card(key);
                         }
                         dropped(data) => {
                             root.drop-card(data, index);
