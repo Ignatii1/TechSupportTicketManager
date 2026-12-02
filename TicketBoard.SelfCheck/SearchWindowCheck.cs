@@ -949,16 +949,24 @@ internal static class SearchWindowCheck
             vmW.ServiceSearch = "";
             Check("часть названия: после стирания выбранный 844 остался выбранным", Ids(vmW) == "0,840,844,850,84,9" && vmW.SelectedService?.Id == 844);
 
-            // ровно один найденный выбирается, как щелчком: устарел, запомнился как выбор; сам текст — нет
+            // один найденный сам не выбирается: поле только сужает список, выбирает человек (итоговая проверка раунда — автовыбор
+            // по первой букве молча подменял уже выбранный сервис)
             vmW.IsStale = false;
             vmW.ServiceSearch = "mark";
-            Check("часть названия: один найденный (850) выбран, родители показаны", Ids(vmW) == "0,840,844,850" && vmW.SelectedService?.Id == 850, () => Ids(vmW) + " / выбран " + vmW.SelectedService?.Id);
-            Check("часть названия: выбор найденного — как щелчок, список устарел", vmW.IsStale);
+            Check("часть названия: один найденный (850) показан с родителями, выбор прежний (844)", Ids(vmW) == "0,840,844,850" && vmW.SelectedService?.Id == 844, () => Ids(vmW) + " / выбран " + vmW.SelectedService?.Id);
+            Check("часть названия: и при одном найденном ввод список не устаревает", !vmW.IsStale);
+            vmW.SelectedService = vmW.ServiceChoices.First(c => c.Id == 850);   // выбрал щелчком
+            Check("часть названия: выбор щелчком — список устарел", vmW.IsStale);
             vmW.ServiceSearch = "";
-            Check("часть названия: после стирания выбранный найденный 850 остался", vmW.SelectedService?.Id == 850 && Ids(vmW) == "0,840,844,850,84,9");
+            Check("часть названия: после стирания выбранный 850 остался", vmW.SelectedService?.Id == 850 && Ids(vmW) == "0,840,844,850,84,9");
             vmW.IsStale = false;
             vmW.ServiceSearch = "mobile";
-            Check("часть названия: найденный уже выбран — ничего не менялось, список не устарел", vmW.SelectedService?.Id == 850 && !vmW.IsStale);
+            Check("часть названия: выбранный и найденный — ничего не менялось, список не устарел", vmW.SelectedService?.Id == 850 && !vmW.IsStale);
+            // выбранный вложенный, скрытый текстом, стоит над списком без родителей — и без отступа, иначе выглядит вложенным в соседа
+            vmW.ServiceSearch = "почта";
+            Check("часть названия: скрытый выбранный вложенный — без отступа", Ids(vmW) == "0,850,9" && vmW.ServiceChoices[1].Label == "Mobile Mark",
+                () => Ids(vmW) + " / " + Labels(vmW));
+            vmW.ServiceSearch = "mobile";
             vmW.Words = "vpn";
             await vmW.SearchCommand.ExecuteAsync(null);
             Check("часть названия: поиск ушёл с выбранным сервисом (850), без текста поля", Last("/api/task?").Contains("ServiceIds=850&")
@@ -1027,10 +1035,9 @@ internal static class SearchWindowCheck
                 Ids(vmP) == "0,840,844,777" && vmP.SelectedService?.Id == 777 && vmP.ServiceChoices[^1].Label.StartsWith("Сервис №777 "), () => Ids(vmP) + " / " + Labels(vmP));
             vmP.ServiceSearch = "zzz";
             Check("часть названия: ничего не нашлось — «любой» и потерянная строка остаются", Ids(vmP) == "0,777" && vmP.SelectedService?.Id == 777, () => Ids(vmP));
-            // единственный найденный выбирается и вместо потерянного (решение раунда, пункт 14); потерянная строка — как после
-            // выбора щелчком: остаётся до следующего заполнения списка
+            // один найденный не выбирается и вместо потерянного: выбор и строка «Сервис №…» на месте
             vmP.ServiceSearch = "приложение";
-            Check("часть названия: единственный найденный выбран и вместо потерянного", Ids(vmP) == "0,844,777" && vmP.SelectedService?.Id == 844,
+            Check("часть названия: один найденный — потерянный остаётся выбранным", Ids(vmP) == "0,844,777" && vmP.SelectedService?.Id == 777,
                 () => Ids(vmP) + " / " + vmP.SelectedService?.Id);
             servicesAssigned = false;
 

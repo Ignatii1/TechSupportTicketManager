@@ -365,14 +365,9 @@ public sealed partial class SearchViewModel : ObservableObject
         finally { _filling = was; }
     }
 
-    /// <summary>Ввод в «часть названия»: список сервисов перестраивается (выбор остаётся — он в _wanted), а единственный найденный
-    /// выбирается как щелчком — не под _filling: _wanted и «устарел» следуют за ним. Список из кода сам ничего не выбирает.</summary>
-    partial void OnServiceSearchChanged(string value)
-    {
-        FillReferences();
-        var matched = TicketSearch.FilterServices(_services ?? Array.Empty<IntraserviceRef>(), value, _servicesPartial).Matched;
-        if (matched.Count == 1 && ServiceChoices.FirstOrDefault(c => c.Id == matched[0]) is { } only) SelectedService = only;
-    }
+    /// <summary>Ввод в «часть названия»: список сервисов перестраивается, выбор остаётся (он в _wanted). Сам поле ничего не
+    /// выбирает — даже единственный найденный: по первой букве он молча подменял бы уже выбранный сервис.</summary>
+    partial void OnServiceSearchChanged(string value) => FillReferences();
 
     private void FillChoices()
     {
@@ -391,7 +386,7 @@ public sealed partial class SearchViewModel : ObservableObject
         var all = _services ?? Array.Empty<IntraserviceRef>();
         var shown = TicketSearch.FilterServices(all, ServiceSearch, _servicesPartial).Shown;
         if (_wanted.ServiceId > 0 && shown.All(s => s.Id != _wanted.ServiceId) && all.FirstOrDefault(s => s.Id == _wanted.ServiceId) is { } kept)
-            shown = shown.Prepend(kept).ToList();
+            shown = shown.Prepend(kept with { Path = null }).ToList();   // без родителей — и без отступа: не «вложен в соседа»
         foreach (var s in shown)
             ServiceChoices.Add(new(s.Id, TicketSearch.ServiceLabel(_servicesPartial ? s with { Path = null } : s)));
         var lost = _services is null ? _referencesTried : _servicesPartial;

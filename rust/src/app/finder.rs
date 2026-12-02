@@ -111,7 +111,7 @@ impl Finder {
             && shown.iter().all(|s| s.id != chosen)
             && let Some(kept) = all.iter().find(|s| s.id == chosen)
         {
-            shown.insert(0, kept.clone());
+            shown.insert(0, Ref { path: None, ..kept.clone() }); // без родителей — и без отступа: не «вложен в соседа»
         }
         self.shown_services = shown;
     }
@@ -1206,7 +1206,8 @@ impl App {
             state.borrow_mut().finder.stale = true;
             App::show_finder_state(&s, &state.borrow());
         });
-        // ввод в «часть названия»: список перестраивается, выбор остаётся; единственный найденный выбирается как щелчком
+        // ввод в «часть названия»: список перестраивается, выбор остаётся; сам ввод ничего не выбирает — даже единственный
+        // найденный (по первой букве он молча подменял бы уже выбранный сервис)
         let (sw, state) = (self.finder.as_weak(), self.state.clone());
         self.finder.on_service_search_edited(move |text| {
             let Some(s) = sw.upgrade() else { return };
@@ -1217,14 +1218,6 @@ impl App {
                 f.show_services(&text, wanted.service_id);
                 show_choices(&s, f);
                 set_form(&s, &wanted, f);
-                let all = f.services.as_deref().unwrap_or_default();
-                if let [only] = search::filter_services(all, &text, f.services_partial).1[..]
-                    && only != wanted.service_id
-                    && let Some(i) = f.shown_services.iter().position(|r| r.id == only)
-                {
-                    s.set_service_index(i as i32 + 1);
-                    f.stale = true;
-                }
             }
             App::show_finder_state(&s, &state.borrow());
         });

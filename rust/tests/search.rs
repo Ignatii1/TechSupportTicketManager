@@ -1555,16 +1555,15 @@ fn a_denied_directory_401_finds_the_person_among_the_tickets() {
 }
 
 #[test]
-fn a_denied_directory_403_and_500_find_the_person_among_the_tickets_too() {
-    for code in [403u16, 500] {
-        let (client, seen, fake) = fake();
-        let page = sample_page();
-        fake.tickets(move |_| (200, page.clone()));
-        fake.deny("максимов", code, r#"{"Message":"x"}"#);
-        let r = resolve_in(&client, &seen, &filter(|f| f.executor = "максимов".into()));
-        assert_eq!(r.map(|r| r.notes.join(" | ")), Ok(format!("Исполнитель: Максимов Максим Сергеевич {CLOSED}")), "код {code}");
-        assert_eq!(task_requests(&seen).len(), 1, "код {code}: один запрос заявок");
-    }
+fn a_denied_directory_403_finds_the_person_among_the_tickets_too() {
+    // 500 — сбой, а не отказ: как раньше (итоговая проверка раунда; `other_directory_failures_are_as_before…`)
+    let (client, seen, fake) = fake();
+    let page = sample_page();
+    fake.tickets(move |_| (200, page.clone()));
+    fake.deny("максимов", 403, r#"{"Message":"x"}"#);
+    let r = resolve_in(&client, &seen, &filter(|f| f.executor = "максимов".into()));
+    assert_eq!(r.map(|r| r.notes.join(" | ")), Ok(format!("Исполнитель: Максимов Максим Сергеевич {CLOSED}")));
+    assert_eq!(task_requests(&seen).len(), 1, "один запрос заявок");
 }
 
 #[test]
@@ -1810,7 +1809,7 @@ fn three_refused_names_ask_the_tickets_the_same_way_each_time() {
     let (client, seen, fake) = fake();
     fake.deny("максимов", 401, DENIED);
     fake.deny("иванов", 401, DENIED);
-    fake.deny("сидоров", 500, DENIED);
+    fake.deny("сидоров", 403, DENIED);
     fake.tickets(|_| {
         (
             200,
@@ -1860,8 +1859,9 @@ fn unreadable_tickets_give_both_answers() {
 
 #[test]
 fn other_directory_failures_are_as_before_and_no_tickets_are_read() {
-    // пункт 10: 404 и непонятный ответ
-    for (name, answer) in [("404", (404u16, "{}")), ("непонятный ответ", (200, r#"{"Foo":1}"#))] {
+    // пункт 10: 404, 500 и непонятный ответ (500 — сбой, а не отказ: итоговая проверка раунда)
+    for (name, answer) in [("404", (404u16, "{}")), ("500", (500, r#"{"Message":"x"}"#)), ("непонятный ответ", (200, r#"{"Foo":1}"#))]
+    {
         let (client, seen, fake) = fake();
         let page = sample_page();
         fake.tickets(move |_| (200, page.clone()));
@@ -1881,7 +1881,7 @@ fn each_role_has_its_own_label_numbers_and_ticket_request() {
     let (client, seen, fake) = fake();
     fake.deny("максимов", 401, DENIED);
     fake.deny("иванов", 401, DENIED);
-    fake.deny("сидоров", 500, DENIED);
+    fake.deny("сидоров", 403, DENIED);
     fake.tickets(|_| {
         (
             200,

@@ -328,14 +328,15 @@ fn distinct(ids: Vec<i32>) -> Vec<i32> {
 }
 
 /// Номера сотрудников, чьё имя содержит text. Никого или слишком много — ошибка: молча искать «по всем Ивановым» или «ни по
-/// кому» значило бы показать не то, что просили. Справочник закрыт (401, 403, 500 — так сервер отказывает) — человек ищется
+/// кому» значило бы показать не то, что просили. Справочник закрыт (401, 403 — так сервер отказывает) — человек ищется
 /// среди людей последних заявок по остальным условиям (`rest`, без людей) (`FindPeopleAsync`).
 fn find_people(client: &Client, text: &str, label: &str, rest: &TaskQuery, notes: &mut Vec<String>) -> Result<Vec<i32>, String> {
     let (users, total) = match client.find_users(text, MAX_USERS_PER_NAME) {
         Ok(found) => found,
         Err(e) => {
             return match errors::http_code(&e) {
-                Some(code @ (401 | 403 | 500)) => find_people_in_tasks(client, text, label, rest, notes, code),
+                // 401 и 403 — отказ справочника (живой сервер: 401); 500 — сбой, а не отказ: ошибка как раньше, повтор поможет
+                Some(code @ (401 | 403)) => find_people_in_tasks(client, text, label, rest, notes, code),
                 _ => Err(format!("{label} «{text}»: не удалось найти сотрудника\n{e}")),
             };
         }
@@ -463,7 +464,8 @@ pub fn name_matches(typed: &str, name: &str) -> bool {
     }
     let (letter, last) = (|s: &str| s.encode_utf16().count() == 1, t.len() - 1);
     t.iter().zip(&n).enumerate().all(|(i, (t, n))| {
-        if letter(n) {
+        // инициал имени — не на месте фамилии: «Иванов» не «И. Петров»
+        if i > 0 && letter(n) {
             t.starts_with(n.as_str())
         } else if letter(t) || i == last {
             n.starts_with(t.as_str())

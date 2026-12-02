@@ -860,16 +860,17 @@ fn service_text_keeps_the_chosen_one(jobs: &Jobs) {
     assert_eq!(strings(f.get_service_choices()), v(&["— любой —", "ТСД", "   Приложение на ТСД", "      Mobile Mark"]));
     assert_eq!(f.get_service_index(), 2, "выбранный и подошедший — на своём месте, без повтора");
     type_service(f, "zzz");
-    assert_eq!(strings(f.get_service_choices()), v(&["— любой —", "   Приложение на ТСД"]), "ничего не нашлось, выбран 844 — он один");
+    // скрытый выбранный — без отступа: родителей над ним нет (итоговая проверка раунда)
+    assert_eq!(strings(f.get_service_choices()), v(&["— любой —", "Приложение на ТСД"]), "ничего не нашлось, выбран 844 — он один");
     assert_eq!(f.get_service_index(), 1);
     type_service(f, "");
     assert_eq!(strings(f.get_service_choices()), v(&FULL_TREE));
     assert_eq!(f.get_service_index(), 2, "после стирания выбранный 844 остался выбранным");
 }
 
-/// Ровно один найденный выбирается как щелчком (список устарел); найденный уже выбранный — ничего не меняет; в поиск уходит
-/// выбранный сервис, а не текст поля.
-fn a_single_match_is_chosen_like_a_click(jobs: &Jobs) {
+/// Один найденный сам не выбирается: поле только сужает список, выбирает человек (итоговая проверка раунда — автовыбор по
+/// первой букве молча подменял уже выбранный сервис); в поиск уходит выбранный сервис, а не текст поля.
+fn a_single_match_is_not_chosen_by_itself(jobs: &Jobs) {
     let e = tree_env("svc-one", jobs);
     e.open_and_load();
     let f = &e.app.finder;
@@ -880,15 +881,17 @@ fn a_single_match_is_chosen_like_a_click(jobs: &Jobs) {
         v(&["— любой —", "ТСД", "   Приложение на ТСД", "      Mobile Mark"]),
         "родители показаны"
     );
-    assert_eq!(f.get_service_index(), 3, "один найденный (850) выбран");
-    assert!(f.get_stale(), "выбор найденного — как щелчок: список устарел");
+    assert_eq!(f.get_service_index(), 0, "один найденный (850) не выбран — «любой» как был");
+    assert!(!f.get_stale(), "ввод список не устарил");
+    f.set_service_index(3); // выбрал «Mobile Mark» сам
     type_service(f, "");
     assert_eq!(strings(f.get_service_choices()), v(&FULL_TREE));
     assert_eq!(f.get_service_index(), 3, "после стирания выбранный 850 остался");
-    fresh(&e);
+    // выбранный вложенный, скрытый текстом, — над списком без родителей и без отступа (иначе выглядит вложенным в соседа)
+    type_service(f, "почта");
+    assert_eq!(strings(f.get_service_choices()), v(&["— любой —", "Mobile Mark", "(архив) Почта"]), "скрытый выбранный — без отступа");
+    assert_eq!(f.get_service_index(), 1);
     type_service(f, "mobile");
-    assert_eq!(f.get_service_index(), 3);
-    assert!(!f.get_stale(), "найденный уже выбран — ничего не менялось, список не устарел");
     let sent = e.find(|f| f.set_words("vpn".into()));
     assert!(sent.contains("ServiceIds=850&") && !sent.contains("mobile"), "в поиск ушёл выбранный сервис, не текст поля: {sent}");
     assert!(!f.get_stale(), "после поиска список свежий");
@@ -902,8 +905,8 @@ fn a_partial_list_is_filtered_without_parents(jobs: &Jobs) {
     fresh(&e);
     type_service(f, "приложение");
     assert_eq!(strings(f.get_service_choices()), v(&["— любой —", "Приложение на ТСД"]), "неполный список — без родителя ТСД");
-    assert_eq!(f.get_service_index(), 1, "один найденный выбран");
-    assert!(f.get_stale());
+    assert_eq!(f.get_service_index(), 0, "один найденный сам не выбирается");
+    assert!(!f.get_stale());
 }
 
 /// «Очистить» чистит поле и возвращает весь список; сервис — «любой».
@@ -1037,7 +1040,7 @@ fn the_search_window_lists() {
         ("«не выбрано» — первая строка при записи с номером 0", nothing_chosen_is_the_first_row_even_with_id_zero),
         ("часть названия фильтрует список сервисов", service_text_filters_the_list),
         ("часть названия: выбранный остаётся в списке", service_text_keeps_the_chosen_one),
-        ("часть названия: один найденный выбирается", a_single_match_is_chosen_like_a_click),
+        ("часть названия: один найденный сам не выбирается", a_single_match_is_not_chosen_by_itself),
         ("часть названия: неполный список — без родителей", a_partial_list_is_filtered_without_parents),
         ("«Очистить» чистит часть названия", clear_empties_the_service_text),
         ("восстановленный сервис, скрытый текстом, остаётся выбранным", a_restored_service_hidden_by_the_text_stays_chosen),

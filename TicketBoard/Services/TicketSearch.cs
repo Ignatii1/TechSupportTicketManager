@@ -123,13 +123,14 @@ public static class TicketSearch
     }
 
     /// <summary>Номера сотрудников, чьё имя (логин, почта…) содержит text. Никого или слишком много — ошибка: молча искать
-    /// «по всем Ивановым» или «ни по кому» значило бы показать не то, что просили. Справочник закрыт (401, 403, 500 — так сервер
+    /// «по всем Ивановым» или «ни по кому» значило бы показать не то, что просили. Справочник закрыт (401, 403 — так сервер
     /// отказывает) — человек ищется среди людей последних заявок по остальным условиям (rest, без людей).</summary>
     private static async Task<(List<int> Ids, string Error)> FindPeopleAsync(HttpIntraserviceClient client, string text, string label,
         TaskQuery rest, List<string> notes, CancellationToken ct)
     {
         var (users, total, error) = await client.FindUsersAsync(text, MaxUsersPerName, ct);
-        if (error.Length > 0 && HttpIntraserviceClient.HttpCode(error) is 401 or 403 or 500)
+        // 401 и 403 — отказ справочника (живой сервер: 401); 500 — сбой, а не отказ: ошибка как раньше, повтор поможет
+        if (error.Length > 0 && HttpIntraserviceClient.HttpCode(error) is 401 or 403)
             return await FindPeopleInTasksAsync(client, text, label, rest, notes, HttpIntraserviceClient.HttpCode(error)!.Value, ct);
         if (error.Length > 0) return (new(), $"{label} «{text}»: не удалось найти сотрудника\n{error}");
         if (users.Count == 0) return (new(), $"{label} «{text}»: такого сотрудника не нашёл — достаточно части фамилии, но верной");
@@ -211,7 +212,8 @@ public static class TicketSearch
         if (t.Length == 0 || t.Length > n.Length) return false;
         for (var i = 0; i < t.Length; i++)
         {
-            var ok = n[i].Length == 1 ? t[i].StartsWith(n[i], StringComparison.OrdinalIgnoreCase)
+            // инициал имени — не на месте фамилии: «Иванов» не «И. Петров»
+            var ok = i > 0 && n[i].Length == 1 ? t[i].StartsWith(n[i], StringComparison.OrdinalIgnoreCase)
                 : t[i].Length == 1 || i == t.Length - 1 ? n[i].StartsWith(t[i], StringComparison.OrdinalIgnoreCase)
                 : string.Equals(n[i], t[i], StringComparison.OrdinalIgnoreCase);
             if (!ok) return false;
@@ -473,6 +475,8 @@ public static class TicketSearch
         No("Иванов И. И. И.", "Иванов И.");   // слов больше, чем в имени
         No("Максимов Максим", "Максимов");
         No("Иванов П", "Иванов И.");   // у имени одна буква — но другая
+        No("Иванов", "И. Петров");   // инициал на месте фамилии — не фамилия (итоговая проверка раунда)
+        Yes("И", "И. Петров");   // буква запроса — начало слова имени, и на первом месте
         No("Иванов Иван", "Иванов Игорь");   // слово имени длиннее одной буквы и с «иван» не начинается
         No("Максимовы", "Максимов");   // слово запроса длиннее слова имени
         No("Петров", "Иванов Петров");   // слова — по местам, не как попало
@@ -581,7 +585,7 @@ public static class TicketSearch
                 "401: один запрос заявок по остальным условиям (без людей), одна страница в 1000, без счёта, с полями людей",
                 () => string.Join("\n", TaskRequests()));
 
-            foreach (var code in new[] { 403, 500 })
+            foreach (var code in new[] { 403 })
             {
                 special["максимов"] = (code, """{"Message":"x"}""");
                 var r = Resolve(new(Executor: "максимов"));
@@ -708,9 +712,10 @@ public static class TicketSearch
                     && failed.Error == "Исполнитель «максимов»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP 401), а заявки не прочитались:\n" + ticketsError,
                 "заявки не прочитались: справочник не отдали (код) + ошибка заявок", () => failed.Error + " / клиент: " + ticketsError);
 
-            // 10. другие сбои справочника — как раньше, без заявок
+            // 10. другие сбои справочника — как раньше, без заявок; 500 — тоже: это сбой, а не отказ (итоговая проверка раунда:
+            // случайная 500 давала поиск по заявкам и вывод «справочник закрыт»)
             tickets = _ => (200, page);
-            foreach (var (name, answer) in new[] { ("404", (404, "{}")), ("непонятный ответ", (200, """{"Foo":1}""")) })
+            foreach (var (name, answer) in new[] { ("404", (404, "{}")), ("500", (500, """{"Message":"x"}""")), ("непонятный ответ", (200, """{"Foo":1}""")) })
             {
                 special["максимов"] = answer;
                 var r = Resolve(new(Executor: "максимов"));
@@ -721,7 +726,7 @@ public static class TicketSearch
 
             // 11. исполнитель, заявитель и наблюдатель — каждый со своей подписью и своим списком номеров
             special["иванов"] = (401, Denied);
-            special["сидоров"] = (500, Denied);
+            special["сидоров"] = (403, Denied);
             tickets = _ => (200, Page(Row(1, "Иванов И. И.", 5, "Максимов М. С.", "38472", "Сидоров С.", "21")));
             var three = Resolve(new(Executor: "максимов", Creator: "иванов", Observer: "сидоров"));
             f.Ok(three.Error == "" && Joined(three.Resolved?.Query.ExecutorIds) == "38472" && Joined(three.Resolved?.Query.CreatorIds) == "5"
