@@ -1,6 +1,7 @@
 //! TicketBoard на Rust — прототип: размер, память, скорость. Логика — здесь, её гоняют проверки (`cargo test`); окно —
 //! `ui/board.slint`; запуск, трей и глобальная клавиша — `main.rs`. Пишет `tickets.json`, `errors.log`, файлы базы знаний и
-//! отметку автовыгрузки `autoexport-rs.json` — только когда доска его (`single`); `settings.json` и Интрасервис — только читаются.
+//! отметку автовыгрузки `autoexport-rs.json`, список автообновления `autosync-rs.json` — только когда доска его (`single`);
+//! `settings.json` и Интрасервис — только читаются.
 
 pub mod app;
 pub mod autoexport;

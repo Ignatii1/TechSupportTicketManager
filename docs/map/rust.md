@@ -359,9 +359,12 @@ read-only board refuses («Доска только для чтения: …») a
 - `skip.rs` (checks `tests/autosync_skip.rs`, `tests/settings.rs` + table `settings-autosync`): the «don't bring back»
   list in the prototype's own `autosync-rs.json` (`{account, skip}`, atomic); at start the **union** of it and
   settings.json's `AutoSyncSkipIds` (same or unrecorded account) — the apps run in turn, and a card deleted in
-  TicketBoard.exe would otherwise come back here; another account → `AssignedToMe` forgotten. Not read when settings.json
+  TicketBoard.exe would otherwise come back here; another account → `AssignedToMe` forgotten, once: not when
+  settings.json's `AutoSyncAccount` is already this one (TicketBoard.exe switched and forgot itself), and `start_skip`
+  rewrites the own file under this account at once (no list yet → the first pass writes it). Not read when settings.json
   was unreadable (defaults aren't another account).
-- The window (`src/app/autosync.rs`, checks `tests/autosync_app.rs` — one window test, 35 sections under `catch_unwind`):
+- The window (`src/app/autosync.rs`, checks `tests/autosync_app.rs` — one window test, 57 sections under `catch_unwind`;
+  its fake server answers in parallel, `common::route_parallel`, so a held history reply doesn't stop the pass):
   `auto_every` (the timer exists when sync or export can run), `auto_tick` (sync, then — after its apply — the export;
   sync can't run or is busy → the export at once), `auto_sync_now`; the apply writes errors.log and `autosync-rs.json`,
   redraws only the changed cards unless something moved, sets the title's `sync-state`; `changed()` recomputes the state
@@ -369,7 +372,8 @@ read-only board refuses («Доска только для чтения: …») a
   `notify::show`; checks: `use_notify`); its click = the last one's (`Click::MoveClosed` → the F5 question for those still
   to move, nothing during F5; `Click::Reveal` → select, panel, the cached conversation, «прочитано»). Panel
   conversation: the quiet read (400 ms) also reads the first lifetime page unless `State.lifetimes` has it < 2 min old
-  (`COMMENT_CACHE`; ⟳, F5, quiet reads and passes fill it, F5 clears it). «Прочитано» (`mark_seen`): the selected card's
+  (`COMMENT_CACHE`; ⟳, F5, quiet reads and passes fill it, F5 clears it); a quiet read whose history comes back after a
+  newer one reached the cache (`QuietRead.asked`) drops it and marks nothing. «Прочитано» (`mark_seen`): the selected card's
   conversation is shown (`State.shown`, only after a successful read) in the open panel and a person acts — select, ⟳
   answered, the selection's quiet read arriving, any key in the board window (`acted`, from the root FocusScope's
   `capture-key-pressed`), the reveal click; a pass showing new comments never marks them. Skip hooks: delete →

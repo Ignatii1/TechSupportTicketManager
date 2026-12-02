@@ -3,8 +3,20 @@
 Read before starting, update before finishing. Code map: `docs/map/` (index and the rules for everyone: `AGENTS.md`). Past rounds and their reasons: `docs/HISTORY.md` —
 add a short entry there when you finish; don't read it unless you need the why.
 
-## Current state (2026-11-26)
+## Current state (2026-12-02)
 
+- **Rust layer 5 `rust-0.13.0`** (pre-release): the board's auto-sync, as TicketBoard.exe does — every `AutoSyncMinutes`
+  (first pass after 15 s, one timer with the auto-export) quietly: statuses and people on the cards, new tickets on me on
+  top of «Входящие», closed ones → a Windows notification (click → the F5 question) and the title counter, reopened back
+  from «Готово», handed over → «больше не на вас», foreign comments → badge + notification, «прочитано» only by a person's
+  action, the requester's reply → «В работе»; the title says «обновлено ЧЧ:ММ» / «не удалось обновить». The panel reads
+  the selected card's conversation (400 ms, cached 2 min). The «don't bring back» list in the prototype's own
+  `autosync-rs.json` (united with settings.json's). A double click on a card opens its ticket in the browser. Round:
+  three cards + wiring + a fix card (tester + builder), four reviews — 10 findings fixed with a red check each; the lead's
+  final check: 3 of 4 fixed (one rejected as a deliberate difference); mutant gaps closed (`docs/HISTORY.md`, 2026-12-02).
+  Not verified: the real balloon and its click on Windows (ponytail on Slint 1.18's tray window), the timer, focus.
+  **Next:** the user's Windows check (0л below); then layer 6 — the two writes to Intraservice, a comment
+  and a status on a hand move (`docs/ROADMAP.md`).
 - **Rust layer 4.5 `rust-0.12.0`** (pre-release, exe 13 071 872 bytes, +150 KB from 0.11.0): the auto-export of closed tickets and the mirror, as
   TicketBoard.exe does — by its settings (on, «Какие», the auto-sync period; read once at start), on its own timer (15 s,
   then the period), one pass = one list page after the mark, current files free, 30 tickets with requests at most, «mine»
@@ -12,9 +24,8 @@ add a short entry there when you finish; don't read it unless you need the why.
   errors.log once; the search window's export and the pass write in turn. **One app at a time** (the user): the mark lives
   in the prototype's own `autoexport-rs.json`, settings.json untouched. Round: three cards + a fix card (tester +
   builder), four reviews — 11 findings fixed with a red check each, mutant gaps closed; the lead's final check 4 of 4
-  fixed (`docs/HISTORY.md`, 2026-11-26). **Next:** layer 5 — the board's auto-sync (the user, 2026-12-02), plus a double click on a board card opens
-  the ticket in the browser (C# `MainWindow.xaml:157` `OnCardDoubleClick`). «Спросить базу знаний» and the Claude relay
-  are deferred indefinitely — not ported (`docs/ROADMAP.md` → «Отложено»).
+  fixed (`docs/HISTORY.md`, 2026-11-26). «Спросить базу знаний» and the Claude relay are deferred indefinitely — not
+  ported (the user, 2026-12-02; `docs/ROADMAP.md` → «Отложено»).
 - **Rust layer 4.4 `rust-0.11.0`** (pre-release, exe 12 918 272 bytes, +67 KB from 0.10.0): the knowledge-base export (selected and found) downloads
   the tickets' attachments as TicketBoard.exe does — by its setting «Вложения в базу знаний» (read from settings.json the
   way .NET reads it), into `files/<месяц>/<заявка>/`, 50 MB and more into `files-lfs/` with the Git LFS rule in
@@ -358,9 +369,17 @@ add a short entry there when you finish; don't read it unless you need the why.
   `Location: https:/x` — HttpClient бросает `UriFormatException` из `DownloadFileAsync` (ловятся только
   `HttpRequestException`, `IOException` и отмена), и она уходит выше `DownloadAsync`. Живой сервер так не отвечает;
   починить отдельной правкой: ловить и её — «сервер переадресовал запрос файла на непонятный адрес».
-- [ ] **Прототип на Rust** (`rust-0.12.0`, пре-релиз; слои 3 и 4.1–4.5 — шапка, поиск по доске, окно поиска, его
-  справочники, текст заявки для агента, файлы базы знаний, выгрузка найденного и таблица, вложения, автовыгрузка) — на
-  рабочем ПК.
+- [ ] **Прототип на Rust** (`rust-0.13.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
+  справочники, текст заявки для агента, файлы базы знаний, выгрузка найденного и таблица, вложения, автовыгрузка,
+  автообновление доски) — на рабочем ПК.
+  0л. 0.13.0: TicketBoard.exe закрыт, в его настройках «Автообновление, мин» не 0. Запустить прототип: через 15 с в
+     заголовке «обновлено ЧЧ:ММ». Назначить на себя новую заявку в Интрасервисе — за период она сверху «Входящих», над
+     треем всплывает «Новая заявка …»; щелчок по нему — окно на экране, карточка выбрана, панель открыта. Закрыть заявку
+     в Интрасервисе — уведомление и «закрыты в Интрасервисе: 1 — F5» в заголовке; щелчок — вопрос F5. Комментарий коллеги
+     — значок на карточке и уведомление; выбрать карточку и нажать любую клавишу — значок гаснет. Удалить карточку с
+     номером — следующий заход её не возвращает; рядом с exe — `autosync-rs.json`. Двойной щелчок по карточке со
+     ссылкой — заявка в браузере. **Прислать:** снимок уведомления и заголовка, строки «Автообновление: …» из
+     errors.log, если есть; не всплыло уведомление — строку о нём из errors.log.
   0к. 0.12.0: в TicketBoard.exe включить «Автовыгрузка закрытых» («мои закрытые»), папка — пустая тестовая; закрыть его и
      запустить прототип. Через полминуты — подсказка значка в трее: «база знаний: …, выгружено N» или «новых нет»; в
      папке — ваши заявки, закрытые за неделю; рядом с exe — `autoexport-rs.json`. Закрыть заявку в Интрасервисе — через
