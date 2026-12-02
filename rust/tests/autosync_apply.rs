@@ -11,7 +11,7 @@ use common::{Reply, route};
 use std::time::Duration;
 use ticketboard::autosync::apply::{Applied, Context, apply, mark_seen, newest_comment};
 use ticketboard::autosync::read::fetch;
-use ticketboard::autosync::{Fetched, Memory, Outcome, Snapshot};
+use ticketboard::autosync::{Fetched, Memory, News, Outcome, Snapshot};
 use ticketboard::board::{Board, Date, Status, Ticket};
 use ticketboard::intraservice::{Client, Event, Extra, Found, LifetimePage, MyOpen, Task, User, parse};
 use ticketboard::rules::ClosedNames;
@@ -150,7 +150,7 @@ fn failed_list_stops_the_pass_and_leaves_the_board() {
     assert_eq!(r.log, ["Автообновление: HTTP 503"]);
     assert_eq!((card_of(&board, 1).assigned_to_me, card_of(&board, 1).last_sync_at), (Some(true), Some(t(5))), "доска не тронута");
     assert_eq!(card_of(&board, 2).assigned_to_me, Some(true), "«выпавшей» из «Готово» тоже ничего не решаем без списка");
-    assert!(r.news.is_empty() && r.skip.is_none() && r.changed.is_empty() && !r.moved, "ни новостей, ни пропусков, ни перерисовки");
+    assert!(r.news == News::default() && r.skip.is_none() && r.changed.is_empty() && !r.moved, "ни новостей, ни пропусков, ни перерисовки");
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn a_list_row_updates_status_and_people_but_not_the_card_fields() {
         "поля карточки, колонка и название — как были"
     );
     assert_eq!(r.changed, std::slice::from_ref(&c.id), "применили к одной карточке");
-    assert!(r.news.is_empty() && !r.moved, "статус сам по себе — не новость");
+    assert!(r.news == News::default() && !r.moved, "статус сам по себе — не новость");
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn a_cut_description_is_repaired_from_the_list_row() {
     };
     let r = run(&mut board, list(vec![found]), &mut Memory::default(), SAVED_EMPTY);
     assert_eq!(card_of(&board, 102).description, "Заказ\nостаток < 5 шт, заказ > 10", "сырой текст — в строке списка");
-    assert!(r.news.is_empty(), "правка описания — не новость");
+    assert!(r.news == News::default(), "правка описания — не новость");
 }
 
 #[test]
@@ -561,7 +561,7 @@ fn first_sight_of_a_ticket_sets_the_baseline_without_news() {
     assert_eq!(marks(3), (None, None), "Changed нигде нет — нечего отсчитывать");
     assert_eq!(marks(4), (Some(t(30)), Some(t(30) + Span::seconds(1))), "из перечитанной");
     assert_eq!(marks(5), (Some(t(40)), None), "отсчёт есть — не трогаем");
-    assert!(r.news.is_empty() && r.lifetimes.is_empty(), "первая встреча — без новостей и без запроса");
+    assert!(r.news == News::default() && r.lifetimes.is_empty(), "первая встреча — без новостей и без запроса");
 }
 
 #[test]
@@ -639,7 +639,7 @@ fn an_unreadable_history_is_logged_once_per_ticket_and_the_count_stays() {
     let first = pass(&mut board, Err("HTTP 500".into()));
     assert_eq!(first.log, [line]);
     assert_eq!(card_of(&board, 7).comments_checked_for, Some(t(150)), "отсчёт прежний — в следующий заход попробуем снова");
-    assert!(first.lifetimes.is_empty() && first.news.is_empty());
+    assert!(first.lifetimes.is_empty() && first.news == News::default());
     let again = pass(&mut board, Err("HTTP 500".into()));
     assert_eq!((again.outcome, again.log.is_empty()), (Outcome::Done, true), "по разу на заявку");
     let good = pass(&mut board, Ok(page(vec![])));
@@ -716,7 +716,7 @@ fn a_card_deleted_during_the_pass_is_simply_not_found() {
     assert_eq!(r.outcome, Outcome::Done);
     assert_eq!(card_of(&board, 100).last_sync_at, Some(now()), "оставшаяся карточка обновлена");
     assert_eq!(board.len(), 1, "удалённую не вернули");
-    assert!(r.news.is_empty() && r.lifetimes.is_empty(), "ни новостей, ни переписки о том, чего нет: {:?}", r.news);
+    assert!(r.news == News::default() && r.lifetimes.is_empty(), "ни новостей, ни переписки о том, чего нет: {:?}", r.news);
     assert_eq!(r.skip, None);
 }
 

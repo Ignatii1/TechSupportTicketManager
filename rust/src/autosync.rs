@@ -101,17 +101,6 @@ pub struct News {
     pub reassigned: Vec<String>,
 }
 
-impl News {
-    pub fn is_empty(&self) -> bool {
-        self.added.is_empty()
-            && self.closed.is_empty()
-            && self.commented.is_empty()
-            && self.answered.is_empty()
-            && self.reopened.is_empty()
-            && self.reassigned.is_empty()
-    }
-}
-
 impl Snapshot {
     /// Карточки доски с номером, в порядке доски; `selected` — ключ выбранной карточки (пусто — никакой).
     pub fn of(board: &Board, selected: &str) -> Snapshot {
