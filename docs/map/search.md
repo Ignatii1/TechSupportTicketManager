@@ -48,18 +48,24 @@ don't invent a number then. The board's quick search and the relay's `TB search`
   «ё» = «е» (`Fold`); Shown keeps the list's order and, in a full list only, adds the ancestors of a match. The window's
   `SearchViewModel.ServiceSearch` («часть названия» over the service ComboBox) is not a query field and not saved:
   `FillChoices` shows `Shown` (the wanted service, if hidden, right after «— любой —»; the lost «Сервис №…» row as
-  before); typing refills under `_filling` and then selects a unique match outside it (a choice like a click — `_wanted`
-  and `IsStale` follow); a refill from code never auto-selects; «Сбросить» empties it. Checks: `resolve`
+  before; a hidden chosen one is labelled flat — no parents above it); typing only refills (under `_filling`) and never
+  chooses — not even a unique match: an auto-choice on the first letter silently replaced a chosen service (the final
+  check of the round); `ApplyFilter` refills too, so a restored service the text hides is shown and chosen; «Сбросить»
+  empties it. Checks: `resolve`
   (`ServiceFilterSelfCheck`), `search` (block 23); table `search-service-filter`.
-- `FindPeopleAsync`: the directory (`api/user?search=`) refused with HTTP 401, 403 or 500 → `FindPeopleInTasksAsync`:
+- `FindPeopleAsync`: the directory (`api/user?search=`) refused with HTTP 401 or 403 (500 is a failure, not a refusal:
+  the old error) → `FindPeopleInTasksAsync`:
   `GetTaskPeopleAsync(rest)` — one page of 1000 tickets under the form's other conditions (`rest`, built in
   `ResolveAsync` before any person lookup: statuses, services, type, dates, words, saved filter, archived), `count=false`
   (400 → once with the count), `fields=Id,Creator,CreatorId,Executors,ExecutorIds,Observers,ObserverIds` unless a
   saved filter already sends `RowFields`, 30 s. `PeopleOf` pairs ids with names (creator; executors and observers by
-  position, only equal counts); `NameMatches` — tokens split on whitespace and dots, each typed token the start of the
-  name's token at that place, or the name's token an initial the typed one starts with; per id the longest matching
-  name. 1–10 → a note «… (по заявкам — справочник сотрудников закрыт)»; > 10 → «уточните»; none → the closed
-  directory (code), how many tickets were looked at, what to do; tickets failed too → both answers. Other directory
+  position, only equal counts — ponytail: that order was never seen live with two or more people); `NameMatches` —
+  tokens split on whitespace and dots, per place i: the name's token an initial (one UTF-16 unit) and i > 0 → the typed
+  token starts with it; else the typed token one letter or the last one → the name's token starts with it; else the
+  two are equal (so «Иванов Иван» ≁ «Иванова И. И.», «Иванов» ≁ «И. Петров»); per id the longest matching name. 1–10 →
+  a note «… (по заявкам — справочник сотрудников закрыт)»; > 10 → «уточните»; none → the closed directory (code) and
+  either «просмотрено: N — сузьте условия» (the page says there is more: `HasNextPage`, else total > rows or a full
+  page) or «во всех заявках (их N) — проверьте фамилию»; tickets failed too → both answers. Other directory
   failures → as before. Live: the user's account got 401 «Authorization has been denied for this request» on the
   directory while tickets were readable (2026-12-02). ponytail: a person outside the latest 1000 tickets of those
   conditions isn't found — the text says to narrow them. Checks: `resolve` (`NameMatchSelfCheck`, `PeopleOfSelfCheck`,

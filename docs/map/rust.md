@@ -145,8 +145,9 @@ HTTP 401/403/500 with the `rest` query built in `resolve` before any person look
 ComboBox; `Finder::shown_services` — the rows after «— любой —», the index of the window's list maps through it
 (`form_of`, `set_form`); `show_services(text, chosen)` keeps the chosen service right after «— любой —»;
 `apply_form` (the quick search's form and the restore of `last`) rebuilds the list keeping the restored service, as
-C# `_wanted` → `FillChoices`; a unique match different from the chosen one is chosen and makes the list stale; a new
-service list applies the text without choosing; «Очистить» empties it. Deliberate differences kept: no «Сервис №…»
+C# `_wanted` → `FillChoices`; typing never chooses (a hidden chosen row is labelled flat); a new service list applies
+the text; «Очистить» empties it. Names: an initial never stands for the surname, words but the last are whole; 500 from
+the directory is an error, not a refusal. Deliberate differences kept: no «Сервис №…»
 lost row. Checks: `tests/search.rs` (tables `search-service-filter`, `people-name-match`, `people-of` + the fake-server
 fallback), `tests/finder_lists.rs` (eight `часть названия` scenarios).
 
