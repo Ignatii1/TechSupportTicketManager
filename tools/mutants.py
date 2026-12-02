@@ -25,7 +25,13 @@ RUST = ROOT / "rust"
 # какие цели cargo test держат файл (без -C каждый мутант собирает все цели проверок: минута вместо восьми секунд);
 # "lib" - модули #[cfg(test)] внутри src (cargo test --lib): без неё их проверки мутантов не видят
 CHECKS = {
-    "src/app.rs": ["ui", "keys", "lib", "autoexport_app"],
+    "src/app.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app"],
+    "src/app/autosync.rs": ["autosync_app"],
+    "src/autosync.rs": ["autosync_read", "autosync_apply", "autosync_app"],
+    "src/autosync/read.rs": ["autosync_read", "autosync_app"],
+    "src/autosync/apply.rs": ["autosync_apply", "autosync_app"],
+    "src/autosync/news.rs": ["autosync_news", "autosync_app"],
+    "src/autosync/skip.rs": ["autosync_skip", "autosync_app"],
     "src/autoexport.rs": ["autoexport_app"],
     "src/keys.rs": ["keys", "lib"],
     "src/board.rs": ["board"],
