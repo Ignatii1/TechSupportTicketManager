@@ -998,11 +998,16 @@ internal static class SearchWindowCheck
             await vmP.OpenAsync();
             Check("часть названия: неполный список — как был, с потерянной строкой", Ids(vmP) == "0,840,844,777" && vmP.SelectedService?.Id == 777
                 && vmP.ServiceChoices[^1].Label.StartsWith("Сервис №777 "), () => Ids(vmP) + " / " + Labels(vmP));
-            vmP.ServiceSearch = "приложение";
-            Check("часть названия: неполный список — найденный без родителя, потерянная строка и выбор на месте",
-                Ids(vmP) == "0,844,777" && vmP.SelectedService?.Id == 777 && vmP.ServiceChoices[^1].Label.StartsWith("Сервис №777 "), () => Ids(vmP) + " / " + Labels(vmP));
+            vmP.ServiceSearch = "тсд";
+            Check("часть названия: неполный список — найденные без родителя, потерянная строка и выбор на месте",
+                Ids(vmP) == "0,840,844,777" && vmP.SelectedService?.Id == 777 && vmP.ServiceChoices[^1].Label.StartsWith("Сервис №777 "), () => Ids(vmP) + " / " + Labels(vmP));
             vmP.ServiceSearch = "zzz";
             Check("часть названия: ничего не нашлось — «любой» и потерянная строка остаются", Ids(vmP) == "0,777" && vmP.SelectedService?.Id == 777, () => Ids(vmP));
+            // единственный найденный выбирается и вместо потерянного (решение раунда, пункт 14); потерянная строка — как после
+            // выбора щелчком: остаётся до следующего заполнения списка
+            vmP.ServiceSearch = "приложение";
+            Check("часть названия: единственный найденный выбран и вместо потерянного", Ids(vmP) == "0,844,777" && vmP.SelectedService?.Id == 844,
+                () => Ids(vmP) + " / " + vmP.SelectedService?.Id);
             servicesAssigned = false;
 
             // 8. условия сохраняются, сброс устаревит список

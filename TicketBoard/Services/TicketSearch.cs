@@ -72,6 +72,10 @@ public static class TicketSearch
         List<int>? serviceIds = null;
         if (f.ServiceId > 0) serviceIds = f.WithChildren ? ServiceWithChildren(services, f.ServiceId) : new() { f.ServiceId };
 
+        // условия без людей: по ним ищется человек среди заявок, когда справочник сотрудников закрыт
+        var rest = new TaskQuery(StatusIds: statusIds, Search: words.Length > 0 ? words : null, ServiceIds: serviceIds,
+            TypeIds: f.TypeId > 0 ? new[] { f.TypeId } : null, Created: created, Changed: changed, Closed: closed,
+            FilterId: f.SavedFilterId > 0 ? f.SavedFilterId : null, IncludeArchived: f.IncludeArchived);
         var notes = new List<string>();
         var executors = new List<int>();
         var observers = new List<int>();
@@ -84,20 +88,20 @@ public static class TicketSearch
         }
         if (!string.IsNullOrWhiteSpace(f.Executor))
         {
-            var (ids, peopleError) = await FindPeopleAsync(client, f.Executor.Trim(), "Исполнитель", notes, ct);
+            var (ids, peopleError) = await FindPeopleAsync(client, f.Executor.Trim(), "Исполнитель", rest, notes, ct);
             if (peopleError.Length > 0) return (null, peopleError);
             executors.AddRange(ids);
         }
         List<int>? creators = null;
         if (!string.IsNullOrWhiteSpace(f.Creator))
         {
-            var (ids, peopleError) = await FindPeopleAsync(client, f.Creator.Trim(), "Заявитель", notes, ct);
+            var (ids, peopleError) = await FindPeopleAsync(client, f.Creator.Trim(), "Заявитель", rest, notes, ct);
             if (peopleError.Length > 0) return (null, peopleError);
             creators = ids;
         }
         if (!string.IsNullOrWhiteSpace(f.Observer))
         {
-            var (ids, peopleError) = await FindPeopleAsync(client, f.Observer.Trim(), "Наблюдатель", notes, ct);
+            var (ids, peopleError) = await FindPeopleAsync(client, f.Observer.Trim(), "Наблюдатель", rest, notes, ct);
             if (peopleError.Length > 0) return (null, peopleError);
             observers.AddRange(ids);
         }
@@ -119,11 +123,14 @@ public static class TicketSearch
     }
 
     /// <summary>Номера сотрудников, чьё имя (логин, почта…) содержит text. Никого или слишком много — ошибка: молча искать
-    /// «по всем Ивановым» или «ни по кому» значило бы показать не то, что просили.</summary>
+    /// «по всем Ивановым» или «ни по кому» значило бы показать не то, что просили. Справочник закрыт (401, 403, 500 — так сервер
+    /// отказывает) — человек ищется среди людей последних заявок по остальным условиям (rest, без людей).</summary>
     private static async Task<(List<int> Ids, string Error)> FindPeopleAsync(HttpIntraserviceClient client, string text, string label,
-        List<string> notes, CancellationToken ct)
+        TaskQuery rest, List<string> notes, CancellationToken ct)
     {
         var (users, total, error) = await client.FindUsersAsync(text, MaxUsersPerName, ct);
+        if (error.Length > 0 && HttpIntraserviceClient.HttpCode(error) is 401 or 403 or 500)
+            return await FindPeopleInTasksAsync(client, text, label, rest, notes, HttpIntraserviceClient.HttpCode(error)!.Value, ct);
         if (error.Length > 0) return (new(), $"{label} «{text}»: не удалось найти сотрудника\n{error}");
         if (users.Count == 0) return (new(), $"{label} «{text}»: такого сотрудника не нашёл — достаточно части фамилии, но верной");
         if (users.Count > MaxUsersPerName || total > MaxUsersPerName)
@@ -131,6 +138,26 @@ public static class TicketSearch
         notes.Add(users.Count == 1 ? $"{label}: {users[0].Name}"
             : $"{label} «{text}»: подошли {users.Count} — {string.Join(", ", users.Select(u => u.Name))}");
         return (users.Select(u => u.Id).ToList(), "");
+    }
+
+    private static async Task<(List<int> Ids, string Error)> FindPeopleInTasksAsync(HttpIntraserviceClient client, string text, string label,
+        TaskQuery rest, List<string> notes, int code, CancellationToken ct)
+    {
+        const string closed = "(справочник сотрудников закрыт)";
+        var (rows, ticketsError) = await client.GetTaskPeopleAsync(rest, ct);
+        if (ticketsError.Length > 0)
+            return (new(), $"{label} «{text}»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP {code}), а заявки не прочитались:\n{ticketsError}");
+        // номер — один человек, а имён у него в заявках бывает несколько («Иванов И.», «Иванов Иван»): берём самое полное
+        var found = PeopleOf(rows).Where(p => NameMatches(text, p.Name)).GroupBy(p => p.Id)
+            .Select(g => (Id: g.Key, Name: g.Aggregate((best, p) => p.Name.Length > best.Name.Length ? p : best).Name)).ToList();
+        if (found.Count == 0)
+            return (new(), $"{label} «{text}»: справочник сотрудников вашей учётной записи закрыт (HTTP {code}), а в последних заявках по остальным условиям "
+                + $"(просмотрено: {rows.Count}) такого нет — сузьте условия (сервис, период) или задайте его сохранённым фильтром Интрасервиса");
+        if (found.Count > MaxUsersPerName)
+            return (new(), $"{label} «{text}»: подходит больше {MaxUsersPerName} сотрудников — уточните");
+        notes.Add(found.Count == 1 ? $"{label}: {found[0].Name} (по заявкам — справочник сотрудников закрыт)"
+            : $"{label} «{text}»: по заявкам подошли {found.Count} — {string.Join(", ", found.Select(u => u.Name))} {closed}");
+        return (found.Select(u => u.Id).ToList(), "");
     }
 
     /// <summary>Сервис и все вложенные в него: у вложенного в Path («840|844|») есть номер этого сервиса. Так условие
@@ -143,13 +170,70 @@ public static class TicketSearch
         return ids;
     }
 
-    // СТАБ (тестировщик, карточка 0.26-1): заведомо неверные тела — исполнитель заменит их настоящими правилами.
-    internal static (List<IntraserviceRef> Shown, List<int> Matched) FilterServices(IReadOnlyList<IntraserviceRef> services, string? text, bool partial) =>
-        (services.ToList(), new());
+    /// <summary>Сервисы по части названия: каждое слово text — часть цепочки «названия родителей из списка, затем своё».
+    /// Matched — номера подошедших; Shown — они же и (в полном списке) их родители из списка, в порядке списка. Пусто — всё как есть.
+    /// «ё» и «е» не различаются.</summary>
+    internal static (List<IntraserviceRef> Shown, List<int> Matched) FilterServices(IReadOnlyList<IntraserviceRef> services, string? text, bool partial)
+    {
+        var words = (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(Fold).ToList();
+        if (words.Count == 0) return (services.ToList(), new());
+        var byId = new Dictionary<int, IntraserviceRef>();
+        foreach (var s in services) byId.TryAdd(s.Id, s);
+        List<int> Ancestors(IntraserviceRef s) => (s.Path ?? "").Split('|').Select(p => int.TryParse(p.Trim(), out var id) ? id : 0)
+            .Where(id => id > 0 && id != s.Id).Distinct().ToList();
+        var matched = new List<int>();
+        var wanted = new HashSet<int>();
+        foreach (var s in services)
+        {
+            var parents = Ancestors(s).Where(byId.ContainsKey).ToList();
+            var chain = Fold(string.Join(" ", parents.Select(id => byId[id].Name).Append(s.Name)));
+            if (!words.All(w => chain.Contains(w, StringComparison.OrdinalIgnoreCase))) continue;
+            matched.Add(s.Id);
+            wanted.Add(s.Id);
+            if (!partial) wanted.UnionWith(parents);
+        }
+        var seen = new HashSet<int>();
+        return (services.Where(s => wanted.Contains(s.Id) && seen.Add(s.Id)).ToList(), matched);
+    }
 
-    internal static bool NameMatches(string typed, string name) => false;
+    private static string Fold(string s) => s.Replace('ё', 'е').Replace('Ё', 'Е');
 
-    internal static List<(int Id, string Name)> PeopleOf(IEnumerable<IntraserviceFound> rows) => new();
+    /// <summary>Набранное имя подходит имени из заявки («Иванов И. И.»): слова по местам, слово имени начинается со слова запроса,
+    /// а имя из одной буквы — инициал — подходит любому слову запроса на эту букву.</summary>
+    internal static bool NameMatches(string typed, string name)
+    {
+        static string[] Tokens(string s) => Fold(s).Split(new[] { ' ', '\t', '\r', '\n', '.' }, StringSplitOptions.RemoveEmptyEntries);
+        var t = Tokens(typed);
+        var n = Tokens(name);
+        if (t.Length == 0 || t.Length > n.Length) return false;
+        for (var i = 0; i < t.Length; i++)
+            if (!n[i].StartsWith(t[i], StringComparison.OrdinalIgnoreCase)
+                && !(n[i].Length == 1 && t[i].StartsWith(n[i], StringComparison.OrdinalIgnoreCase))) return false;
+        return true;
+    }
+
+    /// <summary>Пары «номер — имя» из строк заявок: инициатор, исполнители, наблюдатели. Список имён («а, б») стоит рядом со
+    /// списком номеров по месту — только когда их поровну; иначе этой роли в строке нет. Без повторов, в порядке появления.</summary>
+    internal static List<(int Id, string Name)> PeopleOf(IEnumerable<IntraserviceFound> rows)
+    {
+        var people = new List<(int Id, string Name)>();
+        void Add(int id, string name)
+        {
+            if (!people.Contains((id, name))) people.Add((id, name));
+        }
+        foreach (var row in rows)
+        {
+            if (row.CreatorId is { } creatorId && !string.IsNullOrWhiteSpace(row.Creator)) Add(creatorId, row.Creator.Trim());
+            foreach (var (names, ids) in new[] { (row.Executors, row.ExecutorIds), (row.Observers, row.ObserverIds) })
+            {
+                if (string.IsNullOrWhiteSpace(names) || ids is null) continue;
+                var list = names.Split(',').Select(x => x.Trim()).ToList();
+                if (list.Count != ids.Count) continue;
+                for (var i = 0; i < ids.Count; i++) Add(ids[i], list[i]);
+            }
+        }
+        return people;
+    }
 
     /// <summary>Название сервиса для списка выбора: вложенные — со сдвигом по глубине, архивные — с пометкой.</summary>
     public static string ServiceLabel(IntraserviceRef s)
@@ -507,7 +591,7 @@ public static class TicketSearch
                 Row(2, "Иванов Иван Иванович", 5, "Петров П.", "9"),
                 Row(3, "Иванов Ф.", 7)));
             var many = Resolve(new(Creator: "иванов"));
-            f.Ok(many.Error == "" && Shown(many.Resolved) == $"Заявитель «иванов»: по заявкам подошли 3 — Иванов Иван Иванович, Иванов Б., Иванов Ф. {Closed}"
+            f.Ok(many.Error == "" && Shown(many.Resolved) == "Заявитель «иванов»: по заявкам подошли 3 — Иванов Иван Иванович, Иванов Б., Иванов Ф. (справочник сотрудников закрыт)"
                     && Joined(many.Resolved?.Query.CreatorIds) == "5,6,7",
                 "2..10: «подошли n — имена» в порядке первого появления; у номера — самое длинное имя, при равных — первое",
                 () => many.Error + " | " + Shown(many.Resolved) + " | " + Joined(many.Resolved?.Query.CreatorIds));
@@ -518,7 +602,7 @@ public static class TicketSearch
             tickets = _ => (200, Petrovs(10));
             var ten = Resolve(new(Executor: "петров"));
             f.Ok(ten.Error == "" && Shown(ten.Resolved) == "Исполнитель «петров»: по заявкам подошли 10 — "
-                    + string.Join(", ", "АБВГДЕЖЗИК".Select(c => $"Петров {c}.")) + $" {Closed}" && ten.Resolved!.Query.ExecutorIds!.Count == 10,
+                    + string.Join(", ", "АБВГДЕЖЗИК".Select(c => $"Петров {c}.")) + " (справочник сотрудников закрыт)" && ten.Resolved!.Query.ExecutorIds!.Count == 10,
                 "ровно 10 подошли — ещё поиск", () => ten.Error + " | " + Shown(ten.Resolved));
             tickets = _ => (200, Petrovs(11));
             var eleven = Resolve(new(Executor: "петров"));

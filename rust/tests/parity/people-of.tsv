@@ -1,20 +1,20 @@
 # Люди из страницы заявок: страница списка (ответ api/task) -> пары «номер:имя» через « ‖ » (инициатор, исполнители, наблюдатели
 # каждой строки по порядку; список имён и номеров - по месту, если их поровну; без повторов; нет пар - «-»; TicketSearch.PeopleOf).
 # Ответ не разобран - «НЕ РАЗОБРАН». Последнюю ячейку пишет код C#: dotnet run --project TicketBoard.SelfCheck -- parity --write
-{"Tasks":[{"Id":1,"Name":"З1","Creator":"Петрова А.","CreatorId":11,"Executors":"Максимов М. С., Иванов И.","ExecutorIds":"38472, 5","Observers":"Сидоров С.","ObserverIds":[21]}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1","Executors":"Один О., Два Д.","ExecutorIds":"1","Creator":"Без Номера","Observers":"Наблюдатель Н.","ObserverIds":"7"},{"Id":2,"Name":"З2","CreatorId":9,"Executors":"Нет Номеров","ExecutorIds":"","ObserverIds":"8"}],"Paginator":{"Count":2,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1","Creator":"Иванов И.","CreatorId":5,"Executors":"Иванов И.","ExecutorIds":"5"},{"Id":2,"Name":"З2","Creator":"Иванов Иван","CreatorId":5,"Executors":"Иванов И.","ExecutorIds":"6"}],"Paginator":{"Count":2,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1","Executors":["Иванов И.","Петров П."],"ExecutorIds":[5,6]}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1","Executors":"Иванов И.; Петров П.","ExecutorIds":"5; 6","Observers":"Сидоров С. || Орлов О.","ObserverIds":"21, 22"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1","Executors":"Иванов И.,Петров П.","ExecutorIds":"5,6,7"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1","Executors":"Иванов И., Петров П., Сидоров С.","ExecutorIds":"5, 6"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1","Creator":"  ","CreatorId":9,"Observers":"","ObserverIds":"3"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1","Creator":null,"CreatorId":9}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1","Creator":"Без номера"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1","Creator":"Петрова А.","CreatorId":11},{"Id":2,"Name":"З2","Creator":"Петрова А.","CreatorId":11},{"Id":3,"Name":"З3","Creator":"Петрова Анна","CreatorId":11}],"Paginator":{"Count":3,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1","Executors":"Иванов И.","ExecutorIds":"5"},{"Id":2,"Name":"З2","Executors":"Иванов И.","ExecutorIds":"6"}],"Paginator":{"Count":2,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1","Observers":"Сидоров С.","ObserverIds":"21","Executors":"Сидоров С.","ExecutorIds":"21","Creator":"Сидоров С.","CreatorId":21}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}
-{"Tasks":[{"Id":1,"Name":"З1"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}
-{"Tasks":[],"Paginator":{"Count":0,"Page":1,"PageCount":1}}
-{"Что-то":1}
-{"TaskList":{"Tasks":[{"Id":1,"Name":"З1","Creator":"Петрова А.","CreatorId":11}]}}
+{"Tasks":[{"Id":1,"Name":"З1","Creator":"Петрова А.","CreatorId":11,"Executors":"Максимов М. С., Иванов И.","ExecutorIds":"38472, 5","Observers":"Сидоров С.","ObserverIds":[21]}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}	11:Петрова А. \u2016 38472:Максимов М. С. \u2016 5:Иванов И. \u2016 21:Сидоров С.
+{"Tasks":[{"Id":1,"Name":"З1","Executors":"Один О., Два Д.","ExecutorIds":"1","Creator":"Без Номера","Observers":"Наблюдатель Н.","ObserverIds":"7"},{"Id":2,"Name":"З2","CreatorId":9,"Executors":"Нет Номеров","ExecutorIds":"","ObserverIds":"8"}],"Paginator":{"Count":2,"Page":1,"PageCount":1}}	7:Наблюдатель Н.
+{"Tasks":[{"Id":1,"Name":"З1","Creator":"Иванов И.","CreatorId":5,"Executors":"Иванов И.","ExecutorIds":"5"},{"Id":2,"Name":"З2","Creator":"Иванов Иван","CreatorId":5,"Executors":"Иванов И.","ExecutorIds":"6"}],"Paginator":{"Count":2,"Page":1,"PageCount":1}}	5:Иванов И. \u2016 5:Иванов Иван \u2016 6:Иванов И.
+{"Tasks":[{"Id":1,"Name":"З1","Executors":["Иванов И.","Петров П."],"ExecutorIds":[5,6]}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}	5:Иванов И. \u2016 6:Петров П.
+{"Tasks":[{"Id":1,"Name":"З1","Executors":"Иванов И.; Петров П.","ExecutorIds":"5; 6","Observers":"Сидоров С. || Орлов О.","ObserverIds":"21, 22"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}	5:Иванов И. \u2016 6:Петров П. \u2016 21:Сидоров С. \u2016 22:Орлов О.
+{"Tasks":[{"Id":1,"Name":"З1","Executors":"Иванов И.,Петров П.","ExecutorIds":"5,6,7"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}	-
+{"Tasks":[{"Id":1,"Name":"З1","Executors":"Иванов И., Петров П., Сидоров С.","ExecutorIds":"5, 6"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}	-
+{"Tasks":[{"Id":1,"Name":"З1","Creator":"  ","CreatorId":9,"Observers":"","ObserverIds":"3"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}	-
+{"Tasks":[{"Id":1,"Name":"З1","Creator":null,"CreatorId":9}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}	-
+{"Tasks":[{"Id":1,"Name":"З1","Creator":"Без номера"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}	-
+{"Tasks":[{"Id":1,"Name":"З1","Creator":"Петрова А.","CreatorId":11},{"Id":2,"Name":"З2","Creator":"Петрова А.","CreatorId":11},{"Id":3,"Name":"З3","Creator":"Петрова Анна","CreatorId":11}],"Paginator":{"Count":3,"Page":1,"PageCount":1}}	11:Петрова А. \u2016 11:Петрова Анна
+{"Tasks":[{"Id":1,"Name":"З1","Executors":"Иванов И.","ExecutorIds":"5"},{"Id":2,"Name":"З2","Executors":"Иванов И.","ExecutorIds":"6"}],"Paginator":{"Count":2,"Page":1,"PageCount":1}}	5:Иванов И. \u2016 6:Иванов И.
+{"Tasks":[{"Id":1,"Name":"З1","Observers":"Сидоров С.","ObserverIds":"21","Executors":"Сидоров С.","ExecutorIds":"21","Creator":"Сидоров С.","CreatorId":21}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}	21:Сидоров С.
+{"Tasks":[{"Id":1,"Name":"З1"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}	-
+{"Tasks":[],"Paginator":{"Count":0,"Page":1,"PageCount":1}}	-
+{"Что-то":1}	НЕ РАЗОБРАН
+{"TaskList":{"Tasks":[{"Id":1,"Name":"З1","Creator":"Петрова А.","CreatorId":11}]}}	11:Петрова А.

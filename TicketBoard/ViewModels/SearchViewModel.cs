@@ -124,7 +124,7 @@ public sealed partial class SearchViewModel : ObservableObject
     [ObservableProperty] private bool _mine;
     [ObservableProperty] private string _executor = "";
     [ObservableProperty] private string _creator = "";
-    // СТАБ (тестировщик, карточка 0.26-1): свойство есть, поведения нет — его пишет исполнитель
+    // часть названия сервиса: сужает список выбора, сама не условие — в QueryFields и настройки не входит
     [ObservableProperty] private string _serviceSearch = "";
     [ObservableProperty] private bool _observerMine;
     [ObservableProperty] private string _observer = "";
@@ -365,6 +365,15 @@ public sealed partial class SearchViewModel : ObservableObject
         finally { _filling = was; }
     }
 
+    /// <summary>Ввод в «часть названия»: список сервисов перестраивается (выбор остаётся — он в _wanted), а единственный найденный
+    /// выбирается как щелчком — не под _filling: _wanted и «устарел» следуют за ним. Список из кода сам ничего не выбирает.</summary>
+    partial void OnServiceSearchChanged(string value)
+    {
+        FillReferences();
+        var matched = TicketSearch.FilterServices(_services ?? Array.Empty<IntraserviceRef>(), value, _servicesPartial).Matched;
+        if (matched.Count == 1 && ServiceChoices.FirstOrDefault(c => c.Id == matched[0]) is { } only) SelectedService = only;
+    }
+
     private void FillChoices()
     {
         StatusChoices.Clear();
@@ -378,7 +387,12 @@ public sealed partial class SearchViewModel : ObservableObject
         // неполный список (назначенные, из заявок): родителя в нём может не быть — без отступов, иначе вложенный выглядит
         // вложенным в соседа; запомненный сервис, которого в нём нет или список не загрузился, — отдельной строкой, а не
         // «любой»: поиск молча стал бы шире (номер серверу понятен и без справочника)
-        foreach (var s in _services ?? Array.Empty<IntraserviceRef>())
+        // выбранный сервис остаётся в списке, даже когда под часть названия не подошёл, — сразу после «любого»
+        var all = _services ?? Array.Empty<IntraserviceRef>();
+        var shown = TicketSearch.FilterServices(all, ServiceSearch, _servicesPartial).Shown;
+        if (_wanted.ServiceId > 0 && shown.All(s => s.Id != _wanted.ServiceId) && all.FirstOrDefault(s => s.Id == _wanted.ServiceId) is { } kept)
+            shown = shown.Prepend(kept).ToList();
+        foreach (var s in shown)
             ServiceChoices.Add(new(s.Id, TicketSearch.ServiceLabel(_servicesPartial ? s with { Path = null } : s)));
         var lost = _services is null ? _referencesTried : _servicesPartial;
         if (lost && _wanted.ServiceId > 0 && ServiceChoices.All(c => c.Id != _wanted.ServiceId))
@@ -463,6 +477,7 @@ public sealed partial class SearchViewModel : ObservableObject
     [RelayCommand]
     private void Clear()
     {
+        ServiceSearch = "";
         ApplyFilter(new SearchFilter());
         IsStale = true;   // условия сброшены, а список на экране — по прежним
         Message = "";

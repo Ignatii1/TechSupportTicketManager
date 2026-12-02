@@ -273,10 +273,25 @@ public sealed partial class HttpIntraserviceClient
         catch (JsonException) { return (NoRefs, 0, Unparsed(json, caller)); }
     }
 
-    // СТАБ (тестировщик, карточка 0.26-1): заведомо неверное тело — исполнитель заменит его настоящим запросом.
-    public Task<(IReadOnlyList<IntraserviceFound> Rows, string Error)> GetTaskPeopleAsync(TaskQuery query, CancellationToken ct = default,
-        [CallerMemberName] string caller = "") =>
-        Task.FromResult<(IReadOnlyList<IntraserviceFound> Rows, string Error)>((Array.Empty<IntraserviceFound>(), ""));
+    /// <summary>Люди последних заявок по условиям query — когда справочник сотрудников закрыт, а заявки видны: имя ищется среди
+    /// инициаторов, исполнителей и наблюдателей. Одна страница в 1000 (как GetTaskServicesAsync), без счёта; не принят — со
+    /// счётом. Свои поля — только без сохранённого фильтра: с ним ToUrl уже просит RowFields, где они есть.</summary>
+    public async Task<(IReadOnlyList<IntraserviceFound> Rows, string Error)> GetTaskPeopleAsync(TaskQuery query, CancellationToken ct = default,
+        [CallerMemberName] string caller = "")
+    {
+        Task<(string? Json, string Error)> Page(bool counted) =>
+            GetAsync(query.ToUrl(1, TaskServiceRows, detailed: false, counted)
+                + (query.FilterId is null ? "&fields=Id,Creator,CreatorId,Executors,ExecutorIds,Observers,ObserverIds" : ""),
+                "по этому адресу нет API", ct, caller, TimeSpan.FromSeconds(30));
+        var (json, error) = await Page(counted: false).ConfigureAwait(false);
+        if (json is null && HttpCode(error) == 400) (json, error) = await Page(counted: true).ConfigureAwait(false);
+        if (json is null) return (NoFound, error);
+        try
+        {
+            return ParseSearch(json) is { } r ? (r.Found, "") : (NoFound, Unparsed(json, caller));
+        }
+        catch (JsonException) { return (NoFound, Unparsed(json, caller)); }
+    }
 
     /// <summary>Типы заявок для условия «тип» (док., стр. 60-61), с архивными.</summary>
     public async Task<(IReadOnlyList<IntraserviceRef> Items, string Error)> GetTaskTypesAsync(CancellationToken ct = default,
