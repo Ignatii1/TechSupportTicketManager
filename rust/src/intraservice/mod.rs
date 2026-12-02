@@ -631,6 +631,11 @@ impl Client {
         (ordered, r.rows, String::new())
     }
 
+    /// Люди последних заявок по условиям (`GetTaskPeopleAsync`). ЗАГЛУШКА карточки 0.26-2.
+    pub fn get_task_people(&self, _query: &query::TaskQuery) -> Result<Vec<Found>, String> {
+        Ok(Vec::new())
+    }
+
     /// Типы заявок, с архивными (`GetTaskTypesAsync`).
     pub fn get_task_types(&self) -> Result<Vec<Ref>, String> {
         let (items, error) =

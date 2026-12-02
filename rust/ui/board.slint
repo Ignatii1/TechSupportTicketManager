@@ -1378,6 +1378,9 @@ export component SearchWindow inherits Window {
     in property <[string]> status-choices: ["Любой", "Закрытые", "Открытые"];
     in property <[string]> service-choices: ["— любой —"];
     in-out property <int> service-index;
+    // «часть названия» над списком сервисов (0.26-2): текст и ввод в него (не `edited`: поиск он не устаревает)
+    in-out property <string> service-search;
+    callback service-search-edited(string);
     in-out property <bool> with-children: true;
     in property <[string]> type-choices: ["— любой —"];
     in-out property <int> type-index;

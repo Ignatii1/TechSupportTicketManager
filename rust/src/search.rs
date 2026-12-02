@@ -216,14 +216,14 @@ pub fn resolve(client: &Client, f: &SearchFilter, statuses: &[Status], services:
         }
     }
     if !f.executor.trim().is_empty() {
-        executors.extend(find_people(client, f.executor.trim(), "Исполнитель", &mut notes)?);
+        executors.extend(find_people(client, f.executor.trim(), "Исполнитель", &TaskQuery::default(), &mut notes)?);
     }
     let mut creators = Vec::new();
     if !f.creator.trim().is_empty() {
-        creators = find_people(client, f.creator.trim(), "Заявитель", &mut notes)?;
+        creators = find_people(client, f.creator.trim(), "Заявитель", &TaskQuery::default(), &mut notes)?;
     }
     if !f.observer.trim().is_empty() {
-        observers.extend(find_people(client, f.observer.trim(), "Наблюдатель", &mut notes)?);
+        observers.extend(find_people(client, f.observer.trim(), "Наблюдатель", &TaskQuery::default(), &mut notes)?);
     }
 
     let query = TaskQuery {
@@ -314,7 +314,7 @@ fn distinct(ids: Vec<i32>) -> Vec<i32> {
 
 /// Номера сотрудников, чьё имя содержит text. Никого или слишком много — ошибка: молча искать «по всем Ивановым» или «ни по
 /// кому» значило бы показать не то, что просили (`FindPeopleAsync`).
-fn find_people(client: &Client, text: &str, label: &str, notes: &mut Vec<String>) -> Result<Vec<i32>, String> {
+fn find_people(client: &Client, text: &str, label: &str, _rest: &TaskQuery, notes: &mut Vec<String>) -> Result<Vec<i32>, String> {
     let (users, total) =
         client.find_users(text, MAX_USERS_PER_NAME).map_err(|e| format!("{label} «{text}»: не удалось найти сотрудника\n{e}"))?;
     if users.is_empty() {
@@ -330,6 +330,21 @@ fn find_people(client: &Client, text: &str, label: &str, notes: &mut Vec<String>
         format!("{label} «{text}»: подошли {} — {}", users.len(), names.join(", "))
     });
     Ok(users.iter().map(|u| u.id).collect())
+}
+
+/// Сервисы по части названия (`TicketSearch.FilterServices`): (показанные, найденные). ЗАГЛУШКА карточки 0.26-2.
+pub fn filter_services(_services: &[Ref], _text: &str, _partial: bool) -> (Vec<Ref>, Vec<i32>) {
+    (Vec::new(), Vec::new())
+}
+
+/// Набранное имя подходит имени из заявки (`TicketSearch.NameMatches`). ЗАГЛУШКА карточки 0.26-2.
+pub fn name_matches(_typed: &str, _name: &str) -> bool {
+    false
+}
+
+/// Пары «номер — имя» из строк заявок (`TicketSearch.PeopleOf`). ЗАГЛУШКА карточки 0.26-2.
+pub fn people_of(_rows: &[Found]) -> Vec<(i32, String)> {
+    Vec::new()
 }
 
 /// «Сервис · тип» строки списка (`FoundTicketViewModel.Service`).

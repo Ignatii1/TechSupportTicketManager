@@ -1202,3 +1202,533 @@ fn no_note_when_the_list_is_whole_or_nested_ones_are_not_asked() {
     assert_eq!(children_note(&none, true, true), None);
     assert_eq!(children_note(&filter(|f| f.service_id = -1), true, true), None);
 }
+
+// --- карточка 0.26-2: сервис по части названия, человек без справочника сотрудников (пункты 1-11) ---
+
+fn ids_of(items: &[Ref]) -> String {
+    items.iter().map(|s| s.id.to_string()).collect::<Vec<_>>().join(",")
+}
+
+/// Что показано и что найдено — одной строкой, как в таблице сверки; пусто — «-».
+fn filtered(list: &[Ref], text: &str, partial: bool) -> String {
+    let (shown, matched) = filter_services(list, text, partial);
+    let dash = |s: String| if s.is_empty() { "-".to_string() } else { s };
+    format!("{} | {}", dash(ids_of(&shown)), dash(matched.iter().map(i32::to_string).collect::<Vec<_>>().join(",")))
+}
+
+#[test]
+fn service_filter_agrees_with_csharp_on_every_table_row() {
+    // второй вход: «да» — справочник полный (родители найденных показываются), «нет» — неполный
+    let wrong = common::parity_mismatches("search-service-filter", |inputs| match parsed_services(&inputs[0]) {
+        Some(items) => filtered(&items, &inputs[2], inputs[1] == "нет"),
+        None => "НЕ РАЗОБРАН".to_string(),
+    });
+    assert!(wrong.is_empty(), "расхождений с C#: {}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn name_match_agrees_with_csharp_on_every_table_row() {
+    let wrong =
+        common::parity_mismatches("people-name-match", |inputs| (if name_matches(&inputs[0], &inputs[1]) { "да" } else { "нет" }).into());
+    assert!(wrong.is_empty(), "расхождений с C#: {}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn people_of_a_page_agree_with_csharp_on_every_table_row() {
+    let wrong = common::parity_mismatches("people-of", |inputs| match parse::search(&inputs[0]) {
+        Some(page) => {
+            let pairs: Vec<String> = people_of(&page.found).iter().map(|(id, name)| format!("{id}:{name}")).collect();
+            if pairs.is_empty() { "-".to_string() } else { pairs.join(" ‖ ") }
+        }
+        None => "НЕ РАЗОБРАН".to_string(),
+    });
+    assert!(wrong.is_empty(), "расхождений с C#: {}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+// порт ServiceFilterSelfCheck C# (пункт 1)
+#[test]
+fn an_empty_service_text_leaves_the_list_as_it_is() {
+    let t = tree();
+    for (text, partial) in [("", false), ("  \t ", true)] {
+        assert_eq!(filtered(&t, text, partial), "840,844,850,84,9 | -", "текст «{text}»");
+    }
+}
+
+#[test]
+fn a_whole_list_adds_the_parents_of_the_found_and_a_partial_one_does_not() {
+    let t = tree();
+    assert_eq!(filtered(&t, "mark", false), "840,844,850 | 850", "полный: он и его родители");
+    assert_eq!(filtered(&t, "mark", true), "850 | 850", "неполный: только он");
+    assert_eq!(filtered(&t, "приложение", false), "840,844,850 | 844,850", "слово родителя находит вложенных");
+    assert_eq!(filtered(&t, "приложение", true), "844,850 | 844,850");
+    assert_eq!(filtered(&t, "тсд", false), "840,844,850 | 840,844,850", "общий родитель — один раз");
+}
+
+#[test]
+fn every_word_is_needed_in_any_order_and_nothing_found_is_empty() {
+    let t = tree();
+    assert_eq!(filtered(&t, "ТСД  приложение", false), "840,844,850 | 844,850");
+    assert_eq!(filtered(&t, "mark почта", false), "- | -", "слово из другой ветки");
+    assert_eq!(filtered(&t, "ПОЧТА", false), "9 | 9", "регистр не важен");
+    assert_eq!(filtered(&t, "zzz", false), "- | -");
+    assert_eq!(filtered(&t, "иложен", true), "844,850 | 844,850", "середина слова — тоже часть названия");
+}
+
+#[test]
+fn yo_and_ye_are_the_same_letter_in_a_service_name() {
+    let yo = vec![rf(1, "Ёлка", Some("1|"), false), rf(2, "Подъём", Some("2|"), false), rf(3, "Ель", Some("3|"), false)];
+    assert_eq!(filtered(&yo, "елка", false), "1 | 1");
+    assert_eq!(filtered(&yo, "ЁЛКА", false), "1 | 1");
+    assert_eq!(filtered(&yo, "подъем", false), "2 | 2");
+    assert_eq!(filtered(&yo, "ель", false), "3 | 3", "«ель» не находит «Ёлка»");
+}
+
+#[test]
+fn parents_missing_from_the_list_and_own_number_in_the_path_are_not_parents() {
+    let orphan = vec![
+        rf(850, "Mobile Mark", Some("840|844|850|"), false),
+        rf(844, "Приложение на ТСД", Some("840|844|"), false),
+        rf(5, "Пять", Some("5|"), false),
+    ];
+    assert_eq!(filtered(&orphan, "тсд", false), "850,844 | 850,844", "родителя 840 в списке нет — не показан");
+    assert_eq!(filtered(&orphan, "mark", false), "850,844 | 850", "порядок списка, а не дерева");
+    assert_eq!(filtered(&orphan, "пять", false), "5 | 5", "свой номер в пути — не родитель");
+    let spaced = vec![rf(5, "Пять", Some(" 5 |"), false), rf(50, "Пятьдесят", Some(" 5 | 50 |"), false)];
+    assert_eq!(filtered(&spaced, "пятьдесят", false), "5,50 | 50", "номера пути с пробелами читаются");
+}
+
+// порт NameMatchSelfCheck C# (пункт 2)
+#[test]
+fn a_typed_name_matches_a_name_with_initials() {
+    for (typed, name) in [
+        ("Максимов Максим Сергеевич", "Максимов М. С."),
+        ("макс", "Максимов М. С."),
+        ("Максимов М", "Максимов Максим Сергеевич"),
+        ("Иванов И", "Иванов И.И."),
+        ("ИВАНОВ иван", "иванов и."),
+        ("Семён", "Семен С."),
+        ("Ёж", "еж"),
+        ("Макс", "Максим"),
+        ("и", "Иванов"),
+        ("Иванов", "Иванов И. И."),
+    ] {
+        assert!(name_matches(typed, name), "«{typed}» ~ «{name}» должно подойти");
+    }
+}
+
+#[test]
+fn a_typed_name_does_not_match_a_different_one() {
+    for (typed, name) in [
+        ("аксимов", "Максимов М. С."),
+        ("", "Иванов"),
+        ("  . ", "Иванов"),
+        ("Иванов И. И. И.", "Иванов И."),
+        ("Максимов Максим", "Максимов"),
+        ("Иванов П", "Иванов И."),
+        ("Иванов Иван", "Иванов Игорь"),
+        ("Максимовы", "Максимов"),
+        ("Петров", "Иванов Петров"),
+    ] {
+        assert!(!name_matches(typed, name), "«{typed}» ~ «{name}» не должно подойти");
+    }
+}
+
+// порт PeopleOfSelfCheck C# (пункт 3)
+fn people(json: &str) -> String {
+    people_of(&parse::search(json).expect("страница разобрана").found)
+        .iter()
+        .map(|(id, n)| format!("{id}:{n}"))
+        .collect::<Vec<_>>()
+        .join(" ‖ ")
+}
+
+#[test]
+fn people_of_a_page_come_creator_executors_observers_in_place() {
+    assert_eq!(
+        people(
+            r#"{"Tasks":[{"Id":1,"Name":"A","Creator":"Петрова А.","CreatorId":11,"Executors":"Максимов М. С., Иванов И.","ExecutorIds":"38472, 5","Observers":"Сидоров С.","ObserverIds":[21]}]}"#
+        ),
+        "11:Петрова А. ‖ 38472:Максимов М. С. ‖ 5:Иванов И. ‖ 21:Сидоров С."
+    );
+}
+
+#[test]
+fn a_role_with_lists_of_different_length_or_without_a_number_or_name_has_no_pairs() {
+    assert_eq!(
+        people(
+            r#"{"Tasks":[{"Id":1,"Name":"A","Executors":"Один О., Два Д.","ExecutorIds":"1","Creator":"Без Номера","Observers":"Наблюдатель Н.","ObserverIds":"7"},{"Id":2,"Name":"B","CreatorId":9,"Executors":"Нет Номеров","ExecutorIds":"","ObserverIds":"8"}]}"#
+        ),
+        "7:Наблюдатель Н."
+    );
+}
+
+#[test]
+fn people_of_a_page_are_not_repeated_and_a_number_may_have_two_names() {
+    assert_eq!(
+        people(
+            r#"{"Tasks":[{"Id":1,"Name":"A","Creator":"Иванов И.","CreatorId":5,"Executors":"Иванов И.","ExecutorIds":"5"},{"Id":2,"Name":"B","Creator":"Иванов Иван","CreatorId":5,"Executors":"Иванов И.","ExecutorIds":"6"}]}"#
+        ),
+        "5:Иванов И. ‖ 5:Иванов Иван ‖ 6:Иванов И."
+    );
+    assert_eq!(people(r#"{"Tasks":[]}"#), "", "пустая страница — никого");
+    assert_eq!(people(r#"{"Tasks":[{"Id":1,"Name":"A"}]}"#), "", "строка без людей — никого");
+}
+
+// ---------- человек по заявкам, когда справочник отказал (пункты 4-11; `PeopleFallbackSelfCheck` C#) ----------
+
+const DENIED: &str = r#"{"Message":"Authorization has been denied for this request."}"#;
+const PEOPLE_FIELDS: &str = "&fields=Id,Creator,CreatorId,Executors,ExecutorIds,Observers,ObserverIds";
+const TAIL: &str = "&archive=true&inactive=true&include=status&count=false&sort=Changed%20desc&pagesize=1000&page=1";
+const CLOSED: &str = "(по заявкам — справочник сотрудников закрыт)";
+
+type TicketsAnswer = Box<dyn Fn(&str) -> (u16, String) + Send>;
+
+/// Поддельный сервер: справочник сотрудников отвечает на каждое имя по `special` (нет в нём — как `fake_users`), заявки — по `tickets`.
+struct Fake {
+    special: Mutex<std::collections::HashMap<String, (u16, String)>>,
+    tickets: Mutex<TicketsAnswer>,
+}
+
+impl Fake {
+    fn deny(&self, word: &str, code: u16, body: &str) {
+        self.special.lock().unwrap().insert(escape_data_string(word), (code, body.to_string()));
+    }
+    fn undeny(&self, word: &str) {
+        self.special.lock().unwrap().remove(&escape_data_string(word));
+    }
+    fn tickets(&self, answer: impl Fn(&str) -> (u16, String) + Send + 'static) {
+        *self.tickets.lock().unwrap() = Box::new(answer);
+    }
+}
+
+fn fake() -> (Client, Arc<Mutex<Vec<String>>>, Arc<Fake>) {
+    let fake = Arc::new(Fake { special: Mutex::new(Default::default()), tickets: Mutex::new(Box::new(|_| (200, tasks_page(&[])))) });
+    let f = fake.clone();
+    let (url, seen) = route(move |path| {
+        if path.starts_with("/api/user?getcurrentuserinfo=true") {
+            Reply::json(r#"{"Id":7,"Name":"Я Сам"}"#)
+        } else if path.starts_with("/api/user?") {
+            let search = path.split("search=").nth(1).and_then(|r| r.split('&').next()).unwrap_or("");
+            match f.special.lock().unwrap().get(search) {
+                Some((code, body)) => Reply::new(*code, "application/json", body.as_str()),
+                None => Reply::json(&fake_users(path)),
+            }
+        } else if path.starts_with("/api/task?") {
+            let (code, body) = (f.tickets.lock().unwrap())(path);
+            Reply::new(code, "application/json", body)
+        } else {
+            Reply::new(404, "application/json", "{}")
+        }
+    });
+    (Client::new(&url, "u", "p", Duration::from_secs(10)), seen, fake)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn task_row(
+    id: i32,
+    creator: Option<&str>,
+    creator_id: Option<i32>,
+    executors: Option<&str>,
+    executor_ids: Option<&str>,
+    observers: Option<&str>,
+    observer_ids: Option<&str>,
+) -> String {
+    let mut s = format!(r#"{{"Id":{id},"Name":"З{id}""#);
+    for (key, value) in [
+        ("Creator", creator),
+        ("Executors", executors),
+        ("ExecutorIds", executor_ids),
+        ("Observers", observers),
+        ("ObserverIds", observer_ids),
+    ] {
+        if let Some(v) = value {
+            s.push_str(&format!(r#","{key}":"{v}""#));
+        }
+    }
+    if let Some(c) = creator_id {
+        s.push_str(&format!(r#","CreatorId":{c}"#));
+    }
+    s + "}"
+}
+
+fn tasks_page(rows: &[String]) -> String {
+    format!(r#"{{"Tasks":[{}],"Paginator":{{"Page":1,"HasNextPage":false}}}}"#, rows.join(","))
+}
+
+fn svc3() -> Vec<Ref> {
+    tree()[..3].to_vec()
+}
+
+fn resolve_in(client: &Client, seen: &Arc<Mutex<Vec<String>>>, f: &SearchFilter) -> Result<Resolved, String> {
+    seen.lock().unwrap().clear();
+    resolve(client, f, &statuses(), &svc3(), &closed_names())
+}
+
+fn task_requests(seen: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+    paths(seen).into_iter().filter(|p| p.starts_with("/api/task?")).collect()
+}
+
+fn joined(ids: &[i32]) -> String {
+    ids.iter().map(i32::to_string).collect::<Vec<_>>().join(",")
+}
+
+/// Страница из C#-образца: две строки, в которых «Максимов Максим Сергеевич» — полнее «Максимов М. С.».
+fn sample_page() -> String {
+    tasks_page(&[
+        task_row(1, Some("Петрова А."), Some(11), Some("Максимов М. С., Иванов И."), Some("38472, 5"), Some("Сидоров С."), Some("21")),
+        task_row(2, Some("Максимов М."), Some(38472), Some("Максимов Максим Сергеевич"), Some("38472"), None, None),
+    ])
+}
+
+#[test]
+fn a_denied_directory_401_finds_the_person_among_the_tickets() {
+    // пункты 5-6: живой текст отказа 401; запрос по остальным условиям, без людей; имя — самое полное
+    let (client, seen, fake) = fake();
+    let page = sample_page();
+    fake.tickets(move |_| (200, page.clone()));
+    fake.deny("максимов", 401, DENIED);
+    let f = filter(|f| {
+        f.words = "принтер".into();
+        f.mine = true;
+        f.executor = "максимов".into();
+        f.creator = "иванов".into();
+        f.status = SearchStatus::One;
+        f.status_id = 31;
+        f.service_id = 844;
+        f.type_id = 1009;
+        f.created_from = "01.01.2026".into();
+    });
+    let r = resolve_in(&client, &seen, &f).expect("поиск собрался");
+    assert_eq!(joined(&r.query.executor_ids), "7,38472", "исполнители — я и найденный по заявкам");
+    assert_eq!(joined(&r.query.creator_ids), "5,6", "заявитель — из справочника, как раньше");
+    assert_eq!(
+        r.notes.join(" | "),
+        format!("Исполнитель: Максимов Максим Сергеевич {CLOSED} | Заявитель «иванов»: подошли 2 — Иванов А., Иванов Б.")
+    );
+    assert_eq!(
+        task_requests(&seen),
+        vec![format!(
+            "/api/task?StatusIds=31&ServiceIds=844,850&TypeIds=1009&search={}&CreatedMoreThan=2026-01-01%2000%3A00{TAIL}{PEOPLE_FIELDS}",
+            escape_data_string("принтер")
+        )],
+        "один запрос заявок по остальным условиям (без людей), 1000 строк, без счёта, с полями людей"
+    );
+}
+
+#[test]
+fn a_denied_directory_403_and_500_find_the_person_among_the_tickets_too() {
+    for code in [403u16, 500] {
+        let (client, seen, fake) = fake();
+        let page = sample_page();
+        fake.tickets(move |_| (200, page.clone()));
+        fake.deny("максимов", code, r#"{"Message":"x"}"#);
+        let r = resolve_in(&client, &seen, &filter(|f| f.executor = "максимов".into()));
+        assert_eq!(r.map(|r| r.notes.join(" | ")), Ok(format!("Исполнитель: Максимов Максим Сергеевич {CLOSED}")), "код {code}");
+        assert_eq!(task_requests(&seen).len(), 1, "код {code}: один запрос заявок");
+    }
+}
+
+#[test]
+fn a_saved_filter_asks_for_its_own_fields_and_adds_none() {
+    let (client, seen, fake) = fake();
+    let page = sample_page();
+    fake.tickets(move |_| (200, page.clone()));
+    fake.deny("максимов", 401, DENIED);
+    resolve_in(
+        &client,
+        &seen,
+        &filter(|f| {
+            f.executor = "максимов".into();
+            f.saved_filter_id = 45;
+        }),
+    )
+    .expect("поиск собрался");
+    let sent = task_requests(&seen);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].starts_with("/api/task?filterid=45&fields=Id,Name,"), "поля задаёт сохранённый фильтр: {}", sent[0]);
+    assert_eq!(sent[0].matches("fields=").count(), 1, "второго fields нет: {}", sent[0]);
+    assert!(sent[0].ends_with(TAIL) && sent[0].contains("ObserverIds"), "{}", sent[0]);
+}
+
+#[test]
+fn a_400_on_count_false_is_asked_again_with_the_count() {
+    let (client, seen, fake) = fake();
+    let page = sample_page();
+    fake.tickets(move |p| {
+        if p.contains("count=false") {
+            (400, r#"{"errors":{"count":["The value 'false' is not valid."]},"status":400}"#.to_string())
+        } else {
+            (200, page.clone())
+        }
+    });
+    fake.deny("максимов", 401, DENIED);
+    let r = resolve_in(&client, &seen, &filter(|f| f.executor = "максимов".into()));
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(
+        task_requests(&seen),
+        vec![
+            format!("/api/task?{}{PEOPLE_FIELDS}", &TAIL[1..]),
+            format!("/api/task?{}{PEOPLE_FIELDS}", TAIL[1..].replace("count=false&", ""))
+        ],
+        "второй запрос — тот же, но со счётом"
+    );
+}
+
+#[test]
+fn an_answering_directory_is_used_as_before_and_no_tickets_are_read() {
+    // пункт 4
+    let (client, seen, fake) = fake();
+    let page = sample_page();
+    fake.tickets(move |_| (200, page.clone()));
+    let r = resolve_in(&client, &seen, &filter(|f| f.executor = "максимов".into())).expect("поиск собрался");
+    assert_eq!(r.notes, vec!["Исполнитель: Максимов М. С.".to_string()]);
+    assert!(task_requests(&seen).is_empty(), "заявки не читались: {:?}", paths(&seen));
+}
+
+#[test]
+fn several_found_by_tickets_go_in_order_of_first_appearance_with_the_longest_name() {
+    // пункт 6: порядок номеров — по первому появлению, имя номера — самое длинное, при равных — первое
+    let (client, seen, fake) = fake();
+    fake.deny("иванов", 403, DENIED);
+    fake.tickets(|_| {
+        (
+            200,
+            tasks_page(&[
+                task_row(1, Some("Иванов И."), Some(5), Some("Иванов Б."), Some("6"), Some("Иванов Ф., Иванов Г."), Some("7, 7")),
+                task_row(2, Some("Иванов Иван Иванович"), Some(5), Some("Петров П."), Some("9"), None, None),
+                task_row(3, Some("Иванов Ф."), Some(7), None, None, None, None),
+            ]),
+        )
+    });
+    let r = resolve_in(&client, &seen, &filter(|f| f.creator = "иванов".into())).expect("поиск собрался");
+    assert_eq!(
+        r.notes.join(" | "),
+        format!("Заявитель «иванов»: по заявкам подошли 3 — Иванов Иван Иванович, Иванов Б., Иванов Ф. (справочник сотрудников закрыт)")
+    );
+    assert_eq!(joined(&r.query.creator_ids), "5,6,7");
+}
+
+fn petrovs(n: usize) -> String {
+    let names: Vec<String> = "АБВГДЕЖЗИКЛ".chars().take(n).map(|c| format!("Петров {c}.")).collect();
+    let ids: Vec<String> = (100..100 + n as i32).map(|i| i.to_string()).collect();
+    tasks_page(&[task_row(1, None, None, Some(&names.join(", ")), Some(&ids.join(", ")), None, None)])
+}
+
+#[test]
+fn ten_found_by_tickets_are_still_a_search_and_eleven_are_too_many() {
+    let (client, seen, fake) = fake();
+    fake.deny("петров", 401, DENIED);
+    fake.tickets(|_| (200, petrovs(10)));
+    let ten = resolve_in(&client, &seen, &filter(|f| f.executor = "петров".into())).expect("десять — ещё поиск");
+    let names: Vec<String> = "АБВГДЕЖЗИК".chars().map(|c| format!("Петров {c}.")).collect();
+    assert_eq!(
+        ten.notes.join(" | "),
+        format!("Исполнитель «петров»: по заявкам подошли 10 — {} (справочник сотрудников закрыт)", names.join(", "))
+    );
+    assert_eq!(ten.query.executor_ids.len(), 10);
+    fake.tickets(|_| (200, petrovs(11)));
+    assert_eq!(
+        resolve_in(&client, &seen, &filter(|f| f.executor = "петров".into())).unwrap_err(),
+        "Исполнитель «петров»: подходит больше 10 сотрудников — уточните"
+    );
+}
+
+#[test]
+fn nobody_in_the_tickets_says_the_directory_is_closed_how_many_were_read_and_what_to_do() {
+    // пункт 8
+    let (client, seen, fake) = fake();
+    fake.deny("никто", 403, DENIED);
+    let page = sample_page();
+    fake.tickets(move |_| (200, page.clone()));
+    let e = resolve_in(&client, &seen, &filter(|f| f.observer = "никто".into())).unwrap_err();
+    assert_eq!(
+        e,
+        "Наблюдатель «никто»: справочник сотрудников вашей учётной записи закрыт (HTTP 403), а в последних заявках \
+         по остальным условиям (просмотрено: 2) такого нет — сузьте условия (сервис, период) или задайте его сохранённым фильтром Интрасервиса"
+    );
+    assert!(!e.contains('\n'), "одна строка");
+    fake.tickets(|_| (200, tasks_page(&[])));
+    let e = resolve_in(&client, &seen, &filter(|f| f.observer = "никто".into())).unwrap_err();
+    assert!(e.contains("(просмотрено: 0)"), "{e}");
+}
+
+#[test]
+fn unreadable_tickets_give_both_answers() {
+    // пункт 9: первая строка — про справочник, дальше текст ошибки заявок; тот же текст отдаёт клиент
+    let (client, seen, fake) = fake();
+    fake.deny("максимов", 401, DENIED);
+    fake.tickets(|_| (404, "{}".to_string()));
+    let tickets_error = client.get_task_people(&TaskQuery::default()).unwrap_err();
+    assert!(tickets_error.contains("(HTTP 404)"), "клиент: {tickets_error}");
+    let e = resolve_in(&client, &seen, &filter(|f| f.executor = "максимов".into())).unwrap_err();
+    assert_eq!(
+        e,
+        format!(
+            "Исполнитель «максимов»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP 401), а заявки не прочитались:\n{tickets_error}"
+        )
+    );
+}
+
+#[test]
+fn other_directory_failures_are_as_before_and_no_tickets_are_read() {
+    // пункт 10: 404 и непонятный ответ
+    for (name, answer) in [("404", (404u16, "{}")), ("непонятный ответ", (200, r#"{"Foo":1}"#))] {
+        let (client, seen, fake) = fake();
+        let page = sample_page();
+        fake.tickets(move |_| (200, page.clone()));
+        fake.deny("максимов", answer.0, answer.1);
+        let e = resolve_in(&client, &seen, &filter(|f| f.executor = "максимов".into())).unwrap_err();
+        assert!(
+            e.starts_with("Исполнитель «максимов»: не удалось найти сотрудника\n") && !e.contains("справочник сотрудников"),
+            "{name}: {e}"
+        );
+        assert!(task_requests(&seen).is_empty(), "{name}: заявки не читались: {:?}", paths(&seen));
+    }
+}
+
+#[test]
+fn each_role_has_its_own_label_numbers_and_ticket_request() {
+    // пункт 11
+    let (client, seen, fake) = fake();
+    fake.deny("максимов", 401, DENIED);
+    fake.deny("иванов", 401, DENIED);
+    fake.deny("сидоров", 500, DENIED);
+    fake.tickets(|_| {
+        (
+            200,
+            tasks_page(&[task_row(
+                1,
+                Some("Иванов И. И."),
+                Some(5),
+                Some("Максимов М. С."),
+                Some("38472"),
+                Some("Сидоров С."),
+                Some("21"),
+            )]),
+        )
+    });
+    let r = resolve_in(
+        &client,
+        &seen,
+        &filter(|f| {
+            f.executor = "максимов".into();
+            f.creator = "иванов".into();
+            f.observer = "сидоров".into();
+        }),
+    )
+    .expect("поиск собрался");
+    assert_eq!(
+        (joined(&r.query.executor_ids), joined(&r.query.creator_ids), joined(&r.query.observer_ids)),
+        ("38472".to_string(), "5".to_string(), "21".to_string())
+    );
+    assert_eq!(
+        r.notes.join(" | "),
+        format!("Исполнитель: Максимов М. С. {CLOSED} | Заявитель: Иванов И. И. {CLOSED} | Наблюдатель: Сидоров С. {CLOSED}")
+    );
+    assert_eq!(task_requests(&seen).len(), 3, "по запросу заявок на каждого");
+    // человек, который в заявках только наблюдатель, находится и как исполнитель: роли не различаем
+    fake.tickets(|_| (200, tasks_page(&[task_row(1, None, None, None, None, Some("Максимов М. С."), Some("38472"))])));
+    fake.undeny("иванов");
+    let r = resolve_in(&client, &seen, &filter(|f| f.executor = "максимов".into())).expect("поиск собрался");
+    assert_eq!(joined(&r.query.executor_ids), "38472", "найден в любой роли заявки");
+}

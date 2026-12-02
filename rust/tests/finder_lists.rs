@@ -79,6 +79,8 @@ struct World {
     status_calls: AtomicUsize,
     /// В справочнике типов есть запись с номером 0 (первой строкой).
     types_zero: AtomicBool,
+    /// Свой полный список сервисов (для «части названия»): дерево или плоский.
+    services_override: Mutex<Option<&'static str>>,
     /// Сколько запросов справочников пришло.
     arrived: AtomicUsize,
     /// Сколько запросов справочников уже пришло в момент каждого ответа.
@@ -93,6 +95,10 @@ const FILTERS: &str = r#"[{"Id":45,"IsDefault":false,"Name":"Мои заявки
 const TYPES_ZERO: &str = r#"{"TaskTypeList":{"TaskTypes":[{"Id":0,"Name":"Нулевой"},{"Id":1009,"Name":"Запрос на обслуживание"}],"Paginator":{"Count":2,"Page":1,"PageCount":1}}}"#;
 const NO_SERVICES: &str = r#"{"ServiceList":{"Services":[],"Paginator":{"Count":0,"Page":1,"PageCount":0}}}"#;
 const ONE_USER: &str = r#"{"UserList":{"Users":[{"Id":5,"Name":"Иван Петров"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}}"#;
+/// Справочник сервисов SelfCheck C#: 840 → 844 → 850 вложены друг в друга; 84 — сосед; 9 — архивный.
+const SERVICES_TREE: &str = r#"{"ServiceList":{"Services":[{"Id":840,"Name":"ТСД","Path":"840|"},{"Id":844,"Name":"Приложение на ТСД","Path":"840|844|"},{"Id":850,"Name":"Mobile Mark","Path":"840|844|850|"},{"Id":84,"Name":"Другой","Path":"84|"},{"Id":9,"Name":"Почта","Path":"9|","IsArchive":true}],"Paginator":{"Count":5,"Page":1,"PageCount":1}}}"#;
+/// Плоский список, где «бе» находит второй и третий, а первый — нет: номер строки показанного списка не равен номеру в полном.
+const SERVICES_FLAT: &str = r#"{"ServiceList":{"Services":[{"Id":1,"Name":"Альфа","Path":"1|"},{"Id":2,"Name":"Бета","Path":"2|"},{"Id":3,"Name":"Берег","Path":"3|"}],"Paginator":{"Count":3,"Page":1,"PageCount":1}}}"#;
 const DENIED: &str = r#"{"Message":"Нет прав на просмотр списка сервисов"}"#;
 
 impl World {
@@ -134,6 +140,8 @@ impl World {
             p if p.starts_with("/api/service?") => self.directory(&self.services_down, || {
                 if self.services_none.load(Ordering::SeqCst) {
                     Reply::json(NO_SERVICES)
+                } else if let Some(own) = *self.services_override.lock().unwrap() {
+                    Reply::json(own)
                 } else if self.services_denied.load(Ordering::SeqCst) {
                     Reply::new(403, "application/json", DENIED)
                 } else {
@@ -784,6 +792,179 @@ fn nothing_chosen_is_the_first_row_even_with_id_zero(jobs: &Jobs) {
     assert_eq!(e.app.finder.get_type_index(), 0, "тип не выбран — «— любой —», а не запись с номером 0");
 }
 
+// ---------- «часть названия» над списком сервисов (карточка 0.26-2, пункты 12-16; `SearchWindowCheck` C#, блок 23) ----------
+
+const FULL_TREE: [&str; 6] = ["— любой —", "ТСД", "   Приложение на ТСД", "      Mobile Mark", "Другой", "(архив) Почта"];
+
+/// Человек набрал текст: поле держит его, и окно получило «ввод» (настоящее поле делает оба шага).
+fn type_service(f: &SearchWindowType, text: &str) {
+    f.set_service_search(text.into());
+    f.invoke_service_search_edited(text.into());
+}
+
+/// Условия сняты «найденным»: список свежий — ввод в поле должен остаться без `stale`.
+#[track_caller]
+fn fresh(e: &Env) {
+    e.find(|f| f.set_status_index(0));
+    assert!(!e.app.finder.get_stale(), "после поиска список свежий");
+}
+
+fn tree_env(name: &str, jobs: &Jobs) -> Env {
+    env(name, jobs, |w| *w.services_override.lock().unwrap() = Some(SERVICES_TREE))
+}
+
+/// Поле фильтрует список: «— любой —» первым, подписи те же, ввод список заявок не устаревает.
+fn service_text_filters_the_list(jobs: &Jobs) {
+    let e = tree_env("svc-text", jobs);
+    e.open_and_load();
+    let f = &e.app.finder;
+    assert_eq!(strings(f.get_service_choices()), v(&FULL_TREE), "без текста — весь список");
+    assert_eq!(f.get_service_search(), "");
+    fresh(&e);
+    type_service(f, "приложение");
+    assert_eq!(
+        strings(f.get_service_choices()),
+        v(&["— любой —", "ТСД", "   Приложение на ТСД", "      Mobile Mark"]),
+        "два найденных и их родитель; подписи с отступами"
+    );
+    assert_eq!(f.get_service_index(), 0, "два найденных — выбор не меняется");
+    assert!(!f.get_stale(), "ввод сам список заявок не устаревает");
+    type_service(f, "zzz");
+    assert_eq!(strings(f.get_service_choices()), v(&["— любой —"]), "ничего не нашлось — остаётся «— любой —»");
+    assert_eq!((f.get_service_index(), f.get_stale()), (0, false));
+    type_service(f, "");
+    assert_eq!(strings(f.get_service_choices()), v(&FULL_TREE), "текст стёрт — весь список снова");
+    assert!(!f.get_stale());
+}
+
+/// Выбранный сервис остаётся выбранным и не пропадает из списка, даже когда под текст не подошёл: сразу после «— любой —».
+fn service_text_keeps_the_chosen_one(jobs: &Jobs) {
+    let e = tree_env("svc-keep", jobs);
+    e.open_and_load();
+    let f = &e.app.finder;
+    f.set_service_index(4); // «Другой»
+    fresh(&e);
+    type_service(f, "приложение");
+    assert_eq!(
+        strings(f.get_service_choices()),
+        v(&["— любой —", "Другой", "ТСД", "   Приложение на ТСД", "      Mobile Mark"]),
+        "выбранный, но не подошедший — сразу после «— любой —»"
+    );
+    assert_eq!(f.get_service_index(), 1, "выбор сохранён: «Другой»");
+    assert!(!f.get_stale(), "ввод список не устарил");
+    // номер строки показанного списка — нужный сервис (пункт 16)
+    f.set_service_index(3); // «Приложение на ТСД» в показанном списке
+    let sent = e.find(|_| {});
+    assert!(sent.contains("ServiceIds=844,850&"), "строка 3 показанного списка — сервис 844: {sent}");
+    type_service(f, "приложен");
+    assert_eq!(strings(f.get_service_choices()), v(&["— любой —", "ТСД", "   Приложение на ТСД", "      Mobile Mark"]));
+    assert_eq!(f.get_service_index(), 2, "выбранный и подошедший — на своём месте, без повтора");
+    type_service(f, "zzz");
+    assert_eq!(strings(f.get_service_choices()), v(&["— любой —", "   Приложение на ТСД"]), "ничего не нашлось, выбран 844 — он один");
+    assert_eq!(f.get_service_index(), 1);
+    type_service(f, "");
+    assert_eq!(strings(f.get_service_choices()), v(&FULL_TREE));
+    assert_eq!(f.get_service_index(), 2, "после стирания выбранный 844 остался выбранным");
+}
+
+/// Ровно один найденный выбирается как щелчком (список устарел); найденный уже выбранный — ничего не меняет; в поиск уходит
+/// выбранный сервис, а не текст поля.
+fn a_single_match_is_chosen_like_a_click(jobs: &Jobs) {
+    let e = tree_env("svc-one", jobs);
+    e.open_and_load();
+    let f = &e.app.finder;
+    fresh(&e);
+    type_service(f, "mark");
+    assert_eq!(
+        strings(f.get_service_choices()),
+        v(&["— любой —", "ТСД", "   Приложение на ТСД", "      Mobile Mark"]),
+        "родители показаны"
+    );
+    assert_eq!(f.get_service_index(), 3, "один найденный (850) выбран");
+    assert!(f.get_stale(), "выбор найденного — как щелчок: список устарел");
+    type_service(f, "");
+    assert_eq!(strings(f.get_service_choices()), v(&FULL_TREE));
+    assert_eq!(f.get_service_index(), 3, "после стирания выбранный 850 остался");
+    fresh(&e);
+    type_service(f, "mobile");
+    assert_eq!(f.get_service_index(), 3);
+    assert!(!f.get_stale(), "найденный уже выбран — ничего не менялось, список не устарел");
+    let sent = e.find(|f| f.set_words("vpn".into()));
+    assert!(sent.contains("ServiceIds=850&") && !sent.contains("mobile"), "в поиск ушёл выбранный сервис, не текст поля: {sent}");
+    assert!(!f.get_stale(), "после поиска список свежий");
+}
+
+/// Список неполный (назначенные): найденные без родителей, подписи без отступов.
+fn a_partial_list_is_filtered_without_parents(jobs: &Jobs) {
+    let e = env("svc-partial", jobs, |w| w.services_denied.store(true, Ordering::SeqCst));
+    e.open_and_load();
+    let f = &e.app.finder;
+    fresh(&e);
+    type_service(f, "приложение");
+    assert_eq!(strings(f.get_service_choices()), v(&["— любой —", "Приложение на ТСД"]), "неполный список — без родителя ТСД");
+    assert_eq!(f.get_service_index(), 1, "один найденный выбран");
+    assert!(f.get_stale());
+}
+
+/// «Очистить» чистит поле и возвращает весь список; сервис — «любой».
+fn clear_empties_the_service_text(jobs: &Jobs) {
+    let e = tree_env("svc-clear", jobs);
+    e.open_and_load();
+    let f = &e.app.finder;
+    type_service(f, "mark");
+    f.invoke_clear();
+    assert_eq!(f.get_service_search(), "", "поле очищено");
+    assert_eq!(strings(f.get_service_choices()), v(&FULL_TREE), "весь список");
+    assert_eq!(f.get_service_index(), 0, "сервис — «любой»");
+    assert!(f.get_stale(), "условия сброшены — список на экране по прежним");
+}
+
+/// Текст набран, пока список сервисов ещё читается: пришедший список фильтруется по нему, ничего не выбирая.
+fn a_new_service_list_applies_the_text_without_choosing(jobs: &Jobs) {
+    let e = tree_env("svc-late", jobs);
+    e.world.hold.store(true, Ordering::SeqCst);
+    let f = &e.app.finder;
+    e.app.window.invoke_open_search();
+    e.wait("запросы справочников ушли", || e.world.arrived.load(Ordering::SeqCst) >= 4);
+    type_service(f, "mark");
+    assert_eq!(strings(f.get_service_choices()), v(&["— любой —"]), "списка ещё нет");
+    e.world.hold.store(false, Ordering::SeqCst);
+    e.wait("списки заполнены", || e.all_loaded());
+    assert_eq!(
+        strings(f.get_service_choices()),
+        v(&["— любой —", "ТСД", "   Приложение на ТСД", "      Mobile Mark"]),
+        "пришедший список отфильтрован текстом"
+    );
+    assert_eq!(f.get_service_index(), 0, "список из ответа сам ничего не выбирает");
+    assert_eq!(f.get_service_search(), "mark", "текст на месте");
+}
+
+/// Пункт 16: после фильтра номер строки показанного списка — нужный сервис, и запомненное условие возвращается на ту же строку.
+fn a_row_of_the_shown_list_is_the_right_service(jobs: &Jobs) {
+    let e = env("svc-rows", jobs, |w| *w.services_override.lock().unwrap() = Some(SERVICES_FLAT));
+    e.open_and_load();
+    let f = &e.app.finder;
+    assert_eq!(strings(f.get_service_choices()), v(&["— любой —", "Альфа", "Бета", "Берег"]));
+    type_service(f, "бе");
+    assert_eq!(strings(f.get_service_choices()), v(&["— любой —", "Бета", "Берег"]), "найдены два, «Альфа» скрыта");
+    assert_eq!(f.get_service_index(), 0);
+    let sent = e.find(|f| f.set_service_index(2));
+    assert!(sent.contains("ServiceIds=3&"), "строка 2 показанного списка — «Берег» (3), не «Бета» (2): {sent}");
+    // выбранный скрыт текстом — он сразу после «— любой —», и по строке 1 уходит он
+    type_service(f, "зз");
+    assert_eq!(strings(f.get_service_choices()), v(&["— любой —", "Берег"]));
+    assert_eq!(f.get_service_index(), 1);
+    let sent = e.find(|_| {});
+    assert!(sent.contains("ServiceIds=3&"), "строка 1 — выбранный «Берег»: {sent}");
+    // последний поиск возвращается в окно на строку показанного списка
+    type_service(f, "бе");
+    f.set_service_index(2);
+    e.find(|_| {});
+    quick_search_and_back(&e);
+    let shown = strings(f.get_service_choices());
+    assert_eq!(shown.get(f.get_service_index() as usize).map(String::as_str), Some("Берег"), "условие вернулось на «Берег»: {shown:?}");
+}
+
 impl Env {
     /// Статусы, сервисы и фильтры заполнены (типы — нет).
     fn all_loaded_but_types(&self) -> bool {
@@ -825,6 +1006,13 @@ fn the_search_window_lists() {
         ("замечание о вложенных — после остальных", nested_note_follows_the_other_notes),
         ("выбор из справочников возвращается в окно", a_real_choice_is_restored_into_the_lists),
         ("«не выбрано» — первая строка при записи с номером 0", nothing_chosen_is_the_first_row_even_with_id_zero),
+        ("часть названия фильтрует список сервисов", service_text_filters_the_list),
+        ("часть названия: выбранный остаётся в списке", service_text_keeps_the_chosen_one),
+        ("часть названия: один найденный выбирается", a_single_match_is_chosen_like_a_click),
+        ("часть названия: неполный список — без родителей", a_partial_list_is_filtered_without_parents),
+        ("«Очистить» чистит часть названия", clear_empties_the_service_text),
+        ("новый список сервисов применяет текст, ничего не выбирая", a_new_service_list_applies_the_text_without_choosing),
+        ("строка показанного списка — нужный сервис", a_row_of_the_shown_list_is_the_right_service),
     ];
     let mut failed = Vec::new();
     for (name, run) in scenarios {
