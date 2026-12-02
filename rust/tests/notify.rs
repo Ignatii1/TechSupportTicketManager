@@ -107,8 +107,11 @@ fn clip_never_cuts_an_emoji_in_half_it_goes_whole() {
 #[test]
 fn the_tray_window_of_slint_is_found_after_the_tray_is_made() {
     // страховка: обновили Slint — устройство его трея (класс окна `SlintSystemTrayWindow`) могло измениться, и уведомления
-    // тихо пропали бы; здесь это видно сразу. Платформу не ставим: трей Windows — своё окно сообщений, не окно приложения
+    // тихо пропали бы; здесь это видно сразу. Платформу не ставим: трей Windows — своё окно сообщений, не окно приложения.
+    // Окно значка Slint создаёт не в `Tray::new()`, а обработчиком изменений на первом проходе цикла событий (у приложения
+    // цикл идёт задолго до первого уведомления) — здесь этот проход делается руками
     assert!(ticketboard::notify::tray_window().is_none(), "до трея окна трея нет");
     let _tray = ticketboard::Tray::new().expect("трей создан");
-    assert!(ticketboard::notify::tray_window().is_some(), "после Tray::new() окно трея Slint найдено в этом процессе");
+    slint::platform::update_timers_and_animations();
+    assert!(ticketboard::notify::tray_window().is_some(), "после первого прохода цикла окно трея Slint найдено в этом процессе");
 }
