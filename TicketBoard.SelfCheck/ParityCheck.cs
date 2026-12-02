@@ -39,6 +39,21 @@ internal static class ParityCheck
         ["search-rows"] = (1, c => HttpIntraserviceClient.ParseSearch(c[0]) is { } r
             ? string.Join(" ‖ ", r.Found.Select(f => new FoundTicketViewModel(f, "")).Select(v => $"{v.Service} | {v.Details}"))
             : "НЕ РАЗОБРАН"),
+        // справочник сервисов (ответ api/service), «полный ли он» (да/нет) и текст поля «часть названия» → номера показанных через
+        // запятую, « | », номера найденных через запятую (пусто — «-»; `FilterServices`); ответ не разобран — «НЕ РАЗОБРАН»
+        ["search-service-filter"] = (3, c =>
+        {
+            if (HttpIntraserviceClient.ParseRefs(c[0], "Services", "ServiceList") is not { } r) return "НЕ РАЗОБРАН";
+            var (shown, matched) = TicketSearch.FilterServices(r.Items, c[2], partial: c[1] != "да");
+            string Join(IEnumerable<int> ids) => ids.Any() ? string.Join(",", ids) : "-";
+            return Join(shown.Select(s => s.Id)) + " | " + Join(matched);
+        }),
+        // набрано и имя в заявке → да/нет (`NameMatches`)
+        ["people-name-match"] = (2, c => TicketSearch.NameMatches(c[0], c[1]) ? "да" : "нет"),
+        // страница списка заявок (ответ api/task) → пары «номер:имя» через « ‖ » (`PeopleOf`; нет пар — «-»); ответ не разобран — «НЕ РАЗОБРАН»
+        ["people-of"] = (1, c => HttpIntraserviceClient.ParseSearch(c[0]) is { } r
+            ? TicketSearch.PeopleOf(r.Found) is { Count: > 0 } people ? string.Join(" ‖ ", people.Select(p => $"{p.Id}:{p.Name}")) : "-"
+            : "НЕ РАЗОБРАН"),
         // текст → он же с паролями под «[скрыт]» (`Secrets.Mask`)
         ["export-mask"] = (1, c => Secrets.Mask(c[0])),
         // текст заявки или комментария → как он ляжет в Markdown (`KnowledgeExport.Escape`)

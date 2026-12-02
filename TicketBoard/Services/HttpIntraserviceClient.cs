@@ -273,6 +273,11 @@ public sealed partial class HttpIntraserviceClient
         catch (JsonException) { return (NoRefs, 0, Unparsed(json, caller)); }
     }
 
+    // СТАБ (тестировщик, карточка 0.26-1): заведомо неверное тело — исполнитель заменит его настоящим запросом.
+    public Task<(IReadOnlyList<IntraserviceFound> Rows, string Error)> GetTaskPeopleAsync(TaskQuery query, CancellationToken ct = default,
+        [CallerMemberName] string caller = "") =>
+        Task.FromResult<(IReadOnlyList<IntraserviceFound> Rows, string Error)>((Array.Empty<IntraserviceFound>(), ""));
+
     /// <summary>Типы заявок для условия «тип» (док., стр. 60-61), с архивными.</summary>
     public async Task<(IReadOnlyList<IntraserviceRef> Items, string Error)> GetTaskTypesAsync(CancellationToken ct = default,
         [CallerMemberName] string caller = "")

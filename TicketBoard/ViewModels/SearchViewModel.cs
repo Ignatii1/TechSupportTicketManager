@@ -124,6 +124,8 @@ public sealed partial class SearchViewModel : ObservableObject
     [ObservableProperty] private bool _mine;
     [ObservableProperty] private string _executor = "";
     [ObservableProperty] private string _creator = "";
+    // СТАБ (тестировщик, карточка 0.26-1): свойство есть, поведения нет — его пишет исполнитель
+    [ObservableProperty] private string _serviceSearch = "";
     [ObservableProperty] private bool _observerMine;
     [ObservableProperty] private string _observer = "";
     [ObservableProperty] private StatusChoice? _selectedStatus;

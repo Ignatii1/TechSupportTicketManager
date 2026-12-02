@@ -28,6 +28,7 @@ internal static class SearchWindowCheck
         var refuseNoCount = false;         // список заявок без счёта (count=false) — 400
         var servicesBlip = false;          // справочник сервисов на миг недоступен (503) — это не отказ
         var services500 = false;           // справочник отвечает 500 — так бывает и с запретом: нужны запасные списки
+        var servicesTree = false;          // справочник сервисов — длинный, с вложенными и архивным: для поля «часть названия»
         var failTypes = false;
         var slowStatuses = false;
         var slowCards = false;
@@ -77,6 +78,8 @@ internal static class SearchWindowCheck
             if (target.StartsWith("/api/service") && servicesFromTickets)
                 return target.Contains("for=filtertasks") ? (200, """{"ServiceList":{"Services":[],"Paginator":{"Count":0,"Page":1,"PageCount":0}}}""")
                     : (403, """{"Message":"Нет прав на просмотр списка сервисов"}""");
+            if (target.StartsWith("/api/service") && servicesTree)
+                return (200, """{"ServiceList":{"Services":[{"Id":840,"Name":"ТСД","Path":"840|"},{"Id":844,"Name":"Приложение на ТСД","Path":"840|844|"},{"Id":850,"Name":"Mobile Mark","Path":"840|844|850|"},{"Id":84,"Name":"Другой","Path":"84|"},{"Id":9,"Name":"Почта","Path":"9|","IsArchive":true}],"Paginator":{"Count":5,"Page":1,"PageCount":1}}}""");
             if (target.StartsWith("/api/service"))
                 return failServices ? (404, "{}") : (200, """{"ServiceList":{"Services":[{"Id":840,"Name":"ТСД","Path":"840|"},{"Id":844,"Name":"Приложение на ТСД","Path":"840|844|"}],"Paginator":{"Count":2,"Page":1,"PageCount":1}}}""");
             if (target.StartsWith("/api/tasktype"))
@@ -909,6 +912,98 @@ internal static class SearchWindowCheck
             await exporting;
             slowCards = false;
             Check("выгрузка со старого сервера остановлена", vmF.WorkMessage.Contains("Остановлено") && !vmF.IsWorking);
+
+            // 23. «часть названия» над списком сервисов (0.26.0): фильтр, выбранный не теряется, один найденный выбирается
+            servicesTree = true;
+            string Ids(SearchViewModel v) => string.Join(",", v.ServiceChoices.Select(c => c.Id));
+            string Labels(SearchViewModel v) => string.Join("|", v.ServiceChoices.Select(c => c.Label));
+            var sW = NewSettings();
+            var vmW = Watched(new SearchViewModel(Board(), sW, NewClient(sW)));
+            WireLikeComboBox(vmW);
+            await vmW.OpenAsync();
+            Check("часть названия: без текста — весь список, «— любой —» первым", Ids(vmW) == "0,840,844,850,84,9" && vmW.ServiceSearch == "", () => Ids(vmW));
+            vmW.IsStale = false;   // после открытия окна «устарел» уже стоит (условия положены кодом) — нужен чистый лист
+            var fullLabels = Labels(vmW);
+            vmW.ServiceSearch = "приложение";
+            Check("часть названия: два найденных — они и родитель, «любой» первым, подписи те же (с отступами)", Ids(vmW) == "0,840,844,850"
+                && Labels(vmW) == "— любой —|ТСД|   Приложение на ТСД|      Mobile Mark", () => Ids(vmW) + " / " + Labels(vmW));
+            Check("часть названия: два найденных — выбор не меняется («любой»)", vmW.SelectedService?.Id == 0);
+            Check("часть названия: ввод сам список результатов не устаревает", !vmW.IsStale);
+            vmW.ServiceSearch = "zzz";
+            Check("часть названия: ничего не нашлось — остаётся «— любой —», выбор — он же", Ids(vmW) == "0" && vmW.SelectedService?.Id == 0 && !vmW.IsStale, () => Ids(vmW));
+            vmW.ServiceSearch = "";
+            Check("часть названия: текст стёрт — весь список снова", Labels(vmW) == fullLabels && !vmW.IsStale, () => Labels(vmW));
+
+            // выбранный вручную сервис остаётся выбранным и не пропадает из списка, даже когда под текст не подходит
+            vmW.SelectedService = vmW.ServiceChoices.First(c => c.Id == 84);
+            vmW.IsStale = false;
+            vmW.ServiceSearch = "приложение";
+            Check("часть названия: выбранный, но не подошедший — сразу после «— любой —»", Ids(vmW) == "0,84,840,844,850" && vmW.SelectedService?.Id == 84
+                && vmW.ServiceChoices[1].Label == "Другой", () => Ids(vmW) + " / выбран " + vmW.SelectedService?.Id);
+            Check("часть названия: выбор сохранён, список не устарел от ввода", !vmW.IsStale);
+            vmW.SelectedService = vmW.ServiceChoices.First(c => c.Id == 844);
+            vmW.ServiceSearch = "приложен";
+            Check("часть названия: выбранный и подошедший — на своём месте, без повтора", Ids(vmW) == "0,840,844,850" && vmW.SelectedService?.Id == 844, () => Ids(vmW));
+            vmW.ServiceSearch = "zzz";
+            Check("часть названия: ничего не нашлось, но выбран 844 — он один, после «— любой —»", Ids(vmW) == "0,844" && vmW.SelectedService?.Id == 844, () => Ids(vmW));
+            vmW.ServiceSearch = "";
+            Check("часть названия: после стирания выбранный 844 остался выбранным", Ids(vmW) == "0,840,844,850,84,9" && vmW.SelectedService?.Id == 844);
+
+            // ровно один найденный выбирается, как щелчком: устарел, запомнился как выбор; сам текст — нет
+            vmW.IsStale = false;
+            vmW.ServiceSearch = "mark";
+            Check("часть названия: один найденный (850) выбран, родители показаны", Ids(vmW) == "0,840,844,850" && vmW.SelectedService?.Id == 850, () => Ids(vmW) + " / выбран " + vmW.SelectedService?.Id);
+            Check("часть названия: выбор найденного — как щелчок, список устарел", vmW.IsStale);
+            vmW.ServiceSearch = "";
+            Check("часть названия: после стирания выбранный найденный 850 остался", vmW.SelectedService?.Id == 850 && Ids(vmW) == "0,840,844,850,84,9");
+            vmW.IsStale = false;
+            vmW.ServiceSearch = "mobile";
+            Check("часть названия: найденный уже выбран — ничего не менялось, список не устарел", vmW.SelectedService?.Id == 850 && !vmW.IsStale);
+            vmW.Words = "vpn";
+            await vmW.SearchCommand.ExecuteAsync(null);
+            Check("часть названия: поиск ушёл с выбранным сервисом (850), без текста поля", Last("/api/task?").Contains("ServiceIds=850&")
+                && !Last("/api/task?").Contains("mobile"), () => Last("/api/task?"));
+            Check("часть названия: в настройки не попадает (только выбранный сервис)", sW.LastSearch is { ServiceId: 850 }
+                && !System.Text.Json.JsonSerializer.Serialize(sW).Contains("mobile"), () => System.Text.Json.JsonSerializer.Serialize(sW.LastSearch));
+            Check("часть названия: после поиска список свежий", !vmW.IsStale);
+
+            // «Сбросить» чистит поле и возвращает весь список
+            vmW.ServiceSearch = "приложение";
+            vmW.ClearCommand.Execute(null);
+            Check("«Сбросить»: поле очищено, весь список, сервис — «любой»", vmW.ServiceSearch == "" && Ids(vmW) == "0,840,844,850,84,9" && vmW.SelectedService?.Id == 0,
+                () => $"«{vmW.ServiceSearch}» {Ids(vmW)} выбран {vmW.SelectedService?.Id}");
+
+            // новый список сервисов приходит, когда в поле уже есть текст: фильтр применяется к нему, но ничего не выбирается
+            var sSvcLate = NewSettings();
+            var vmSvcLate = Watched(new SearchViewModel(Board(), sSvcLate, NewClient(sSvcLate)));
+            WireLikeComboBox(vmSvcLate);
+            // для сравнения: такое же окно без текста — «устарел» после открытия у него такой же, как у окна с текстом
+            var sSvcPlain = NewSettings();
+            var vmSvcPlain = Watched(new SearchViewModel(Board(), sSvcPlain, NewClient(sSvcPlain)));
+            await vmSvcPlain.OpenAsync();
+            vmSvcLate.ServiceSearch = "mark";
+            Check("часть названия: списка ещё нет — только «— любой —»", Ids(vmSvcLate) == "0" || Ids(vmSvcLate) == "", () => Ids(vmSvcLate));
+            await vmSvcLate.OpenAsync();
+            Check("часть названия: список пришёл позже — фильтр применён (850 и родители)", Ids(vmSvcLate) == "0,840,844,850", () => Ids(vmSvcLate));
+            Check("часть названия: список из кода не выбирает единственного найденного и не делает список устаревшим", vmSvcLate.SelectedService?.Id == 0 && vmSvcLate.IsStale == vmSvcPlain.IsStale,
+                () => $"выбран {vmSvcLate.SelectedService?.Id}, устарел {vmSvcLate.IsStale}, без текста — {vmSvcPlain.IsStale}");
+
+            // неполный список (назначенные): без родителей; запомненный, но потерянный сервис — своей строкой, как раньше
+            servicesTree = false;
+            servicesAssigned = true;
+            var sP = NewSettings();
+            sP.LastSearch = new SearchFilter(ServiceId: 777);
+            var vmP = Watched(new SearchViewModel(Board(), sP, NewClient(sP)));
+            WireLikeComboBox(vmP);
+            await vmP.OpenAsync();
+            Check("часть названия: неполный список — как был, с потерянной строкой", Ids(vmP) == "0,840,844,777" && vmP.SelectedService?.Id == 777
+                && vmP.ServiceChoices[^1].Label.StartsWith("Сервис №777 "), () => Ids(vmP) + " / " + Labels(vmP));
+            vmP.ServiceSearch = "приложение";
+            Check("часть названия: неполный список — найденный без родителя, потерянная строка и выбор на месте",
+                Ids(vmP) == "0,844,777" && vmP.SelectedService?.Id == 777 && vmP.ServiceChoices[^1].Label.StartsWith("Сервис №777 "), () => Ids(vmP) + " / " + Labels(vmP));
+            vmP.ServiceSearch = "zzz";
+            Check("часть названия: ничего не нашлось — «любой» и потерянная строка остаются", Ids(vmP) == "0,777" && vmP.SelectedService?.Id == 777, () => Ids(vmP));
+            servicesAssigned = false;
 
             // 8. условия сохраняются, сброс устаревит список
             Check("последний поиск запомнен (сервис 840, слов нет)", s1.LastSearch is { Words: "", ServiceId: 840 });

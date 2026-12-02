@@ -143,6 +143,14 @@ public static class TicketSearch
         return ids;
     }
 
+    // СТАБ (тестировщик, карточка 0.26-1): заведомо неверные тела — исполнитель заменит их настоящими правилами.
+    internal static (List<IntraserviceRef> Shown, List<int> Matched) FilterServices(IReadOnlyList<IntraserviceRef> services, string? text, bool partial) =>
+        (services.ToList(), new());
+
+    internal static bool NameMatches(string typed, string name) => false;
+
+    internal static List<(int Id, string Name)> PeopleOf(IEnumerable<IntraserviceFound> rows) => new();
+
     /// <summary>Название сервиса для списка выбора: вложенные — со сдвигом по глубине, архивные — с пометкой.</summary>
     public static string ServiceLabel(IntraserviceRef s)
     {
@@ -270,6 +278,300 @@ public static class TicketSearch
             Debug.Assert(Resolve(new(Status: SearchStatus.One, StatusId: 31)).Resolved!.Query.StatusIds!.SequenceEqual(new[] { 31 }));
         }
         finally { listener.Stop(); }
+        ServiceFilterSelfCheck();
+        NameMatchSelfCheck();
+        PeopleOfSelfCheck();
+        PeopleFallbackSelfCheck();
+        Debug.Assert(Fails.Total == 0, $"поиск: не прошло проверок — {Fails.Total} (список выше)");
+    }
+
+    /// <summary>Сборщик провалов: одна упавшая проверка не прячет следующие (Debug.Assert уронил бы процесс на первой).</summary>
+    private sealed class Fails(string area)
+    {
+        /// <summary>Сколько проверок не прошло во всех группах — одним утверждением в конце SelfCheck, чтобы группы шли независимо.</summary>
+        public static int Total { get; private set; }
+        private readonly List<string> _list = new();
+        public void Ok(bool cond, string what, Func<string>? details = null)
+        {
+            if (!cond) _list.Add(what + (details is null ? "" : " — " + details()));
+        }
+        public void Done()
+        {
+            Total += _list.Count;
+            if (_list.Count > 0) Console.Error.WriteLine("  " + area + ", не прошло:\n    " + string.Join("\n    ", _list));
+        }
+    }
+
+    /// <summary>Фильтр списка сервисов по части названия (карточка 0.26-1, пункт 1 списка проверок).</summary>
+    [Conditional("DEBUG")]
+    private static void ServiceFilterSelfCheck()
+    {
+        var f = new Fails("фильтр сервисов");
+        static string Ids(IEnumerable<IntraserviceRef> l) => string.Join(",", l.Select(s => s.Id));
+        static string Ids2(IEnumerable<int> l) => string.Join(",", l);
+        var tree = new IntraserviceRef[]
+        {
+            new(840, "ТСД", "840|"), new(844, "Приложение на ТСД", "840|844|"), new(850, "Mobile Mark", "840|844|850|"),
+            new(84, "Другой", "84|"), new(9, "Почта", "9|", IsArchive: true),
+        };
+        void Case(string name, IReadOnlyList<IntraserviceRef> list, string? text, bool partial, string shown, string matched)
+        {
+            var (s, m) = FilterServices(list, text, partial);
+            f.Ok(Ids(s) == shown && Ids2(m) == matched, name, () => $"текст «{text}», неполный {partial}: показано [{Ids(s)}] нужно [{shown}], найдено [{Ids2(m)}] нужно [{matched}]");
+        }
+        // пусто — список как есть, найденных нет
+        Case("пустой текст: список как есть (полный)", tree, "", false, "840,844,850,84,9", "");
+        Case("пробелы: список как есть (неполный)", tree, "  \t ", true, "840,844,850,84,9", "");
+        Case("нет текста: список как есть", tree, null, false, "840,844,850,84,9", "");
+        // слово — часть названия; найденные + их родители из списка (полный список), в порядке списка, без повторов
+        Case("полный: «mark» — он и его родители", tree, "mark", false, "840,844,850", "850");
+        Case("неполный: «mark» — только он", tree, "mark", true, "850", "850");
+        Case("полный: слово в названии родителя — подходят и вложенные", tree, "приложение", false, "840,844,850", "844,850");
+        Case("неполный: то же без родителей", tree, "приложение", true, "844,850", "844,850");
+        Case("полный: «тсд» — три сервиса, общий родитель один раз", tree, "тсд", false, "840,844,850", "840,844,850");
+        Case("все слова обязательны, порядок слов не важен", tree, "ТСД  приложение", false, "840,844,850", "844,850");
+        Case("слово из другой ветки не находит", tree, "mark почта", false, "", "");
+        Case("регистр: «ПОЧТА» — архивный сервис без родителей", tree, "ПОЧТА", false, "9", "9");
+        Case("ничего не нашлось — пусто", tree, "zzz", false, "", "");
+        Case("середина слова — тоже часть названия", tree, "иложен", true, "844,850", "844,850");
+        // «ё» = «е»
+        var yo = new IntraserviceRef[] { new(1, "Ёлка", "1|"), new(2, "Подъём", "2|"), new(3, "Ель", "3|") };
+        Case("«елка» находит «Ёлка»", yo, "елка", false, "1", "1");
+        Case("«ЁЛКА» находит «Ёлка»", yo, "ЁЛКА", false, "1", "1");
+        Case("«подъем» находит «Подъём»", yo, "подъем", false, "2", "2");
+        Case("«ель» не находит «Ёлка»", yo, "ель", false, "3", "3");
+        // родителя нет в списке: в цепочке его имени нет, в показанных его нет; свой номер в пути — не родитель
+        var orphan = new IntraserviceRef[] { new(850, "Mobile Mark", "840|844|850|"), new(844, "Приложение на ТСД", "840|844|"), new(5, "Пять", "5|") };
+        Case("родителя 840 в списке нет: его не показываем (есть только 844 в цепочке 850)", orphan, "тсд", false, "850,844", "850,844");
+        Case("порядок списка, а не дерева: ребёнок раньше родителя", orphan, "mark", false, "850,844", "850");
+        Case("слово родителя находит ребёнка, родитель в списке", orphan, "приложение", false, "850,844", "850,844");
+        Case("свой номер в пути — не родитель: не повторяется", orphan, "пять", false, "5", "5");
+        var spaced = new IntraserviceRef[] { new(5, "Пять", " 5 |"), new(50, "Пятьдесят", " 5 | 50 |") };
+        Case("номера пути с пробелами читаются: родитель найден", spaced, "пятьдесят", false, "5,50", "50");
+        f.Done();
+    }
+
+    /// <summary>Сравнение набранного имени с именем в заявке (пункт 2): слова, «ё», инициалы.</summary>
+    [Conditional("DEBUG")]
+    private static void NameMatchSelfCheck()
+    {
+        var f = new Fails("сравнение имени");
+        void Yes(string typed, string name) => f.Ok(NameMatches(typed, name), $"«{typed}» ~ «{name}» должно подойти");
+        void No(string typed, string name) => f.Ok(!NameMatches(typed, name), $"«{typed}» ~ «{name}» не должно подойти");
+        Yes("Максимов Максим Сергеевич", "Максимов М. С.");
+        Yes("макс", "Максимов М. С.");
+        Yes("Максимов М", "Максимов Максим Сергеевич");
+        Yes("Иванов И", "Иванов И.И.");
+        Yes("ИВАНОВ иван", "иванов и.");
+        Yes("Семён", "Семен С.");
+        Yes("Ёж", "еж");
+        Yes("Макс", "Максим");
+        Yes("и", "Иванов");
+        Yes("Иванов", "Иванов И. И.");   // запрос короче имени: остальные слова имени не нужны
+        No("аксимов", "Максимов М. С.");   // середина слова — нет
+        No("", "Иванов");
+        No("  . ", "Иванов");
+        No("Иванов И. И. И.", "Иванов И.");   // слов больше, чем в имени
+        No("Максимов Максим", "Максимов");
+        No("Иванов П", "Иванов И.");   // у имени одна буква — но другая
+        No("Иванов Иван", "Иванов Игорь");   // слово имени длиннее одной буквы и с «иван» не начинается
+        No("Максимовы", "Максимов");   // слово запроса длиннее слова имени
+        No("Петров", "Иванов Петров");   // слова — по местам, не как попало
+        f.Done();
+    }
+
+    private static IReadOnlyList<IntraserviceFound> Rows(string json) => HttpIntraserviceClient.ParseSearch(json)!.Value.Found;
+
+    /// <summary>Пары «номер — имя» из строк страницы заявок (пункт 3).</summary>
+    [Conditional("DEBUG")]
+    private static void PeopleOfSelfCheck()
+    {
+        var f = new Fails("люди из заявок");
+        void Case(string name, string json, string expected)
+        {
+            var got = string.Join(" ‖ ", PeopleOf(Rows(json)).Select(p => $"{p.Id}:{p.Name}"));
+            f.Ok(got == expected, name, () => $"получено «{got}», нужно «{expected}»");
+        }
+        Case("инициатор, исполнители, наблюдатели — в этом порядке, списки — по месту",
+            """{"Tasks":[{"Id":1,"Name":"A","Creator":"Петрова А.","CreatorId":11,"Executors":"Максимов М. С., Иванов И.","ExecutorIds":"38472, 5","Observers":"Сидоров С.","ObserverIds":[21]}]}""",
+            "11:Петрова А. ‖ 38472:Максимов М. С. ‖ 5:Иванов И. ‖ 21:Сидоров С.");
+        Case("списки разной длины — эта роль строки не в счёт; без номера или без имени — нет пары",
+            """{"Tasks":[{"Id":1,"Name":"A","Executors":"Один О., Два Д.","ExecutorIds":"1","Creator":"Без Номера","Observers":"Наблюдатель Н.","ObserverIds":"7"},{"Id":2,"Name":"B","CreatorId":9,"Executors":"Нет Номеров","ExecutorIds":"","ObserverIds":"8"}]}""",
+            "7:Наблюдатель Н.");
+        Case("повторы — по первому появлению; тот же номер с другим именем и то же имя с другим номером — разные пары",
+            """{"Tasks":[{"Id":1,"Name":"A","Creator":"Иванов И.","CreatorId":5,"Executors":"Иванов И.","ExecutorIds":"5"},{"Id":2,"Name":"B","Creator":"Иванов Иван","CreatorId":5,"Executors":"Иванов И.","ExecutorIds":"6"}]}""",
+            "5:Иванов И. ‖ 5:Иванов Иван ‖ 6:Иванов И.");
+        Case("пустая страница — никого", """{"Tasks":[]}""", "");
+        Case("строка без людей — никого", """{"Tasks":[{"Id":1,"Name":"A"}]}""", "");
+        f.Done();
+    }
+
+    /// <summary>Человек по заявкам, когда справочник сотрудников отказал (пункты 4-11): запрос, пояснения, тексты ошибок.</summary>
+    [Conditional("DEBUG")]
+    private static void PeopleFallbackSelfCheck()
+    {
+        var f = new Fails("человек без справочника");
+        var asked = new List<string>();
+        var special = new Dictionary<string, (int Code, string Json)>();   // что справочник отвечает на это имя; прочее — как FakeUsers
+        Func<string, (int Code, string Json)> tickets = _ => (200, """{"Tasks":[]}""");
+        const string Denied = """{"Message":"Authorization has been denied for this request."}""";
+        string Row(int id, string? creator = null, int? creatorId = null, string? executors = null, string? executorIds = null,
+            string? observers = null, string? observerIds = null) =>
+            $"{{\"Id\":{id},\"Name\":\"З{id}\"" + (creator is null ? "" : $",\"Creator\":\"{creator}\"") + (creatorId is null ? "" : $",\"CreatorId\":{creatorId}")
+            + (executors is null ? "" : $",\"Executors\":\"{executors}\"") + (executorIds is null ? "" : $",\"ExecutorIds\":\"{executorIds}\"")
+            + (observers is null ? "" : $",\"Observers\":\"{observers}\"") + (observerIds is null ? "" : $",\"ObserverIds\":\"{observerIds}\"") + "}";
+        static string Page(params string[] rows) => "{\"Tasks\":[" + string.Join(",", rows) + "],\"Paginator\":{\"Page\":1,\"HasNextPage\":false}}";
+        const string PeopleFields = "&fields=Id,Creator,CreatorId,Executors,ExecutorIds,Observers,ObserverIds";
+        const string Tail = "&archive=true&inactive=true&include=status&count=false&sort=Changed%20desc&pagesize=1000&page=1";
+
+        var (listener, port) = FakeIntraservice.Start(target =>
+        {
+            lock (asked) asked.Add(target);
+            if (target.StartsWith("/api/user?getcurrentuserinfo=true")) return (200, """{"Id":7,"Name":"Я Сам"}""");
+            if (target.StartsWith("/api/user?"))
+                return special.TryGetValue(Uri.UnescapeDataString(target.Split("search=")[1].Split('&')[0]), out var a) ? a : FakeUsers(target);
+            if (target.StartsWith("/api/task?")) return tickets(target);
+            return (404, "{}");
+        });
+        try
+        {
+            var client = new HttpIntraserviceClient($"http://127.0.0.1:{port}", "u", "p");
+            var svc = new IntraserviceRef[] { new(840, "ТСД", "840|"), new(844, "Приложение на ТСД", "840|844|"), new(850, "Mobile Mark", "840|844|850|") };
+            var statuses = new IntraserviceStatus[] { new(31, "Открыта", false, false) };
+            var closedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            (ResolvedSearch? Resolved, string Error) Resolve(SearchFilter filter)
+            {
+                lock (asked) asked.Clear();
+                return ResolveAsync(client, filter, statuses, svc, closedNames, CancellationToken.None).GetAwaiter().GetResult();
+            }
+            List<string> TaskRequests() { lock (asked) return asked.Where(t => t.StartsWith("/api/task?")).ToList(); }
+            string Joined(IEnumerable<int>? ids) => ids is null ? "null" : string.Join(",", ids);
+            string Shown(ResolvedSearch? r) => r is null ? "нет запроса" : string.Join(" | ", r.Notes);
+            const string Closed = "(по заявкам — справочник сотрудников закрыт)";
+
+            // 5-6. справочник отказал (401 — живой текст, 403, 500): запрос по остальным условиям, без людей; имя — самое полное
+            var page = Page(
+                Row(1, "Петрова А.", 11, "Максимов М. С., Иванов И.", "38472, 5", "Сидоров С.", "21"),
+                Row(2, "Максимов М.", 38472, "Максимов Максим Сергеевич", "38472"));
+            tickets = _ => (200, page);
+            special["максимов"] = (401, Denied);
+            var all = Resolve(new(Words: "принтер", Mine: true, Executor: "максимов", Creator: "иванов", Status: SearchStatus.One, StatusId: 31,
+                ServiceId: 844, TypeId: 1009, CreatedFrom: "01.01.2026"));
+            f.Ok(all.Error == "" && all.Resolved is not null, "401: поиск собрался", () => all.Error);
+            f.Ok(all.Resolved is { } r1 && Joined(r1.Query.ExecutorIds) == "7,38472" && Joined(r1.Query.CreatorIds) == "5,6",
+                "401: исполнители — я и найденный по заявкам; заявитель — из справочника, как раньше",
+                () => $"{Joined(all.Resolved?.Query.ExecutorIds)} / {Joined(all.Resolved?.Query.CreatorIds)}");
+            f.Ok(Shown(all.Resolved) == $"Исполнитель: Максимов Максим Сергеевич {Closed} | Заявитель «иванов»: подошли 2 — Иванов А., Иванов Б.",
+                "401: пояснение — самое полное имя и «справочник закрыт»; у заявителя из справочника — как раньше", () => Shown(all.Resolved));
+            f.Ok(TaskRequests() is [var one] && one == "/api/task?StatusIds=31&ServiceIds=844,850&TypeIds=1009&search=" + Uri.EscapeDataString("принтер")
+                    + "&CreatedMoreThan=2026-01-01%2000%3A00" + Tail + PeopleFields,
+                "401: один запрос заявок по остальным условиям (без людей), одна страница в 1000, без счёта, с полями людей",
+                () => string.Join("\n", TaskRequests()));
+
+            foreach (var code in new[] { 403, 500 })
+            {
+                special["максимов"] = (code, """{"Message":"x"}""");
+                var r = Resolve(new(Executor: "максимов"));
+                f.Ok(r.Error == "" && Shown(r.Resolved) == $"Исполнитель: Максимов Максим Сергеевич {Closed}" && TaskRequests().Count == 1,
+                    $"{code}: тоже ищет по заявкам", () => r.Error + " | " + Shown(r.Resolved) + " | запросов заявок " + TaskRequests().Count);
+            }
+            special["максимов"] = (401, Denied);
+
+            // сохранённый фильтр: поля ему задаёт ToUrl (RowFields), свои не добавляются; запрос — по фильтру
+            var withFilter = Resolve(new(Executor: "максимов", SavedFilterId: 45));
+            f.Ok(withFilter.Error == "" && TaskRequests() is [var saved] && saved.StartsWith("/api/task?filterid=45&fields=Id,Name,")
+                    && saved.Split("fields=").Length == 2 && saved.EndsWith(Tail) && saved.Contains("ObserverIds"),
+                "сохранённый фильтр: filterid и его поля, без второго fields", () => string.Join("\n", TaskRequests()) + " / " + withFilter.Error);
+
+            // 400 на count=false: ещё раз со счётом, как сервисы из заявок
+            var n400 = 0;
+            tickets = t => t.Contains("count=false") ? (400, """{"errors":{"count":["The value 'false' is not valid."]},"status":400}""") : (200, page);
+            var counted = Resolve(new(Executor: "максимов"));
+            n400 = TaskRequests().Count;
+            f.Ok(counted.Error == "" && n400 == 2 && TaskRequests()[0] == "/api/task?" + Tail[1..] + PeopleFields
+                    && TaskRequests()[1] == "/api/task?" + Tail[1..].Replace("count=false&", "") + PeopleFields,
+                "400 на count=false: второй запрос — тот же, но со счётом", () => string.Join("\n", TaskRequests()) + " / " + counted.Error);
+            tickets = _ => (200, page);
+
+            // справочник ответил — как раньше: заявок не читаем
+            special.Remove("максимов");
+            var viaDirectory = Resolve(new(Executor: "максимов"));
+            f.Ok(viaDirectory.Error == "" && Shown(viaDirectory.Resolved) == "Исполнитель: Максимов М. С." && TaskRequests().Count == 0,
+                "справочник ответил: пояснение как раньше, заявки не читаются", () => Shown(viaDirectory.Resolved) + " / " + viaDirectory.Error);
+            special["максимов"] = (401, Denied);
+
+            // 6. несколько: порядок номеров по первому появлению, имя номера — самое длинное, при равных — первое; граница 10
+            special["иванов"] = (403, Denied);
+            tickets = _ => (200, Page(
+                Row(1, "Иванов И.", 5, "Иванов Б.", "6", "Иванов Ф., Иванов Г.", "7, 7"),
+                Row(2, "Иванов Иван Иванович", 5, "Петров П.", "9"),
+                Row(3, "Иванов Ф.", 7)));
+            var many = Resolve(new(Creator: "иванов"));
+            f.Ok(many.Error == "" && Shown(many.Resolved) == $"Заявитель «иванов»: по заявкам подошли 3 — Иванов Иван Иванович, Иванов Б., Иванов Ф. {Closed}"
+                    && Joined(many.Resolved?.Query.CreatorIds) == "5,6,7",
+                "2..10: «подошли n — имена» в порядке первого появления; у номера — самое длинное имя, при равных — первое",
+                () => many.Error + " | " + Shown(many.Resolved) + " | " + Joined(many.Resolved?.Query.CreatorIds));
+            special.Remove("иванов");
+            special["петров"] = (401, Denied);
+            string Petrovs(int n) => Page(Row(1, null, null, string.Join(", ", "АБВГДЕЖЗИКЛ".Take(n).Select(c => $"Петров {c}.")),
+                string.Join(", ", Enumerable.Range(100, n))));
+            tickets = _ => (200, Petrovs(10));
+            var ten = Resolve(new(Executor: "петров"));
+            f.Ok(ten.Error == "" && Shown(ten.Resolved) == "Исполнитель «петров»: по заявкам подошли 10 — "
+                    + string.Join(", ", "АБВГДЕЖЗИК".Select(c => $"Петров {c}.")) + $" {Closed}" && ten.Resolved!.Query.ExecutorIds!.Count == 10,
+                "ровно 10 подошли — ещё поиск", () => ten.Error + " | " + Shown(ten.Resolved));
+            tickets = _ => (200, Petrovs(11));
+            var eleven = Resolve(new(Executor: "петров"));
+            f.Ok(eleven.Resolved is null && eleven.Error == "Исполнитель «петров»: подходит больше 10 сотрудников — уточните",
+                "11 подошли — «подходит больше 10 — уточните»", () => eleven.Error);
+
+            // 8. никого: справочник закрыт, сколько заявок просмотрено, что делать — одной строкой
+            special["никто"] = (403, Denied);
+            tickets = _ => (200, page);
+            var none = Resolve(new(Observer: "никто"));
+            f.Ok(none.Resolved is null && none.Error == "Наблюдатель «никто»: справочник сотрудников вашей учётной записи закрыт (HTTP 403), а в последних заявках "
+                    + "по остальным условиям (просмотрено: 2) такого нет — сузьте условия (сервис, период) или задайте его сохранённым фильтром Интрасервиса",
+                "никого: справочник закрыт (код), просмотрено заявок, что делать", () => none.Error);
+            tickets = _ => (200, Page());
+            f.Ok(Resolve(new(Observer: "никто")).Error.Contains("(просмотрено: 0)"), "никого на пустой странице: просмотрено 0");
+            f.Ok(!none.Error.Contains('\n'), "текст «никого» — одна строка");
+
+            // 9. заявки не прочитались: оба ответа — первая строка про справочник, затем текст ошибки заявок
+            tickets = _ => (404, "{}");
+            var ticketsError = client.GetTaskPeopleAsync(new TaskQuery()).GetAwaiter().GetResult().Error;
+            var failed = Resolve(new(Executor: "максимов"));
+            f.Ok(ticketsError.Contains("(HTTP 404)") && failed.Resolved is null
+                    && failed.Error == "Исполнитель «максимов»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP 401), а заявки не прочитались:\n" + ticketsError,
+                "заявки не прочитались: справочник не отдали (код) + ошибка заявок", () => failed.Error + " / клиент: " + ticketsError);
+
+            // 10. другие сбои справочника — как раньше, без заявок
+            tickets = _ => (200, page);
+            foreach (var (name, answer) in new[] { ("404", (404, "{}")), ("непонятный ответ", (200, """{"Foo":1}""")) })
+            {
+                special["максимов"] = answer;
+                var r = Resolve(new(Executor: "максимов"));
+                f.Ok(r.Resolved is null && r.Error.StartsWith("Исполнитель «максимов»: не удалось найти сотрудника\n") && !r.Error.Contains("справочник сотрудников")
+                        && TaskRequests().Count == 0, $"сбой справочника ({name}): как раньше, заявки не читаются", () => r.Error + " | запросов заявок " + TaskRequests().Count);
+            }
+            special["максимов"] = (401, Denied);
+
+            // 11. исполнитель, заявитель и наблюдатель — каждый со своей подписью и своим списком номеров
+            special["иванов"] = (401, Denied);
+            special["сидоров"] = (500, Denied);
+            tickets = _ => (200, Page(Row(1, "Иванов И. И.", 5, "Максимов М. С.", "38472", "Сидоров С.", "21")));
+            var three = Resolve(new(Executor: "максимов", Creator: "иванов", Observer: "сидоров"));
+            f.Ok(three.Error == "" && Joined(three.Resolved?.Query.ExecutorIds) == "38472" && Joined(three.Resolved?.Query.CreatorIds) == "5"
+                    && Joined(three.Resolved?.Query.ObserverIds) == "21"
+                    && Shown(three.Resolved) == $"Исполнитель: Максимов М. С. {Closed} | Заявитель: Иванов И. И. {Closed} | Наблюдатель: Сидоров С. {Closed}"
+                    && TaskRequests().Count == 3,
+                "три роли: свои подписи, свои номера, по запросу заявок на каждого", () => three.Error + " | " + Shown(three.Resolved) + " | " + TaskRequests().Count);
+            // человек, который в заявках только наблюдатель, находится и как исполнитель: роли не различаем
+            tickets = _ => (200, Page(Row(1, null, null, null, null, "Максимов М. С.", "38472")));
+            var anyRole = Resolve(new(Executor: "максимов"));
+            f.Ok(anyRole.Error == "" && Joined(anyRole.Resolved?.Query.ExecutorIds) == "38472", "человек найден в любой роли заявки", () => anyRole.Error);
+        }
+        finally { listener.Stop(); }
+        f.Done();
     }
 
     /// <summary>Сотрудники поддельного сервера: по «максимов» один, по «иванов» два, по «много» одиннадцать, по другому — никого.</summary>
