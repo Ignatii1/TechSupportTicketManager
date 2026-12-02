@@ -304,7 +304,9 @@ fn the_skip_list_forgets_tickets_that_are_no_longer_open() {
 fn a_cut_list_adds_new_tickets_but_keeps_the_skip_list_and_fails() {
     let mut board = Board::new(vec![]);
     let mut memory = Memory::default();
-    let rows = vec![row(105, None), row(106, None)];
+    // строки с Changed, как у живого сервера: без него в лог ушла бы ещё и строка «нет поля Changed» (её C# пишет и по
+    // неполному списку)
+    let rows = vec![row(105, Some(t(1))), row(106, Some(t(2)))];
     let r = run(&mut board, cut(rows.clone(), "HTTP 503"), &mut memory, Some(&[105, 200]));
     assert_eq!(column(&board, Status::Inbox), [106], "новая добавлена, пропущенная — нет");
     assert_eq!(r.news.added, [key(&board, 106)], "новости стоят");
