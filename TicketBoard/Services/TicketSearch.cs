@@ -179,8 +179,9 @@ public static class TicketSearch
         if (words.Count == 0) return (services.ToList(), new());
         var byId = new Dictionary<int, IntraserviceRef>();
         foreach (var s in services) byId.TryAdd(s.Id, s);
+        // номера пути; свой среди них не мешает: своё название в цепочке дважды — то же совпадение, а сам он и так в Shown
         List<int> Ancestors(IntraserviceRef s) => (s.Path ?? "").Split('|').Select(p => int.TryParse(p.Trim(), out var id) ? id : 0)
-            .Where(id => id > 0 && id != s.Id).Distinct().ToList();
+            .Where(id => id > 0).Distinct().ToList();
         var matched = new List<int>();
         var wanted = new HashSet<int>();
         foreach (var s in services)
