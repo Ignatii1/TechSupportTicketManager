@@ -115,6 +115,38 @@ internal static class StoreCheck
             Check("…следующая запись — новый файл, отложенный цел", store.Load() is [{ Title: "Принтер" }]
                 && Directory.GetFiles(Path.GetDirectoryName(store.FilePath)!, "tickets.json.corrupt-*").Length == 1);
 
+            // 4а. файл занят (антивирус, синхронизация): запуск не должен падать — немного подождём, как настройки
+            var busy = new TicketStore(Path.Combine(data.Path, "busy"));
+            busy.Save(new[] { card });
+            using (var hold = new FileStream(busy.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                using var release = new Timer(_ => hold.Dispose(), null, 100, Timeout.Infinite);   // раньше первого повтора (200 мс)
+                string? failed = null;
+                var got = new List<Ticket>();
+                try { got = busy.Load(); } catch (Exception ex) { failed = ex.GetType().Name + ": " + ex.Message; }
+                Check("файл занят меньше, чем повторов, — доска читается, а не падает", failed is null && got is [{ Title: "Принтер" }], () => failed ?? $"{got.Count} заявок");
+            }
+            var stuck = new TicketStore(Path.Combine(data.Path, "stuck"));
+            stuck.Save(new[] { card });
+            using (new FileStream(stuck.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                Exception? thrown = null;
+                try { stuck.Load(); } catch (Exception ex) { thrown = ex; }
+                clock.Stop();
+                Check("файл занят всё время — исключение с названием файла, а не пустая доска", thrown is not null && thrown.Message.Contains("tickets.json"),
+                    () => thrown is null ? "не бросило" : thrown.Message);
+                Check("…сначала подождав повторы (2 паузы по 200 мс), а не сразу", clock.ElapsedMilliseconds >= 380, () => $"{clock.ElapsedMilliseconds} мс");
+            }
+
+            // 4б. вместо файла — папка: прочитать нечего, и это не «файла нет» — запуск остановится с причиной, а не с пустой доской
+            var odd = new TicketStore(Path.Combine(data.Path, "odd"));
+            Directory.CreateDirectory(odd.FilePath);
+            Exception? oddThrown = null;
+            try { odd.Load(); } catch (Exception ex) { oddThrown = ex; }
+            Check("tickets.json — папка: исключение с названием файла", oddThrown is not null && oddThrown.Message.Contains("tickets.json"),
+                () => oddThrown is null ? "не бросило, доска пустая" : oddThrown.Message);
+
             // 5. формат: файл в нынешних именах читается целиком, и пишутся ровно эти поля
             var old = new TicketStore(Path.Combine(data.Path, "old"));
             File.WriteAllText(old.FilePath, Sample);

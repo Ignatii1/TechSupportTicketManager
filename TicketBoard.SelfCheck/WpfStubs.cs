@@ -63,6 +63,10 @@ namespace TicketBoard.Services
         public static List<string> AskedToSave { get; } = new();
         public static Func<string, string?> SaveAnswer { get; set; } = _ => null;
         public static string OpenAnswer { get; set; } = "";
+        public static List<string> OpenedLinks { get; } = new();
+        /// <summary>Ответ на открытие ссылки: "" — открылась, иначе причина (как у Open).</summary>
+        public static string LinkAnswer { get; set; } = "";
+        public static string OpenLink(string url) { lock (OpenedLinks) OpenedLinks.Add(url); return LinkAnswer; }
         /// <summary>Что Windows считает опасным (AssocIsDangerous) — по умолчанию ничего.</summary>
         public static Func<string, bool> Dangerous { get; set; } = _ => false;
         public static string Open(string path) { lock (Opened) Opened.Add(path); return OpenAnswer; }
