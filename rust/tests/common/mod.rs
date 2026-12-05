@@ -61,7 +61,7 @@ pub fn route(answer: impl Fn(&str) -> Reply + Send + 'static) -> (String, Arc<Mu
     thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { return };
-            reply_to(stream, &answer, &seen2);
+            reply_to(stream, &answer, &seen2, false);
         }
     });
     (url, seen)
@@ -69,6 +69,15 @@ pub fn route(answer: impl Fn(&str) -> Reply + Send + 'static) -> (String, Arc<Mu
 
 /// То же, но каждый запрос — в своём потоке: ответ, который `answer` придержал, не задерживает остальные.
 pub fn route_parallel(answer: impl Fn(&str) -> Reply + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
+    parallel(answer, false)
+}
+
+/// Сервер окон: потоки на соединение, как `route_parallel`, но в `seen` — только пути запросов, в порядке прихода.
+pub fn serve_paths(answer: impl Fn(&str) -> Reply + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
+    parallel(answer, true)
+}
+
+fn parallel(answer: impl Fn(&str) -> Reply + Send + Sync + 'static, paths_only: bool) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -77,22 +86,32 @@ pub fn route_parallel(answer: impl Fn(&str) -> Reply + Send + Sync + 'static) ->
         for stream in listener.incoming() {
             let Ok(stream) = stream else { return };
             let (answer, seen) = (answer.clone(), seen2.clone());
-            thread::spawn(move || reply_to(stream, &*answer, &seen));
+            thread::spawn(move || reply_to(stream, &*answer, &seen, paths_only));
         }
     });
     (url, seen)
 }
 
-/// Один запрос: заголовки — в `seen`, ответ — какой решил `answer`.
-fn reply_to(mut stream: std::net::TcpStream, answer: &dyn Fn(&str) -> Reply, seen: &Mutex<Vec<String>>) {
+/// Один запрос: заголовки и тело (как пришли: голова, пустая строка, тело) — в `seen`, ответ — какой решил `answer`.
+/// `paths_only` — записать только путь запроса (окна проверяют по нему, что и когда читалось).
+fn reply_to(mut stream: std::net::TcpStream, answer: &dyn Fn(&str) -> Reply, seen: &Mutex<Vec<String>>, paths_only: bool) {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
         head.push(byte[0]);
     }
     let head = String::from_utf8_lossy(&head).into_owned();
-    seen.lock().unwrap().push(head.clone());
     let path = head.split(' ').nth(1).unwrap_or("").to_string();
+    // тело запроса (запись: комментарий, статус) читается по Content-Length: слой записи проверяет, что именно ушло
+    let length = head
+        .lines()
+        .find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("content-length")))
+        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut body = vec![0u8; length];
+    let got = stream.read_exact(&mut body).map_or(0, |_| length);
+    let request = format!("{head}{}", String::from_utf8_lossy(&body[..got]));
+    seen.lock().unwrap().push(if paths_only { path.clone() } else { request });
     let reply = answer(&path);
     thread::sleep(reply.delay);
     let reason = match reply.code {

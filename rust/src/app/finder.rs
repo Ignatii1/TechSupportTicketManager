@@ -794,7 +794,7 @@ impl App {
 
     /// Начать выгрузку в потоке: «кто я» (не узнан — не начата), потом движок; итог — строкой под кнопками (`FinishWork`).
     fn start_export(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, work: Work, dir: String) {
-        let (client, closed, settings, me, stop, generation, epoch) = {
+        let (client, closed, settings, me, stop, generation, epoch, options) = {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
             let Ok(client) = st.client.clone() else { return };
@@ -804,7 +804,16 @@ impl App {
             f.export_stop = Arc::new(AtomicBool::new(false));
             next(&mut f.export_generation);
             f.work_message = export::run::STARTING.into();
-            (client, closed, settings, f.me.clone(), f.export_stop.clone(), f.export_generation, f.references_generation)
+            (
+                client,
+                closed,
+                settings,
+                f.me.clone(),
+                f.export_stop.clone(),
+                f.export_generation,
+                f.references_generation,
+                st.export_options.clone(),
+            )
         };
         App::show_finder_state(s, &state.borrow());
         let (weak, inbox) = (s.as_weak(), inbox.clone());
@@ -820,7 +829,6 @@ impl App {
             let context = export::Context { me: Some(me.clone()), closed, attachments: settings.knowledge_attachments };
             let progress = |line: String| send(&inbox, &weak, Found::Exporting { generation, line });
             let url = |id: i32| settings.ticket_url(id);
-            let options = export::run::Options::default();
             let dir = Path::new(&dir);
             let summary = match work {
                 Work::Rows(rows) => export::run::summary(

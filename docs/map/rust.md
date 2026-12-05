@@ -62,12 +62,13 @@ through `MinimalSoftwareWindow` with a queue as the event loop; Windows-only par
   (os error 3; `tests/export_rows.rs`, Windows only).
 
 - **Rust mutants** (`cargo-mutants`, copy mode): `-C=--test -C=<name>` (or `-C=--lib`) per check — without it every
-  mutant builds all 14 test targets and the example (~1 min instead of ~8 s); `CARGO_PROFILE_DEV_DEBUG=0` speeds
-  linking; `--iterate` reruns only the survivors; `--cargo-test-arg` limits the run, not the build. Don't edit `rust/`
-  while a run is going: each run copies the tree at its start, and a version bump mid-run made 60 of 62 mutants
-  «unviable». Keep `CARGO_PROFILE_DEV_DEBUG=0` on every cargo call in the container, or `cargo clean` now and then:
-  two debug-info settings side by side grew `rust/target` to 21 GB and a mutant run died of «No space left on device»
-  (layer 2.1). Layers 1 and 2.1: the numbers are in `docs/HISTORY.md`.
+  mutant builds all the test targets and the example; `--iterate` reruns only the survivors; `--cargo-test-arg` limits
+  the run, not the build. Since the refactor round (2026-12-05) runs are incremental: each copy builds its dependencies
+  once at `opt-level = 1` (5–8 min under load), then a mutant rebuilds in ~10 s — short runs (a few mutants) got slower,
+  long ones faster. Don't edit `rust/` while a run is going: each run copies the tree at its start, and a version bump
+  mid-run made 60 of 62 mutants «unviable». `debug = 0` and the dependencies' opt-level live in `rust/Cargo.toml`; a
+  per-call override builds a second set of everything (it grew `rust/target` to 21 GB, later 42 GB, and a mutant run
+  died of «No space left on device»). The window tests set `App::use_export_options` (no 3 s «files still there?» wait).
 
 ## Layer 3.2: the search window (`src/search.rs`, `src/app/finder.rs`, `SearchWindow` in `ui/board.slint`)
 

@@ -1590,6 +1590,7 @@ fn window_env_every(tag: &str, owner: bool, on: bool, minutes: i32, fake: &Fake)
     .unwrap();
     let app = ticketboard::app::App::open(dir.path(), owner).unwrap();
     app.use_client(Some(fake.client()));
+    app.use_export_options(Options { vanish_wait: Duration::ZERO, ..Options::default() });
     (app, dir)
 }
 

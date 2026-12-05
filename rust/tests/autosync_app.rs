@@ -28,6 +28,7 @@ use ticketboard::autoexport::account_key;
 use ticketboard::autosync::news::{Click, Note};
 use ticketboard::autosync::skip::{self, Saved};
 use ticketboard::board::{Date, Status, Ticket, parse_tickets};
+use ticketboard::export::run::Options;
 use ticketboard::intraservice::{Client, parse};
 use ticketboard::refresh::MOVE_TITLE;
 use ticketboard::settings::Settings;
@@ -81,19 +82,7 @@ impl Drop for Tmp {
 /// 15 с и общие слова; здесь ждут многое, и красная проверка не должна стоить четверти минуты.)
 #[track_caller]
 fn until(jobs: &Jobs, what: &str, done: impl Fn() -> bool) {
-    let limit = Instant::now() + Duration::from_secs(6);
-    loop {
-        let pending = std::mem::take(&mut *jobs.lock().unwrap());
-        for job in pending {
-            job();
-        }
-        if done() {
-            return;
-        }
-        assert!(Instant::now() < limit, "не дождались: {what}");
-        std::thread::sleep(Duration::from_millis(10));
-        slint::platform::update_timers_and_animations();
-    }
+    common::window::wait_for(jobs, what, Duration::from_secs(6), done);
 }
 
 /// Дать окну `d` по часам: потоки отвечают, таймеры идут. Для «ничего не случилось» без другого признака — у потока нет
@@ -323,6 +312,8 @@ impl Env {
         if !o.no_client {
             app.use_client(Some(Client::new(&url, "me", "p", Duration::from_secs(10))));
         }
+        // автовыгрузка после захода — без трёх секунд ожидания перед проверкой файлов
+        app.use_export_options(Options { vanish_wait: Duration::ZERO, ..Options::default() });
         let notes = Rc::new(RefCell::new(Vec::new()));
         let sink = notes.clone();
         app.use_notify(move |note| {

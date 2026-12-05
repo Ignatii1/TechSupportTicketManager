@@ -90,9 +90,10 @@ sudo apt-get update; sudo apt-get install -y dotnet-sdk-10.0   # once per contai
 
 What the gate runs, by hand: `cd TicketBoard && dotnet build -c Release`; `dotnet run --project TicketBoard.SelfCheck
 [-- area …]` (prints «SelfCheck: OK»; refuses to run in Release); `cd rust && cargo fmt --check && cargo clippy
---all-targets [--target x86_64-pc-windows-gnu] && cargo test [--test name]` — with `CARGO_PROFILE_DEV_DEBUG=0` on every
-cargo call (two debug-info settings side by side once grew `rust/target` to 21 GB). What each check drives, the fake
-server, how the mutant runners work: `docs/map/selfcheck.md`.
+--all-targets [--target x86_64-pc-windows-gnu] && cargo test [--test name]`. `rust/Cargo.toml` holds `debug = 0` and
+dependencies at `opt-level = 1` — don't override them per call (a second profile rebuilds every dependency and once grew
+`rust/target` to 42 GB). The gate runs the Rust test binaries 4 at a time and the C# areas as 4 processes: ~50 s warm,
+~7 min after `cargo clean`. What each check drives, the fake server, how the mutant runners work: `docs/map/selfcheck.md`.
 
 - **The UI can't run on Linux.** Say so rather than claiming a UI change works; the user tests on his Windows work PC.
   The XAML compiles with the build, `xamlcheck.py` checks keys and bindings, the Rust window is tested headless and

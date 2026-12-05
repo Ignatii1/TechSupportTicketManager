@@ -84,6 +84,25 @@ pub fn pump_until(jobs: &Jobs, done: impl Fn() -> bool) {
     }
 }
 
+/// То же с названием условия и своим сроком: не дождались за `limit` — упасть, сказав, чего. У `pump_until` общий срок и общие
+/// слова; проверкам окон нужно и то и другое покороче: красная проверка не должна стоить четверти минуты.
+#[track_caller]
+pub fn wait_for(jobs: &Jobs, what: &str, limit: Duration, done: impl Fn() -> bool) {
+    let until = Instant::now() + limit;
+    loop {
+        let pending = std::mem::take(&mut *jobs.lock().unwrap());
+        for job in pending {
+            job();
+        }
+        if done() {
+            return;
+        }
+        assert!(Instant::now() < until, "не дождались: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+        slint::platform::update_timers_and_animations();
+    }
+}
+
 /// Подождать по-настоящему и дать сработать таймерам окна.
 pub fn wait(d: Duration) {
     std::thread::sleep(d);

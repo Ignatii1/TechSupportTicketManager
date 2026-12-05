@@ -170,6 +170,8 @@ struct State {
     export: Arc<Mutex<AutoExport>>,
     /// Выход: заход бросает работу и итога не пишет.
     export_stop: Arc<AtomicBool>,
+    /// Настройки выгрузки окна и автовыгрузки: по умолчанию — боевые; проверки подменяют (`use_export_options`).
+    export_options: crate::export::run::Options,
     /// Итог последнего захода — вторая строка подсказки трея.
     export_line: String,
     /// Куда отдать новую подсказку трея: трей создаёт main.rs.
@@ -409,6 +411,7 @@ impl App {
             // остаётся в том же settings.json)
             export: Arc::new(Mutex::new(AutoExport::new(&settings, dir, if problem.is_empty() { journal.clone() } else { None }))),
             export_stop: Arc::default(),
+            export_options: crate::export::run::Options::default(),
             export_line: String::new(),
             tray_sink: None,
             journal,
@@ -490,10 +493,10 @@ impl App {
 
     /// Начать заход автовыгрузки (`auto_export_now`, тик таймера после захода автообновления).
     fn start_auto_export(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) -> bool {
-        let (client, export, stop) = {
+        let (client, export, stop, options) = {
             let st = state.borrow();
             let Ok(client) = st.client.clone() else { return false };
-            (client, st.export.clone(), st.export_stop.clone())
+            (client, st.export.clone(), st.export_stop.clone(), st.export_options.clone())
         };
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         // замок берёт поток (его хранитель не переходит между потоками), а окну он сообщает, взял ли: ответ — не от времени
@@ -508,7 +511,7 @@ impl App {
                 }
             };
             let _ = started.send(export.can_run(true));
-            let line = export.pass(&client, now(), &stop, &crate::export::run::Options::default());
+            let line = export.pass(&client, now(), &stop, &options);
             drop(export);
             if let Some(line) = line {
                 inbox.lock().unwrap_or_else(|e| e.into_inner()).push(Message::AutoExport(line));
@@ -546,6 +549,11 @@ impl App {
     /// Куда «Копировать» кладёт текст (проверки окна — вместо буфера обмена Windows): true — положено, false — буфер занят.
     pub fn use_clipboard(&self, write: impl Fn(&str) -> bool + 'static) {
         self.state.borrow_mut().clipboard = Rc::new(write);
+    }
+
+    /// Другие настройки выгрузки (проверки окон: без трёх секунд ожидания перед проверкой файлов); боевые — `Options::default()`.
+    pub fn use_export_options(&self, options: crate::export::run::Options) {
+        self.state.borrow_mut().export_options = options;
     }
 
     /// Другой клиент Интрасервиса (проверки — поддельный сервер; None — API нет): как `ApplySettings`.

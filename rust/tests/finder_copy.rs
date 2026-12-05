@@ -7,12 +7,10 @@
 mod common;
 
 use chrono::DateTime;
-use common::Reply;
 use common::window::Jobs;
+use common::{Reply, serve_paths};
 use slint::Model;
 use std::cell::{Cell, RefCell};
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -24,41 +22,6 @@ use ticketboard::intraservice::{Client, Date, parse};
 use ticketboard::rules::ClosedNames;
 
 // ---------- сервер ----------
-
-/// Сервер с потоком на соединение: ответ, который держат, не задерживает остальные. Пути — в порядке прихода.
-fn serve(answer: impl Fn(&str) -> Reply + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let (seen2, answer) = (seen.clone(), Arc::new(answer));
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
-            let (seen, answer) = (seen2.clone(), answer.clone());
-            std::thread::spawn(move || {
-                let mut head = Vec::new();
-                let mut byte = [0u8; 1];
-                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
-                    head.push(byte[0]);
-                }
-                let head = String::from_utf8_lossy(&head).into_owned();
-                let path = head.split(' ').nth(1).unwrap_or("").to_string();
-                seen.lock().unwrap().push(path.clone());
-                let reply = answer(&path);
-                let reason = if reply.code == 200 { "OK" } else { "Error" };
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    reply.code,
-                    reply.content_type,
-                    reply.body.len()
-                );
-                let _ = stream.write_all(&reply.body);
-            });
-        }
-    });
-    (url, seen)
-}
 
 const CHANGED_A: &str = "2026-10-14T12:00:00+03:00";
 const CHANGED_B: &str = "2026-10-15T09:30:00+03:00";
@@ -193,9 +156,9 @@ fn client(url: &str, login: &str) -> Client {
 fn env(name: &str, jobs: &Jobs) -> Env {
     let world = Arc::new(World::new());
     let w = world.clone();
-    let (url, seen) = serve(move |p| w.answer(p, true));
+    let (url, seen) = serve_paths(move |p| w.answer(p, true));
     let w = world.clone();
-    let (oracle_url, _) = serve(move |p| w.answer(p, false));
+    let (oracle_url, _) = serve_paths(move |p| w.answer(p, false));
     let dir = std::env::temp_dir().join(format!("tb-rs-finder-copy-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -266,16 +229,7 @@ impl Env {
     /// Выполнять ответы потоков, пока не выполнится условие (до 8 с), иначе — упасть с названием условия.
     #[track_caller]
     fn wait(&self, what: &str, done: impl Fn() -> bool) {
-        let until = Instant::now() + Duration::from_secs(8);
-        loop {
-            self.pump();
-            if done() {
-                return;
-            }
-            assert!(Instant::now() < until, "не дождались: {what}");
-            std::thread::sleep(Duration::from_millis(10));
-            slint::platform::update_timers_and_animations();
-        }
+        common::window::wait_for(&self.jobs, what, Duration::from_secs(8), done);
     }
 
     /// Ждать, пока значение не станет таким; не стало — упасть, показав, что есть вместо него.

@@ -10,6 +10,8 @@ description = "TicketBoard: прототип на Rust (размер, памят
 [lib]
 name = "ticketboard"
 path = "src/lib.rs"
+# в src нет примеров в документации: шаг doc-тестов тянул 6 с на 0 проверок
+doctest = false
 
 [[bin]]
 name = "ticketboard-rs"
@@ -35,6 +37,14 @@ slint-build = "1.18"
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+# без отладочных сведений (target не пухнет); зависимости (slint, image...) с оптимизацией 1: проверки окон и разбора
+# картинок идут вдвое быстрее, а сборка своего кода не дольше
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 1
 
 [profile.release]
 opt-level = 3

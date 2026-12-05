@@ -12,17 +12,23 @@
 команду: «тесты проходят» по памяти никто не сообщает. Строки вывода - английские: их цитируют файлы ролей.
 """
 import argparse
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TEXT = (".cs", ".xaml", ".py", ".md", ".rs", ".slint", ".toml", ".yml", ".json", ".tsv")
 PARITY = "rust/tests/parity/"
+JOBS = 4
+# the window checks are the long ones: they start first, so the pool's tail is short
+WINDOWS = ("ui", "autosync_app", "autoexport_app", "finder", "repaint", "keys")
 
 
 def git(*args):
@@ -68,6 +74,41 @@ def crlf(names):
     return bad
 
 
+def run_command(command, cwd, extra=None):
+    """(прошла ли команда, её вывод); дебаг-сведения выключены везде, как в AGENTS.md."""
+    env = dict(os.environ, CARGO_PROFILE_DEV_DEBUG="0", CARGO_TERM_COLOR="never", DOTNET_NOLOGO="1", **(extra or {}))
+    try:
+        run = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True)
+        return run.returncode == 0, run.stdout + run.stderr
+    except FileNotFoundError:
+        # нет dotnet или cargo (свежий контейнер) - это непрошедший шаг, а не падение ворот
+        return False, f"{command[0]}: the program is not installed or not on PATH (see AGENTS.md, Build and verify)"
+
+
+def parallel(commands, cwd):
+    """Команды пачкой по JOBS: (имя, команда) -> одно (прошли ли все, вывод); упавшие - в конце, чтобы их хвост попал на экран."""
+    with ThreadPoolExecutor(JOBS) as pool:
+        results = list(pool.map(lambda nc: (nc[0], *run_command(nc[1], cwd)), commands))
+    results.sort(key=lambda r: not r[1])  # failed ones last: the step prints the tail of the output
+    return all(ok for _, ok, _ in results), "\n".join(f"=== {name}{'' if ok else ' - FAILED'}\n{out}" for name, ok, out in results)
+
+
+def rust_tests(targets, cwd):
+    """Собрать все проверки одним cargo, запустить их исполняемые файлы по JOBS сразу (cargo test гонял их по одному)."""
+    ok, built = run_command(["cargo", "test", "--no-run", "--message-format=json", *targets], cwd)
+    exes = []
+    for line in built.splitlines():
+        if not line.startswith("{"):
+            continue
+        message = json.loads(line)
+        if message.get("reason") == "compiler-artifact" and message.get("profile", {}).get("test") and message.get("executable"):
+            exes.append((message["target"]["name"], message["executable"]))
+    if not ok or not exes:
+        return False, built
+    exes.sort(key=lambda e: not e[0].startswith(WINDOWS))
+    return parallel([(name, [exe]) for name, exe in exes], cwd)
+
+
 class Gate:
     def __init__(self):
         self.logs = Path(tempfile.mkdtemp(prefix="gate-"))
@@ -75,21 +116,17 @@ class Gate:
         self.count = 0
         self.started = time.time()
 
-    def step(self, name, command=None, cwd=None, check=None, summary=None):
-        """Команда (или проверка на Python, возвращающая список бед) - и одна строка о ней."""
+    def step(self, name, command=None, cwd=None, check=None, summary=None, work=None, env=None):
+        """Команда (или проверка на Python, возвращающая список бед, или `work` - (прошло, вывод)) - и одна строка о ней."""
         self.count += 1
         began = time.time()
         if check is not None:
             problems = check()
             ok, output = not problems, "\n".join(problems)
+        elif work is not None:
+            ok, output = work()
         else:
-            env = dict(os.environ, CARGO_PROFILE_DEV_DEBUG="0", CARGO_TERM_COLOR="never", DOTNET_NOLOGO="1")
-            try:
-                run = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True)
-                ok, output = run.returncode == 0, run.stdout + run.stderr
-            except FileNotFoundError:
-                # нет dotnet или cargo (свежий контейнер) - это непрошедший шаг, а не падение ворот
-                ok, output = False, f"{command[0]}: the program is not installed or not on PATH (see AGENTS.md, Build and verify)"
+            ok, output = run_command(command, cwd, env)
         log = self.logs / (name.replace(" ", "-").replace(":", "") + ".log")
         log.write_text(output, encoding="utf-8")
         note = summary(output) if ok and summary else ""
@@ -117,6 +154,23 @@ def cargo_tests(output):
             passed += int(words[3])
             failed += int(words[5])
     return f"{passed} passed" + (f", {failed} failed" if failed else "")
+
+
+def selfcheck_areas():
+    """Area names from the table in SelfCheck's Program.cs."""
+    text = (ROOT / "TicketBoard.SelfCheck" / "Program.cs").read_text(encoding="utf-8")
+    return re.findall(r'^\s+\("([\w-]+)", ', text, re.M)
+
+
+def selfcheck_all(areas):
+    """Build SelfCheck once, then one `dotnet SelfCheck.dll <area>` process per area, JOBS at a time. Each area has its own temp
+    DataDir and fake server on a free port, and nothing else is shared (static state dies with its process): see CheckSet.cs."""
+    ok, built = run_command(["dotnet", "build", "TicketBoard.SelfCheck", "-v", "q"], ROOT)
+    dll = next(iter((ROOT / "TicketBoard.SelfCheck" / "bin" / "Debug").glob("*/TicketBoard.SelfCheck.dll")), None)
+    if not ok or dll is None:
+        return False, built
+    ok, output = parallel([(area, ["dotnet", str(dll), area]) for area in areas], ROOT)
+    return ok, output + (f"\nSelfCheck: OK - {len(areas)} areas\n" if ok else "")
 
 
 def selfcheck_line(output):
@@ -153,19 +207,18 @@ def main():
                 "rust: clippy for Windows",
                 ["cargo", "clippy", "--all-targets", "--target", "x86_64-pc-windows-gnu", "--", "-D", "warnings"],
                 cwd,
+                env={"CARGO_INCREMENTAL": "0"},  # its incremental folders grew to 6 GB
             )
         targets = [arg for t in a.tests for arg in ("--test", t)]
-        # --no-fail-fast: иначе первая красная цель проверок прячет все следующие
-        gate.step("rust: tests" + (f" ({' '.join(a.tests)})" if a.tests else ""), ["cargo", "test", "--no-fail-fast", *targets], cwd, summary=cargo_tests)
+        # исполняемые файлы идут по четыре сразу и все до конца: первая красная цель не прячет следующие
+        gate.step("rust: tests" + (f" ({' '.join(a.tests)})" if a.tests else ""), work=lambda: rust_tests(targets, cwd), summary=cargo_tests)
 
     if cs:
         if not a.quick:
             gate.step("cs: build", ["dotnet", "build", "-c", "Release", "-v", "q"], ROOT / "TicketBoard")
-        areas = ["--", *a.areas] if a.areas else []
         gate.step(
             "cs: SelfCheck" + (f" ({' '.join(a.areas)})" if a.areas else ""),
-            ["dotnet", "run", "--project", "TicketBoard.SelfCheck", *areas],
-            ROOT,
+            work=lambda: selfcheck_all(a.areas or selfcheck_areas()),
             summary=selfcheck_line,
         )
 

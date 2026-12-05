@@ -7,12 +7,10 @@
 mod common;
 
 use chrono::DateTime;
-use common::Reply;
 use common::window::Jobs;
+use common::{Reply, serve_paths};
 use slint::{ComponentHandle, Model};
 use std::cell::RefCell;
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -20,46 +18,12 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use ticketboard::app::App;
+use ticketboard::export::run::Options;
 use ticketboard::export::{AttachmentScope, Context, build};
 use ticketboard::intraservice::{Client, Date, parse};
 use ticketboard::rules::ClosedNames;
 
 // ---------- сервер ----------
-
-/// Сервер с потоком на соединение: ответ, который держат, не задерживает остальные. Пути — в порядке прихода.
-fn serve(answer: impl Fn(&str) -> Reply + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let (seen2, answer) = (seen.clone(), Arc::new(answer));
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
-            let (seen, answer) = (seen2.clone(), answer.clone());
-            std::thread::spawn(move || {
-                let mut head = Vec::new();
-                let mut byte = [0u8; 1];
-                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
-                    head.push(byte[0]);
-                }
-                let head = String::from_utf8_lossy(&head).into_owned();
-                let path = head.split(' ').nth(1).unwrap_or("").to_string();
-                seen.lock().unwrap().push(path.clone());
-                let reply = answer(&path);
-                let reason = if reply.code == 200 { "OK" } else { "Error" };
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    reply.code,
-                    reply.content_type,
-                    reply.body.len()
-                );
-                let _ = stream.write_all(&reply.body);
-            });
-        }
-    });
-    (url, seen)
-}
 
 const CHANGED: &str = "2026-10-14T12:00:00+03:00";
 const READ_ONLY: &str =
@@ -192,9 +156,9 @@ fn world(rows: usize, me_id: i32, me_name: &'static str) -> Arc<World> {
 fn env(name: &str, jobs: &Jobs, rows: usize, owner: bool, with_out: bool) -> Env {
     let world = world(rows, 7, "Я Сам");
     let w = world.clone();
-    let (url, seen) = serve(move |p| w.answer(p, true));
+    let (url, seen) = serve_paths(move |p| w.answer(p, true));
     let w = world.clone();
-    let (oracle_url, _) = serve(move |p| w.answer(p, false));
+    let (oracle_url, _) = serve_paths(move |p| w.answer(p, false));
     let dir = std::env::temp_dir().join(format!("tb-rs-finder-export-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -213,6 +177,8 @@ fn env(name: &str, jobs: &Jobs, rows: usize, owner: bool, with_out: bool) -> Env
     .unwrap();
     let app = App::open(&dir, owner).unwrap();
     app.use_client(Some(client(&url, "me")));
+    // выгрузка без трёх секунд ожидания перед проверкой файлов: окну это ни к чему
+    app.use_export_options(Options { vanish_wait: Duration::ZERO, ..Options::default() });
     let clip = Rc::new(RefCell::new(Vec::new()));
     let c = clip.clone();
     app.use_clipboard(move |text| {
@@ -279,16 +245,7 @@ impl Env {
 
     #[track_caller]
     fn wait(&self, what: &str, done: impl Fn() -> bool) {
-        let until = Instant::now() + Duration::from_secs(8);
-        loop {
-            self.pump();
-            if done() {
-                return;
-            }
-            assert!(Instant::now() < until, "не дождались: {what}");
-            std::thread::sleep(Duration::from_millis(10));
-            slint::platform::update_timers_and_animations();
-        }
+        common::window::wait_for(&self.jobs, what, Duration::from_secs(8), done);
     }
 
     #[track_caller]
@@ -474,13 +431,15 @@ fn copy_refuses_more_than_thirty(jobs: &Jobs) {
 /// 3. Выгрузка выбранных: файлы по месяцам, оглавление, итог; повтор — «без изменений» и без чтения.
 fn export_selected_writes_files(jobs: &Jobs) {
     let e = env("export", jobs, 3, true, true);
+    // здесь — пауза в 300 мс, чтобы увидеть строку хода (в остальных сценариях её нет)
+    e.app.use_export_options(Options { vanish_wait: Duration::from_millis(300), ..Options::default() });
     let f = &e.app.finder;
     e.find();
     assert_eq!(f.get_folder().as_str(), e.out.display().to_string(), "папка — KnowledgeDir из настроек");
     e.pick(0, false, false);
     e.pick(1, true, false);
     f.invoke_export_selected();
-    // окно показывает ход: после записи файлов три секунды идёт проверка, что они на месте (`SettleAsync`)
+    // окно показывает ход: после записи файлов идёт проверка, что они на месте (`SettleAsync`)
     e.wait_is("строка хода: проверка записанного", || e.message(), "Проверяю, что файлы на месте…");
     e.wait_is("итог выгрузки", || e.message(), "Готово. Выбрано — 2: новых файлов 2, обновлено 0, без изменений 0.");
     for id in [900, 901] {
@@ -778,7 +737,7 @@ fn the_old_user_does_not_come_back_after_a_client_change(jobs: &Jobs) {
     let f = &e.app.finder;
     let second = world(3, 8, "Другой Человек");
     let w = second.clone();
-    let (url2, _) = serve(move |p| w.answer(p, true));
+    let (url2, _) = serve_paths(move |p| w.answer(p, true));
     e.find();
     e.pick(0, false, false);
     e.previews_done(1);
@@ -1074,7 +1033,7 @@ fn stale_copy_progress_does_not_overwrite_the_new_copy(jobs: &Jobs) {
     let f = &e.app.finder;
     let second = world(10, 8, "Другой Человек");
     let w = second.clone();
-    let (url2, _) = serve(move |p| w.answer(p, true));
+    let (url2, _) = serve_paths(move |p| w.answer(p, true));
     e.find();
     e.pick(0, false, false);
     e.pick(3, false, true);

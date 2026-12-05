@@ -7,11 +7,9 @@
 
 mod common;
 
-use common::Reply;
 use common::window::Jobs;
+use common::{Reply, serve_paths};
 use slint::{Model, ModelRc, SharedString};
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,41 +18,6 @@ use ticketboard::app::App;
 use ticketboard::intraservice::Client;
 
 // ---------- сервер ----------
-
-/// Сервер с потоком на соединение: `answer` может ждать, остальные запросы это не задерживает. Пути — в порядке прихода.
-fn serve(answer: impl Fn(&str) -> Reply + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let (seen2, answer) = (seen.clone(), Arc::new(answer));
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
-            let (seen, answer) = (seen2.clone(), answer.clone());
-            std::thread::spawn(move || {
-                let mut head = Vec::new();
-                let mut byte = [0u8; 1];
-                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
-                    head.push(byte[0]);
-                }
-                let head = String::from_utf8_lossy(&head).into_owned();
-                let path = head.split(' ').nth(1).unwrap_or("").to_string();
-                seen.lock().unwrap().push(path.clone());
-                let reply = answer(&path);
-                let reason = if reply.code == 200 { "OK" } else { "Error" };
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    reply.code,
-                    reply.content_type,
-                    reply.body.len()
-                );
-                let _ = stream.write_all(&reply.body);
-            });
-        }
-    });
-    (url, seen)
-}
 
 /// Что делает сервер сейчас: переключатели сценария.
 #[derive(Default)]
@@ -175,7 +138,7 @@ fn env(name: &str, jobs: &Jobs, setup: impl FnOnce(&World)) -> Env {
     setup(&world);
     let world = Arc::new(world);
     let w = world.clone();
-    let (url, seen) = serve(move |p| w.answer(p));
+    let (url, seen) = serve_paths(move |p| w.answer(p));
     let dir = std::env::temp_dir().join(format!("tb-rs-finder-lists-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -203,19 +166,7 @@ impl Env {
     /// Выполнять ответы потоков, пока не выполнится условие (до 8 с), иначе — упасть с названием условия.
     #[track_caller]
     fn wait(&self, what: &str, done: impl Fn() -> bool) {
-        let until = Instant::now() + Duration::from_secs(8);
-        loop {
-            let pending = std::mem::take(&mut *self.jobs.lock().unwrap());
-            for job in pending {
-                job();
-            }
-            if done() {
-                return;
-            }
-            assert!(Instant::now() < until, "не дождались: {what}");
-            std::thread::sleep(Duration::from_millis(10));
-            slint::platform::update_timers_and_animations();
-        }
+        common::window::wait_for(&self.jobs, what, Duration::from_secs(8), done);
     }
 
     /// Выполнить ответы потоков, пока не выполнится хотя бы один (до 8 с): ответ, который не меняет окна, виден только так.
