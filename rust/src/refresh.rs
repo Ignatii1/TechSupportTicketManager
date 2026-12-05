@@ -143,5 +143,5 @@ pub fn keep_open(board: &mut Board, keys: &[String]) -> bool {
 
 /// «Перенести»: в «Готово» (наверх) те, что ещё на доске — пока висел вопрос, их могли удалить. Сколько перенесено.
 pub fn move_closed(board: &mut Board, keys: &[String], now: Date) -> usize {
-    keys.iter().filter(|k| board.move_card(k, Status::Done, now)).count()
+    keys.iter().filter(|k| board.move_card(k, Status::Done, now).is_some()).count()
 }

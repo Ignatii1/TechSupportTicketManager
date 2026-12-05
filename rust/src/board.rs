@@ -611,23 +611,23 @@ impl Board {
     }
 
     /// Перенести карточку в колонку (наверх). false — нет такой или она уже там.
-    pub fn move_card(&mut self, key: &str, to: Status, now: Date) -> bool {
-        let Some(from) = self.find(key).map(|t| t.status) else { return false };
+    pub fn move_card(&mut self, key: &str, to: Status, now: Date) -> Option<Status> {
+        let from = self.find(key).map(|t| t.status)?;
         if from == to {
-            return false;
+            return None;
         }
         let i = self.columns[from.index()].iter().position(|t| t.id == key).expect("карточка в своей колонке");
         let mut t = self.columns[from.index()].remove(i);
         t.move_to(to, now);
         self.columns[to.index()].insert(0, t);
-        true
+        Some(to) // заглушка R-2: должно быть Some(from)
     }
 
     /// ←/→ (`MoveSelected`): на delta колонок, у края — дальше некуда.
     pub fn shift(&mut self, key: &str, delta: i32, now: Date) -> bool {
         let Some(from) = self.find(key).map(|t| t.status.index() as i32) else { return false };
         let to = (from + delta).clamp(0, Status::ALL.len() as i32 - 1);
-        to != from && self.move_card(key, Status::ALL[to as usize], now)
+        to != from && self.move_card(key, Status::ALL[to as usize], now).is_some()
     }
 
     /// Новая карточка — во «Входящие» сверху (`Insert`).

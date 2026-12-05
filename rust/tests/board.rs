@@ -173,18 +173,18 @@ fn board_columns_moves_and_limits() {
     assert_eq!(ids(&board, Status::Done), ["6"], "старая «Готово» скрыта");
     assert!(!board.overloaded(Status::InProgress, now, r, &Filter::default()), "2 при лимите 2 — не перегруз");
     // перенос — наверх колонки, как MoveTicket
-    assert!(board.move_card(&g(3), Status::InProgress, now));
+    assert_eq!(board.move_card(&g(3), Status::InProgress, now), Some(Status::Inbox), "ответ — колонка, откуда ушла");
     assert_eq!(ids(&board, Status::InProgress), ["3", "2", "4"]);
     assert_eq!(ids(&board, Status::Inbox), ["1", "без ключа"]);
     assert!(board.overloaded(Status::InProgress, now, r, &Filter::default()), "3 при лимите 2 — перегруз");
     assert!(!board.overloaded(Status::Inbox, now, r, &Filter::default()), "лимит — только у «В работе»");
-    assert!(!board.move_card(&g(3), Status::InProgress, now), "в ту же колонку — не перенос");
-    assert!(!board.move_card("нет такой", Status::Done, now));
+    assert_eq!(board.move_card(&g(3), Status::InProgress, now), None, "в ту же колонку — не перенос");
+    assert_eq!(board.move_card("нет такой", Status::Done, now), None);
     assert_eq!(board.find(&g(2)).map(|t| t.status), Some(Status::InProgress));
     // карточка без Id получает свой Guid — переносится
     let key = board.visible(Status::Inbox, now, r, &Filter::default())[1].id.clone();
     assert!(is_guid(&key));
-    assert!(board.move_card(&key, Status::Waiting, now));
+    assert_eq!(board.move_card(&key, Status::Waiting, now), Some(Status::Inbox));
     // подписи колонок — как в C#
     assert_eq!(Board::hint(Status::InProgress, r, &Filter::default()), "лимит 2");
     assert_eq!(Board::hint(Status::Done, r, &Filter::default()), "скрыты >7 д");
@@ -297,7 +297,7 @@ fn duplicate_ids_get_their_own_keys() {
     assert_eq!(keys.len(), 3);
     assert!(keys[0] != keys[1] && keys[1] != keys[2] && keys[0] != keys[2], "{keys:?}");
     assert_eq!(keys[0], x, "первая сохраняет свой Id");
-    assert!(board.move_card(&keys[1], Status::Done, now));
+    assert_eq!(board.move_card(&keys[1], Status::Done, now), Some(Status::Inbox));
     let titles = |s| board.visible(s, now, rules(), &Filter::default()).iter().map(|t| t.title.clone()).collect::<Vec<_>>();
     assert_eq!(titles(Status::Inbox), ["первая", "третья"]);
     assert_eq!(titles(Status::Done), ["вторая"]);
@@ -333,7 +333,7 @@ fn edits_as_in_the_board() {
     assert_eq!(board.find(&g(3)).map(|t| t.completed_at), Some(Some(later)));
     assert_eq!(titles(&board), ["новая", "a", "c", "b"], "c — наверх «Готово»");
     // из «Готово» назад — «выполнена» снята
-    assert!(board.move_card(&g(2), Status::Waiting, later));
+    assert_eq!(board.move_card(&g(2), Status::Waiting, later), Some(Status::Done));
     assert_eq!(board.find(&g(2)).map(|t| (t.status, t.completed_at)), Some((Status::Waiting, None)));
     assert!(!board.shift("нет такой", 1, now));
     // заметки: сверху, без пробелов по краям; пустая — нет; удаление по номеру
@@ -391,4 +391,33 @@ fn server_changed_lives_in_memory_only() {
     t.server_changed = Some(at("2026-10-09T15:00:00+03:00"));
     let written = tickets_json(&Board::new(vec![t])).unwrap();
     assert!(!written.contains("ServerChanged") && !written.contains("server_changed"), "не пишется: {written}");
+}
+
+/// Перенос отвечает, откуда карточка ушла (по этому ответу окно решит, предлагать ли запись статуса): из каждой колонки — её
+/// колонкой; «нет такой» и «в ту же» — ничего, и доска не тронута; `shift` идёт тем же путём.
+#[test]
+fn move_card_answers_the_column_it_left() {
+    let now = at("2026-10-10T12:00:00+03:00");
+    let later = at("2026-10-11T09:00:00+03:00");
+    let json = format!(
+        r#"[{{"Id": "{}", "Title": "a", "Status": "Inbox"}}, {{"Id": "{}", "Title": "b", "Status": "InProgress"}},
+            {{"Id": "{}", "Title": "c", "Status": "Waiting"}}, {{"Id": "{}", "Title": "d", "Status": "Done", "CompletedAt": "2026-10-09T00:00:00+03:00"}}]"#,
+        g(1),
+        g(2),
+        g(3),
+        g(4)
+    );
+    let mut board = Board::new(parse_tickets(&json).unwrap());
+    assert_eq!(board.move_card(&g(4), Status::Inbox, later), Some(Status::Done), "из «Готово»");
+    assert_eq!(board.move_card(&g(3), Status::Done, later), Some(Status::Waiting), "из «Ожидание»");
+    assert_eq!(board.move_card(&g(2), Status::Waiting, later), Some(Status::InProgress), "из «В работе»");
+    assert_eq!(board.move_card(&g(1), Status::InProgress, later), Some(Status::Inbox), "из «Входящих»");
+    let before = board.all().map(|t| (t.id.clone(), t.status, t.status_changed_at)).collect::<Vec<_>>();
+    assert_eq!(board.move_card(&g(1), Status::InProgress, now), None, "в ту же колонку");
+    assert_eq!(board.move_card("нет такой", Status::Inbox, now), None, "неизвестный номер");
+    let after = board.all().map(|t| (t.id.clone(), t.status, t.status_changed_at)).collect::<Vec<_>>();
+    assert_eq!(before, after, "ответ «ничего» — доска не тронута");
+    // shift: тот же перенос — карточка наверху новой колонки, дата смены статуса — «сейчас»
+    assert!(board.shift(&g(1), 1, now));
+    assert_eq!(board.find(&g(1)).map(|t| (t.status, t.status_changed_at)), Some((Status::Waiting, now)));
 }

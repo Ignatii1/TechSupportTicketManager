@@ -806,7 +806,7 @@ impl App {
             st.board.find_mut(key).is_some_and(|t| t.delete_note(&id))
         }));
         self.window.on_move_to(App::edit(self, Scope::Board, |st, key, index: i32| {
-            Status::from_index(index as usize).is_some_and(|to| st.board.move_card(key, to, now()))
+            Status::from_index(index as usize).is_some_and(|to| st.board.move_card(key, to, now()).is_some())
         }));
         self.window.on_shift(App::edit(self, Scope::Board, |st, key, delta: i32| st.board.shift(key, delta, now())));
         // приоритет — доска целиком: при отборе по приоритету карточка может уйти с неё (`RefreshFilters` у C#)
@@ -822,7 +822,7 @@ impl App {
             let Some(to) = Status::from_index(column as usize) else { return };
             let moved = {
                 let mut st = state.borrow_mut();
-                st.store.is_some() && st.board.move_card(&key, to, now())
+                st.store.is_some() && st.board.move_card(&key, to, now()).is_some()
             };
             if moved {
                 App::changed(&w, &state, &timer, Scope::Board, &key);
