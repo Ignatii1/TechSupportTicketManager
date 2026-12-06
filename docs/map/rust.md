@@ -52,8 +52,10 @@ save timer once), `post(inbox, weak, message)` (the one way a worker hands an an
 write will use; `Board::move_card` answers the column the card left (`Some(from)`), F5 and auto-sync call it directly
 (not hand moves). `src/app/panel.rs` — the panel, the quiet read, ⟳ (`synced`, `quiet_read_answered`), the opener
 (called with no borrow held). The ⟳ message is the selected card's only: written while that card is selected,
-cleared when another is selected (C# rule; before 0.14.1 one card's answer overwrote another's «обновляю…» —
-`tests/sync_message.rs`). `src/app/conversations.rs` — `Conversations`: the 2-minute cache and the page on screen
+cleared when another is selected — every selection change (a click, a notification, a new card from capture or
+search, a delete) goes through `App::select_key` (C# `OnSelectedTicketChanged`; before 0.14.1 one card's answer
+overwrote another's «обновляю…», and a notification click brought an old answer back — `tests/sync_message.rs`,
+`autosync_app.rs` 24а). `src/app/conversations.rs` — `Conversations`: the 2-minute cache and the page on screen
 (`fresh`, `take`, `show`, `select`, `clear`, `newer_than`, `text_of`, `newest_shown`). `src/app/refresh.rs` — import,
 F5, the connection check. `src/app/dialog.rs` — `Ask`/`Dialog`, accept/decline. The client (`src/intraservice/mod.rs`):
 one `read<T>` behind every «get → parse → unparsed»; the building blocks of a write — `agent(timeout, pooled)` (a write

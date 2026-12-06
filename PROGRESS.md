@@ -3,8 +3,20 @@
 Read before starting, update before finishing. Code map: `docs/map/` (index and the rules for everyone: `AGENTS.md`). Past rounds and their reasons: `docs/HISTORY.md` —
 add a short entry there when you finish; don't read it unless you need the why.
 
-## Current state (2026-12-02)
+## Current state (2026-12-06)
 
+- **Refactor and speed before the writes — `v0.26.1` and `rust-0.14.1`** (the user: «перед переходом к пишущим этапам
+  пройдись по кодовой базе … найди места для рефакторинга и оптимизации»). Five read-only auditors, then six cards: the
+  gate 300 → ~50 s warm (Rust test programs and C# areas 4 at a time, `debug = 0`, dependencies at `opt-level = 1`);
+  the prototype's window split by job (`app/{panel,refresh,dialog,conversations}.rs`, one hand-move path, one
+  selection path), its client with one reader and the write's building blocks (for layer 6), its export without
+  duplicated rules and reading only the head of files, the search window's rows updated in place; C# — one settings
+  save, links through `FileShell`, one download-to-temp. Bugs fixed: C# — an unreadable `tickets.json` left a process
+  without a window holding the mutex (now: the reason and exit), a DPAPI failure while saving settings failed the
+  search, a large attachment without an LFS rule left a 50 MB `.tmp`; Rust — the ⟳ message of one card overwrote
+  another's (and came back on a notification click), `Count` −1, a 3xx without `Location`, «ı»/«ſ» in file names.
+  Reviews (correctness, tests) and the lead's `/code-review high`: all findings fixed or explained
+  (`docs/HISTORY.md`, 2026-12-05). **Next:** the user's Windows check (0о, 0п below), then Rust layer 6 — the writes.
 - **Search: a service by part of its name, a person without the user directory — `v0.26.0` (released) and `rust-0.14.0`
   (pre-release, exe 13 251 072 bytes, +33 KB)** (the
   user, preparing a workload report: the executor «Максимов Максим Сергеевич» gave «неверный логин или пароль (HTTP
@@ -388,11 +400,24 @@ add a short entry there when you finish; don't read it unless you need the why.
 - [ ] **Поиск человека по заявкам — отложено с итоговой проверки 0.26.0:** «Я» у исполнителя не сужает запрос людей
   (при «Я» и заявителе по фамилии смотрятся последние 1000 заявок всех, а не мои); страница людей читается на каждую
   роль заново (три фамилии — три одинаковых запроса); с сохранённым фильтром запрос людей просит его поля (с описаниями).
-- [ ] **Мутанты C#: 6 устаревших образцов в `export`/`files`** (`mutate.py --check`: «образец найден 0 раз»; были до
-  0.26.0) — обновить по нынешнему `KnowledgeExport.cs`.
-- [ ] **Прототип на Rust** (`rust-0.14.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
+- [ ] **0.26.1 на рабочем ПК (TicketBoard.exe)** — 0о. (1) Закрыть программу, `tickets.json` переименовать в
+  `tickets.json.bak`, создать на его месте папку `tickets.json`, запустить: окно «tickets.json — папка, а не файл: …»,
+  после «ОК» программа закрыта (в диспетчере задач её нет). Убрать папку, вернуть файл — запуск обычный. (2) Ссылки:
+  «открыть ссылку» карточки, двойной щелчок в окне поиска / «Открыть в браузере» — заявка в браузере. (3) Поиск по
+  доске: набор сужает карточки, как раньше. (4) Вложение из панели открывается и сохраняется. **Прислать:** снимок окна
+  из (1); что не так в (2)–(4) — строки errors.log.
+- [ ] **Отложено с рефакторинга 0.26.1** (`docs/HISTORY.md`, 2026-12-05): `Breaker` в выгрузке прототипа (счётчики
+  сбоев одним значением) и общий `next_page` в `walk_found`; виртуальные часы окна в проверках; слияние 39 тестовых
+  файлов; **первой карточкой слоя 6** — решения записи C# (комментарий, статус) чистыми функциями, чтобы их проверки
+  стали таблицами сверки для порта.
+- [ ] **Прототип на Rust** (`rust-0.14.1`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
   справочники, текст заявки для агента, файлы базы знаний, выгрузка найденного и таблица, вложения, автовыгрузка,
   автообновление доски) — на рабочем ПК.
+  0п. 0.14.1 (рефакторинг, поведение то же): окно поиска — щелчок, Ctrl, Shift, «+ На доску», «Показать ещё» на 100+
+     строках работают как раньше и быстро; прокрутка списка на масштабе 125 % — без следов-линий между строками.
+     Доска: стрелки, «в колонку» и перетаскивание переносят карточку; ⟳ у одной карточки, выбрать другую — у неё под
+     ⟳ пусто. Выгрузка в базу знаний второй раз — «без изменений». **Прислать:** снимок списка при прокрутке, если
+     видны линии.
   0н. 0.14.0: то же, что 0м, в окне поиска прототипа («Поиск заявок»): «часть названия» и исполнитель по фамилии.
   0л. 0.13.0: TicketBoard.exe закрыт, в его настройках «Автообновление, мин» не 0. Запустить прототип: через 15 с в
      заголовке «обновлено ЧЧ:ММ». Назначить на себя новую заявку в Интрасервисе — за период она сверху «Входящих», над
