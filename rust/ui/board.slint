@@ -789,7 +789,11 @@ export component MainWindow inherits Window {
     // кнопкой «Поиск заявок» (3.2) шапка шире — поле поиска при 1020 px сжалось бы меньше своих 140 px
     min-width: 1040px;
     min-height: 480px;
-    background: Theme.window;
+    // окно снова показано — +1, и Slint рисует его целиком: на Windows он выводит на экран только изменившееся, а картинку
+    // скрытого окна Windows теряет — без этого элементы проявлялись по одному при наведении (tests/shown_again.rs);
+    // значение не важно — важно, что фон от него зависит
+    in-out property <int> repaint-epoch;
+    background: root.repaint-epoch < 0 ? transparent : Theme.window;
     in property <[ColumnData]> columns;
     in property <string> selected-key;
     in property <image> drag-image;
@@ -1219,7 +1223,9 @@ export component CaptureWindow inherits Window {
     width: 520px;
     height: 180px;
     always-on-top: true;
-    background: Theme.window;
+    // окно снова показано — +1: нарисовать целиком (как у MainWindow, tests/shown_again.rs)
+    in-out property <int> repaint-epoch;
+    background: root.repaint-epoch < 0 ? transparent : Theme.window;
     in-out property <string> text;
     in property <string> number-text;
     in property <string> preview;
@@ -1352,7 +1358,9 @@ export component SearchWindow inherits Window {
     preferred-height: 740px;
     min-width: 860px;
     min-height: 520px;
-    background: Theme.window;
+    // окно снова показано — +1: нарисовать целиком (как у MainWindow, tests/shown_again.rs)
+    in-out property <int> repaint-epoch;
+    background: root.repaint-epoch < 0 ? transparent : Theme.window;
     // условия — правит человек, читает app.rs при «Найти»
     in-out property <string> words;
     in-out property <bool> mine;

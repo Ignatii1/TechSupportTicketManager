@@ -474,6 +474,7 @@ impl App {
             }
         }
         let _ = s.show();
+        s.set_repaint_epoch(s.get_repaint_epoch().wrapping_add(1)); // целиком (`repaint-epoch` в board.slint)
         s.invoke_focus_words();
         // справочники — в фоне: быстрый поиск их не ждёт (`StartWithAsync`), а окно спросит только недостающие
         App::read_references(s, state, inbox);

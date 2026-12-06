@@ -8,21 +8,10 @@
 use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
 use std::rc::Rc;
 use std::time::Duration;
-use ticketboard::app::App;
+use ticketboard::Tray;
+use ticketboard::app::{App, show_board};
 use ticketboard::autoexport::FIRST_PASS;
 use ticketboard::metrics::since_start;
-use ticketboard::{MainWindow, Tray};
-
-/// Показать окно доски (из трея) или переключить: видно — спрятать, нет — показать (глобальная клавиша).
-fn toggle(w: &MainWindow, show_only: bool) {
-    let window = w.window();
-    if !show_only && window.is_visible() && !window.is_minimized() {
-        let _ = window.hide();
-    } else {
-        let _ = w.show();
-        window.set_minimized(false);
-    }
-}
 
 /// Окно с ошибкой: у exe нет консоли, без него падение было бы молчаливым. В `errors.log` — только когда доска своя
 /// (`run` ставит свой обработчик): в режиме чтения прототип ничего не пишет.
@@ -98,21 +87,21 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     let weak = app.window.as_weak();
     tray.on_show_board(move || {
         if let Some(w) = weak.upgrade() {
-            toggle(&w, true);
+            show_board(&w, true);
         }
     });
     // импорт и F5 из трея: итог — поверх доски, так что сначала показать её
     let weak = app.window.as_weak();
     tray.on_import_mine(move || {
         if let Some(w) = weak.upgrade() {
-            toggle(&w, true);
+            show_board(&w, true);
             w.invoke_import_mine();
         }
     });
     let weak = app.window.as_weak();
     tray.on_refresh_all(move || {
         if let Some(w) = weak.upgrade() {
-            toggle(&w, true);
+            show_board(&w, true);
             w.invoke_refresh_all();
         }
     });
@@ -154,7 +143,7 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
             &note.text,
             Box::new(move || {
                 if let Some(w) = weak.upgrade() {
-                    toggle(&w, true);
+                    show_board(&w, true);
                     w.invoke_notification_clicked();
                 }
             }),
@@ -231,7 +220,8 @@ mod hotkey {
         let (id, capture, window) = (key.id(), app.writable(), app.window.as_weak());
         GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
             if e.id == id && e.state == HotKeyState::Pressed {
-                let _ = window.upgrade_in_event_loop(move |w| if capture { w.invoke_new_ticket() } else { super::toggle(&w, false) });
+                let _ = window
+                    .upgrade_in_event_loop(move |w| if capture { w.invoke_new_ticket() } else { ticketboard::app::show_board(&w, false) });
             }
         }));
         Ok(manager)

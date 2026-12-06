@@ -200,6 +200,19 @@ impl State {
     }
 }
 
+/// Показать окно доски (трей, щелчок по уведомлению) или переключить: видно — спрятать, нет — показать (глобальная
+/// клавиша).
+pub fn show_board(w: &MainWindow, show_only: bool) {
+    let window = w.window();
+    if !show_only && window.is_visible() && !window.is_minimized() {
+        let _ = window.hide();
+    } else {
+        let _ = w.show();
+        window.set_minimized(false);
+        w.set_repaint_epoch(w.get_repaint_epoch().wrapping_add(1)); // нарисовать целиком (`repaint-epoch` в board.slint)
+    }
+}
+
 pub struct App {
     pub window: MainWindow,
     pub capture: CaptureWindow,
@@ -574,6 +587,7 @@ impl App {
         }
         App::show_capture_in_window(capture, &state.borrow());
         let _ = capture.show();
+        capture.set_repaint_epoch(capture.get_repaint_epoch().wrapping_add(1)); // целиком (`repaint-epoch`)
         capture.invoke_focus_input();
     }
 
