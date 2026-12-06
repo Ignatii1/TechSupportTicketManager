@@ -366,6 +366,21 @@ fn a_3xx_without_a_location_is_a_refusal_by_code_not_a_login_redirect() {
 }
 
 #[test]
+fn a_304_and_a_305_with_a_location_are_not_followed_they_are_a_refusal_by_code() {
+    // HttpClient не идёт за 304 и 305, даже когда Location есть: не переадресация, а код ответа
+    for code in [304, 305] {
+        let (url, seen) = route(move |_| {
+            let mut r = Reply::new(code, "text/html", "");
+            r.location = Some("/Account/Login".into());
+            r
+        });
+        let err = client(&url).get_task(5).unwrap_err();
+        assert_eq!(err, format!("ошибка сервера (HTTP {code})"), "{code} с Location");
+        assert_eq!(seen.lock().unwrap().len(), 1, "и за ним никуда не ходят");
+    }
+}
+
+#[test]
 fn a_302_with_a_location_keeps_the_login_page_text() {
     let (url, _) = route(|_| {
         let mut r = Reply::new(302, "text/html", "");

@@ -663,3 +663,36 @@ fn a_closing_line_past_the_first_256_kb_is_not_found_but_the_60_line_limit_is_ex
     put(&dir.join("за пределом.md"), &props_file(&over, "\n", false));
     assert!(read_props(&dir.join("за пределом.md")).is_none(), "60 строк свойств: закрывающая — 61-я, за пределом");
 }
+
+#[test]
+fn a_closing_line_just_past_256_kb_is_not_found_the_ceiling_is_exact() {
+    let dir = Tmp::new("props-ceiling");
+    // 50 строк по 5000 байт и одна добивка: закрывающая «---» начинается на 100 байт за 256 КБ
+    let mut text = String::from("---\n");
+    for i in 0..50 {
+        let head = format!("k{i:02}: ");
+        text += &format!("{head}{}\n", "b".repeat(5000 - head.len() - 1));
+    }
+    let filler = 256 * 1024 + 100 - text.len();
+    text += &format!("z: {}\n", "b".repeat(filler - 4));
+    assert_eq!(text.len(), 256 * 1024 + 100, "проверка сама: закрывающая «---» начинается ровно на 100 байт за 256 КБ");
+    text += "---\n# текст\n";
+    put(&dir.join("у предела.md"), &text);
+    assert!(read_props(&dir.join("у предела.md")).is_none(), "«---» чуть дальше 256 КБ — не наш файл");
+}
+
+#[test]
+fn a_line_of_dashes_cut_by_the_chunk_edge_is_not_the_closing_line() {
+    let dir = Tmp::new("props-dashes");
+    // «----» (четыре чёрточки) режется краем куска в 8 КБ сразу после первых трёх: целиком это не «---» (`ReadProps` сравнивает строку)
+    let value = "a".repeat(8192 - 3 - 4 - 3 - 1);
+    let text = format!("---\np: {value}\n----\nid: 5\n---\n# текст\n");
+    assert_eq!(&text.as_bytes()[8189..8192], b"---", "проверка сама: край куска сразу после трёх чёрточек");
+    assert_eq!(text.as_bytes()[8192], b'-', "проверка сама: четвёртая чёрточка за краем");
+    put(&dir.join("чёрточки.md"), &text);
+    assert_eq!(
+        read_props(&dir.join("чёрточки.md")),
+        Some(vec![("p".to_string(), value), ("id".to_string(), "5".to_string())]),
+        "свойства после «----» не потеряны"
+    );
+}

@@ -8,8 +8,13 @@
 mod common;
 
 use common::window::{Jobs, pump_until};
+// ponytail: слушатель модели Slint отдаёт только через свой скрытый `private_unstable_api` (без новой зависимости и
+// без привязки к версии); обновили Slint и путь пропал — проверка не соберётся и скажет об этом сразу
+use slint::private_unstable_api::re_exports::{ModelChangeListener, ModelChangeListenerContainer};
 use slint::{Model, ModelRc};
+use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::Pin;
 use std::time::Duration;
 use ticketboard::FoundRow;
 use ticketboard::app::App;
@@ -24,6 +29,91 @@ fn tasks(ids: impl Iterator<Item = i32>, count: i32) -> common::Reply {
         r#"{{"Tasks":[{}],"Statuses":[{{"Id":28,"Name":"Закрыта"}}],"Paginator":{{"Count":{count},"Page":1,"PageCount":1}}}}"#,
         rows.join(",")
     ))
+}
+
+/// Что модель строк сказала окну: какие строки изменены, добавлены, убраны и сколько раз «всё заново».
+#[derive(Default)]
+struct Log {
+    changed: RefCell<Vec<usize>>,
+    added: RefCell<Vec<usize>>,
+    removed: Cell<usize>,
+    resets: Cell<usize>,
+}
+
+impl ModelChangeListener for Log {
+    fn row_changed(self: Pin<&Self>, row: usize) {
+        self.changed.borrow_mut().push(row);
+    }
+    fn row_added(self: Pin<&Self>, index: usize, count: usize) {
+        self.added.borrow_mut().extend(index..index + count);
+    }
+    fn row_removed(self: Pin<&Self>, _index: usize, count: usize) {
+        self.removed.set(self.removed.get() + count);
+    }
+    fn reset(self: Pin<&Self>) {
+        self.resets.set(self.resets.get() + 1);
+    }
+}
+
+/// Слушатель на модели строк; пока он жив, всё сказанное моделью — в его журнале.
+fn listen(m: &ModelRc<FoundRow>) -> Pin<Box<ModelChangeListenerContainer<Log>>> {
+    let log = Box::pin(ModelChangeListenerContainer::<Log>::default());
+    m.model_tracker().attach_peer(Pin::as_ref(&log).model_peer());
+    log
+}
+
+impl Log {
+    /// Сказанное с прошлого раза: (изменённые по порядку, добавленные, убрано, сбросов); журнал очищается.
+    fn take(&self) -> (Vec<usize>, Vec<usize>, usize, usize) {
+        (self.changed.take(), self.added.take(), self.removed.take(), self.resets.take())
+    }
+}
+
+/// Строки, чей вид (номер, выбрана, приглушена) стал другим.
+fn differing(a: &[(i32, bool, bool)], b: &[(i32, bool, bool)]) -> Vec<usize> {
+    (0..a.len()).filter(|&i| a[i] != b[i]).collect()
+}
+
+/// Сценарий 5: что сказано модели: щелчок правит ровно те строки, чей вид сменился, «+ На доску» — только добавленную, «Показать ещё» —
+/// только дописывает; «всё заново» (reset) не звучит нигде, а старые строки не трогаются. (Та же `ModelRc` с `set_vec` на каждый
+/// щелчок прошла бы проверки тождества, но сбросила бы список у человека — прокрутку и выбор.)
+fn rows_say_only_what_changed(jobs: &Jobs) {
+    let (app, _url, dir) = open("said");
+    search(&app, jobs, "один", 5);
+    let log = listen(&model(&app));
+    for (what, i, ctrl, shift) in
+        [("щелчок", 1, false, false), ("Ctrl", 3, true, false), ("Ctrl по выбранной", 1, true, false), ("Shift", 4, false, true)]
+    {
+        let before = shown(&app);
+        app.finder.invoke_pick(i, ctrl, shift);
+        let mut said = log.take();
+        said.0.sort();
+        assert_eq!(said, (differing(&before, &shown(&app)), vec![], 0, 0), "{what}: только строки, чей вид сменился, и никакого reset");
+    }
+    let before = shown(&app);
+    app.finder.invoke_add(0);
+    let mut said = log.take();
+    said.0.sort();
+    assert_eq!(said, (differing(&before, &shown(&app)), vec![], 0, 0), "«+ На доску»");
+    assert_eq!(differing(&before, &shown(&app)), vec![0], "проверка сама: приглушена одна добавленная строка");
+    app.finder.invoke_add(2); // заявка 3 уже на доске
+    assert_eq!(log.take(), (vec![], vec![], 0, 0), "уже на доске — модель молчит");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Сценарий 6: «Показать ещё» говорит модели только о новых строках.
+fn more_says_only_new_rows(jobs: &Jobs) {
+    let (app, _url, dir) = open("said-more");
+    search(&app, jobs, "много", 50);
+    app.finder.invoke_pick(4, false, false);
+    app.finder.invoke_pick(6, true, false);
+    let log = listen(&model(&app));
+    app.finder.invoke_more();
+    pump_until(jobs, || app.finder.get_rows().row_count() == 100 && !app.finder.get_busy());
+    let mut said = log.take();
+    said.1.sort();
+    assert_eq!(said, (vec![], (50..100).collect::<Vec<_>>(), 0, 0), "«Показать ещё»: только новые строки, старые не тронуты, без reset");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 type Scenario<'a> = (&'a str, fn(&Jobs));
@@ -187,6 +277,8 @@ fn the_search_rows_are_updated_in_place() {
         ("«+ На доску» не пересоздаёт строки", add_keeps_the_model),
         ("«Показать ещё» дописывает", more_appends),
         ("новый поиск и смена клиента — новая модель", new_search_replaces),
+        ("модель сообщает только об изменённом", rows_say_only_what_changed),
+        ("«Показать ещё» сообщает только о новых строках", more_says_only_new_rows),
     ];
     let mut failed = Vec::new();
     for (name, run) in scenarios {

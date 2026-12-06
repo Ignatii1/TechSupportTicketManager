@@ -924,3 +924,31 @@ fn a_table_with_an_old_header_and_a_huge_first_row_is_rebuilt() {
     assert_eq!(kb.export(&[]), "");
     assert_eq!(kb.table(), first, "прежний заголовок — таблица собрана заново");
 }
+
+#[test]
+fn a_table_with_one_ticket_is_read_whole_and_an_export_with_nothing_to_write_leaves_it_alone() {
+    let kb = Kb::empty("outdated-one");
+    kb.put("2026-10", 712190, "Excel", "Открыта", Some("2026-10-08T10:00:00+03:00"));
+    assert_eq!(kb.export(&["2026-10"]), "");
+    kb.settle();
+    let (before, stamp) = (kb.table(), mtime(&kb.table_path()));
+    assert_eq!(before, golden(&[&r_excel()]), "основа: таблица с одной заявкой");
+    assert_eq!(kb.export(&[]), "", "нечего писать");
+    assert_eq!(kb.table(), before, "таблица с одной строкой — своя, не перезаписана");
+    assert_eq!(mtime(&kb.table_path()), stamp, "таблица не отстала — не пишется");
+}
+
+#[test]
+fn a_table_with_the_header_only_is_read_whole_and_an_export_with_nothing_to_write_leaves_it_alone() {
+    let kb = Kb::empty("outdated-header");
+    kb.put("2026-10", 712190, "Excel", "Открыта", Some("2026-10-08T10:00:00+03:00"));
+    assert_eq!(kb.export(&["2026-10"]), "");
+    // только заголовок: строки отрезаны от таблицы, что записал код
+    let header_only = kb.table().replace(&r_excel(), "");
+    assert_eq!(header_only, format!("{}{HEADER}", bom()), "проверка сама: от таблицы остался заголовок");
+    kb.set_table(&header_only);
+    fs::remove_dir_all(kb.tickets().join("2026-10")).unwrap();
+    kb.settle();
+    assert_eq!(kb.export(&[]), "", "нечего писать");
+    assert_eq!(kb.table(), header_only, "таблица из одного заголовка — своя, не перезаписана");
+}

@@ -323,6 +323,14 @@ fn the_board_window() {
     slint::platform::update_timers_and_animations();
     assert!(!capture.is_visible(), "фокус ушёл — спрятано");
 
+    // окно добавления открывают и N с Ctrl (как Ctrl+N у C#), и русская «т» — с Ctrl и без
+    for (text, ctrl) in [("n", true), ("N", false), ("т", false), ("т", true), ("Т", false), ("Т", true)] {
+        key(w, text, ctrl);
+        assert!(capture.is_visible(), "«{text}» (Ctrl: {ctrl}) — окно добавления");
+        key(app.capture.window(), Key::Escape, false);
+        assert!(!capture.is_visible(), "«{text}»: окно спрятано Esc");
+    }
+
     // пустое поле — ничего; текст без номера — карточка без запросов и без сообщений
     let inbox = counts(&app)[0];
     app.show_capture();

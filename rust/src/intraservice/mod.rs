@@ -779,6 +779,8 @@ impl Client {
 
 /// Агент: пароль за переадресацию не уходит (`max_redirects(0)`), тело ответа с ошибкой — тоже читаем. `pooled: false` — для
 /// записи: ureq не повторяет запрос, а запись на протухшем сокете из пула вернулась бы «неизвестно».
+// ponytail: `pooled: false`, свои первые слова отказа (`refusal`, `what: Some`) и не «файла» у `page` — заготовки записи слоя 6;
+// пока у каждого одно значение, и мутанты их других веток не видят. Запись пришла — проверки этих веток вместе с ней
 fn agent(timeout: Duration, pooled: bool) -> ureq::Agent {
     let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
     let config = ureq::Agent::config_builder()

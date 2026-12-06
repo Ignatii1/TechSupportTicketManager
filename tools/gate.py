@@ -95,7 +95,8 @@ def parallel(commands, cwd):
 
 def rust_tests(targets, cwd):
     """Собрать все проверки одним cargo, запустить их исполняемые файлы по JOBS сразу (cargo test гонял их по одному)."""
-    ok, built = run_command(["cargo", "test", "--no-run", "--message-format=json", *targets], cwd)
+    # json-render-diagnostics: исполняемые файлы - JSON в stdout, ошибки компилятора - обычным текстом в stderr
+    ok, built = run_command(["cargo", "test", "--no-run", "--message-format=json-render-diagnostics", *targets], cwd)
     exes = []
     for line in built.splitlines():
         if not line.startswith("{"):
@@ -104,7 +105,7 @@ def rust_tests(targets, cwd):
         if message.get("reason") == "compiler-artifact" and message.get("profile", {}).get("test") and message.get("executable"):
             exes.append((message["target"]["name"], message["executable"]))
     if not ok or not exes:
-        return False, built
+        return False, "\n".join(line for line in built.splitlines() if not line.startswith("{"))
     exes.sort(key=lambda e: not e[0].startswith(WINDOWS))
     return parallel([(name, [exe]) for name, exe in exes], cwd)
 
@@ -166,7 +167,8 @@ def selfcheck_all(areas):
     """Build SelfCheck once, then one `dotnet SelfCheck.dll <area>` process per area, JOBS at a time. Each area has its own temp
     DataDir and fake server on a free port, and nothing else is shared (static state dies with its process): see CheckSet.cs."""
     ok, built = run_command(["dotnet", "build", "TicketBoard.SelfCheck", "-v", "q"], ROOT)
-    dll = next(iter((ROOT / "TicketBoard.SelfCheck" / "bin" / "Debug").glob("*/TicketBoard.SelfCheck.dll")), None)
+    # свежая сборка: папка прежнего net*.0 после смены платформы осталась бы рядом со старым кодом
+    dll = max((ROOT / "TicketBoard.SelfCheck" / "bin" / "Debug").glob("*/TicketBoard.SelfCheck.dll"), key=lambda p: p.stat().st_mtime, default=None)
     if not ok or dll is None:
         return False, built
     ok, output = parallel([(area, ["dotnet", str(dll), area]) for area in areas], ROOT)

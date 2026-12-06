@@ -107,6 +107,22 @@ fn the_sync_message_belongs_to_its_card() {
         assert_eq!(app.window.get_sync_message(), "", "выбрали A снова — старого ответа нет: {}", app.window.get_sync_message());
     });
 
+    // 2б. Щелчок по уже выбранной A: выбранная заявка не меняется — ошибка под ⟳ остаётся (у C# OnSelectedTicketChanged не вызывается)
+    scenario("щелчок по выбранной карточке не стирает ответ", &mut || {
+        a_missing.store(true, Ordering::SeqCst);
+        app.window.invoke_select(A.into());
+        app.window.invoke_sync();
+        wait_for(&jobs, "ошибка A под ⟳", Duration::from_secs(10), || {
+            app.window.get_sync_message().starts_with("заявка не найдена")
+        });
+        app.window.invoke_select(A.into());
+        assert!(
+            app.window.get_sync_message().starts_with("заявка не найдена"),
+            "щёлкнули по выбранной A — ошибка на месте: «{}»",
+            app.window.get_sync_message()
+        );
+    });
+
     // 3. Одна карточка, как раньше: «обновляю…», потом ответ — сообщение пусто при успехе
     scenario("одна карточка", &mut || {
         a_missing.store(false, Ordering::SeqCst);
