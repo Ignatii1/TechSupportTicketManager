@@ -146,6 +146,8 @@ struct World {
     hold_list: Option<Arc<Gate>>,
     /// Ближайший запрос справочника статусов (заход автовыгрузки) ждёт.
     hold_status: Option<Arc<Gate>>,
+    /// `Executors` в ответе «карточка по номеру» (пусто — поля нет).
+    executors: String,
 }
 
 type Seen = Arc<Mutex<Vec<String>>>;
@@ -193,7 +195,8 @@ fn serve() -> (String, Seen, Arc<Mutex<World>>) {
             p if p.starts_with("/api/tasklifetime?") => Reply::json(w.lives.get(&id_after(p, "taskid=")).map_or(NO_LIFE, String::as_str)),
             p if p.starts_with("/api/task/") => {
                 let id = id_after(p, "/api/task/");
-                Reply::json(&format!(r#"{{"Task":{{"Id":{id},"Name":"Заявка {id}","StatusName":"Открыта"}}}}"#))
+                let executors = if w.executors.is_empty() { String::new() } else { format!(r#","Executors":"{}""#, w.executors) };
+                Reply::json(&format!(r#"{{"Task":{{"Id":{id},"Name":"Заявка {id}","StatusName":"Открыта"{executors}}}}}"#))
             }
             p if p.starts_with("/api/task?") && p.contains("ChangedMoreThan") => Reply::json(EMPTY_LIST),
             p if p.starts_with("/api/task?") && p.contains("search=") => Reply::json(
@@ -861,6 +864,62 @@ fn an_export_pass_is_dropped_when_the_folder_changed(jobs: &Jobs) {
     assert_eq!(env.app.tray_tip(), tray_tip(""), "итог выгрузки в прежнюю папку в подсказку не попал");
 }
 
+fn an_export_pass_is_dropped_when_the_export_was_switched_off_and_on_again(jobs: &Jobs) {
+    // `StillExporting`: `!stop.IsCancellationRequested` — заход кончил и отдал итог окну, а до его разбора выгрузку выключили
+    // (заход остановлен) и тут же включили: те же учётная запись и папка, но итог того захода не пишется — иначе его отметка
+    // сломала бы «выключили и включили — опять с недели назад»
+    let env = Env::open("drop-export-off-on", jobs, Opts { export: true, ..Opts::default() });
+    assert!(env.app.auto_export_now(), "заход автовыгрузки начат");
+    wait_for_the_answer_in_the_queue(jobs); // итог захода уже у окна, но разобран будет позже
+    env.apply(|s| s.auto_export_closed = false);
+    env.apply(|s| s.auto_export_closed = true);
+    until(jobs, "итог захода разобран окном", || true);
+    assert_eq!(env.app.tray_tip(), tray_tip(""), "итог остановленного захода в подсказку не попал");
+    assert!(!env.marked(), "отметка остановленного захода не записана");
+}
+
+fn a_running_export_pass_blocks_a_new_one_across_a_save(jobs: &Jobs) {
+    // `_autoExporting`: заходы не накладываются — и когда между ними сохранили настройки
+    let (env, gate) = export_pass_in_flight("export-overlap", jobs);
+    env.apply(|s| s.wip_limit = 9);
+    assert!(!env.app.auto_export_now(), "прежний заход ещё идёт — новый не начинается");
+    gate.release.store(true, SeqCst);
+    until(jobs, "прежний заход кончился — новый можно начать", || env.app.auto_export_now());
+}
+
+fn an_account_change_clears_the_export_line(jobs: &Jobs) {
+    // `ForgetExport` → `AutoExportState = ""`
+    let env = Env::open("line-account", jobs, Opts { export: true, ..Opts::default() });
+    env.export_pass();
+    assert!(env.export_line().starts_with("база знаний:"));
+    env.apply(|s| s.login = "другой".into());
+    assert_eq!(env.app.tray_tip(), tray_tip(""), "учётная запись другая — строки прежней выгрузки в подсказке нет");
+}
+
+fn a_pass_across_a_same_account_save_does_not_name_me_among_the_new_executors(jobs: &Jobs) {
+    // уведомление «теперь: …» не называет самого пользователя: у захода свой «кто я» (`mine.Me`), сохранение его не стирает
+    let env =
+        Env::open("me-in-note", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| w.list = vec![(101, "Заявка".into())]);
+    env.pass(); // 101 — в моих открытых: карточка «моя»
+    env.notes.borrow_mut().clear();
+    let gate = Arc::new(Gate::default());
+    env.with(|w| {
+        w.list.clear(); // выпала из моих открытых, но открыта и уже на другом
+        w.executors = "Иванов Иван Иванович, Кузнецов К.".into(); // «Иванов Иван Иванович» — это я (`USER`)
+        w.hold_list = Some(gate.clone());
+    });
+    env.app.window.set_sync_state("".into());
+    assert!(env.app.auto_sync_now());
+    until(jobs, "сервер взял запрос списка", || gate.arrived.load(SeqCst));
+    env.apply(|s| s.wip_limit = 9); // та же учётная запись
+    gate.release.store(true, SeqCst);
+    until(jobs, "уведомление захода", || !env.notes.borrow().is_empty());
+    let text = env.notes.borrow()[0].text.clone();
+    assert!(text.contains("теперь: Кузнецов К."), "кто теперь на заявке: {text}");
+    assert!(!text.contains("Иванов"), "себя уведомление не называет: {text}");
+}
+
 fn an_export_pass_survives_a_save_that_changes_nothing_of_its_own(jobs: &Jobs) {
     // обратная сторона: лимит «В работе» — выгрузка та же, её итог нужен
     let (env, gate) = export_pass_in_flight("keep-export", jobs);
@@ -909,6 +968,10 @@ fn settings_are_applied_live_in_the_order_and_under_the_conditions_of_csharp() {
         ("8. автовыгрузка: 0 минут", an_export_pass_is_dropped_when_the_sync_went_to_zero),
         ("8. автовыгрузка: учётная запись", an_export_pass_is_dropped_when_the_account_changed),
         ("8. автовыгрузка: папка", an_export_pass_is_dropped_when_the_folder_changed),
+        ("8. автовыгрузка: выключили и включили", an_export_pass_is_dropped_when_the_export_was_switched_off_and_on_again),
+        ("8. автовыгрузка: заходы не накладываются", a_running_export_pass_blocks_a_new_one_across_a_save),
+        ("4. смена учётной записи стирает строку выгрузки", an_account_change_clears_the_export_line),
+        ("8. автообновление: «кто я» в уведомлении", a_pass_across_a_same_account_save_does_not_name_me_among_the_new_executors),
         ("8. автовыгрузка: обычное сохранение", an_export_pass_survives_a_save_that_changes_nothing_of_its_own),
     ];
     let mut failed = Vec::new();

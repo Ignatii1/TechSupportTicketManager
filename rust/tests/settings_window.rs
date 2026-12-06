@@ -637,6 +637,23 @@ fn an_answer_after_the_window_was_closed_is_dropped(jobs: &Jobs) {
     assert_eq!(e.applied.get(), 0);
 }
 
+/// «Проверить подключение» берёт из формы только адрес, логин и пароль (`CheckAsync`): другое поле с ошибкой — не помеха.
+fn the_connection_check_ignores_unrelated_invalid_fields(jobs: &Jobs) {
+    let e = Env::open("check-other-field", jobs, Opts::default());
+    e.gear();
+    e.typed(|w| {
+        w.set_base_url(e.url.as_str().into());
+        w.set_login("me".into());
+        w.set_password("typed".into());
+        w.set_wip_limit(String::new().into()); // лимит пуст — «Сохранить» отказал бы, проверке он ни к чему
+    });
+    assert!(!e.errors()[3].is_empty(), "поле лимита с ошибкой — исходное условие");
+    e.app.settings.invoke_check_connection();
+    until(&e, "«Подключение есть»", || e.check_text() == "Подключение есть" || e.check_text().starts_with("Не удалось"));
+    assert_eq!(e.check_text(), "Подключение есть", "чужое поле с ошибкой проверку не отменяет");
+    assert_eq!(requests(&e.seen), 1, "запрос ушёл");
+}
+
 /// Доска только для чтения: шестерёнка есть, «Сохранить» говорит, почему не пишет, и не пишет.
 fn the_read_only_board_refuses_to_save(jobs: &Jobs) {
     let e = Env::open("readonly", jobs, Opts { writable: false, ..Opts::default() });
@@ -674,6 +691,9 @@ fn the_settings_window() {
     section("второе открытие", &|| a_second_open_is_the_same_window(&jobs, &windows));
     section("проверка подключения: до запроса", &|| the_connection_check_refuses_before_asking(&jobs));
     section("проверка подключения: ответы", &|| the_connection_check_asks_with_the_form_values(&jobs));
+    section("проверка подключения: чужое поле с ошибкой", &|| {
+        the_connection_check_ignores_unrelated_invalid_fields(&jobs)
+    });
     section("проверка подключения: ответ после правки", &|| {
         a_stale_answer_after_an_edit_is_dropped(&jobs)
     });

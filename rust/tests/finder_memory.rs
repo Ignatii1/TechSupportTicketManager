@@ -628,6 +628,25 @@ fn ticket_dir(name: &str, sub: &str) -> String {
     std::env::temp_dir().join(format!("tb-rs-finder-memory-{name}-{}", std::process::id())).join(sub).display().to_string()
 }
 
+/// 24. Папка выгрузки, запомненная окном поиска, — и папка автовыгрузки (`AutoExportAsync` читает `KnowledgePath` на каждом заходе):
+/// следующий заход пишет в новую папку, а отметка прежней папки забыта и ставится новой.
+fn auto_export_follows_the_remembered_folder(jobs: &Jobs) {
+    let (old, new) = (ticket_dir("auto-follows", "f"), ticket_dir("auto-follows", "g"));
+    let e = env(
+        "auto-follows",
+        jobs,
+        true,
+        json!({"AutoExportClosed": true, "AutoSyncMinutes": 5, "KnowledgeDir": old, "AutoExportSince": "2026-11-20T10:00:00+00:00",
+               "AutoExportSeen": [3], "AutoExportDir": old, "AutoExportMarkReach": "Mine"}),
+    );
+    assert_eq!(e.settings()["AutoExportDir"], json!(old), "исходно отметка — у папки F");
+    assert_eq!(e.export_to(&new), format!("{DONE}{NOTE_AUTO}"), "выгрузка из окна поиска в G");
+    assert_eq!(e.folder_saved(), json!(new), "G запомнена");
+    assert!(e.app.auto_export_now(), "заход автовыгрузки начат");
+    e.wait("заход автовыгрузки дошёл до итога", || !e.app.tray_tip().ends_with("прототип на Rust"));
+    assert_eq!(e.settings()["AutoExportDir"], json!(new), "отметка теперь у G, а не у F");
+}
+
 /// 17. Настройки не записались — к итогу приписка C#; файлы заявок при этом легли.
 fn failed_save_note(jobs: &Jobs) {
     let e = env("note-save", jobs, true, json!({}));
@@ -741,6 +760,7 @@ fn the_search_window_remembers_conditions_and_folder() {
         ("приписка: настройки не сохранились", failed_save_note),
         ("папка не полный путь — ничего не запомнено", relative_folder_saves_nothing),
         ("выгрузка не начата — папка не запомнена", not_started_export_saves_nothing),
+        ("автовыгрузка идёт в запомненную папку", auto_export_follows_the_remembered_folder),
         ("«Выбрать…»: начало — папка из поля", picker_starts_in_the_field_folder),
         ("«Выбрать…»: начало — папка данных", picker_starts_in_the_data_folder),
         ("«Выбрать…»: отмена", picker_cancel_changes_nothing),
