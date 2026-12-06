@@ -51,10 +51,11 @@ pub(super) struct Finder {
     stale: bool,
     /// Строка в просмотре (`SetSelection`: только что выбранная или последняя из выбранных).
     selected: Option<usize>,
-    /// Выбранные строки в порядке выбора (`SelectedItems`): «Копировать» и «Выгрузить выбранные» — о них.
-    picked: Vec<usize>,
-    /// От какой строки Shift выбирает подряд: последняя, по которой щёлкнули без Shift.
-    anchor: Option<usize>,
+    /// Выбранные строки (`SelectedItems`): «Копировать» и «Выгрузить выбранные» — о них.
+    picked: Selection,
+    /// Модель строк окна: одна на список — выбор и «+ На доску» правят в ней только изменившиеся строки, «Показать ещё»
+    /// дописывает; новый список (`start_over`) — новая модель.
+    rows: Rc<VecModel<FoundRow>>,
     /// «Выгрузить выбранные» или «найденные» идёт: её «Остановить» и номер (ответ принимает только своя).
     exporting: bool,
     /// Вопрос перед большой выгрузкой найденного (`Confirm`): заголовок, текст и что начнётся по «Выгрузить».
@@ -101,7 +102,86 @@ pub(super) struct Finder {
     references_generation: u64,
 }
 
+/// Выбранные строки списка и правило выбора (`SetSelection`): порядок — для «Копировать» и «Выгрузить», множество — чтобы
+/// строка отвечала «выбрана ли я» сразу, а не обходом всех выбранных.
+#[derive(Default)]
+struct Selection {
+    order: Vec<usize>,
+    set: HashSet<usize>,
+    /// От какой строки Shift выбирает подряд: последняя, по которой щёлкнули без Shift.
+    anchor: Option<usize>,
+}
+
+impl Selection {
+    /// Щелчок по строке `index`: без клавиш — одна, Ctrl — добавить или убрать, Shift — подряд от якоря вместо выбранного,
+    /// Ctrl+Shift — подряд в добавок к нему (`SelectionMode.Extended`). Ответ — строка для просмотра: только что выбранная,
+    /// а убрали её — последняя из выбранных; None — не осталось ни одной.
+    fn choose(&mut self, index: usize, ctrl: bool, shift: bool) -> Option<usize> {
+        if shift {
+            let from = self.anchor.unwrap_or(index);
+            let range = from.min(index)..=from.max(index);
+            if ctrl {
+                for i in range {
+                    if self.set.insert(i) {
+                        self.order.push(i);
+                    }
+                }
+            } else {
+                self.order = range.collect();
+                self.set = self.order.iter().copied().collect();
+            }
+            return Some(index);
+        }
+        self.anchor = Some(index);
+        if !ctrl {
+            self.order = vec![index];
+            self.set = HashSet::from([index]);
+            return Some(index);
+        }
+        if self.set.remove(&index) {
+            self.order.retain(|&i| i != index);
+            self.order.last().copied()
+        } else {
+            self.set.insert(index);
+            self.order.push(index);
+            Some(index)
+        }
+    }
+
+    fn contains(&self, i: usize) -> bool {
+        self.set.contains(&i)
+    }
+
+    fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    /// Выбранные в порядке выбора.
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.order.iter().copied()
+    }
+}
+
 impl Finder {
+    /// Модель строк — по списку: изменившиеся (выбрана / на доске) правятся на месте, новые дописываются. Строки списка не
+    /// убывают: короче он становится только с новой моделью.
+    fn sync_rows(&self, on_board: &HashSet<i32>) {
+        let shown = self.rows.row_count();
+        for (i, f) in self.results.rows.iter().enumerate().take(shown) {
+            let (picked, board) = (self.picked.contains(i), on_board.contains(&f.id));
+            if let Some(row) = self.rows.row_data(i).filter(|r| r.picked != picked || r.on_board != board) {
+                self.rows.set_row_data(i, FoundRow { picked, on_board: board, ..row });
+            }
+        }
+        for (i, f) in self.results.rows.iter().enumerate().skip(shown) {
+            self.rows.push(row_of(f, on_board.contains(&f.id), self.picked.contains(i)));
+        }
+    }
+
     /// Список сервисов под текст «части названия»: выбранный сервис остаётся в списке, даже когда под текст не подошёл, —
     /// сразу после «— любой —» (`FillChoices`).
     fn show_services(&mut self, text: &str, chosen: i32) {
@@ -145,8 +225,8 @@ impl Finder {
         self.notes.clear();
         self.stale = false;
         self.selected = None;
-        self.picked.clear();
-        self.anchor = None;
+        self.picked = Selection::default();
+        self.rows = Rc::default();
         self.preview_title.clear();
         self.asking = None; // вопрос был о прежнем списке
         self.preview_text.clear();
@@ -351,23 +431,18 @@ fn show_choices(w: &SearchWindow, f: &Finder) {
     w.set_reference_notes(f.reference_notes().as_str().into());
 }
 
-/// Строки найденного для окна: уже на доске — приглушены (`OnBoard`).
-fn rows_of(results: &Results, on_board: &HashSet<i32>, picked: &[usize]) -> Vec<FoundRow> {
-    results
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(i, f)| FoundRow {
-            id: f.id,
-            number: format!("#{}", f.id).into(),
-            title: f.name.as_str().into(),
-            status: f.status.as_str().into(),
-            service: search::service_of(f).into(),
-            details: search::details_of(f).into(),
-            on_board: on_board.contains(&f.id),
-            picked: picked.contains(&i),
-        })
-        .collect()
+/// Строка найденного для окна: уже на доске — приглушена (`OnBoard`).
+fn row_of(f: &intraservice::Found, on_board: bool, picked: bool) -> FoundRow {
+    FoundRow {
+        id: f.id,
+        number: format!("#{}", f.id).into(),
+        title: f.name.as_str().into(),
+        status: f.status.as_str().into(),
+        service: search::service_of(f).into(),
+        details: search::details_of(f).into(),
+        on_board,
+        picked,
+    }
 }
 
 impl App {
@@ -550,34 +625,7 @@ impl App {
             if index >= f.results.rows.len() {
                 return;
             }
-            if shift {
-                let from = f.anchor.unwrap_or(index);
-                let range = from.min(index)..=from.max(index);
-                // Shift — подряд вместо выбранного; Ctrl+Shift — подряд в добавок к нему (`SelectionMode.Extended`)
-                if ctrl {
-                    let new: Vec<usize> = range.filter(|i| !f.picked.contains(i)).collect();
-                    f.picked.extend(new);
-                } else {
-                    f.picked = range.collect();
-                }
-                Some(index)
-            } else if ctrl {
-                f.anchor = Some(index);
-                match f.picked.iter().position(|&i| i == index) {
-                    Some(at) => {
-                        f.picked.remove(at);
-                        f.picked.last().copied()
-                    }
-                    None => {
-                        f.picked.push(index);
-                        Some(index)
-                    }
-                }
-            } else {
-                f.anchor = Some(index);
-                f.picked = vec![index];
-                Some(index)
-            }
+            f.picked.choose(index, ctrl, shift)
         };
         App::show_finder_in(s, &state.borrow());
         match shown {
@@ -621,7 +669,7 @@ impl App {
             if f.copying || f.exporting || f.asking.is_some() {
                 return;
             }
-            let rows: Vec<intraservice::Found> = f.picked.iter().filter_map(|&i| f.results.rows.get(i).cloned()).collect();
+            let rows: Vec<intraservice::Found> = f.picked.iter().filter_map(|i| f.results.rows.get(i).cloned()).collect();
             match st.client.clone() {
                 Err(why) => {
                     st.finder.work_message = why;
@@ -712,7 +760,7 @@ impl App {
             if f.copying || f.exporting || f.asking.is_some() || f.picked.is_empty() {
                 return;
             }
-            let rows: Vec<intraservice::Found> = f.picked.iter().filter_map(|&i| f.results.rows.get(i).cloned()).collect();
+            let rows: Vec<intraservice::Found> = f.picked.iter().filter_map(|i| f.results.rows.get(i).cloned()).collect();
             App::export_target(s, st).map(|dir| (Work::Rows(rows), dir))
         };
         match ready {
@@ -1064,9 +1112,13 @@ impl App {
         App::show_finder_in(s, &state.borrow());
     }
 
-    /// Состояние — в окно.
+    /// Состояние — в окно. Модель строк окну отдаётся один раз на список, дальше её правят на месте.
     fn show_finder_in(s: &SearchWindow, st: &State) {
-        s.set_rows(ModelRc::new(VecModel::from(rows_of(&st.finder.results, &st.board.numbers(), &st.finder.picked))));
+        let model = ModelRc::from(st.finder.rows.clone());
+        if s.get_rows() != model {
+            s.set_rows(model);
+        }
+        st.finder.sync_rows(&st.board.numbers());
         App::show_finder_state(s, st);
     }
 
@@ -1383,4 +1435,52 @@ fn open_in_explorer(dir: &Path) -> std::io::Result<()> {
 #[cfg(not(windows))]
 fn open_in_explorer(_dir: &Path) -> std::io::Result<()> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Selection;
+
+    fn picked(s: &Selection) -> Vec<usize> {
+        s.iter().collect()
+    }
+
+    #[test]
+    fn a_click_picks_one_and_ctrl_toggles() {
+        let mut s = Selection::default();
+        assert_eq!(s.choose(2, false, false), Some(2));
+        assert_eq!(s.choose(4, true, false), Some(4));
+        assert_eq!(picked(&s), [2, 4]);
+        assert_eq!(s.choose(4, true, false), Some(2), "убрали только что выбранную — в просмотре последняя из оставшихся");
+        assert_eq!(s.choose(2, true, false), None, "не осталось ни одной");
+        assert!(s.is_empty() && !s.contains(2));
+        assert_eq!(s.choose(1, false, false), Some(1));
+        assert_eq!(s.choose(3, false, false), Some(3));
+        assert_eq!((picked(&s), s.len()), (vec![3], 1), "щелчок заменяет выбор");
+    }
+
+    #[test]
+    fn shift_picks_a_range_from_the_anchor() {
+        let mut s = Selection::default();
+        assert_eq!(s.choose(5, false, true), Some(5), "без якоря — одна строка");
+        assert_eq!(picked(&s), [5]);
+        s.choose(1, false, false);
+        assert_eq!(s.choose(3, false, true), Some(3));
+        assert_eq!(picked(&s), [1, 2, 3]);
+        assert_eq!(s.choose(0, false, true), Some(0), "якорь не сдвинулся, диапазон — в обе стороны");
+        assert_eq!(picked(&s), [0, 1]);
+        assert!(s.contains(1) && !s.contains(3), "множество следует за порядком");
+    }
+
+    #[test]
+    fn ctrl_shift_adds_the_range_in_order_without_repeats() {
+        let mut s = Selection::default();
+        s.choose(4, false, false);
+        assert_eq!(s.choose(2, true, true), Some(2));
+        assert_eq!(picked(&s), [4, 2, 3], "прежняя первой, новые по возрастанию, 4 не повторена");
+        s.choose(1, true, false);
+        assert_eq!(s.choose(0, true, true), Some(0));
+        assert_eq!(picked(&s), [4, 2, 3, 1, 0]);
+        assert_eq!(s.len(), 5);
+    }
 }

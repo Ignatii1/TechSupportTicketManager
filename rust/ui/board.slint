@@ -1779,7 +1779,11 @@ export component SearchWindow inherits Window {
                     vertical-stretch: 2;
                     min-height: 120px;
                     content-width: self.visible-width;
-                    VerticalLayout {
+                    // ponytail: строки правятся на месте (одна модель на список); без этой обёртки Slint 1.18 на дробном масштабе
+                    // (1.25, 1.5) оставлял на границе перерисованной строки старую линию в пиксель (tests/repaint.rs). Почему
+                    // обёртка помогает — не разобрано, найдено опытом; обновили Slint — tests/repaint.rs скажет
+                    Rectangle {
+                      VerticalLayout {
                         alignment: start;
                         for row[i] in root.rows: Rectangle {
                             height: line.preferred-height + 12px;
@@ -1855,6 +1859,7 @@ export component SearchWindow inherits Window {
                                 }
                             }
                         }
+                    }
                     }
                 }
 
