@@ -2,6 +2,8 @@
 //! пишется как у C# (`AppSettings.Load` / `Save`): все 25 полей в его порядке, то, чего прототип не понимает, хранится как
 //! прочитано и пишется назад, пароль — тем же base64. Доска «только чтение» читает через `read_settings` и ничего не пишет.
 
+pub mod form;
+
 use crate::board::Rules;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
