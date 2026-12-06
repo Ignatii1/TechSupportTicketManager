@@ -290,3 +290,38 @@ fn the_steps_go_in_the_order_of_csharp_mutex_then_probe_then_tickets() {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+fn log_of(dir: &Path) -> String {
+    fs::read_to_string(dir.join("errors.log")).unwrap_or_default()
+}
+
+#[test]
+fn an_unreadable_tickets_file_is_logged_before_the_window_text() {
+    // C# `App.OnStartup`: `LogError(ex)` и только потом окно с причиной; папка данных пишется (проба прошла) — журнал там же
+    let dir = temp("log-unread");
+    let file = dir.join("tickets.json");
+    fs::create_dir(&file).unwrap();
+    let reason = format!("tickets.json — папка, а не файл: {}", file.display());
+    assert_eq!(prepare(&dir, single::take()).err(), Some(Stop::Box(reason.clone())));
+    assert!(log_of(&dir).contains(&reason), "в errors.log — причина, что показана в окне:\n{}", log_of(&dir));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_clean_start_a_quiet_exit_and_an_unwritable_folder_log_nothing_and_do_not_crash() {
+    let dir = temp("log-none");
+    saved(&dir);
+    drop(prepare(&dir, single::take()).expect("запуск"));
+    assert!(!dir.join("errors.log").exists(), "чистый запуск журнал не создаёт");
+    assert_eq!(prepare(&dir, None).err(), Some(Stop::Quiet));
+    assert!(!dir.join("errors.log").exists(), "второй запуск молчит и в журнал не пишет");
+    // папка не пишется (проба — папка): окно с текстом C#, журнал не создан (писать некуда; C# до пробы журнал не вёл)
+    fs::create_dir(dir.join(".write-test")).unwrap();
+    assert_eq!(prepare(&dir, single::take()).err(), Some(Stop::Box(no_write(&dir))));
+    assert!(!dir.join("errors.log").exists(), "проба не прошла — журнала нет");
+    // данные «вместо папки» — файл: ни паники, ни журнала
+    let file = dir.join("файл");
+    fs::write(&file, "x").unwrap();
+    assert_eq!(prepare(&file, single::take()).err(), Some(Stop::Box(no_write(&file))));
+    fs::remove_dir_all(&dir).unwrap();
+}

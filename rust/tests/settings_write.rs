@@ -396,3 +396,59 @@ fn a_hand_edited_file_with_comments_and_trailing_commas_is_read_and_written_as_p
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Текст настроек в UTF-16 с меткой порядка байтов (так сохраняет «Блокнот» Windows): кириллица и ASCII.
+fn utf16(text: &str, big: bool) -> Vec<u8> {
+    let mut bytes = if big { vec![0xFE, 0xFF] } else { vec![0xFF, 0xFE] };
+    for unit in text.encode_utf16() {
+        bytes.extend(if big { unit.to_be_bytes() } else { unit.to_le_bytes() });
+    }
+    bytes
+}
+
+fn corrupt_asides(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.contains(".corrupt-") || n.contains(".unread-"))
+        .collect()
+}
+
+#[test]
+fn a_utf16_file_with_a_bom_is_read_with_its_values_and_stays_in_place() {
+    // C# `File.ReadAllText` сам определяет UTF-16 по метке; Rust читал только UTF-8 — файл «Блокнота» считался испорченным,
+    // уходил в `.corrupt-…`, а адрес, логин и пароль сбрасывались
+    let text = "{\"IntraserviceBaseUrl\": \"https://hd.example.ru\", \"IntraserviceLogin\": \"Иван\", \"WipLimit\": 7}";
+    for (what, big) in [("UTF-16 LE", false), ("UTF-16 BE", true)] {
+        let dir = temp(if big { "utf16-be" } else { "utf16-le" });
+        let bytes = utf16(text, big);
+        fs::write(dir.join("settings.json"), &bytes).unwrap();
+        let (s, problem) = load_settings(&dir);
+        assert_eq!(problem, "", "{what}: читается без сообщения");
+        assert_eq!(
+            (s.base_url.as_str(), s.login.as_str(), s.wip_limit),
+            ("https://hd.example.ru", "Иван", 7),
+            "{what}: значения из файла, не по умолчанию"
+        );
+        assert_eq!(fs::read(dir.join("settings.json")).unwrap(), bytes, "{what}: файл на месте и не переписан");
+        assert!(corrupt_asides(&dir).is_empty(), "{what}: ничего не отложено: {:?}", corrupt_asides(&dir));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn a_save_after_a_utf16_read_writes_utf8_without_a_bom() {
+    // C# `File.WriteAllText` — UTF-8 без метки: после первой записи файл уже в нём, и в нём те же значения
+    let dir = temp("utf16-save");
+    let text = "{\"IntraserviceLogin\": \"Иван\", \"WipLimit\": 7}";
+    fs::write(dir.join("settings.json"), utf16(text, false)).unwrap();
+    let (mut s, _) = load_settings(&dir);
+    s.wip_limit = 8;
+    s.save(&dir).unwrap();
+    let bytes = fs::read(dir.join("settings.json")).unwrap();
+    assert!(!bytes.starts_with(&[0xFF, 0xFE]) && !bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "без метки порядка байтов: {:?}", &bytes[..4]);
+    let saved = fields(&String::from_utf8(bytes).expect("записано как UTF-8"));
+    assert_eq!(get(&saved, "IntraserviceLogin"), &serde_json::json!("Иван"));
+    assert_eq!(get(&saved, "WipLimit"), &serde_json::json!(8));
+    fs::remove_dir_all(&dir).unwrap();
+}

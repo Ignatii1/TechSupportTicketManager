@@ -1691,7 +1691,7 @@ type Section = (&'static str, fn(&common::window::Jobs));
 
 /// Разделы окна, что запускают заход по-настоящему: каждый сам по себе, итог — все упавшие разом.
 fn window_sections(jobs: &common::window::Jobs) {
-    let sections: [Section; 5] = [
+    let sections: [Section; 7] = [
         (
             "тик идёт в потоке, итог — в подсказку трея, выключенная и читаемая доски молчат",
             the_tick_runs_a_pass_and_the_line_lands_in_the_tray_tip,
@@ -1700,6 +1700,8 @@ fn window_sections(jobs: &common::window::Jobs) {
         ("период таймера автовыгрузки", timer_period_follows_the_settings),
         ("«Остановить» останавливает идущий заход", stop_ends_a_running_pass),
         ("settings.json не прочитан — прежние файлы целы", an_unread_settings_file_leaves_the_old_files_alone),
+        ("отметка «неделя назад» записана до первого запроса, не по концу захода", the_start_mark_is_in_settings_before_the_pass_ends),
+        ("отметка другой папки забыта и новая записана сразу", a_foreign_mark_is_replaced_by_a_week_back_one_at_start),
     ];
     let mut failed = Vec::new();
     for (what, check) in sections {
@@ -1790,6 +1792,58 @@ fn an_unread_settings_file_leaves_the_old_files_alone(_jobs: &common::window::Jo
         assert_eq!(fs::read_to_string(dir.join("autosync-rs.json")).unwrap(), skip, "{what}: прежние пропуски не тронуты");
         assert_eq!(mark_in(dir.path()), None, "{what}: в настройки ничего не перенесено");
     }
+}
+
+/// Заход, что стоит на карточке (сервер её держит): остановить, отпустить и дождаться, что заход кончился, не разбирая его итог.
+fn end_held_pass(app: &ticketboard::app::App, fake: &Fake) {
+    app.stop_auto_export();
+    fake.release();
+    wait_until("заход кончился (замок свободен)", || app.auto_export_now());
+}
+
+fn the_start_mark_is_in_settings_before_the_pass_ends(_jobs: &common::window::Jobs) {
+    // C# `KeepMark(ExportMark.Start(...))` → `TrySave` сразу, до любого запроса: «неделя назад» не ползёт вперёд, если выход (трей,
+    // выключение) пришёл посреди захода. Окно решает отметку и пишет `settings.json` до потока захода; заход держится на карточке
+    // и не кончается — итог окну не отдан, а отметка уже на диске. Время запроса списка — та же минута
+    let fake = Fake::new(vec![T::mine(1).at(chrono::Local::now().fixed_offset() - chrono::Duration::days(2))]);
+    fake.switch(|sw| sw.hold_card = 1);
+    let (app, dir) = window_env("win-start-mark", true, true, &fake);
+    assert_eq!(mark_in(dir.path()), None, "до захода отметки нет");
+    assert!(app.auto_export_now(), "заход начат");
+    let mark = mark_in(dir.path());
+    let week_ago = (chrono::Local::now() - chrono::Duration::days(7)).date_naive();
+    let kb = dir.join("kb").display().to_string();
+    let got = mark.as_ref().map(|m| (m.since.date_naive(), m.folder.clone(), m.reach, m.seen.clone()));
+    let want = Some((week_ago, kb, ExportReach::Mine, Vec::<i32>::new()));
+    let kept = got == want;
+    end_held_pass(&app, &fake);
+    assert!(
+        kept,
+        "сразу после начала захода в settings.json — отметка «неделя назад» (дата, папка, охват, пусто):\nждали {want:?}\nвышло {got:?}"
+    );
+}
+
+fn a_foreign_mark_is_replaced_by_a_week_back_one_at_start(_jobs: &common::window::Jobs) {
+    // отметка записана для другой папки: её не слушают (`AutoExport::new`), заход начинает неделей назад — и её тоже записывает сразу
+    let fake = Fake::new(vec![T::mine(1).at(chrono::Local::now().fixed_offset() - chrono::Duration::days(2))]);
+    fake.switch(|sw| sw.hold_card = 1);
+    let (app, dir) = window_env("win-start-foreign", true, true, &fake);
+    let mut settings = read_settings(dir.path()).0;
+    put_mark(
+        &mut settings,
+        &Mark { folder: "другая папка".into(), reach: ExportReach::Mine, since: at(2026, 11, 25, 10, 0, 0), seen: vec![5] },
+    );
+    settings.save(dir.path()).unwrap();
+    drop(app);
+    let app = ticketboard::app::App::open(dir.path(), true).unwrap();
+    app.use_client(Some(fake.client()));
+    app.use_export_options(Options { vanish_wait: Duration::ZERO, ..Options::default() });
+    assert!(app.auto_export_now(), "заход начат");
+    let got = mark_in(dir.path()).map(|m| (m.since.date_naive(), m.folder, m.seen));
+    let week_ago = (chrono::Local::now() - chrono::Duration::days(7)).date_naive();
+    let want = Some((week_ago, dir.join("kb").display().to_string(), Vec::<i32>::new()));
+    end_held_pass(&app, &fake);
+    assert_eq!(got, want, "чужая отметка заменена записанной сразу «неделей назад» для этой папки");
 }
 
 /// Все `.md` под папкой, любой глубины (нет папки — нет и файлов).
