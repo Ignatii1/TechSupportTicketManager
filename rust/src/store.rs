@@ -70,7 +70,8 @@ impl Store {
         }
         match parse_tickets(&text) {
             Ok(tickets) => Ok(tickets),
-            Err(_) if !may_move => Ok(Vec::new()),
+            // доска «только чтение» не откладывает (мьютекс не её), но и пустой молча не притворяется: причина — в шапке
+            Err(e) if !may_move => Err(format!("tickets.json не прочитан: {e}")),
             Err(_) => {
                 // не доска: откладываем как был (имя на эту секунду занято — поверх), доска начинается пустой
                 let aside = self.dir.join(format!("tickets.json.corrupt-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));

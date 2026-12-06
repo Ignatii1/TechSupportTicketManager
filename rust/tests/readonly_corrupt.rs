@@ -27,6 +27,9 @@ fn the_read_only_board_does_not_move_a_corrupt_tickets_file_aside() {
     let before = listing();
     let app = App::open(&dir, false).unwrap();
     assert!(!app.writable(), "доска только для чтения");
+    // пустая доска без причины неотличима от пустого файла: в шапке — что tickets.json не прочитан
+    let notice = app.window.get_notice().to_string();
+    assert!(notice.contains("tickets.json не прочитан"), "причина в шапке: {notice}");
     assert_eq!(listing(), before, "папка байт в байт та же: битый tickets.json на месте, `.corrupt-…` не появилось");
     drop(app);
     fs::remove_dir_all(&dir).unwrap();

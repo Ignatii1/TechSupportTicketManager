@@ -405,6 +405,10 @@ pub fn strip_jsonc(text: &str) -> String {
 }
 
 pub fn parse_settings(text: &str) -> Result<Settings, String> {
+    // `null` — настройки по умолчанию, как `Deserialize(...) ?? new()` у C#: не испорчен, не откладывается
+    if strip_jsonc(text).trim() == "null" {
+        return Ok(Settings::default());
+    }
     // сначала поля как они есть (повтор ключа — побеждает последний, как у System.Text.Json), потом из них — известные
     let fields: BTreeMap<String, Box<serde_json::value::RawValue>> = serde_json::from_str(&strip_jsonc(text)).map_err(|e| e.to_string())?;
     let f: File = serde_json::from_str(&serde_json::to_string(&fields).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;

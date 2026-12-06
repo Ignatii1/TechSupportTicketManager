@@ -274,6 +274,18 @@ fn a_missing_file_gives_defaults_and_a_defaults_file() {
 }
 
 #[test]
+fn a_file_of_json_null_is_defaults_without_a_problem_and_stays() {
+    // C# `AppSettings.Load`: `Deserialize(...) ?? new()` — `null` даёт настройки по умолчанию, без сообщения и без `.corrupt-…`
+    let dir = temp("null");
+    fs::write(dir.join("settings.json"), "null").unwrap();
+    assert_eq!(load_settings(&dir), (Settings::default(), String::new()), "null — настройки по умолчанию, без сообщения");
+    let mut names: Vec<String> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    assert_eq!(names, ["settings.json"], "файл на месте, `.corrupt-…` нет");
+    assert_eq!(fs::read_to_string(dir.join("settings.json")).unwrap(), "null", "файл не переписан при чтении");
+}
+
+#[test]
 fn a_corrupt_file_is_moved_aside_and_defaults_are_written() {
     let dir = temp("corrupt");
     let text = "{ \"IntraserviceBaseUrl\": \"https://hd\", ";
