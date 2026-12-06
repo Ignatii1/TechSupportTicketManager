@@ -9,7 +9,7 @@ use crate::capture::{self, Capture};
 use crate::keys;
 use crate::link::LinkParser;
 use crate::refresh::{IMPORT_TITLE, MOVE_TITLE, NOTHING_TO_REFRESH, READ_ONLY, REFRESH_TITLE};
-use crate::settings::{Settings, load_settings};
+use crate::settings::{Settings, load_settings, read_settings};
 use crate::store::Store;
 use crate::{
     CaptureWindow, CardData, ColumnData, MainWindow, NoteData, PanelData, SearchWindow, clipboard, dpapi, intraservice, journal, metrics,
@@ -313,7 +313,8 @@ impl App {
             Err(e) => (Board::default(), e.clone(), Some(e)),
         };
         let writable = owner && unread.is_none();
-        let (settings, problem) = load_settings(dir);
+        // доска только для чтения ничего не пишет и не откладывает, в том числе settings.json
+        let (settings, problem) = if writable { load_settings(dir) } else { read_settings(dir) };
         let journal = writable.then(|| dir.to_path_buf());
         let client = client_for(journal.as_deref(), &settings);
         let cards: [Rc<VecModel<CardData>>; 4] = Default::default();

@@ -1,9 +1,58 @@
-//! `settings.json` TicketBoard.exe: адрес, логин, зашифрованный пароль, пороги доски, клавиша, шаблон номера. Только
-//! читается — прототип файл не создаёт и не правит (C# создаёт его с настройками по умолчанию, если его нет).
+//! `settings.json` TicketBoard.exe: адрес, логин, зашифрованный пароль, пороги доски, клавиша, шаблон номера. Читается и
+//! пишется как у C# (`AppSettings.Load` / `Save`): все 25 полей в его порядке, то, чего прототип не понимает, хранится как
+//! прочитано и пишется назад, пароль — тем же base64. Доска «только чтение» читает через `read_settings` и ничего не пишет.
 
 use crate::board::Rules;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
+
+/// Поля `AppSettings` в порядке объявления (AppSettings.cs:18-114): так их пишет `Save`.
+const CS_ORDER: [&str; 25] = [
+    "Hotkey",
+    "IntraserviceIdPattern",
+    "IntraserviceBaseUrl",
+    "IntraserviceLogin",
+    "IntraservicePasswordProtected",
+    "HideDoneOlderThanDays",
+    "WipLimit",
+    "OverdueDays",
+    "ClosedStatusNames",
+    "AutoSyncMinutes",
+    "AutoSyncSkipIds",
+    "AutoSyncAccount",
+    "AutoExportClosed",
+    "AutoExportReach",
+    "AutoExportSince",
+    "AutoExportSeen",
+    "AutoExportDir",
+    "AutoExportMarkReach",
+    "KnowledgeAttachments",
+    "KnowledgeDir",
+    "LastSearch",
+    "ClaudeRelayEnabled",
+    "AllowIntraserviceWrite",
+    "AllowStatusWrite",
+    "StatusOnMove",
+];
+
+/// Первые 20 полей CS_ORDER — их прототип понимает; остальное лежит в `Settings::kept`.
+const UNDERSTOOD: usize = 20;
+
+/// Файл есть, но не прочитан (`_unread` у C#): первая запись отложит его в `.unread-…`. В сравнении не участвует: «те же
+/// настройки» — те же значения.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Unread(bool);
+
+impl PartialEq for Unread {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Unread {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -34,6 +83,19 @@ pub struct Settings {
     pub auto_sync_skip_ids: Option<Vec<i32>>,
     /// Учётная запись, к которой относится список (`AutoSyncAccount`); None — ещё не запоминали.
     pub auto_sync_account: Option<String>,
+    /// Отметка автовыгрузки (`AutoExportSince`); None — не стояла.
+    pub auto_export_since: Option<crate::board::Date>,
+    /// Номера, разобранные в минуту отметки (`AutoExportSeen`).
+    pub auto_export_seen: Option<Vec<i32>>,
+    /// Папка выгрузки на момент отметки (`AutoExportDir`).
+    pub auto_export_dir: Option<String>,
+    /// Охват на момент отметки (`AutoExportMarkReach`); None — Mine, как писала 0.21.
+    pub auto_export_mark_reach: Option<crate::export::closed::ExportReach>,
+    /// Всё, что прототип не понимает, как прочитано: `LastSearch`, `ClaudeRelayEnabled`, `AllowIntraserviceWrite`,
+    /// `AllowStatusWrite`, `StatusOnMove`, незнакомые поля; и null у `ClosedStatusNames`. Не трогать: пишется назад как есть.
+    // ponytail: поля открытые, не приватные — `Settings { .., ..Settings::default() }` снаружи крейта иначе не собрать
+    pub kept: BTreeMap<String, Value>,
+    pub unread: Unread,
 }
 
 impl Default for Settings {
@@ -56,6 +118,12 @@ impl Default for Settings {
             auto_sync_minutes: 5,
             auto_sync_skip_ids: None,
             auto_sync_account: None,
+            auto_export_since: None,
+            auto_export_seen: None,
+            auto_export_dir: None,
+            auto_export_mark_reach: None,
+            kept: BTreeMap::new(),
+            unread: Unread::default(),
         }
     }
 }
@@ -90,6 +158,87 @@ impl Settings {
         let host = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
         host.is_some_and(|h| !h.trim_matches('/').is_empty()) && !self.login.trim().is_empty() && !self.password_protected.is_empty()
     }
+
+    /// Записать файл целиком (`AppSettings.Save`): не прочитанный при загрузке сначала уходит в `settings.json.unread-…`,
+    /// потом временный файл и подмена. Err — причина, без приставки.
+    pub fn save(&mut self, dir: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let path = dir.join("settings.json");
+        if self.unread.0 && path.exists() {
+            std::fs::rename(&path, format!("{}.unread-{}", path.display(), stamp())).map_err(|e| e.to_string())?;
+        }
+        self.unread.0 = false;
+        crate::disk::write_atomic(&path, &settings_json(self)).map_err(|e| e.to_string())
+    }
+}
+
+fn stamp() -> String {
+    chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
+}
+
+/// Объект с полями в заданном порядке: `serde_json::Map` без `preserve_order` их бы пересортировал.
+struct Ordered<'a>(Vec<(&'a str, Value)>);
+
+impl Serialize for Ordered<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_map(self.0.iter().map(|(k, v)| (k, v)))
+    }
+}
+
+/// Enum без имени C# пишет числом, с именем — именем.
+fn enum_value(name: String, other: Option<i32>) -> Value {
+    other.map_or(Value::from(name), Value::from)
+}
+
+/// Весь текст файла, как `JsonSerializer.Serialize` у C#: 25 полей в его порядке, null пишется, потом незнакомые.
+/// Экранирование другое (кириллица как есть) — для JSON это то же значение.
+pub fn settings_json(s: &Settings) -> String {
+    use crate::export::{AttachmentScope, closed::ExportReach};
+    let date = |d: &Option<crate::board::Date>| d.as_ref().map_or(Value::Null, |d| Value::from(crate::board::date::text(d)));
+    let ids = |v: &Option<Vec<i32>>| v.as_ref().map_or(Value::Null, |v| Value::from(v.clone()));
+    let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::from);
+    let reach = |r: ExportReach| enum_value(r.to_string(), if let ExportReach::Other(n) = r { Some(n) } else { None });
+    let kept = |name: &str, default: Value| s.kept.get(name).cloned().unwrap_or(default);
+    // null у списка закрытых C# читает и пишет как null; у прототипа это пустой список — пока он пуст, null остаётся
+    let closed = if s.closed_status_names.is_empty() && s.kept.get("ClosedStatusNames") == Some(&Value::Null) {
+        Value::Null
+    } else {
+        Value::from(s.closed_status_names.clone())
+    };
+    let scope = enum_value(
+        s.knowledge_attachments.to_string(),
+        if let AttachmentScope::Other(n) = s.knowledge_attachments { Some(n) } else { None },
+    );
+    let known = [
+        Value::from(s.hotkey.clone()),
+        Value::from(s.id_pattern.clone()),
+        Value::from(s.base_url.clone()),
+        Value::from(s.login.clone()),
+        Value::from(s.password_protected.clone()),
+        Value::from(s.hide_done_days),
+        Value::from(s.wip_limit),
+        Value::from(s.overdue_days),
+        closed,
+        Value::from(s.auto_sync_minutes),
+        ids(&s.auto_sync_skip_ids),
+        text(&s.auto_sync_account),
+        Value::from(s.auto_export_closed),
+        reach(s.auto_export_reach),
+        date(&s.auto_export_since),
+        ids(&s.auto_export_seen),
+        text(&s.auto_export_dir),
+        s.auto_export_mark_reach.map_or(Value::Null, reach),
+        scope,
+        Value::from(s.knowledge_dir.clone()),
+        kept("LastSearch", Value::Null),
+        kept("ClaudeRelayEnabled", Value::Bool(false)),
+        kept("AllowIntraserviceWrite", Value::Bool(false)),
+        kept("AllowStatusWrite", Value::Bool(false)),
+        kept("StatusOnMove", Value::Null),
+    ];
+    let mut fields: Vec<(&str, Value)> = CS_ORDER.into_iter().zip(known).collect();
+    fields.extend(s.kept.iter().filter(|(k, _)| !CS_ORDER.contains(&k.as_str())).map(|(k, v)| (k.as_str(), v.clone())));
+    serde_json::to_string_pretty(&Ordered(fields)).expect("Value сериализуется")
 }
 
 fn nullable<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
@@ -112,6 +261,18 @@ fn flags<'de, D: Deserializer<'de>, T>(d: D, field: &str, parse: fn(&str) -> Opt
         None
     };
     value.ok_or_else(|| D::Error::custom(format!("{field}: {text} не годится")))
+}
+
+/// `AutoExportMarkReach`: null — None, иначе как `AutoExportReach`.
+fn mark_reach<'de, D: Deserializer<'de>>(d: D) -> Result<Option<crate::export::closed::ExportReach>, D::Error> {
+    use crate::export::closed::ExportReach;
+    use serde::de::Error;
+    let raw = Box::<serde_json::value::RawValue>::deserialize(d)?;
+    if raw.get() == "null" {
+        return Ok(None);
+    }
+    let mut again = serde_json::Deserializer::from_str(raw.get());
+    flags(&mut again, "AutoExportMarkReach", ExportReach::parse, ExportReach::from_number).map(Some).map_err(D::Error::custom)
 }
 
 fn scope<'de, D: Deserializer<'de>>(d: D) -> Result<crate::export::AttachmentScope, D::Error> {
@@ -155,6 +316,12 @@ struct File {
     /// null и нет поля — автообновление не запускалось; пустой список — список
     auto_sync_skip_ids: Option<Vec<i32>>,
     auto_sync_account: Option<String>,
+    #[serde(deserialize_with = "crate::board::date::option::deserialize")]
+    auto_export_since: Option<crate::board::Date>,
+    auto_export_seen: Option<Vec<i32>>,
+    auto_export_dir: Option<String>,
+    #[serde(deserialize_with = "mark_reach")]
+    auto_export_mark_reach: Option<crate::export::closed::ExportReach>,
 }
 
 impl Default for File {
@@ -177,6 +344,10 @@ impl Default for File {
             auto_sync_minutes: d.auto_sync_minutes,
             auto_sync_skip_ids: None,
             auto_sync_account: None,
+            auto_export_since: None,
+            auto_export_seen: None,
+            auto_export_dir: None,
+            auto_export_mark_reach: None,
         }
     }
 }
@@ -234,7 +405,17 @@ pub fn strip_jsonc(text: &str) -> String {
 }
 
 pub fn parse_settings(text: &str) -> Result<Settings, String> {
-    let f: File = serde_json::from_str(&strip_jsonc(text)).map_err(|e| e.to_string())?;
+    // сначала поля как они есть (повтор ключа — побеждает последний, как у System.Text.Json), потом из них — известные
+    let fields: BTreeMap<String, Box<serde_json::value::RawValue>> = serde_json::from_str(&strip_jsonc(text)).map_err(|e| e.to_string())?;
+    let f: File = serde_json::from_str(&serde_json::to_string(&fields).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let mut kept: BTreeMap<String, Value> = fields
+        .iter()
+        .filter(|(k, _)| !CS_ORDER[..UNDERSTOOD].contains(&k.as_str()))
+        .filter_map(|(k, v)| Some((k.clone(), serde_json::from_str(v.get()).ok()?)))
+        .collect();
+    if fields.get("ClosedStatusNames").is_some_and(|v| v.get() == "null") {
+        kept.insert("ClosedStatusNames".into(), Value::Null);
+    }
     Ok(Settings {
         base_url: f.intraservice_base_url,
         login: f.intraservice_login,
@@ -252,17 +433,74 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         auto_sync_minutes: f.auto_sync_minutes,
         auto_sync_skip_ids: f.auto_sync_skip_ids,
         auto_sync_account: f.auto_sync_account,
+        auto_export_since: f.auto_export_since,
+        auto_export_seen: f.auto_export_seen,
+        auto_export_dir: f.auto_export_dir,
+        auto_export_mark_reach: f.auto_export_mark_reach,
+        kept,
+        unread: Unread::default(),
     })
 }
 
-/// Настройки из папки; нет файла — по умолчанию; не прочитался — по умолчанию и почему (файл не трогается).
+/// Читает файл: три попытки через 200 мс (антивирус или синхронизация держат его в момент запуска), UTF-8 с заменой
+/// и без метки, как `File.ReadAllText`.
+fn read_text(path: &Path) -> std::io::Result<String> {
+    let mut attempt = 1;
+    loop {
+        match std::fs::read(path) {
+            Ok(bytes) => return Ok(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string()),
+            Err(e) if attempt >= 3 => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(200)),
+        }
+        attempt += 1;
+    }
+}
+
+/// Настройки записывающей доски (`AppSettings.Load`): нет файла — по умолчанию и файл с ними; испорчен — в сторону
+/// (`.corrupt-…`), по умолчанию и файл с ними; не прочитан — по умолчанию и пометка «не затирать», первая запись отложит
+/// старый файл. Второе — почему так, пусто — всё в порядке.
 pub fn load_settings(dir: &Path) -> (Settings, String) {
-    match std::fs::read_to_string(dir.join("settings.json")) {
-        Ok(text) => match parse_settings(&text) {
-            Ok(s) => (s, String::new()),
-            Err(e) => (Settings::default(), format!("settings.json не прочитан: {e} — пока настройки по умолчанию")),
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Settings::default(), String::new()),
-        Err(e) => (Settings::default(), format!("settings.json не прочитан: {e} — пока настройки по умолчанию")),
+    load(dir, true)
+}
+
+/// То же чтение для доски «только чтение»: ничего не пишет и не откладывает.
+pub fn read_settings(dir: &Path) -> (Settings, String) {
+    load(dir, false)
+}
+
+fn load(dir: &Path, may_write: bool) -> (Settings, String) {
+    let path = dir.join("settings.json");
+    let defaults = |problem: String| {
+        let mut s = Settings::default();
+        if may_write {
+            let _ = s.save(dir);
+        }
+        (s, problem)
+    };
+    let unread = |problem: String| (Settings { unread: Unread(true), ..Settings::default() }, problem);
+    if !path.exists() {
+        return defaults(String::new());
+    }
+    // в тексте проблемы суть — первой: уведомление режется с конца
+    let text = match read_text(&path) {
+        Ok(text) => text,
+        Err(e) => {
+            return unread(format!(
+                "settings.json не прочитан — перезапустите приложение; пока настройки по умолчанию, файл не затирается. {e}"
+            ));
+        }
+    };
+    let e = match parse_settings(&text) {
+        Ok(s) => return (s, String::new()),
+        Err(e) => e,
+    };
+    if !may_write {
+        return unread(format!("settings.json испорчен — пока настройки по умолчанию, файл не затирается. {e}"));
+    }
+    // битый — в сторону, как tickets.json: настройки по умолчанию иначе затёрли бы адрес, логин и пароль
+    let aside = format!("settings.json.corrupt-{}", stamp());
+    match std::fs::rename(&path, dir.join(&aside)) {
+        Ok(()) => defaults(format!("settings.json испорчен — настройки сброшены, старый файл: {aside}. {e}")),
+        Err(_) => unread(format!("settings.json испорчен — пока настройки по умолчанию, файл не затирается. {e}")),
     }
 }
