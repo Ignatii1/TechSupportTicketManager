@@ -67,18 +67,18 @@ fn paths(requests: &std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> Vec<String
 
 /// Как `run_jobs`, но по одной задаче и с проверкой после каждой: промежуточное состояние окна тоже видно.
 #[track_caller]
-fn run_jobs_each(jobs: &Jobs, n: usize, after_each: impl Fn()) {
+/// Выполнять ответы потоков по одному, пока не `done` (не дольше 15 с), проверяя `after_each` после каждого: под нагрузкой
+/// (четыре программы проверок разом, мутанты) ответы приходят в другом числе заданий, а условие — то же.
+fn run_jobs_until(jobs: &Jobs, done: impl Fn() -> bool, after_each: impl Fn()) {
     let until = Instant::now() + Duration::from_secs(15);
-    let mut done = 0;
-    while done < n {
+    while !done() {
         let pending = std::mem::take(&mut *jobs.lock().unwrap());
         for job in pending {
             job();
-            done += 1;
             after_each();
         }
-        if done < n {
-            assert!(Instant::now() < until, "потоки ответили {done} раз из {n}");
+        if !done() {
+            assert!(Instant::now() < until, "ответа так и не было");
             std::thread::sleep(Duration::from_millis(10));
             slint::platform::update_timers_and_animations();
         }
@@ -288,14 +288,18 @@ fn the_search_window_review() {
     pump_until(&jobs, || !app.finder.get_busy() && ids(&app) == vec![800001, 700005]);
     app.finder.invoke_select(0); // карточка читается 400 мс
     app.finder.invoke_select(1);
-    run_jobs_each(&jobs, 2, || {
-        assert!(
-            !app.finder.get_preview_text().contains("id: 800001\n"),
-            "ответ просмотра прежней строки не показан: {}",
-            app.finder.get_preview_text()
-        );
-    });
-    assert!(app.finder.get_preview_text().starts_with("---\nid: 700005\n"), "{}", app.finder.get_preview_text());
+    // ответ просмотра последней строки дошёл — а ответ прежней не показывался ни после одного задания
+    run_jobs_until(
+        &jobs,
+        || app.finder.get_preview_text().starts_with("---\nid: 700005\n"),
+        || {
+            assert!(
+                !app.finder.get_preview_text().contains("id: 800001\n"),
+                "ответ просмотра прежней строки не показан: {}",
+                app.finder.get_preview_text()
+            );
+        },
+    );
     assert!(app.finder.get_preview_title().contains("700005"));
 
     // 10. Другой клиент: список, просмотр и справочник забыты; ответы начатого до смены не нужны

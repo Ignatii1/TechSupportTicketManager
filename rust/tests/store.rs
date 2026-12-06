@@ -7,7 +7,8 @@ use chrono::NaiveDate;
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
+#[cfg(unix)]
+use std::time::Duration; // только проверке с петлёй символьной ссылки (unix)
 use ticketboard::board::*;
 use ticketboard::store::*;
 
