@@ -5,7 +5,8 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-06)
 
-- **Refactor and speed before the writes — `v0.26.1` and `rust-0.14.1`** (the user: «перед переходом к пишущим этапам
+- **Refactor and speed before the writes — `v0.26.1` (released, exe 71 373 911 bytes) and `rust-0.14.1` (pre-release,
+  exe 13 252 608 bytes, +1.5 KB)** (the user: «перед переходом к пишущим этапам
   пройдись по кодовой базе … найди места для рефакторинга и оптимизации»). Five read-only auditors, then six cards: the
   gate 300 → ~50 s warm (Rust test programs and C# areas 4 at a time, `debug = 0`, dependencies at `opt-level = 1`);
   the prototype's window split by job (`app/{panel,refresh,dialog,conversations}.rs`, one hand-move path, one
