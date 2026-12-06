@@ -601,3 +601,65 @@ fn the_first_error_is_the_one_of_the_month_before_the_one_of_the_root() {
     let error = write_indexes(dir.path(), &["2026-09".into()]);
     assert!(error.starts_with("Оглавление 2026-09/_index.md не записано: "), "{error}");
 }
+
+// ---------- свойства файла: начало файла читается кусками ----------
+
+/// Файл заявки со свойствами `props` между «---» и концом строки `eol`.
+fn props_file(props: &[(String, String)], eol: &str, bom: bool) -> String {
+    let lines: String = props.iter().map(|(k, v)| format!("{k}: {v}{eol}")).collect();
+    format!("{}---{eol}{lines}---{eol}\n# текст{eol}", if bom { "\u{FEFF}" } else { "" })
+}
+
+/// `n` свойств по ~200 байт значения (кириллица — 2 байта на знак, граница куска может лечь внутрь знака); у первого — `pad` знаков ASCII.
+fn long_props(n: usize, pad: usize) -> Vec<(String, String)> {
+    (0..n).map(|i| (format!("k{i}"), format!("{}{}{i}", "a".repeat(if i == 0 { pad } else { 0 }), "я".repeat(100)))).collect()
+}
+
+#[test]
+fn properties_longer_than_the_first_chunk_are_all_read() {
+    let dir = Tmp::new("props-long");
+    let props = long_props(40, 0); // ~8,4 КБ значений: закрывающая «---» дальше первых 8 КБ
+    put(&dir.join("длинный.md"), &props_file(&props, "\n", false));
+    assert!(fs::metadata(dir.join("длинный.md")).unwrap().len() > 8 * 1024, "проверка сама: файл должен быть длиннее куска");
+    assert_eq!(read_props(&dir.join("длинный.md")), Some(props), "все свойства, последнее — тоже");
+}
+
+#[test]
+fn the_end_of_a_line_split_by_the_chunk_edge_changes_nothing() {
+    // pad сдвигает все концы строк на знак; среди сдвигов есть тот, при котором «\r|\n» и знак кириллицы режет край куска (4, 8, 16 КБ)
+    let dir = Tmp::new("props-edge");
+    for eol in ["\r\n", "\n", "\r"] {
+        for pad in 0..=99 {
+            let props = long_props(45, pad);
+            let file = dir.join(&format!("{}-{pad}.md", eol.escape_debug()));
+            put(&file, &props_file(&props, eol, false));
+            assert_eq!(read_props(&file), Some(props), "конец строки {eol:?}, сдвиг {pad}");
+        }
+    }
+}
+
+#[test]
+fn a_byte_order_mark_is_skipped_for_short_and_long_properties() {
+    let dir = Tmp::new("props-bom");
+    for (name, props) in [("короткий", long_props(2, 0)), ("длинный", long_props(45, 0))] {
+        put(&dir.join(&format!("{name}.md")), &props_file(&props, "\r\n", true));
+        assert_eq!(read_props(&dir.join(&format!("{name}.md"))), Some(props), "{name} файл с меткой порядка байтов");
+    }
+}
+
+#[test]
+fn a_closing_line_past_the_first_256_kb_is_not_found_but_the_60_line_limit_is_exact() {
+    let dir = Tmp::new("props-limit");
+    // ponytail читает 256 КБ: закрывающая «---» за ними — «не наш файл», как и сейчас
+    let far: Vec<(String, String)> = (0..50).map(|i| (format!("k{i}"), "b".repeat(6000))).collect();
+    put(&dir.join("далеко.md"), &props_file(&far, "\n", false));
+    assert!(fs::metadata(dir.join("далеко.md")).unwrap().len() > 256 * 1024, "проверка сама: «---» должна лежать за 256 КБ");
+    assert!(read_props(&dir.join("далеко.md")).is_none(), "«---» за 256 КБ");
+    // читаются 60 строк после первой «---»: закрывающая 60-й — ещё найдена, 61-й — нет
+    let in_limit: Vec<(String, String)> = (0..59).map(|i| (format!("k{i}"), "x".repeat(300))).collect();
+    put(&dir.join("в пределе.md"), &props_file(&in_limit, "\n", false));
+    assert!(read_props(&dir.join("в пределе.md")) == Some(in_limit), "59 строк свойств: закрывающая — 60-я");
+    let over: Vec<(String, String)> = (0..60).map(|i| (format!("k{i}"), "x".repeat(300))).collect();
+    put(&dir.join("за пределом.md"), &props_file(&over, "\n", false));
+    assert!(read_props(&dir.join("за пределом.md")).is_none(), "60 строк свойств: закрывающая — 61-я, за пределом");
+}
