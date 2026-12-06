@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Days, NaiveDate};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::intraservice::errors::{self, capped};
 use crate::intraservice::query::{DateSpan, TaskQuery};
@@ -84,7 +85,9 @@ pub const PAGE_SIZE: i32 = 50;
 /// Больше этого в список не набираем.
 pub const MAX_SHOWN: usize = 1000;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Какие заявки по статусу. Имена пишутся в `settings.json` как у C# (`SearchStatus`); читается ещё и число — по порядку C#
+/// (`Any` 0, `Closed` 1, `Open` 2, `One` 3), а у Rust порядок другой, поэтому читается руками (`status`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum SearchStatus {
     #[default]
     Any,
@@ -93,28 +96,88 @@ pub enum SearchStatus {
     One,
 }
 
-/// Условия формы поиска.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Условия формы поиска. Порядок и написание членов — как у `SearchFilter` C#: так лежит `LastSearch` в `settings.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 pub struct SearchFilter {
+    #[serde(deserialize_with = "text")]
     pub words: String,
     pub mine: bool,
+    #[serde(deserialize_with = "text")]
     pub executor: String,
+    #[serde(deserialize_with = "text")]
     pub creator: String,
-    pub observer_mine: bool,
-    pub observer: String,
+    #[serde(deserialize_with = "status")]
     pub status: SearchStatus,
-    pub created_from: String,
-    pub created_to: String,
-    pub changed_from: String,
-    pub changed_to: String,
-    pub closed_from: String,
-    pub closed_to: String,
-    pub include_archived: bool,
     pub status_id: i32,
     pub service_id: i32,
     pub with_children: bool,
     pub type_id: i32,
+    #[serde(deserialize_with = "text")]
+    pub created_from: String,
+    #[serde(deserialize_with = "text")]
+    pub created_to: String,
+    #[serde(deserialize_with = "text")]
+    pub changed_from: String,
+    #[serde(deserialize_with = "text")]
+    pub changed_to: String,
+    #[serde(deserialize_with = "text")]
+    pub closed_from: String,
+    #[serde(deserialize_with = "text")]
+    pub closed_to: String,
     pub saved_filter_id: i32,
+    pub include_archived: bool,
+    /// «Не больше, заявок»: не число в поле — -1 (`LimitOf`). В «условия изменены» не участвует (`with { Limit = … }` у C#).
+    pub limit: i32,
+    pub observer_mine: bool,
+    #[serde(deserialize_with = "text")]
+    pub observer: String,
+}
+
+/// null у строки — пусто (форма C# читает `f.Words ?? ""`).
+fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
+/// `Status` (`JsonStringEnumConverter`): имя без учёта регистра, число или число строкой — по порядку C#; null, дробь и
+/// незнакомое имя — ошибка, файл не читается.
+// ponytail: число вне 0–3 у C# осталось бы значением вне перечисления; здесь это «любой» — файл из-за него не откладываем
+fn status<'de, D: Deserializer<'de>>(d: D) -> Result<SearchStatus, D::Error> {
+    use serde::de::Error;
+    let raw = Box::<serde_json::value::RawValue>::deserialize(d)?;
+    let by_number = |n: &str| {
+        n.strip_prefix('-').unwrap_or(n).bytes().all(|b| b.is_ascii_digit()).then(|| match n.parse::<i32>() {
+            Ok(1) => SearchStatus::Closed,
+            Ok(2) => SearchStatus::Open,
+            Ok(3) => SearchStatus::One,
+            _ => SearchStatus::Any,
+        })
+    };
+    let value = match serde_json::from_str::<String>(raw.get()) {
+        Ok(name) => match name.trim().to_ascii_lowercase().as_str() {
+            "any" => Some(SearchStatus::Any),
+            "closed" => Some(SearchStatus::Closed),
+            "open" => Some(SearchStatus::Open),
+            "one" => Some(SearchStatus::One),
+            n => by_number(n),
+        },
+        Err(_) => by_number(raw.get()),
+    };
+    value.ok_or_else(|| D::Error::custom(format!("Status: {} не годится", raw.get())))
+}
+
+/// `LastSearch` в `settings.json`: null — нет; иначе объект. Повтор члена — побеждает последний (как у System.Text.Json: serde на
+/// повторе ошибся бы), не объект и не тот тип члена — ошибка, файл не читается.
+pub fn last_search<'de, D: Deserializer<'de>>(d: D) -> Result<Option<SearchFilter>, D::Error> {
+    use serde::de::Error;
+    use std::collections::BTreeMap;
+    let raw = Box::<serde_json::value::RawValue>::deserialize(d)?;
+    if raw.get() == "null" {
+        return Ok(None);
+    }
+    let members: BTreeMap<String, Box<serde_json::value::RawValue>> = serde_json::from_str(raw.get()).map_err(D::Error::custom)?;
+    let text = serde_json::to_string(&members).map_err(D::Error::custom)?;
+    serde_json::from_str(&text).map(Some).map_err(D::Error::custom)
 }
 
 impl Default for SearchFilter {
@@ -124,22 +187,35 @@ impl Default for SearchFilter {
             mine: false,
             executor: String::new(),
             creator: String::new(),
-            observer_mine: false,
-            observer: String::new(),
             status: SearchStatus::Any,
+            status_id: 0,
+            service_id: 0,
+            with_children: true,
+            type_id: 0,
             created_from: String::new(),
             created_to: String::new(),
             changed_from: String::new(),
             changed_to: String::new(),
             closed_from: String::new(),
             closed_to: String::new(),
-            include_archived: true,
-            status_id: 0,
-            service_id: 0,
-            with_children: true,
-            type_id: 0,
             saved_filter_id: 0,
+            include_archived: true,
+            limit: 500,
+            observer_mine: false,
+            observer: String::new(),
         }
+    }
+}
+
+/// Номера сервиса, типа, фильтра и статуса — того сервера: на другом это другие сущности (`ApplySettings` у C#). Слова, имена,
+/// даты, «Я» и предел остаются; «один статус» без номера — «любой».
+pub fn forget_account_ids(f: &mut SearchFilter) {
+    f.service_id = 0;
+    f.type_id = 0;
+    f.saved_filter_id = 0;
+    f.status_id = 0;
+    if f.status == SearchStatus::One {
+        f.status = SearchStatus::Any;
     }
 }
 

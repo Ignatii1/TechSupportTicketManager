@@ -38,7 +38,7 @@ const CS_ORDER: [&str; 25] = [
     "StatusOnMove",
 ];
 
-/// Первые 20 полей CS_ORDER — их прототип понимает; остальное лежит в `Settings::kept`.
+/// Первые 20 полей CS_ORDER и `LastSearch` — их прототип понимает; остальное лежит в `Settings::kept`.
 const UNDERSTOOD: usize = 20;
 
 /// Файл есть, но не прочитан (`_unread` у C#): первая запись отложит его в `.unread-…`. В сравнении не участвует: «те же
@@ -91,7 +91,9 @@ pub struct Settings {
     pub auto_export_dir: Option<String>,
     /// Охват на момент отметки (`AutoExportMarkReach`); None — Mine, как писала 0.21.
     pub auto_export_mark_reach: Option<crate::export::closed::ExportReach>,
-    /// Всё, что прототип не понимает, как прочитано: `LastSearch`, `ClaudeRelayEnabled`, `AllowIntraserviceWrite`,
+    /// Условия последнего поиска человека (`LastSearch`); None — не запоминали.
+    pub last_search: Option<crate::search::SearchFilter>,
+    /// Всё, что прототип не понимает, как прочитано: `ClaudeRelayEnabled`, `AllowIntraserviceWrite`,
     /// `AllowStatusWrite`, `StatusOnMove`, незнакомые поля; и null у `ClosedStatusNames`. Не трогать: пишется назад как есть.
     // ponytail: поля открытые, не приватные — `Settings { .., ..Settings::default() }` снаружи крейта иначе не собрать
     pub kept: BTreeMap<String, Value>,
@@ -122,6 +124,7 @@ impl Default for Settings {
             auto_export_seen: None,
             auto_export_dir: None,
             auto_export_mark_reach: None,
+            last_search: None,
             kept: BTreeMap::new(),
             unread: Unread::default(),
         }
@@ -176,8 +179,23 @@ fn stamp() -> String {
     chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
 }
 
+/// Значение поля: прочитанное как есть или условия поиска — у `Value` порядок членов не держится, а у C# он свой.
+enum Field<'a> {
+    Plain(Value),
+    Search(&'a crate::search::SearchFilter),
+}
+
+impl Serialize for Field<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Field::Plain(v) => v.serialize(s),
+            Field::Search(f) => f.serialize(s),
+        }
+    }
+}
+
 /// Объект с полями в заданном порядке: `serde_json::Map` без `preserve_order` их бы пересортировал.
-struct Ordered<'a>(Vec<(&'a str, Value)>);
+struct Ordered<'a>(Vec<(&'a str, Field<'a>)>);
 
 impl Serialize for Ordered<'_> {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -230,14 +248,18 @@ pub fn settings_json(s: &Settings) -> String {
         s.auto_export_mark_reach.map_or(Value::Null, reach),
         scope,
         Value::from(s.knowledge_dir.clone()),
-        kept("LastSearch", Value::Null),
+        Value::Null, // `LastSearch`: ниже, из `last_search`
         kept("ClaudeRelayEnabled", Value::Bool(false)),
         kept("AllowIntraserviceWrite", Value::Bool(false)),
         kept("AllowStatusWrite", Value::Bool(false)),
         kept("StatusOnMove", Value::Null),
     ];
-    let mut fields: Vec<(&str, Value)> = CS_ORDER.into_iter().zip(known).collect();
-    fields.extend(s.kept.iter().filter(|(k, _)| !CS_ORDER.contains(&k.as_str())).map(|(k, v)| (k.as_str(), v.clone())));
+    let mut fields: Vec<(&str, Field)> = CS_ORDER
+        .into_iter()
+        .zip(known)
+        .map(|(k, v)| (k, if let ("LastSearch", Some(f)) = (k, &s.last_search) { Field::Search(f) } else { Field::Plain(v) }))
+        .collect();
+    fields.extend(s.kept.iter().filter(|(k, _)| !CS_ORDER.contains(&k.as_str())).map(|(k, v)| (k.as_str(), Field::Plain(v.clone()))));
     serde_json::to_string_pretty(&Ordered(fields)).expect("Value сериализуется")
 }
 
@@ -322,6 +344,8 @@ struct File {
     auto_export_dir: Option<String>,
     #[serde(deserialize_with = "mark_reach")]
     auto_export_mark_reach: Option<crate::export::closed::ExportReach>,
+    #[serde(deserialize_with = "crate::search::last_search")]
+    last_search: Option<crate::search::SearchFilter>,
 }
 
 impl Default for File {
@@ -348,6 +372,7 @@ impl Default for File {
             auto_export_seen: None,
             auto_export_dir: None,
             auto_export_mark_reach: None,
+            last_search: None,
         }
     }
 }
@@ -414,7 +439,7 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
     let f: File = serde_json::from_str(&serde_json::to_string(&fields).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let mut kept: BTreeMap<String, Value> = fields
         .iter()
-        .filter(|(k, _)| !CS_ORDER[..UNDERSTOOD].contains(&k.as_str()))
+        .filter(|(k, _)| !CS_ORDER[..UNDERSTOOD].contains(&k.as_str()) && *k != "LastSearch")
         .filter_map(|(k, v)| Some((k.clone(), serde_json::from_str(v.get()).ok()?)))
         .collect();
     if fields.get("ClosedStatusNames").is_some_and(|v| v.get() == "null") {
@@ -441,6 +466,7 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         auto_export_seen: f.auto_export_seen,
         auto_export_dir: f.auto_export_dir,
         auto_export_mark_reach: f.auto_export_mark_reach,
+        last_search: f.last_search,
         kept,
         unread: Unread::default(),
     })

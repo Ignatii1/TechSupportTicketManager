@@ -21,8 +21,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use turn::Gate;
 pub use turn::Turn;
@@ -56,6 +56,32 @@ const STOPPED_BEFORE_START: &str = "Остановлено до начала —
 const STOPPED_WAITING: &str = "Остановлено, пока ждали другую выгрузку, — ничего не записано.";
 const CHECKING: &str = "Проверяю, что файлы на месте…";
 
+/// «Выгрузка пошла» (`started` у `InTurnAsync`): окно запоминает папку, только когда в неё что-то легло. Один раз за выгрузку —
+/// у первой заявки, чей файл верен или лёг с ошибкой вложения; из потока выгрузки.
+#[derive(Clone)]
+pub struct Started {
+    tell: Arc<dyn Fn() + Send + Sync>,
+    told: Arc<AtomicBool>,
+}
+
+impl Started {
+    pub fn new(tell: impl Fn() + Send + Sync + 'static) -> Started {
+        Started { tell: Arc::new(tell), told: Arc::default() }
+    }
+
+    fn tell(&self) {
+        if !self.told.swap(true, SeqCst) {
+            (self.tell)();
+        }
+    }
+}
+
+impl std::fmt::Debug for Started {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Started")
+    }
+}
+
 /// Паузы перед повторами сбойного запроса (сеть, 5xx): 2, 5 и 15 секунд (`RetryDelays`); и сколько ждать, прежде чем проверять,
 /// что записанные файлы на месте: антивирус удаляет не в ту же миллисекунду (`VanishWait`).
 #[derive(Clone, Debug)]
@@ -77,6 +103,8 @@ pub struct Options {
     pub listens: bool,
     /// Список файлов в папке вложений заявки (`FileList` C#): папку, что не читается, на Linux от root не устроить.
     pub list_files: fn(&Path) -> io::Result<Vec<PathBuf>>,
+    /// Что сделать, когда выгрузка пошла; None — ничего (автовыгрузка папку не запоминает).
+    pub started: Option<Started>,
 }
 
 impl Default for Options {
@@ -91,6 +119,7 @@ impl Default for Options {
             turn: Turn::shared(),
             listens: true,
             list_files: files::list_files,
+            started: None,
         }
     }
 }
@@ -424,6 +453,7 @@ impl Job<'_> {
         if self.track {
             locked(&self.current).insert(id);
         }
+        self.options.started.iter().for_each(Started::tell);
     }
 
     /// Файл заявки лёг, но верным ещё не стал (не скачалось вложение): выгрузка в папку пошла, а заявка — в ошибках (`Landed`).
@@ -431,6 +461,7 @@ impl Job<'_> {
         if self.track {
             locked(&self.errors).insert(id, error);
         }
+        self.options.started.iter().for_each(Started::tell);
     }
 
     /// Файл не записался; `path_blocked` — временный рядом записался, а подмена нет: мешает то, что лежит на месте самого файла.
@@ -989,7 +1020,7 @@ impl<'a> Job<'a> {
 
 /// Выгрузка `run` в свою очередь писать, с уборкой оборванных записей (`Job.Begin`): ждёт — так и говорит, а не молчит на
 /// «Начинаю…»; остановили до начала, пока ждала, в миг, когда очередь дали, или пока убирала, — дальше не идёт и ничего не пишет.
-/// Очередь отдаётся, чем бы всё ни кончилось (`InTurnAsync`; без `queue: false` и без `started` — окно папку не запоминает).
+/// Очередь отдаётся, чем бы всё ни кончилось (`InTurnAsync`; без `queue: false`; `started` — у `Options`).
 #[allow(clippy::too_many_arguments)]
 fn in_turn(
     client: &Client,
