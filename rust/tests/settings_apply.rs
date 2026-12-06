@@ -776,13 +776,15 @@ fn a_sync_pass_is_dropped_when_the_account_changed(jobs: &Jobs) {
     // `StillCurrent`: учётная запись другая — итог захода не применяется (данные не той учётной записи)
     let (env, gate) = sync_pass_in_flight("drop-sync-account", jobs);
     env.apply(|s| s.login = "другой".into());
-    release_and_deliver(&env, &gate);
+    env.app.window.set_sync_state("".into());
+    // ответ разобран окном, когда память захода вернулась и следующий заход можно начать (любая другая работа окна этого не
+    // делает); сам этот вызов и начинает следующий заход
+    gate.release.store(true, SeqCst);
+    until(jobs, "заход отброшен, память вернулась: следующий начат", || env.app.auto_sync_now());
     assert!(keys(&env.app, 0).is_empty() && env.file().is_empty(), "заявка 101 с ответа прежней учётной записи на доске не появилась");
     assert!(env.notes.borrow().is_empty(), "уведомления нет");
-    // заход не завис: память вернулась, следующий начнётся; список пропусков забыт (учётная запись другая) — это первый заход
-    // (`AutoSyncRules.Skip` без списка): открытая заявка вне доски уходит в пропуски, а не на доску
-    env.app.window.set_sync_state("".into());
-    assert!(env.app.auto_sync_now(), "после отброшенного захода следующий можно начать");
+    // список пропусков забыт (учётная запись другая) — это первый заход (`AutoSyncRules.Skip` без списка): открытая заявка вне
+    // доски уходит в пропуски, а не на доску
     until(jobs, "заход новой учётной записи применён", || !env.state().is_empty());
     assert!(env.file().is_empty(), "первый заход не добавляет заявку на доску");
     assert_eq!(env.on_disk().auto_sync_skip_ids, Some(vec![101]), "заявка 101 — в списке пропусков");
