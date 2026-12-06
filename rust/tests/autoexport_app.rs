@@ -588,7 +588,9 @@ impl Env {
     }
 
     fn pass(&self, ax: &mut AutoExport, at: Date) -> Option<String> {
-        ax.pass(&self.fake.client(), at, &AtomicBool::new(false), &fast())
+        let line = ax.pass(&self.fake.client(), at, &AtomicBool::new(false), &fast());
+        flush(ax, &self.settings, self.data.path());
+        line
     }
 
     /// Заход, что обязан дойти до итога.
@@ -633,6 +635,15 @@ impl Env {
 
     fn requests(&self) -> usize {
         self.fake.paths().len()
+    }
+}
+
+/// То, что делает окно после захода: отметка, что заход отдал (`take_unsent`), — в настройки и на диск (`settings.json`).
+fn flush(ax: &mut AutoExport, base: &Settings, dir: &Path) {
+    if let Some(mark) = ax.take_unsent() {
+        let mut settings = if dir.join("settings.json").exists() { read_settings(dir).0 } else { base.clone() };
+        mark.put_into(&mut settings);
+        settings.save(dir).unwrap();
     }
 }
 
@@ -861,11 +872,13 @@ fn the_first_pass_keeps_the_start_mark_before_any_request_and_a_failing_pass_doe
     let env = Env::new("first-mark", vec![]);
     let mut ax = env.export();
     let line = ax.pass(&dead(), now(), &AtomicBool::new(false), &fast());
+    flush(&mut ax, &env.settings, env.data.path());
     assert_eq!(line.as_deref(), Some(failed_line("12:00").as_str()));
     let week_ago = at(2026, 11, 19, 12, 0, 0);
     assert_eq!(env.mark(), Some(saved(&env, week_ago, &[])), "отметка начала записана, хотя заход не удался");
     let later = now() + Span::hours(3);
     let line = ax.pass(&dead(), later, &AtomicBool::new(false), &fast());
+    flush(&mut ax, &env.settings, env.data.path());
     assert_eq!(line.as_deref(), Some(failed_line("15:00").as_str()));
     assert_eq!(env.mark(), Some(saved(&env, week_ago, &[])), "и не ползёт вперёд, пока заходы не удаются");
 }
@@ -1029,22 +1042,7 @@ fn the_folder_is_kept_in_the_mark_as_typed_without_the_edge_spaces() {
     assert!(env.file_in(Path::new(&typed), 1).is_some(), "выгружено в эту папку");
 }
 
-#[test]
-fn a_mark_that_cannot_be_saved_is_logged_and_the_mark_in_memory_stays_right() {
-    // C# `KeepMark`: `LogSaveError` — «Не удалось сохранить settings.json: …» в лог; в памяти верно — до следующего раза
-    let env = Env::new("mark-unsaved", vec![T::mine(1).at(t0())]);
-    fs::create_dir(env.data.join("settings.json")).unwrap(); // на месте файла папка: подмена не выйдет
-    let mut ax = env.export();
-    let line = env.line(&mut ax, now());
-    assert_eq!(plain(&line), "база знаний: 12:00, выгружено 1", "заход прошёл, сколько бы ни не писалась отметка");
-    let log = env.log();
-    assert!(!log.is_empty() && log.iter().all(|l| l.starts_with("Не удалось сохранить settings.json: ")), "в логе: {log:?}");
-    env.fake.put(T::mine(2).at(t0() + min(1)));
-    let line = env.line(&mut ax, now() + min(5));
-    assert_eq!(env.since(), MARK_KEPT, "отметка в памяти — за первой заявкой, не с недели назад");
-    assert_eq!(plain(&line), "база знаний: 12:05, выгружено 1");
-    assert_eq!(env.fake.cards(1), 1, "первая не запрошена снова");
-}
+// «Не удалось сохранить settings.json» при записи отметки — путь окна (сохраняет оно), проверка — в `autosync_app.rs`.
 
 // =====================================================================================================================
 // Кто я и справочник статусов
@@ -1341,6 +1339,7 @@ fn a_pass_that_is_stopped_while_waiting_for_the_search_window_gives_up_and_says_
     let pass = thread::spawn(move || {
         let mut ax = AutoExport::new(&settings, &data, Some(data.clone()));
         let line = ax.pass(&client, now(), &stop2, &options);
+        flush(&mut ax, &settings, &data);
         done2.store(true, SeqCst);
         line
     });

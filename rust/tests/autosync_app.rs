@@ -268,6 +268,8 @@ struct Opts {
     skip: Option<Vec<i32>>,
     /// `AutoSyncAccount` в `settings.json` (и без списка): None при `skip` — эта учётная запись, без `skip` — не записана.
     skip_account: Option<String>,
+    /// Список в `settings.json` без учётной записи (`AutoSyncAccount` null), хотя `skip` задан.
+    no_stamp: bool,
     /// Прежний `autosync-rs.json` прототипа (до А1-2): номера и учётная запись в нём (None — эта).
     legacy_skip: Option<Vec<i32>>,
     legacy_account: Option<String>,
@@ -317,6 +319,7 @@ impl Env {
         let fill = |text: &str| text.replace("{KB}", &kb_path).replace("{ACCOUNT}", &account_of(&url)).replace("{URL}", &url);
         let stamp = match (o.skip_account.as_deref().map(fill), &o.skip) {
             (Some(account), _) => format!(r#","AutoSyncAccount":{}"#, serde_json::to_string(&account).unwrap()),
+            (None, Some(_)) if o.no_stamp => String::new(),
             (None, Some(_)) => format!(r#","AutoSyncAccount":{}"#, serde_json::to_string(&account_of(&url)).unwrap()),
             (None, None) => String::new(),
         };
@@ -1735,6 +1738,7 @@ fn the_start_keeps_every_decision_of_the_old_start_for_the_account_and_the_lists
                 tickets: mine_tickets(),
                 skip: list.map(<[i32]>::to_vec),
                 skip_account: account.map(who),
+                no_stamp: account.is_none(),
                 legacy_skip: own.map(|_| vec![7, 3]),
                 legacy_account: own.map(who),
                 ..Opts::default()
@@ -1776,6 +1780,16 @@ fn a_failed_save_of_the_list_logs_the_text_of_csharp_and_the_list_stays_right(jo
     fs::remove_dir(env.dir.join("settings.json")).unwrap();
     delete(150);
     assert_eq!(env.skip_state().0, Some(vec![5, 101, 150]), "в памяти список был верным: следующая запись несёт обе удалённые");
+}
+
+fn a_failed_save_of_the_export_mark_logs_the_text_of_csharp(jobs: &Jobs) {
+    // C# `KeepMark`: `LogSaveError` — «Не удалось сохранить settings.json: …»; заход при этом проходит
+    let env = Env::open("mark-unsaved", jobs, Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], export: true, ..Opts::default() });
+    fs::remove_file(env.dir.join("settings.json")).unwrap();
+    fs::create_dir(env.dir.join("settings.json")).unwrap();
+    assert!(env.app.auto_export_now());
+    until(jobs, "строка автовыгрузки в подсказке трея", || env.app.tray_tip().contains("база знаний"));
+    until(jobs, "строка C# в errors.log", || env.log().contains("Не удалось сохранить settings.json: "));
 }
 
 // ---------- сервер и состояние двух половин ----------
@@ -1985,6 +1999,7 @@ fn the_board_window_with_auto_sync() {
             a_mark_is_forgotten_after_the_move_when_the_export_is_off_or_the_account_is_another,
         ),
         ("А1-2. не записалось — строка C# и верный список", a_failed_save_of_the_list_logs_the_text_of_csharp_and_the_list_stays_right),
+        ("А1-2. отметка не записалась — строка C#", a_failed_save_of_the_export_mark_logs_the_text_of_csharp),
         (
             "А1-2. список и отметка — в одном settings.json, не затирают друг друга (автообновление первым)",
             the_sync_list_and_the_export_mark_live_in_one_settings_json_and_do_not_erase_each_other,
