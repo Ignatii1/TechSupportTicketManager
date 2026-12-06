@@ -29,6 +29,9 @@ pub fn check_writable(dir: &Path) -> Result<(), String> {
 pub fn prepare(dir: &Path, taken: Option<Owner>) -> Result<(Owner, Vec<Ticket>), Stop> {
     let owner = taken.ok_or(Stop::Quiet)?;
     check_writable(dir).map_err(Stop::Box)?;
-    let tickets = Store::new(dir).load().map_err(Stop::Box)?;
+    let tickets = Store::new(dir).load().map_err(|e| {
+        crate::journal::append(dir, &e); // как `LogError(ex)` до окна у C#; папка пишется — проба прошла
+        Stop::Box(e)
+    })?;
     Ok((owner, tickets))
 }

@@ -41,15 +41,15 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| ".".into());
     // порядок как у `App.OnStartup`: мьютекс → проба записи → `tickets.json`; доска своя, пока жив `owner`. Второй запуск
     // выходит молча, остальное — окном с причиной: доски «только для чтения» здесь больше нет
-    let owner = match ticketboard::startup::prepare(&dir, ticketboard::single::take()) {
-        Ok((owner, _)) => owner, // карточки читает и `App::open`: `prepare` нужна ради отложенного битого файла и причин
+    let (owner, tickets) = match ticketboard::startup::prepare(&dir, ticketboard::single::take()) {
+        Ok(started) => started,
         Err(ticketboard::startup::Stop::Quiet) => return Ok(()),
         Err(ticketboard::startup::Stop::Box(text)) => {
             fail(&text);
             return Ok(());
         }
     };
-    let app = Rc::new(App::open(&dir, true)?);
+    let app = Rc::new(App::open_with(&dir, true, tickets)?);
     app.startup_stage("до main", started);
     app.startup_stage("доска и окна", since_start());
     let _owner = owner; // до конца `run`: после записи доски

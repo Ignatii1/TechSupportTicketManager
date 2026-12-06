@@ -298,12 +298,23 @@ impl App {
     /// своя (`single::take`): правки пишутся; иначе только чтение. С 0.9.1 `main.rs` при занятой доске не запускается и
     /// всегда передаёт true — false дают только проверки режима «только чтение» (тот же, что при непрочитанном файле).
     pub fn open(dir: &Path, owner: bool) -> Result<App, slint::PlatformError> {
+        let store = Store::new(dir);
+        // доска «только чтение» битый файл не откладывает: переносит его хозяин с мьютексом
+        App::open_loaded(dir, owner, if owner { store.load() } else { store.load_readonly() })
+    }
+
+    /// `open` с карточками, что уже прочитал `startup::prepare`: `tickets.json` при запуске читается один раз.
+    pub fn open_with(dir: &Path, owner: bool, tickets: Vec<Ticket>) -> Result<App, slint::PlatformError> {
+        App::open_loaded(dir, owner, Ok(tickets))
+    }
+
+    fn open_loaded(dir: &Path, owner: bool, loaded: Result<Vec<Ticket>, String>) -> Result<App, slint::PlatformError> {
         let window = MainWindow::new()?;
         let capture = CaptureWindow::new()?;
         let finder = SearchWindow::new()?;
         let started = Instant::now();
         let store = Store::new(dir);
-        let (board, loaded, unread) = match store.load() {
+        let (board, loaded, unread) = match loaded {
             Ok(tickets) => {
                 let n = tickets.len();
                 let took = started.elapsed().as_millis();
@@ -428,6 +439,18 @@ impl App {
             let Ok(client) = st.client.clone() else { return false };
             (client, st.export.clone(), st.export_stop.clone(), st.export_options.clone())
         };
+        // начало «неделя назад» — в settings.json до захода: пишет окно, заход ничего не пишет. Замок занят — заход идёт, а
+        // значит, отметка у него уже есть
+        let start = match export.try_lock() {
+            Ok(mut guard) => guard.start_mark(now()),
+            Err(TryLockError::Poisoned(e)) => e.into_inner().start_mark(now()),
+            Err(TryLockError::WouldBlock) => None,
+        };
+        if let Some(mark) = start {
+            let mut st = state.borrow_mut();
+            mark.put_into(&mut st.settings);
+            autosync::save_settings(&mut st);
+        }
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         // замок берёт поток (его хранитель не переходит между потоками), а окну он сообщает, взял ли: ответ — не от времени
         let (started, answer) = std::sync::mpsc::channel();

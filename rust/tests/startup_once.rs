@@ -6,6 +6,7 @@
 mod common;
 
 use common::window::install;
+use slint::Model;
 use std::fs;
 use ticketboard::app::App;
 use ticketboard::board::{Board, Ticket};
@@ -39,6 +40,6 @@ fn the_board_shows_the_tickets_prepare_returned_even_if_the_file_changed_after()
     titles.sort();
     assert_eq!(titles, ["Монитор", "Принтер"], "на доске — карточки, что вернула prepare");
     drop(app);
-    drop(owner);
+    let _released = owner; // мьютекс отпускается в конце проверки (на Linux у `Owner` нет `Drop` — clippy против `drop`)
     fs::remove_dir_all(&dir).unwrap();
 }

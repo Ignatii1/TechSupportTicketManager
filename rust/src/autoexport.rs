@@ -185,6 +185,18 @@ impl AutoExport {
         self.unsent.take()
     }
 
+    /// Отметка начала для захода, у которого отметки ещё нет (первый заход, другая папка или охват): «неделя назад» решается
+    /// и записывается до захода — окно кладёт её в `settings.json` сразу (`KeepMark` → `TrySave` у C#): выход посреди захода
+    /// иначе сдвинул бы начало вперёд. Заход начнёт с неё же. Нет нужды в заходе — `None`.
+    pub fn start_mark(&mut self, now: Date) -> Option<SavedMark> {
+        let reach = self.settings.auto_export_reach;
+        if self.mark.is_some() || !self.can_run(true) || !due(reach, self.rest, now) {
+            return None;
+        }
+        self.keep_mark(ExportMark::start(now), reach);
+        self.take_unsent()
+    }
+
     /// Автовыгрузка может идти (`ExportCanRun`): включена, автообновление не на нуле, сервер задан; и доска пишется —
     /// иначе прототип нигде ничего не пишет.
     pub fn can_run(&self, has_client: bool) -> bool {

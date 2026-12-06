@@ -37,6 +37,15 @@ impl Store {
 
     /// `load` с заменяемым чтением и паузой (шов проверок: «занят» и «нет доступа» под root не воспроизвести).
     pub fn load_with(&self, read: &dyn Fn(&Path) -> std::io::Result<Vec<u8>>, pause: Duration) -> Result<Vec<Ticket>, String> {
+        self.load_from(read, pause, true)
+    }
+
+    /// Чтение доски «только чтение»: то же, но битый файл не откладывается — она ничего не пишет и не переносит.
+    pub fn load_readonly(&self) -> Result<Vec<Ticket>, String> {
+        self.load_from(&|p| std::fs::read(p), READ_PAUSE, false)
+    }
+
+    fn load_from(&self, read: &dyn Fn(&Path) -> std::io::Result<Vec<u8>>, pause: Duration, may_move: bool) -> Result<Vec<Ticket>, String> {
         let file = self.file();
         if file.is_dir() {
             return Err(format!("tickets.json — папка, а не файл: {}", file.display()));
@@ -61,6 +70,7 @@ impl Store {
         }
         match parse_tickets(&text) {
             Ok(tickets) => Ok(tickets),
+            Err(_) if !may_move => Ok(Vec::new()),
             Err(_) => {
                 // не доска: откладываем как был (имя на эту секунду занято — поверх), доска начинается пустой
                 let aside = self.dir.join(format!("tickets.json.corrupt-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));

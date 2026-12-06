@@ -442,15 +442,15 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
     })
 }
 
-/// Читает файл: три попытки через 200 мс (антивирус или синхронизация держат его в момент запуска), UTF-8 с заменой
-/// и без метки, как `File.ReadAllText`.
-fn read_text(path: &Path) -> std::io::Result<String> {
+/// Читает файл: три попытки через `pause` (антивирус или синхронизация держат его в момент запуска), кодировка и метка — как
+/// у `File.ReadAllText` (UTF-8, UTF-16, UTF-32 по метке). «Нет доступа» не повторяется: у C# это не `IOException`.
+fn read_text(path: &Path, read: &dyn Fn(&Path) -> std::io::Result<Vec<u8>>, pause: Duration) -> std::io::Result<String> {
     let mut attempt = 1;
     loop {
-        match std::fs::read(path) {
-            Ok(bytes) => return Ok(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string()),
-            Err(e) if attempt >= 3 => return Err(e),
-            Err(_) => std::thread::sleep(Duration::from_millis(200)),
+        match read(path) {
+            Ok(bytes) => return Ok(crate::intraservice::charset::decode(&bytes, None)),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied || attempt >= 3 => return Err(e),
+            Err(_) => std::thread::sleep(pause),
         }
         attempt += 1;
     }
@@ -460,15 +460,20 @@ fn read_text(path: &Path) -> std::io::Result<String> {
 /// (`.corrupt-…`), по умолчанию и файл с ними; не прочитан — по умолчанию и пометка «не затирать», первая запись отложит
 /// старый файл. Второе — почему так, пусто — всё в порядке.
 pub fn load_settings(dir: &Path) -> (Settings, String) {
-    load(dir, true)
+    load_settings_with(dir, &|p| std::fs::read(p), Duration::from_millis(200))
+}
+
+/// `load_settings` с заменяемым чтением и паузой (шов проверок, как `Store::load_with`).
+pub fn load_settings_with(dir: &Path, read: &dyn Fn(&Path) -> std::io::Result<Vec<u8>>, pause: Duration) -> (Settings, String) {
+    load(dir, true, read, pause)
 }
 
 /// То же чтение для доски «только чтение»: ничего не пишет и не откладывает.
 pub fn read_settings(dir: &Path) -> (Settings, String) {
-    load(dir, false)
+    load(dir, false, &|p| std::fs::read(p), Duration::from_millis(200))
 }
 
-fn load(dir: &Path, may_write: bool) -> (Settings, String) {
+fn load(dir: &Path, may_write: bool, read: &dyn Fn(&Path) -> std::io::Result<Vec<u8>>, pause: Duration) -> (Settings, String) {
     let path = dir.join("settings.json");
     let defaults = |problem: String| {
         let mut s = Settings::default();
@@ -482,7 +487,7 @@ fn load(dir: &Path, may_write: bool) -> (Settings, String) {
         return defaults(String::new());
     }
     // в тексте проблемы суть — первой: уведомление режется с конца
-    let text = match read_text(&path) {
+    let text = match read_text(&path, read, pause) {
         Ok(text) => text,
         Err(e) => {
             return unread(format!(
