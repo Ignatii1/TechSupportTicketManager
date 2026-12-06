@@ -1,0 +1,118 @@
+//! Настройки, применённые на лету: то же и в том же порядке, что `App.ApplySettings` и `MainViewModel.ApplySettings` у C#
+//! (`App.xaml.cs`, `MainViewModel.cs`, `QuickCaptureViewModel.cs`, `SearchViewModel.cs`). Окно «Настройки» уже записало файл;
+//! здесь пишется только то, что пишет и C#: учётная запись в настройках и забытая отметка выгрузки.
+
+use super::autosync::save_settings;
+use super::*;
+use crate::autosync::skip;
+use crate::settings::form::account_changed;
+
+impl App {
+    /// Как собирать клиента из настроек (проверки — вместо DPAPI: на Linux пароль не расшифровать); None — клиента нет.
+    pub fn use_client_maker(&self, make: impl Fn(&Settings) -> Option<intraservice::Client> + 'static) {
+        self.state.borrow_mut().client_maker = Some(Rc::new(make));
+    }
+
+    /// Кого позвать после того, как приложение применило настройки (main.rs: таймер, клавиша, предупреждение об http): один
+    /// вызов на каждое применение, доска к этому часу уже новая.
+    pub fn on_settings_applied(&self, host: impl Fn(&Settings) + 'static) {
+        self.state.borrow_mut().applied = Some(Rc::new(host));
+    }
+
+    /// Клиент Интрасервиса есть (адрес, логин и пароль заданы и пароль расшифровался): main.rs по нему решает, предупреждать ли об http.
+    pub fn has_client(&self) -> bool {
+        self.state.borrow().client.is_ok()
+    }
+
+    /// Новые настройки (окно их уже записало) — в работу сразу, без перезапуска.
+    pub fn apply_settings(&self, new: Settings) {
+        let account_moved = {
+            let mut guard = self.state.borrow_mut();
+            let st = &mut *guard;
+            let old = std::mem::replace(&mut st.settings, new);
+            let account_moved = account_changed(&old, &st.settings);
+            // клиент — из новых настроек, один раз
+            st.client = match &st.client_maker {
+                Some(make) => make(&st.settings).map(Arc::new).ok_or_else(|| NO_API.to_string()),
+                None => client_for(st.journal.as_deref(), &st.settings),
+            };
+            self.window.set_can_check(st.settings.has_api());
+            st.sync.generation += 1; // «кто я» — заново, и у захода, что идёт сейчас
+            if let Some(memory) = &mut st.sync.memory {
+                memory.me = None;
+            }
+            st.parser = LinkParser::new(&st.settings.id_pattern);
+            st.capture.forget_lookup();
+            // сменили адрес или логин — переписка и свежесть карточек прежнего сервера не годятся
+            st.card_read.clear();
+            st.conversations.clear();
+            let cleared = App::forget_account(st);
+            // выключили выгрузку — отметку забываем: включат — неделя назад, как обещает подсказка
+            if !st.settings.auto_export_closed && st.settings.auto_export_since.is_some() {
+                autoexport::forget_mark(&mut st.settings);
+                save_settings(st);
+            }
+            // заход автовыгрузки, что ещё идёт, не нужен, если выгрузка не может идти или учётная запись или папка другие
+            let moved = account_moved || !autoexport::same_folder(&old.knowledge_dir, &st.settings.knowledge_dir, &st.data_dir);
+            if moved || !export_can_run(st) {
+                st.export_stop.store(true, Ordering::SeqCst);
+                st.export_stop = Arc::default();
+            }
+            // ponytail: состояние выгрузки (кто я, «не мои», сбои, отдых зеркала) начинается заново — у C# оно живёт дольше; цена —
+            // один лишний круг после сохранения настроек
+            st.export = Arc::new(Mutex::new(AutoExport::new(&st.settings, &st.data_dir, st.journal.clone())));
+            if !export_can_run(st) {
+                st.export_line.clear();
+            }
+            if st.settings.auto_sync_minutes <= 0 || st.client.is_err() {
+                st.sync.last = Default::default(); // прежнее «обновлено» уже ни к чему
+            }
+            App::refresh_in(st, now());
+            App::show_panel_in(&self.window, st, false);
+            App::show_sync_state(&self.window, st);
+            st.dirty |= cleared;
+            if let Some(show) = st.tray_sink.clone() {
+                show(&autoexport::tray_tip(&st.export_line));
+            }
+            account_moved
+        };
+        if self.state.borrow().dirty {
+            App::changed_all(&self.window, &self.state, &self.save_timer, Scope::Nothing, &[""]);
+        }
+        if account_moved {
+            self.forget_found();
+        }
+        // открытая переписка — заново, не дожидаясь паузы (`LoadComments(SelectedTicket)`)
+        let selected = self.window.get_selected_key().to_string();
+        if !selected.is_empty() {
+            App::quiet_read(&self.window, &self.state, &self.inbox, &selected, false);
+        }
+        let (host, settings) = {
+            let st = self.state.borrow();
+            (st.applied.clone(), st.settings.clone())
+        };
+        if let Some(host) = host {
+            host(&settings);
+        }
+    }
+
+    /// Правило учётной записи: чужая «была моей», пропуски и отметка выгрузки забываются; новая — в настройки и, если адрес
+    /// задан, на диск (не прочитанный при запуске `settings.json` так не затереть). Возвращает, менялась ли доска.
+    fn forget_account(st: &mut State) -> bool {
+        let stamp = st.settings.auto_sync_account.clone();
+        let mut changed = false;
+        if skip::apply_account(&mut st.settings) {
+            let keys: Vec<String> = st.board.all().filter(|t| t.assigned_to_me.is_some()).map(|t| t.id.clone()).collect();
+            changed = !keys.is_empty();
+            for key in &keys {
+                if let Some(t) = st.board.find_mut(key) {
+                    t.assigned_to_me = None;
+                }
+            }
+        }
+        if st.settings.auto_sync_account != stamp && !st.settings.base_url.trim().is_empty() {
+            save_settings(st);
+        }
+        changed
+    }
+}

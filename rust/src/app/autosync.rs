@@ -25,6 +25,14 @@ pub(super) struct AutoSync {
     pub notify_failed: bool,
     /// После применения захода — заход автовыгрузки (тик таймера).
     pub export_after: bool,
+    /// Сколько раз применяли настройки: заход, начатый раньше, «кто я» берёт заново (`_me = null`).
+    pub generation: u64,
+}
+
+/// Под чем начат заход автообновления (`StillCurrent`).
+pub(super) struct Started {
+    pub account: String,
+    pub generation: u64,
 }
 
 impl Default for AutoSync {
@@ -36,6 +44,7 @@ impl Default for AutoSync {
             notify: Rc::new(|_| false),
             notify_failed: false,
             export_after: false,
+            generation: 0,
         }
     }
 }
@@ -103,7 +112,7 @@ impl App {
 
     /// Начать заход: снимок доски — здесь, запросы — в потоке; ответ — `Message::AutoSynced`.
     pub(super) fn start_sync(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, then_export: bool) -> bool {
-        let (client, snap, closed, mut memory) = {
+        let (client, snap, closed, mut memory, started) = {
             let mut st = state.borrow_mut();
             if !can_sync(&st) || st.importing || st.refreshing {
                 return false;
@@ -111,12 +120,13 @@ impl App {
             let Ok(client) = st.client.clone() else { return false };
             let Some(memory) = st.sync.memory.take() else { return false };
             st.sync.export_after = then_export;
-            (client, Snapshot::of(&st.board, &w.get_selected_key()), st.settings.closed_names(), memory)
+            let started = Started { account: autoexport::account_key(&st.settings), generation: st.sync.generation };
+            (client, Snapshot::of(&st.board, &w.get_selected_key()), st.settings.closed_names(), memory, started)
         };
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
             let fetched = read::fetch(&client, &snap, &closed, &mut memory, now());
-            post(&inbox, &weak, Message::AutoSynced(Box::new((fetched, memory))));
+            post(&inbox, &weak, Message::AutoSynced(Box::new((fetched, memory, started))));
         });
         true
     }
@@ -127,8 +137,25 @@ impl App {
         state: &Rc<RefCell<State>>,
         inbox: &Arc<Mutex<Vec<Message>>>,
         timer: &Rc<Timer>,
-        (fetched, mut memory): (Fetched, Memory),
+        (fetched, mut memory, started): (Fetched, Memory, Started),
     ) {
+        // настройки применили, пока шёл заход: «кто я» — заново; учётная запись другая или автообновление выключили — итог не
+        // про эту доску, память возвращается, больше ничего (`StillCurrent`)
+        {
+            let mut st = state.borrow_mut();
+            if started.generation != st.sync.generation {
+                memory.me = None;
+            }
+            if !(can_sync(&st) && autoexport::account_key(&st.settings) == started.account) {
+                st.sync.memory = Some(memory);
+                let export = std::mem::take(&mut st.sync.export_after);
+                drop(st);
+                if export {
+                    App::start_auto_export(w, state, inbox);
+                }
+                return;
+            }
+        }
         let selected = w.get_selected_key().to_string();
         let (applied, note, reread) = {
             let mut guard = state.borrow_mut();

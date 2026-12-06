@@ -116,13 +116,7 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     // периоду автообновления; сначала заход автообновления, после него — автовыгрузки (нет сервера, оба выключены, доска
     // только для чтения — таймера нет)
     let auto = Rc::new(Timer::default());
-    if let Some(every) = app.auto_every() {
-        let (runner, timer) = (app.clone(), auto.clone());
-        auto.start(TimerMode::Repeated, FIRST_PASS, move || {
-            runner.auto_tick();
-            timer.set_interval(every); // первый заход был один — дальше по периоду
-        });
-    }
+    arm_auto(&app, &auto);
     // уведомление автообновления — у значка трея; щелчок — доска на экране, потом действие (`App.Notify` у C#)
     let weak = app.window.as_weak();
     app.use_notify(move |note| {
@@ -139,19 +133,54 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
         )
     });
 
+    // клавиша: менеджер живёт, пока клавиша занята; новую берём после того, как прежний снят (его `Drop` снимает клавишу)
     #[cfg(windows)]
-    let _hotkey = match hotkey::register(&app) {
+    let hotkey = Rc::new(std::cell::RefCell::new(match hotkey::register(&app) {
         Ok(h) => Some(h),
         Err(e) => {
             app.add_notice(&e);
             None
         }
-    };
+    }));
+
+    // настройки применены (окно «Настройки»): таймер заново, клавиша заново, предупреждение об http — как `App.ApplySettings`
+    let (weak_app, auto) = (Rc::downgrade(&app), auto.clone());
+    #[cfg(windows)]
+    let hotkey = hotkey.clone();
+    app.on_settings_applied(move |settings| {
+        let Some(app) = weak_app.upgrade() else { return };
+        arm_auto(&app, &auto);
+        #[cfg(windows)]
+        {
+            hotkey.borrow_mut().take();
+            match hotkey::register(&app) {
+                Ok(h) => *hotkey.borrow_mut() = Some(h),
+                Err(e) => {
+                    ticketboard::notify::show("Хоткей не работает", &format!("{e}\nПоменяй хоткей в настройках"), Box::new(|| {}));
+                }
+            }
+        }
+        if app.has_client() && settings.base_url.trim().to_lowercase().starts_with("http://") {
+            ticketboard::notify::show("Интрасервис по http", "Пароль передаётся открытым текстом. Лучше адрес https://", Box::new(|| {}));
+        }
+    });
 
     app.startup_stage("трей и клавиша", since_start());
     slint::run_event_loop_until_quit()?;
     app.finish(); // заход бросает работу, пришедшее от потоков разобрано (отметка выгрузки), правки последних 600 мс записаны
     Ok(())
+}
+
+/// Таймер автообновления и автовыгрузки заново: первый заход через 15 с, дальше — по периоду; нечему идти — таймера нет.
+fn arm_auto(app: &Rc<App>, auto: &Rc<Timer>) {
+    auto.stop();
+    if let Some(every) = app.auto_every() {
+        let (runner, timer) = (app.clone(), auto.clone());
+        auto.start(TimerMode::Repeated, FIRST_PASS, move || {
+            runner.auto_tick();
+            timer.set_interval(every); // первый заход был один — дальше по периоду
+        });
+    }
 }
 
 #[cfg(windows)]

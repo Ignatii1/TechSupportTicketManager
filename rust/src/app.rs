@@ -16,6 +16,7 @@ use crate::{
     sync,
 };
 
+mod apply;
 mod autosync;
 mod conversations;
 mod dialog;
@@ -64,6 +65,8 @@ enum Message {
     AutoExport {
         line: Option<String>,
         mark: Option<autoexport::SavedMark>,
+        /// Под чем заход начат: итог другой учётной записи или папки уже ни к чему (`StillExporting`).
+        started: ExportStart,
     },
     Imported(Box<intraservice::MyOpen>),
     Refreshed(Box<Refreshed>),
@@ -83,7 +86,13 @@ enum Message {
         asked: Instant,
     },
     /// Заход автообновления прочитан (`app/autosync.rs`): что прочитал и его память.
-    AutoSynced(Box<(crate::autosync::Fetched, crate::autosync::Memory)>),
+    AutoSynced(Box<(crate::autosync::Fetched, crate::autosync::Memory, autosync::Started)>),
+}
+
+/// Под чем начат заход автовыгрузки: учётная запись и папка из настроек (`StillExporting`).
+struct ExportStart {
+    account: String,
+    folder: String,
 }
 
 /// Что перерисовать после правки: ничего (ссылка, описание — на карточке их нет), одну карточку, всю доску (перенос,
@@ -100,6 +109,12 @@ fn post(inbox: &Arc<Mutex<Vec<Message>>>, weak: &slint::Weak<MainWindow>, messag
     inbox.lock().unwrap_or_else(|e| e.into_inner()).push(message);
     let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver());
 }
+
+/// Как собрать клиента из настроек.
+type ClientMaker = Rc<dyn Fn(&Settings) -> Option<intraservice::Client>>;
+
+/// Кому сказать, что настройки применены.
+type AppliedSink = Rc<dyn Fn(&Settings)>;
 
 /// Показать подсказку трея.
 type TraySink = Rc<dyn Fn(&str)>;
@@ -171,6 +186,10 @@ struct State {
     conversations: conversations::Conversations,
     /// Чем открывать ссылку: оболочка Windows (`open_url`); проверки подменяют.
     opener: Rc<dyn Fn(&str)>,
+    /// Как собрать клиента из настроек: по умолчанию — `client_for`; проверки подменяют (пароль DPAPI на Linux не расшифровать).
+    client_maker: Option<ClientMaker>,
+    /// Кому сказать, что настройки применены (main.rs: таймер, клавиша, предупреждение об http).
+    applied: Option<AppliedSink>,
 }
 
 /// Карточку начали читать (⟳, тихое чтение): когда и какая отметка была до того — не прочиталась, вернётся прежняя.
@@ -387,6 +406,8 @@ impl App {
             sync: autosync::AutoSync::default(),
             conversations: Default::default(),
             opener: Rc::new(open_url),
+            client_maker: None,
+            applied: None,
         };
         // перенос прежних файлов, список «не возвращать на доску», смена учётной записи — только у своей доски с прочитанными
         // настройками: настройки по умолчанию — не «другая учётная запись»; отметку автовыгрузка берёт уже после этого
@@ -439,6 +460,10 @@ impl App {
             let Ok(client) = st.client.clone() else { return false };
             (client, st.export.clone(), st.export_stop.clone(), st.export_options.clone())
         };
+        let began = {
+            let st = state.borrow();
+            ExportStart { account: autoexport::account_key(&st.settings), folder: st.settings.knowledge_dir.trim().to_string() }
+        };
         // начало «неделя назад» — в settings.json до захода: пишет окно, заход ничего не пишет. Замок занят — заход идёт, а
         // значит, отметка у него уже есть
         let start = match export.try_lock() {
@@ -468,7 +493,7 @@ impl App {
             let mark = export.take_unsent();
             drop(export);
             if line.is_some() || mark.is_some() {
-                post(&inbox, &weak, Message::AutoExport { line, mark });
+                post(&inbox, &weak, Message::AutoExport { line, mark, started: began });
             }
         });
         answer.recv().unwrap_or(false)
@@ -520,8 +545,9 @@ impl App {
 
     /// Другой клиент Интрасервиса (проверки — поддельный сервер; None — API нет): как `ApplySettings`.
     pub fn use_client(&self, client: Option<intraservice::Client>) {
+        // шов проверок: поиск забывается всегда; настройки применяет `apply_settings` — он забывает только при смене учётной записи
         let mut st = self.state.borrow_mut();
-        st.client = client.map(Arc::new).ok_or_else(|| "API не настроен: адрес, логин и пароль — в настройках TicketBoard".to_string());
+        st.client = client.map(Arc::new).ok_or_else(|| NO_API.to_string());
         st.capture.forget_lookup();
         st.card_read.clear(); // свежесть — у прежнего сервера
         drop(st);
@@ -967,9 +993,13 @@ impl App {
                 state.borrow_mut().capture.answer(generation, result);
                 App::show_capture_in_window(c, &state.borrow());
             }
-            Message::AutoExport { line, mark } => {
+            Message::AutoExport { line, mark, started } => {
                 let sink = {
                     let mut st = state.borrow_mut();
+                    // выгрузку выключили, учётная запись или папка другие — итог захода уже ни к чему (`StillExporting`)
+                    if !still_exporting(&st, &started) {
+                        return;
+                    }
                     // `settings.json` пишет одно окно: заход отдал отметку сюда (`KeepMark`)
                     if let Some(mark) = mark {
                         mark.put_into(&mut st.settings);
@@ -1167,11 +1197,25 @@ impl App {
     }
 }
 
+const NO_API: &str = "API не настроен: адрес, логин и пароль — в настройках TicketBoard";
+
+/// Итог захода автовыгрузки ещё нужен: выгрузка может идти, учётная запись и папка те же (`StillExporting`).
+fn still_exporting(st: &State, started: &ExportStart) -> bool {
+    export_can_run(st)
+        && autoexport::account_key(&st.settings) == started.account
+        && autoexport::same_folder(st.settings.knowledge_dir.trim(), &started.folder, &st.data_dir)
+}
+
+/// Автовыгрузка может идти (`ExportCanRun`): включена, автообновление не на нуле, клиент есть, доска пишется.
+fn export_can_run(st: &State) -> bool {
+    st.settings.auto_export_closed && st.settings.auto_sync_minutes > 0 && st.client.is_ok() && st.journal.is_some()
+}
+
 /// Клиент Интрасервиса из настроек: пароль расшифровывается DPAPI; не настроен или не расшифровался — почему. Ответы,
 /// которые не разобрались, — в `errors.log`, когда доска своя.
 fn client_for(journal: Option<&Path>, settings: &Settings) -> Result<Arc<intraservice::Client>, String> {
     if !settings.has_api() {
-        return Err("API не настроен: адрес, логин и пароль — в настройках TicketBoard".into());
+        return Err(NO_API.into());
     }
     let password = dpapi::unprotect(&settings.password_protected)?;
     let client = intraservice::Client::new(&settings.base_url, &settings.login, &password, READ_TIMEOUT);
