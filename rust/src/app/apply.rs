@@ -47,6 +47,9 @@ impl App {
             st.card_read.clear();
             st.conversations.clear();
             let cleared = App::forget_account(st);
+            if account_moved {
+                st.export_line.clear(); // строка прежней учётной записи в подсказке трея ни к чему (`ForgetExport`)
+            }
             // выключили выгрузку — отметку забываем: включат — неделя назад, как обещает подсказка
             if !st.settings.auto_export_closed && st.settings.auto_export_since.is_some() {
                 autoexport::forget_mark(&mut st.settings);

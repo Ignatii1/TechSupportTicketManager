@@ -1254,7 +1254,15 @@ fn remember_folder(st: &mut State, dir: &str) -> String {
     {
         note.push_str("\nАвтовыгрузка теперь тоже пишет в эту папку (папка у них общая) и начнёт здесь с недели назад.");
     }
-    st.settings.knowledge_dir = setting.to_string();
+    let old = std::mem::replace(&mut st.settings.knowledge_dir, setting.to_string());
+    // автовыгрузка берёт папку из настроек на каждом заходе, а отметку другой папки забывает (`AutoExportAsync`): состояние
+    // выгрузки — заново, а заход, что идёт в прежнюю папку, остановлен (его итог всё равно отбросит `still_exporting`)
+    // ponytail: как при сохранении настроек — отдых зеркала и «не мои» начинаются заново, цена — один лишний круг
+    if !autoexport::same_folder(&old, setting, &st.data_dir) {
+        st.export_stop.store(true, Ordering::SeqCst);
+        st.export_stop = Arc::default();
+        st.export = Arc::new(Mutex::new(AutoExport::new(&st.settings, &st.data_dir, st.journal.clone())));
+    }
     // ponytail: запись — как `autosync::save_settings` (один писатель, это окно), но с текстом ошибки для итога; общий
     // `save_settings` отдаёт только «вышло или нет»
     if st.store.is_some()

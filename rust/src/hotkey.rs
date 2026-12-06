@@ -87,3 +87,19 @@ pub fn parse(text: &str) -> Option<(Mods, Key)> {
 pub fn not_understood(text: &str) -> String {
     format!("Не понял хоткей «{text}». Пример: Ctrl+Shift+Space")
 }
+
+/// Номер зарегистрированной сейчас клавиши. Обработчик событий `global-hotkey` ставится один раз на процесс (второй
+/// `set_event_handler` — тихий no-op), поэтому он спрашивает этот общий номер, а каждая регистрация его обновляет.
+#[derive(Debug, Default)]
+pub struct Route(std::sync::atomic::AtomicU64);
+
+impl Route {
+    pub fn set(&self, id: u32) {
+        // +1: ноль — «ничего не зарегистрировано»
+        self.0.store(u64::from(id) + 1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_ours(&self, id: u32) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) == u64::from(id) + 1
+    }
+}

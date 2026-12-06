@@ -66,6 +66,8 @@ enum Message {
     AutoExport {
         line: Option<String>,
         mark: Option<autoexport::SavedMark>,
+        /// Флаг остановки захода: подняли (выгрузку выключили) — итог не пишется (`!stop.IsCancellationRequested`).
+        stop: Arc<AtomicBool>,
         /// Под чем заход начат: итог другой учётной записи или папки уже ни к чему (`StillExporting`).
         started: ExportStart,
     },
@@ -94,6 +96,15 @@ enum Message {
 struct ExportStart {
     account: String,
     folder: String,
+}
+
+/// Снимает «заход идёт», как бы поток ни кончил.
+struct BusyGuard(Arc<AtomicBool>);
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Что перерисовать после правки: ничего (ссылка, описание — на карточке их нет), одну карточку, всю доску (перенос,
@@ -185,6 +196,8 @@ struct State {
     export: Arc<Mutex<AutoExport>>,
     /// Выход: заход бросает работу и итога не пишет.
     export_stop: Arc<AtomicBool>,
+    /// Заход автовыгрузки идёт: заходы не накладываются и когда состояние выгрузки пересобрали (`_autoExporting`).
+    export_busy: Arc<AtomicBool>,
     /// Настройки выгрузки окна и автовыгрузки: по умолчанию — боевые; проверки подменяют (`use_export_options`).
     export_options: crate::export::run::Options,
     /// Итог последнего захода — вторая строка подсказки трея.
@@ -389,6 +402,7 @@ impl App {
         let mut st = State {
             export: export_of(&settings, journal.clone()),
             export_stop: Arc::default(),
+            export_busy: Arc::default(),
             export_options: crate::export::run::Options::default(),
             export_line: String::new(),
             tray_sink: None,
@@ -479,10 +493,13 @@ impl App {
 
     /// Начать заход автовыгрузки (`auto_export_now`, `auto_tick` после захода автообновления).
     fn start_auto_export(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) -> bool {
-        let (client, export, stop, options) = {
+        let (client, export, stop, options, busy) = {
             let st = state.borrow();
             let Ok(client) = st.client.clone() else { return false };
-            (client, st.export.clone(), st.export_stop.clone(), st.export_options.clone())
+            if st.export_busy.load(Ordering::SeqCst) {
+                return false;
+            }
+            (client, st.export.clone(), st.export_stop.clone(), st.export_options.clone(), st.export_busy.clone())
         };
         let began = {
             let st = state.borrow();
@@ -503,7 +520,9 @@ impl App {
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         // замок берёт поток (его хранитель не переходит между потоками), а окну он сообщает, взял ли: ответ — не от времени
         let (started, answer) = std::sync::mpsc::channel();
+        busy.store(true, Ordering::SeqCst); // снимает поток, когда заход кончил (в том числе паникой — по `Drop`)
         std::thread::spawn(move || {
+            let busy = BusyGuard(busy);
             let mut export = match export.try_lock() {
                 Ok(guard) => guard,
                 Err(TryLockError::Poisoned(e)) => e.into_inner(),
@@ -516,8 +535,9 @@ impl App {
             let line = export.pass(&client, now(), &stop, &options);
             let mark = export.take_unsent();
             drop(export);
+            drop(busy); // итог придёт окну позже, а новый заход можно начинать уже
             if line.is_some() || mark.is_some() {
-                post(&inbox, &weak, Message::AutoExport { line, mark, started: began });
+                post(&inbox, &weak, Message::AutoExport { line, mark, started: began, stop });
             }
         });
         answer.recv().unwrap_or(false)
@@ -532,8 +552,9 @@ impl App {
     /// кончившегося захода автовыгрузки (`settings.json` пишет только окно, а цикла событий, что разобрал бы её, уже нет);
     /// правки последних 600 мс записаны.
     pub fn finish(&self) {
-        self.stop_auto_export();
+        // сначала разбор пришедшего: остановленный заход итог бросает (`stop`), а выходу отметка кончившегося нужна
         self.window.invoke_deliver();
+        self.stop_auto_export();
         self.save_now();
     }
 
@@ -1042,11 +1063,11 @@ impl App {
                 state.borrow_mut().capture.answer(generation, result);
                 App::show_capture_in_window(c, &state.borrow());
             }
-            Message::AutoExport { line, mark, started } => {
+            Message::AutoExport { line, mark, started, stop } => {
                 let sink = {
                     let mut st = state.borrow_mut();
                     // выгрузку выключили, учётная запись или папка другие — итог захода уже ни к чему (`StillExporting`)
-                    if !still_exporting(&st, &started) {
+                    if stop.load(Ordering::SeqCst) || !still_exporting(&st, &started) {
                         return;
                     }
                     // `settings.json` пишет одно окно: заход отдал отметку сюда (`KeepMark`)

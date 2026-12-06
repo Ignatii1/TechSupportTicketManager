@@ -161,6 +161,7 @@ impl App {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
             let closed = fetched.mine.closed.clone();
+            let me = fetched.mine.me.clone(); // «кто я» самого захода: сохранение настроек посреди него память сбросило (`mine.Me`)
             let ctx = Context {
                 settings: &st.settings,
                 saved_skip: st.settings.auto_sync_skip_ids.as_deref(),
@@ -168,7 +169,7 @@ impl App {
                 now: now(),
             };
             let applied = apply::apply(&mut st.board, fetched, &mut memory, &ctx);
-            let note = news::note(&applied.news, &st.board, &closed, memory.me.as_ref());
+            let note = news::note(&applied.news, &st.board, &closed, me.as_ref());
             st.sync.last =
                 Memory { synced_at: memory.synced_at, failed: memory.failed, closed: memory.closed.clone(), ..Memory::default() };
             st.sync.memory = Some(memory);

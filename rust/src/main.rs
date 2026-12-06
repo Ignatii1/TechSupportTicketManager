@@ -254,7 +254,7 @@ mod hotkey {
     use slint::ComponentHandle;
     use std::str::FromStr;
     use ticketboard::app::App;
-    use ticketboard::hotkey::{Key, parse};
+    use ticketboard::hotkey::{Key, Route, parse};
 
     /// Код клавиши для Windows — по имени W3C (`KeyA`, `Digit1`, `F5`, `Numpad0`…).
     fn code(key: Key) -> Option<Code> {
@@ -298,13 +298,24 @@ mod hotkey {
             ("Ctrl+Alt+Shift+Space".to_string(), HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT), Code::Space))
         };
         manager.register(key).map_err(|e| format!("Хоткей «{text}» занят другой программой: {e}"))?;
-        let (id, capture, window) = (key.id(), app.writable(), app.window.as_weak());
-        GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-            if e.id == id && e.state == HotKeyState::Pressed {
-                let _ = window
-                    .upgrade_in_event_loop(move |w| if capture { w.invoke_new_ticket() } else { ticketboard::app::show_board(&w, false) });
-            }
-        }));
+        // обработчик `global-hotkey` ставится один раз (второй `set_event_handler` — тихий no-op), номер клавиши — общий
+        static ROUTE: std::sync::OnceLock<std::sync::Arc<Route>> = std::sync::OnceLock::new();
+        let route = ROUTE.get_or_init(Default::default);
+        route.set(key.id());
+        static HANDLER: std::sync::Once = std::sync::Once::new();
+        HANDLER.call_once(|| {
+            let (route, capture, window) = (route.clone(), app.writable(), app.window.as_weak());
+            GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
+                if route.is_ours(e.id) && e.state == HotKeyState::Pressed {
+                    let _ =
+                        window.upgrade_in_event_loop(
+                            move |w| {
+                                if capture { w.invoke_new_ticket() } else { ticketboard::app::show_board(&w, false) }
+                            },
+                        );
+                }
+            }));
+        });
         Ok(manager)
     }
 }

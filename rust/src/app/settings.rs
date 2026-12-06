@@ -225,7 +225,17 @@ fn check_connection(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<
         return;
     }
     // клиент — из настроек, как их запишет «Сохранить» (набранный пароль зашифрован), но ничего не сохраняется
-    let client = form::apply(&st.settings, &form, &*st.protector).and_then(|s| match &st.client_maker {
+    // — только адрес, логин и пароль формы (`CheckAsync`): чужое поле с ошибкой проверке не помеха, поэтому не `form::apply`
+    let account = || {
+        let mut s = st.settings.clone();
+        s.base_url = form.base_url.trim().into();
+        s.login = form.login.trim().into();
+        if !form.password.is_empty() {
+            s.password_protected = (*st.protector)(&form.password)?;
+        }
+        Ok::<_, String>(s)
+    };
+    let client = account().and_then(|s| match &st.client_maker {
         Some(make) => make(&s).map(Arc::new).ok_or_else(|| NO_API.to_string()),
         None => client_for(None, &s),
     });
