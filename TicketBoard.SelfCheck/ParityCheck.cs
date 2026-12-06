@@ -191,6 +191,22 @@ internal static class ParityCheck
         ["autosync-one-line"] = (2, c => MainViewModel.OneLine(c[0], int.Parse(c[1], CultureInfo.InvariantCulture))),
         // ключ и значение в settings.json → «AutoSyncSkipIds|AutoSyncAccount» (null — «<null>») или «ОШИБКА»
         ["settings-autosync"] = (2, SettingsAutoSync),
+        // форма настроек (Rust: settings::form) — поле числа («hide», «wip», «overdue», «sync») и текст в нём → «ошибка|что записано» (записано — только если ошибки нет)
+        ["settings-form-int"] = (2, SettingsFormInt),
+        // адрес в поле → «ошибка|предупреждение про http|что записано» (после Trim)
+        ["settings-form-url"] = (1, SettingsFormUrl),
+        // регулярка номера, дни «Готово», лимит, просрочка, автообновление, адрес → ошибки по полям строками и «можно ли сохранить»
+        // (текст ошибки самой регулярки — .NET-овский — заменён на «НЕ РАЗОБРАНА»: у Rust движок другой); хоткей — «понят»
+        ["settings-form-errors"] = (6, SettingsFormErrors),
+        // адрес, логин, введённый пароль, есть ли сохранённый (да/нет) → что скажет «Проверить подключение» до запроса
+        ["settings-form-check"] = (4, SettingsFormCheck),
+        // поля формы целиком (числа верные) → что записал `SettingsViewModel.Save` в настройки (пароль — не здесь)
+        ["settings-form-save"] = (11, SettingsFormSave),
+        // settings.json → как окно заполняет форму из него (строки «поле=значение»; не прочитан — «ОШИБКА»)
+        ["settings-form-of"] = (1, SettingsFormOf),
+        // адрес и логин было, адрес и логин стало → сменилась ли учётная запись (`AccountKey`)
+        ["settings-form-account"] = (4, c => new AppSettings { IntraserviceBaseUrl = c[0], IntraserviceLogin = c[1] }.AccountKey
+            != new AppSettings { IntraserviceBaseUrl = c[2], IntraserviceLogin = c[3] }.AccountKey ? "да" : "нет"),
         // кто теперь на заявке (`WhoNow`) — исполнители, группа, моё имя (пусто — «кто я» неизвестно)
         ["autosync-who-now"] = (3, c => MainViewModel.WhoNow(new Models.Ticket { Executors = c[0], ExecutorGroup = c[1] },
             c[2] == "" ? null : new IntraserviceUser(7, c[2]))),
@@ -292,6 +308,130 @@ internal static class ParityCheck
         catch (UriFormatException) { }
         finally { listener.Stop(); }
         return followed ?? "не переадресация";
+    }
+
+    // ---------- форма настроек ----------
+
+    /// <summary>Окно настроек над настройками по умолчанию (с правкой полей) и что `Save` записал: файл — во временную папку,
+    /// шифрование — тождество (DPAPI на Linux нет), разбор хоткея в окне — заглушка «понят».</summary>
+    private static T OnForm<T>(AppSettings settings, Func<SettingsViewModel, T> act)
+    {
+        var dir = Directory.CreateTempSubdirectory("tb-parity-form-").FullName;
+        var dataWas = App.DataDir;
+        var encryptWas = AppSettings.Encrypt;
+        var parsesWas = HotkeyService.Parses;
+        try
+        {
+            App.DataDir = dir;
+            AppSettings.Encrypt = bytes => bytes;
+            HotkeyService.Parses = _ => true;
+            return act(new SettingsViewModel(settings));
+        }
+        finally
+        {
+            App.DataDir = dataWas;
+            AppSettings.Encrypt = encryptWas;
+            HotkeyService.Parses = parsesWas;
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static string SettingsFormInt(string[] c)
+    {
+        var s = new AppSettings();
+        return OnForm(s, vm =>
+    {
+        string error;
+        switch (c[0])
+        {
+            case "hide": vm.HideDoneDays = c[1]; error = vm.HideDoneDaysError; break;
+            case "wip": vm.WipLimit = c[1]; error = vm.WipLimitError; break;
+            case "overdue": vm.OverdueDays = c[1]; error = vm.OverdueDaysError; break;
+            case "sync": vm.AutoSyncMinutes = c[1]; error = vm.AutoSyncMinutesError; break;
+            default: throw new ArgumentException(c[0]);
+        }
+        if (error.Length > 0) return error + "|-";
+        vm.Save("");
+        var saved = c[0] switch { "hide" => s.HideDoneOlderThanDays, "wip" => s.WipLimit, "overdue" => s.OverdueDays, _ => s.AutoSyncMinutes };
+        return "|" + saved.ToString(CultureInfo.InvariantCulture);
+    });
+    }
+
+    private static string SettingsFormUrl(string[] c)
+    {
+        var s = new AppSettings();
+        return OnForm(s, vm =>
+        {
+            vm.BaseUrl = c[0];
+            vm.Save("");
+            return $"{vm.BaseUrlError}|{vm.BaseUrlWarning}|{s.IntraserviceBaseUrl}";
+        });
+    }
+
+    private const string NoGroup = @"Нужна группа 1 с номером, например (\d{4,8})";
+
+    private static string SettingsFormErrors(string[] c) => OnForm(new AppSettings(), vm =>
+    {
+        vm.IdPattern = c[0];
+        vm.HideDoneDays = c[1];
+        vm.WipLimit = c[2];
+        vm.OverdueDays = c[3];
+        vm.AutoSyncMinutes = c[4];
+        vm.BaseUrl = c[5];
+        var pattern = vm.IdPatternError is "" or NoGroup ? vm.IdPatternError : "НЕ РАЗОБРАНА";
+        return string.Join("\n", vm.HotkeyError, pattern, vm.HideDoneDaysError, vm.WipLimitError, vm.OverdueDaysError, vm.AutoSyncMinutesError,
+            vm.BaseUrlError, vm.BaseUrlWarning, vm.IsValid ? "можно" : "нельзя");
+    });
+
+    private static string SettingsFormCheck(string[] c)
+    {
+        var s = new AppSettings { IntraservicePassword = c[3] == "да" ? "stored" : "" };
+        return OnForm(s, vm =>
+        {
+            vm.BaseUrl = c[0];
+            vm.Login = c[1];
+            vm.CheckAsync(c[2]).GetAwaiter().GetResult();
+            return vm.CheckResult is "Укажите адрес Интрасервиса" or "Нужны логин и пароль" ? vm.CheckResult : "запрос";
+        });
+    }
+
+    private static string SettingsFormSave(string[] c)
+    {
+        var s = new AppSettings();
+        return OnForm(s, vm =>
+        {
+            vm.Hotkey = c[0];
+            vm.IdPattern = c[1];
+            vm.BaseUrl = c[2];
+            vm.Login = c[3];
+            vm.HideDoneDays = c[4];
+            vm.WipLimit = c[5];
+            vm.OverdueDays = c[6];
+            vm.AutoSyncMinutes = c[7];
+            vm.AutoExportClosed = c[8] == "да";
+            vm.Reach = vm.ReachChoices.First(r => r.Reach.ToString() == c[9]);
+            vm.Attachments = vm.AttachmentChoices.First(a => a.Scope.ToString() == c[10]);
+            try { vm.Save(""); }
+            catch (FormatException) { return "ОШИБКА"; }
+            return string.Join("\n", $"hotkey={s.Hotkey}", $"pattern={s.IntraserviceIdPattern}", $"url={s.IntraserviceBaseUrl}", $"login={s.IntraserviceLogin}",
+                $"hide={s.HideDoneOlderThanDays}", $"wip={s.WipLimit}", $"overdue={s.OverdueDays}", $"sync={s.AutoSyncMinutes}",
+                $"export={(s.AutoExportClosed ? "да" : "нет")}", $"reach={s.AutoExportReach}", $"attachments={s.KnowledgeAttachments}");
+        });
+    }
+
+    private static string SettingsFormOf(string[] c)
+    {
+        var dir = Directory.CreateTempSubdirectory("tb-parity-settings-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "settings.json"), c[0], new UTF8Encoding(false));
+            var s = AppSettings.Load(dir, out var problem);
+            if (problem.Length > 0) return "ОШИБКА";
+            return OnForm(s, vm => string.Join("\n", $"hotkey={vm.Hotkey}", $"pattern={vm.IdPattern}", $"hide={vm.HideDoneDays}", $"wip={vm.WipLimit}",
+                $"overdue={vm.OverdueDays}", $"sync={vm.AutoSyncMinutes}", $"url={vm.BaseUrl}", $"login={vm.Login}",
+                $"export={(vm.AutoExportClosed ? "да" : "нет")}", $"reach={vm.Reach.Reach}", $"attachments={vm.Attachments.Scope}"));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
     }
 
     private static string SettingsAutoSync(string[] c)

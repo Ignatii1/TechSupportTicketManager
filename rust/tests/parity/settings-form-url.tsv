@@ -1,0 +1,50 @@
+# адрес в поле → «ошибка|предупреждение про http|что записано» (Trim); ответ пишет C#
+	||
+\u0020	||
+https://helpdesk.company.ru	||https://helpdesk.company.ru
+https://helpdesk.company.ru/	||https://helpdesk.company.ru/
+http://helpdesk.company.ru	|По http пароль уходит открытым текстом — лучше https|http://helpdesk.company.ru
+HTTP://Helpdesk.Company.Ru	|По http пароль уходит открытым текстом — лучше https|HTTP://Helpdesk.Company.Ru
+HTTPS://x	||HTTPS://x
+\u0020http://x\u0020	|По http пароль уходит открытым текстом — лучше https|http://x
+http:/x	Нужен полный адрес: https://helpdesk.company.ru||http:/x
+http:x	Нужен полный адрес: https://helpdesk.company.ru||http:x
+https://	Нужен полный адрес: https://helpdesk.company.ru||https://
+http://	Нужен полный адрес: https://helpdesk.company.ru||http://
+https:	Нужен полный адрес: https://helpdesk.company.ru||https:
+https	Нужен полный адрес: https://helpdesk.company.ru||https
+helpdesk.company.ru	Нужен полный адрес: https://helpdesk.company.ru||helpdesk.company.ru
+//helpdesk	Нужен полный адрес: https://helpdesk.company.ru||//helpdesk
+ftp://x	Нужен полный адрес: https://helpdesk.company.ru||ftp://x
+file:///C:/x	Нужен полный адрес: https://helpdesk.company.ru||file:///C:/x
+mailto:a@b.ru	Нужен полный адрес: https://helpdesk.company.ru||mailto:a@b.ru
+https://helpdesk.company.ru:8443/hd	||https://helpdesk.company.ru:8443/hd
+http://localhost:80	|По http пароль уходит открытым текстом — лучше https|http://localhost:80
+http://127.0.0.1	|По http пароль уходит открытым текстом — лучше https|http://127.0.0.1
+https://[::1]:8443/	||https://[::1]:8443/
+https://helpdesk.рф	||https://helpdesk.рф
+https://хелпдеск.рф/	||https://хелпдеск.рф/
+https://a b	Нужен полный адрес: https://helpdesk.company.ru||https://a b
+https://a b.ru/c d	Нужен полный адрес: https://helpdesk.company.ru||https://a b.ru/c d
+http://exa mple.com	Нужен полный адрес: https://helpdesk.company.ru||http://exa mple.com
+https://x/\t	||https://x/
+https://user:pw@host/	||https://user:pw@host/
+https://host:99999	Нужен полный адрес: https://helpdesk.company.ru||https://host:99999
+https://host:abc	Нужен полный адрес: https://helpdesk.company.ru||https://host:abc
+https://-bad-.ru	||https://-bad-.ru
+https://a..b	Нужен полный адрес: https://helpdesk.company.ru||https://a..b
+https://a_b.ru	||https://a_b.ru
+http://1	|По http пароль уходит открытым текстом — лучше https|http://1
+http://256.1.1.1	|По http пароль уходит открытым текстом — лучше https|http://256.1.1.1
+https://host/путь	||https://host/путь
+https://host/%zz	||https://host/%zz
+https://host?x=1	||https://host?x=1
+https://host#f	||https://host#f
+https://ho\u00A0st	||https://ho\u00A0st
+https://host\u00A0	||https://host
+\u00A0https://host	||https://host
+javascript:alert(1)	Нужен полный адрес: https://helpdesk.company.ru||javascript:alert(1)
+https://host/ http://x	||https://host/ http://x
+http://http://x	|По http пароль уходит открытым текстом — лучше https|http://http://x
+hTtP://x	|По http пароль уходит открытым текстом — лучше https|hTtP://x
+http://x	|По http пароль уходит открытым текстом — лучше https|http://x

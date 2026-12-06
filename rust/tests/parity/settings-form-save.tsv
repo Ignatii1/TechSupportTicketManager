@@ -1,0 +1,11 @@
+# хоткей, регулярка, адрес, логин, дни «Готово», лимит, просрочка, автообновление, выгрузка (да/нет), охват (Mine/Closed/All), вложения (Mine/All/None) → что записал Save (нечисло — ОШИБКА); ответ пишет C#
+Ctrl+Alt+Space	(?:Task/View/|[#№]\\s?)(\\d{4,8})			7	5	3	5	нет	Mine	Mine	hotkey=Ctrl+Alt+Space\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nurl=\nlogin=\nhide=7\nwip=5\noverdue=3\nsync=5\nexport=нет\nreach=Mine\nattachments=Mine
+\u0020Ctrl+Alt+T\u0020	(?:Task/View/|[#№]\\s?)(\\d{4,8})	https://hd.example.ru/\u0020	me	0	1	1	0	да	Closed	All	hotkey=Ctrl+Alt+T\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nurl=https://hd.example.ru/\nlogin=me\nhide=0\nwip=1\noverdue=1\nsync=0\nexport=да\nreach=Closed\nattachments=All
+\u0020 Ctrl+Shift+X	\u0020(\\d+)\u0020	\u0020 https://hd.example.ru \u0020	\u0020 me \u0020	365	50	90	120	да	All	None	hotkey=Ctrl+Shift+X\npattern= (\\d+) \nurl=https://hd.example.ru\nlogin=me\nhide=365\nwip=50\noverdue=90\nsync=120\nexport=да\nreach=All\nattachments=None
+\tWin+D1\n	(\\d+)	http://hd/	Me.Name	+5	\u00206\u0020	07	+0	нет	Mine	None	hotkey=Win+D1\npattern=(\\d+)\nurl=http://hd/\nlogin=Me.Name\nhide=5\nwip=6\noverdue=7\nsync=0\nexport=нет\nreach=Mine\nattachments=None
+Ctrl+Alt+Space	\u00A0(\\d+)\u00A0	\u00A0https://hd\u00A0	\u00A0me\u00A0	7	5	3	5	нет	Mine	Mine	hotkey=Ctrl+Alt+Space\npattern=\u00A0(\\d+)\u00A0\nurl=https://hd\nlogin=me\nhide=7\nwip=5\noverdue=3\nsync=5\nexport=нет\nreach=Mine\nattachments=Mine
+\u001FCtrl+Q\u001F	(\\d+)	\u001Fhttps://hd\u001F	\u001Fme\u001F	7	5	3	5	нет	Mine	Mine	hotkey=\u001FCtrl+Q\u001F\npattern=(\\d+)\nurl=\u001Fhttps://hd\u001F\nlogin=\u001Fme\u001F\nhide=7\nwip=5\noverdue=3\nsync=5\nexport=нет\nreach=Mine\nattachments=Mine
+Ctrl+Alt+Space	(?:Task/View/|[#№]\\s?)(\\d{4,8})	https://hd.example.ru	Иванов И.	7	5	3	5	да	Closed	Mine	hotkey=Ctrl+Alt+Space\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nurl=https://hd.example.ru\nlogin=Иванов И.\nhide=7\nwip=5\noverdue=3\nsync=5\nexport=да\nreach=Closed\nattachments=Mine
+Ctrl+Alt+Space	(?:Task/View/|[#№]\\s?)(\\d{4,8})			x	5	3	5	нет	Mine	Mine	ОШИБКА
+Ctrl+Alt+Space	(?:Task/View/|[#№]\\s?)(\\d{4,8})			7		3	5	нет	Mine	Mine	ОШИБКА
+Ctrl+Alt+Space	(?:Task/View/|[#№]\\s?)(\\d{4,8})			7	5	3	5.5	нет	Mine	Mine	ОШИБКА

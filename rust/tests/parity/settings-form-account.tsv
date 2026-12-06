@@ -1,0 +1,29 @@
+# адрес и логин было, адрес и логин стало → сменилась ли учётная запись (AccountKey: без «/» на конце и пробелов, без учёта регистра); ответ пишет C#
+https://hd.ru	me	https://hd.ru	me	нет
+https://hd.ru	me	https://hd.ru/	me	нет
+https://hd.ru	me	https://hd.ru///	me	нет
+https://hd.ru	me	HTTPS://HD.RU	ME	нет
+\u0020https://hd.ru\u0020	\u0020me\u0020	https://hd.ru	me	нет
+https://hd.ru	me	https://hd.ru	you	да
+https://hd.ru	me	http://hd.ru	me	да
+https://hd.ru	me	https://hd2.ru	me	да
+				нет
+		https://hd.ru		да
+	me		Me	нет
+https://hd.ru		https://hd.ru	x	да
+https://hd.ru/x/	me	https://hd.ru/x	me	нет
+https://hd.ru|me		https://hd.ru	me	да
+https://hd.ru	|me	https://hd.ru|	me	нет
+Иван	Я	иван	я	нет
+ИВАН	Я	иван	я	нет
+\u0391\u03A3	a	\u03B1\u03C3	a	нет
+\u0391\u03A3	a	\u03B1\u03C2	a	да
+\u0130	x	i	x	да
+\u0130	x	i\u0307	x	да
+I	x	\u0131	x	да
+\u212A	x	k	x	нет
+\u00DF	x	SS	x	да
+\u1E9E	x	\u00DF	x	нет
+\u00A0https://hd.ru\u00A0	me	https://hd.ru	me	нет
+https://hd.ru\u001F	me	https://hd.ru	me	да
+https://hd.ru/\u00A0/	me	https://hd.ru	me	да

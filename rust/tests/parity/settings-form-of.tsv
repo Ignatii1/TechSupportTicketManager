@@ -1,0 +1,18 @@
+# settings.json → как окно настроек заполняет форму из него (поле=значение; не читается — ОШИБКА); ответ пишет C#
+{}	hotkey=Ctrl+Alt+Space\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nhide=7\nwip=5\noverdue=3\nsync=5\nurl=\nlogin=\nexport=нет\nreach=Mine\nattachments=Mine
+{"Hotkey":"Ctrl+Shift+Q","IntraserviceBaseUrl":" https://hd/ ","IntraserviceLogin":" me ","WipLimit":9,"HideDoneOlderThanDays":0,"OverdueDays":90,"AutoSyncMinutes":120}	hotkey=Ctrl+Shift+Q\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nhide=0\nwip=9\noverdue=90\nsync=120\nurl= https://hd/ \nlogin= me \nexport=нет\nreach=Mine\nattachments=Mine
+{"AutoExportClosed":true,"AutoExportReach":"All","KnowledgeAttachments":"None"}	hotkey=Ctrl+Alt+Space\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nhide=7\nwip=5\noverdue=3\nsync=5\nurl=\nlogin=\nexport=да\nreach=All\nattachments=None
+{"AutoExportReach":"Closed","KnowledgeAttachments":"All"}	hotkey=Ctrl+Alt+Space\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nhide=7\nwip=5\noverdue=3\nsync=5\nurl=\nlogin=\nexport=нет\nreach=Closed\nattachments=All
+{"AutoExportReach":3,"KnowledgeAttachments":9}	hotkey=Ctrl+Alt+Space\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nhide=7\nwip=5\noverdue=3\nsync=5\nurl=\nlogin=\nexport=нет\nreach=Mine\nattachments=Mine
+{"AutoExportReach":7}	hotkey=Ctrl+Alt+Space\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nhide=7\nwip=5\noverdue=3\nsync=5\nurl=\nlogin=\nexport=нет\nreach=Mine\nattachments=Mine
+{"AutoExportReach":2,"KnowledgeAttachments":2}	hotkey=Ctrl+Alt+Space\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nhide=7\nwip=5\noverdue=3\nsync=5\nurl=\nlogin=\nexport=нет\nreach=All\nattachments=None
+{"AutoExportReach":-1,"KnowledgeAttachments":-1}	hotkey=Ctrl+Alt+Space\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nhide=7\nwip=5\noverdue=3\nsync=5\nurl=\nlogin=\nexport=нет\nreach=Mine\nattachments=Mine
+{"WipLimit":-5,"HideDoneOlderThanDays":400,"OverdueDays":0,"AutoSyncMinutes":9999}	hotkey=Ctrl+Alt+Space\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nhide=400\nwip=-5\noverdue=0\nsync=9999\nurl=\nlogin=\nexport=нет\nreach=Mine\nattachments=Mine
+{"IntraserviceIdPattern":"(\\\\d+)"}	hotkey=Ctrl+Alt+Space\npattern=(\\d+)\nhide=7\nwip=5\noverdue=3\nsync=5\nurl=\nlogin=\nexport=нет\nreach=Mine\nattachments=Mine
+{"IntraserviceIdPattern":""}	hotkey=Ctrl+Alt+Space\npattern=\nhide=7\nwip=5\noverdue=3\nsync=5\nurl=\nlogin=\nexport=нет\nreach=Mine\nattachments=Mine
+{"Hotkey":""}	hotkey=\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nhide=7\nwip=5\noverdue=3\nsync=5\nurl=\nlogin=\nexport=нет\nreach=Mine\nattachments=Mine
+{"Hotkey":"  "}	hotkey=  \npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nhide=7\nwip=5\noverdue=3\nsync=5\nurl=\nlogin=\nexport=нет\nreach=Mine\nattachments=Mine
+{"IntraservicePasswordProtected":"AAAA"}	hotkey=Ctrl+Alt+Space\npattern=(?:Task/View/|[#№]\\s?)(\\d{4,8})\nhide=7\nwip=5\noverdue=3\nsync=5\nurl=\nlogin=\nexport=нет\nreach=Mine\nattachments=Mine
+{"AutoExportReach":"nonsense"}	ОШИБКА
+{"WipLimit":"5"}	ОШИБКА
+not json	ОШИБКА
