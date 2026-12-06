@@ -74,9 +74,11 @@ pub fn forget(saved: Option<&[i32]>, id: i32) -> Option<Vec<i32>> {
 }
 
 /// Вернули на доску руками (импорт, быстрое добавление, номер в карточке) — автообновление снова их ведёт
-/// (`AllowAutoSync`): новый список, если поменялся.
+/// (`AllowAutoSync`): новый список, если поменялся; по возрастанию, как пишет `SaveSkip` (`skip.Order()`), даже если
+/// записанный был не по порядку (правили руками).
 pub fn allow(saved: Option<&[i32]>, ids: &[i32]) -> Option<Vec<i32>> {
     let saved = saved?;
-    let list: Vec<i32> = saved.iter().copied().filter(|n| !ids.contains(n)).collect();
+    let mut list: Vec<i32> = saved.iter().copied().filter(|n| !ids.contains(n)).collect();
+    list.sort_unstable();
     (list.len() != saved.len()).then_some(list)
 }
