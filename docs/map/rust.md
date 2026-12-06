@@ -28,7 +28,7 @@ client's `Log`, save failures, the panic hook), `src/capture.rs` (`QuickCaptureV
 re-read, `ClosedNames` with the directory's flags, the summary, `ClosedToMove` in board order, the move question,
 «Оставить»/«Перенести»), `src/hotkey.rs` (`HotkeyService.TryParse` names), `src/clipboard.rs` (Win32 text),
 `src/settings.rs` (`settings.json` incl. comments and trailing commas — `strip_jsonc`, one pass), `src/dpapi.rs`
-(CurrentUser, no entropy, base64). Network: `src/intraservice.rs` (`GET api/task/{id}?include=status`, ureq 3 +
+(CurrentUser, no entropy, base64). Network: `src/intraservice/mod.rs` (`GET api/task/{id}?include=status`, ureq 3 +
 native-tls with the Windows store — `RootCerts::PlatformVerifier`, never the bundled roots; redirects not followed;
 errors in the C# phrases, bodies through `redact` — secrets and any `Basic <token>`; `system_proxy` reads the WinINet
 registry, direct connection). Window: `ui/board.slint` (Slint 1.18, Fluent, colours from `Tokens.*.xaml`; drag & drop =
@@ -44,6 +44,21 @@ and of the quiet read, put back if the read fails — `Mark`), the answer droppe
 Ctrl+Alt+Shift+Space → the board when read-only, a message box on panic). **Read-only writes nothing** — checked in
 `tests/ui.rs` (the folder byte for byte, an unreadable file too). Tests: `tests/*.rs` (`cargo test`; the window
 through `MinimalSoftwareWindow` with a queue as the event loop; Windows-only parts run on CI).
+
+**The window code by job (refactor round, 2026-12-05):** `src/app.rs` — `App`, `State`, `Message`, `wire`, `receive`
+(dispatch only), board edits, `changed`/`changed_all` (redraw the given cards, then the panel, the state line and the
+save timer once), `post(inbox, weak, message)` (the one way a worker hands an answer to the window) and
+`move_by_hand(key, to)` — **the one path of a hand move** (arrows, «в колонку», drag), the hook layer 6's status
+write will use; `Board::move_card` answers the column the card left (`Some(from)`), F5 and auto-sync call it directly
+(not hand moves). `src/app/panel.rs` — the panel, the quiet read, ⟳ (`synced`, `quiet_read_answered`), the opener
+(called with no borrow held). The ⟳ message is the selected card's only: written while that card is selected,
+cleared when another is selected (C# rule; before 0.14.1 one card's answer overwrote another's «обновляю…» —
+`tests/sync_message.rs`). `src/app/conversations.rs` — `Conversations`: the 2-minute cache and the page on screen
+(`fresh`, `take`, `show`, `select`, `clear`, `newer_than`, `text_of`, `newest_shown`). `src/app/refresh.rs` — import,
+F5, the connection check. `src/app/dialog.rs` — `Ask`/`Dialog`, accept/decline. The client (`src/intraservice/mod.rs`):
+one `read<T>` behind every «get → parse → unparsed»; the building blocks of a write — `agent(timeout, pooled)` (a write
+agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 with a Location; any other 3xx → «ошибка
+сервера (HTTP N)»), `is_page`, `page`, `refusal(…, what)`; `uncounted_first` (count=false, on 400 again counted).
 
 ## Notes and gotchas
 

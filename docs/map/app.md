@@ -18,7 +18,12 @@
 ## Saving, backups, corrupt-file handling
 
 `Services/TicketStore.cs` (tmp + rename, daily backup, keeps 30, corrupt → `.corrupt-<ts>`); checked by
-`TicketBoard.SelfCheck/StoreCheck.cs`, which also pins the file's field names
+`TicketBoard.SelfCheck/StoreCheck.cs`, which also pins the file's field names. Reading retries 3 × 200 ms when the
+file is held (antivirus, sync — as `AppSettings.ReadText`); still unreadable (held, a directory, the `.corrupt` move
+failed) → an `IOException` naming tickets.json, and `App.OnStartup` shows it and shuts down (0.26.1: before, the
+window never came up but the process kept the single-instance mutex — every later start exited silently; the exit path
+is Windows-only verified). Saving settings.json goes through `AppSettings.TrySave` (catches every failure incl. DPAPI,
+returns the reason) everywhere except the settings window's «Сохранить», which shows its own error.
 
 ## Where data lives
 
