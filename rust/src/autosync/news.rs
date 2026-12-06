@@ -4,7 +4,7 @@
 use super::{Memory, News};
 use crate::board::{Board, Ticket};
 use crate::intraservice::{Event, User};
-use crate::refresh::closed_to_move;
+use crate::refresh::waits_to_move;
 use crate::rules::{ClosedNames, same_name};
 
 /// Что сделать по щелчку на уведомлении: спросить, как F5, о закрытых (ключи и закрытые названия того захода) или
@@ -199,8 +199,7 @@ pub fn state_line(memory: &Memory, board: &Board) -> String {
         return "не удалось обновить".into();
     }
     let Some(at) = memory.synced_at else { return String::new() };
-    let numbered: Vec<String> = board.all().filter(|t| t.intraservice_id.is_some()).map(|t| t.id.clone()).collect();
-    let waiting = closed_to_move(board, &numbered, &memory.closed).len();
+    let waiting = board.all().filter(|t| t.intraservice_id.is_some() && waits_to_move(t, &memory.closed)).count();
     let tail = if waiting > 0 { format!(" · закрыты в Интрасервисе: {waiting} — F5") } else { String::new() };
     format!("обновлено {}{tail}", at.format("%H:%M"))
 }

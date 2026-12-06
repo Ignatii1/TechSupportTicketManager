@@ -7,7 +7,6 @@ use crate::autosync::apply::{self, Context};
 use crate::autosync::news::{self, Click, Note};
 use crate::autosync::skip::{self, Saved};
 use crate::autosync::{Fetched, Memory, Snapshot, read};
-use crate::intraservice::LifetimePage;
 
 /// Переписка в памяти живёт столько (`CommentCacheLife`): приложение сутками в трее, а в заявку за это время пишут.
 pub const COMMENT_CACHE: Duration = Duration::from_secs(120);
@@ -110,8 +109,7 @@ impl App {
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
             let fetched = read::fetch(&client, &snap, &closed, &mut memory, now());
-            inbox.lock().unwrap_or_else(|e| e.into_inner()).push(Message::AutoSynced(Box::new((fetched, memory))));
-            let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver());
+            post(&inbox, &weak, Message::AutoSynced(Box::new((fetched, memory))));
         });
         true
     }
@@ -146,9 +144,8 @@ impl App {
             // и отойти от экрана (погасит значок его действие)
             let mut reread = false;
             for (key, page) in &applied.lifetimes {
-                st.lifetimes.insert(key.clone(), (Instant::now(), page.clone()));
+                st.conversations.take(key, &Ok(page.clone()), *key == selected);
                 if *key == selected {
-                    App::show_conversation(st, key, &Ok(page.clone()));
                     // с комментарием часто приходит снимок: открытую в панели — перечитать; закрытая панель — карточка просто
                     // перестаёт быть свежей
                     if w.get_panel_open() {
@@ -163,9 +160,7 @@ impl App {
         if applied.moved {
             App::changed(w, state, timer, Scope::Board, "");
         } else {
-            for key in &applied.changed {
-                App::changed(w, state, timer, Scope::Card, key);
-            }
+            App::changed_all(w, state, timer, Scope::Card, &applied.changed);
             if applied.changed.is_empty() {
                 App::show_sync_state(w, &state.borrow());
             }
@@ -207,11 +202,11 @@ impl App {
                 if st.refreshing || st.store.is_none() {
                     return;
                 }
-                let to_move = refresh::closed_to_move(&st.board, &keys, &closed);
+                let to_move = crate::refresh::closed_to_move(&st.board, &keys, &closed);
                 if to_move.is_empty() {
                     return;
                 }
-                let text = refresh::move_question(&st.board, &to_move, "");
+                let text = crate::refresh::move_question(&st.board, &to_move, "");
                 App::ask(w, &mut st, Ask::MoveClosed(to_move), MOVE_TITLE, &text, "Перенести", "Оставить");
             }
             Some(Click::Reveal(key)) => {
@@ -221,22 +216,13 @@ impl App {
                 w.set_selected_key(key.as_str().into());
                 w.set_panel_open(true);
                 // выбрали её — её переписка из памяти (заход её только что прочитал), как при выборе карточки; нет — пусто
-                App::cached_conversation(&mut state.borrow_mut(), &key);
+                state.borrow_mut().conversations.select(&key);
                 App::show_panel_in(w, &state.borrow(), true);
                 App::mark_seen(w, state, timer);
                 App::look_up(w, state, inbox, lookup, &key); // как выбор: карточка, если не свежая, и переписка, если её нет
             }
             None => {}
         }
-    }
-
-    /// Переписка в панели — чья и что (`ShowComments`): текстом; прочиталась — в память и «чья показана» для «прочитано».
-    pub(super) fn show_conversation(st: &mut State, key: &str, life: &Result<LifetimePage, String>) {
-        st.conversation = (key.to_string(), conversation_text(life));
-        st.shown = match life {
-            Ok(page) => Some((key.to_string(), apply::newest_comment(page))),
-            Err(_) => None,
-        };
     }
 
     /// «Прочитано» (`MarkCommentsSeen`): панель открыта, в ней — переписка выбранной карточки, и человек что-то сделал —
@@ -246,10 +232,7 @@ impl App {
         let changed = {
             let mut st = state.borrow_mut();
             let st = &mut *st;
-            let newest = match &st.shown {
-                Some((shown, newest)) if *shown == key && w.get_panel_open() => *newest,
-                _ => return,
-            };
+            let Some(newest) = st.conversations.newest_shown(&key).filter(|_| w.get_panel_open()) else { return };
             st.board.find_mut(&key).is_some_and(|t| {
                 let before = (t.comments_seen_at, t.unread_comments);
                 apply::mark_seen(t, newest);

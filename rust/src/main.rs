@@ -127,7 +127,7 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
         let _ = slint::quit_event_loop();
     });
 
-    // подсказка трея — с итогом автовыгрузки (`App::auto_export_now` присылает его после каждого захода)
+    // подсказка трея — с итогом автовыгрузки (его присылает каждый заход: `auto_tick` после автообновления)
     let weak = tray.as_weak();
     app.on_tray_tip(move |tip| {
         if let Some(t) = weak.upgrade() {
