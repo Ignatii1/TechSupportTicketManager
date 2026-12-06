@@ -250,6 +250,8 @@ struct Opts {
     skip: Option<Vec<i32>>,
     /// Отметка автовыгрузки в `settings.json` (нужна выгрузка и учётная запись: ставится вместе с `skip`).
     mark: bool,
+    /// `LastSearch` в `settings.json`: номера сервиса, типа, фильтра и статуса, «один статус».
+    last_search: bool,
 }
 
 struct Env {
@@ -289,8 +291,13 @@ impl Env {
         } else {
             String::new()
         };
+        let last = if o.last_search {
+            r#","LastSearch":{"Words":"принтер","Status":"One","StatusId":31,"ServiceId":5,"TypeId":6,"SavedFilterId":7}"#
+        } else {
+            ""
+        };
         let settings = format!(
-            r#"{{"AutoSyncMinutes":{},"IntraserviceBaseUrl":"{url}","IntraserviceLogin":"me","IntraservicePasswordProtected":"AQAA"{export}{skip}{mark}}}"#,
+            r#"{{"AutoSyncMinutes":{},"IntraserviceBaseUrl":"{url}","IntraserviceLogin":"me","IntraservicePasswordProtected":"AQAA"{export}{skip}{mark}{last}}}"#,
             o.minutes.unwrap_or(5)
         );
         fs::write(dir.join("settings.json"), settings).unwrap();
@@ -718,6 +725,28 @@ fn the_search_is_kept_when_only_other_settings_change(jobs: &Jobs) {
     assert_eq!(count(&env.seen, "/api/taskstatus"), asked, "справочник заново не читали");
 }
 
+fn the_last_search_loses_the_ids_of_the_old_account(jobs: &Jobs) {
+    // `SearchViewModel.ApplySettings`: учётная запись сменилась — в `LastSearch` номера сервиса, типа, фильтра и статуса — 0,
+    // «один статус» — «любой», слова остаются; записано в settings.json
+    use ticketboard::search::SearchStatus;
+    let env = Env::open("last-search-account", jobs, Opts { last_search: true, ..Opts::default() });
+    let before = env.on_disk().last_search.expect("LastSearch прочитан");
+    assert_eq!((before.service_id, before.type_id, before.saved_filter_id, before.status_id), (5, 6, 7, 31), "исходные номера");
+    assert_eq!(before.status, SearchStatus::One);
+    env.apply(|s| s.login = "другой".into());
+    let f = env.on_disk().last_search.expect("LastSearch на месте");
+    assert_eq!((f.service_id, f.type_id, f.saved_filter_id, f.status_id), (0, 0, 0, 0), "номера прежнего сервера забыты и записаны");
+    assert_eq!(f.status, SearchStatus::Any, "«один статус» стал «любым»");
+    assert_eq!(f.words, "принтер", "слова остались");
+}
+
+fn the_last_search_is_kept_when_only_other_settings_change(jobs: &Jobs) {
+    let env = Env::open("last-search-same", jobs, Opts { last_search: true, ..Opts::default() });
+    let before = env.on_disk().last_search;
+    env.apply(|s| s.wip_limit = 9);
+    assert_eq!(env.on_disk().last_search, before, "учётная запись та же — условия поиска не тронуты");
+}
+
 // =====================================================================================================================
 // 8. Заход, что шёл во время записи
 // =====================================================================================================================
@@ -750,11 +779,13 @@ fn a_sync_pass_is_dropped_when_the_account_changed(jobs: &Jobs) {
     release_and_deliver(&env, &gate);
     assert!(keys(&env.app, 0).is_empty() && env.file().is_empty(), "заявка 101 с ответа прежней учётной записи на доске не появилась");
     assert!(env.notes.borrow().is_empty(), "уведомления нет");
-    // заход не завис: память вернулась, следующий начнётся и применится
+    // заход не завис: память вернулась, следующий начнётся; список пропусков забыт (учётная запись другая) — это первый заход
+    // (`AutoSyncRules.Skip` без списка): открытая заявка вне доски уходит в пропуски, а не на доску
+    env.app.window.set_sync_state("".into());
     assert!(env.app.auto_sync_now(), "после отброшенного захода следующий можно начать");
-    until(jobs, "заход новой учётной записи применён", || {
-        env.file().iter().any(|t| t.intraservice_id == Some(101))
-    });
+    until(jobs, "заход новой учётной записи применён", || !env.state().is_empty());
+    assert!(env.file().is_empty(), "первый заход не добавляет заявку на доску");
+    assert_eq!(env.on_disk().auto_sync_skip_ids, Some(vec![101]), "заявка 101 — в списке пропусков");
 }
 
 fn a_sync_pass_is_dropped_when_the_sync_was_switched_off(jobs: &Jobs) {
@@ -867,6 +898,8 @@ fn settings_are_applied_live_in_the_order_and_under_the_conditions_of_csharp() {
         ("6. шаблон ссылки", the_link_parser_uses_the_new_pattern_at_once),
         ("7. поиск забывается при смене учётной записи", the_search_is_forgotten_when_the_account_changes),
         ("7. поиск не забывается без неё", the_search_is_kept_when_only_other_settings_change),
+        ("7. LastSearch: номера забыты при смене учётной записи", the_last_search_loses_the_ids_of_the_old_account),
+        ("7. LastSearch: без смены — не тронут", the_last_search_is_kept_when_only_other_settings_change),
         ("8. автообновление: учётная запись сменилась", a_sync_pass_is_dropped_when_the_account_changed),
         ("8. автообновление: выключено", a_sync_pass_is_dropped_when_the_sync_was_switched_off),
         ("8. автообновление: обычное сохранение", a_sync_pass_survives_a_save_that_changes_nothing_of_its_own),
