@@ -2,10 +2,11 @@
 //! `KnowledgeExport.Table.cs`). Колонки — один список (`COLUMNS`): из него и заголовок таблицы, и текст SCHEMA.md.
 
 use super::files::{
-    FILES_FOLDER, INDEX_FILE, LFS_FOLDER, MonthOnDisk, NO_DATE_FOLDER, Props, TICKETS_FOLDER, fold, month_entries, ours_props, prop,
-    write_atomic, write_atomic_from_start,
+    FILES_FOLDER, INDEX_FILE, LFS_FOLDER, MonthOnDisk, NO_DATE_FOLDER, Props, TICKETS_FOLDER, month_entries, ours_props, prop,
 };
+use crate::disk::{write_atomic, write_atomic_from_start};
 use crate::intraservice::Date;
+use crate::rules::fold;
 use chrono::{Local, NaiveDate, TimeZone};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read};
@@ -179,16 +180,48 @@ fn list(props: &Props, key: &str) -> String {
     items.join(", ")
 }
 
-/// Значение ячейки: то, что Excel исполнил бы как формулу (=, +, -, @, табуляция в начале), — с «'» впереди; с «;», кавычкой или
-/// переводом строки — в кавычках, кавычка удвоена.
+/// Значение ячейки, дописанное к `out`: то, что Excel исполнил бы как формулу (=, +, -, @, табуляция в начале), — с «'» впереди;
+/// с «;», кавычкой или переводом строки — в кавычках, кавычка удвоена.
+fn push_cell(out: &mut String, value: &str) {
+    let quoted = value.contains([';', '"', '\n', '\r']);
+    if quoted {
+        out.push('"');
+    }
+    if value.starts_with(['=', '+', '-', '@', '\t']) {
+        out.push('\'');
+    }
+    for c in value.chars() {
+        if c == '"' && quoted {
+            out.push('"');
+        }
+        out.push(c);
+    }
+    if quoted {
+        out.push('"');
+    }
+}
+
 pub fn cell(value: &str) -> String {
-    let cell = if value.starts_with(['=', '+', '-', '@', '\t']) { format!("'{value}") } else { value.to_string() };
-    if cell.contains([';', '"', '\n', '\r']) { format!("\"{}\"", cell.replace('"', "\"\"")) } else { cell }
+    let mut out = String::new();
+    push_cell(&mut out, value);
+    out
+}
+
+/// Строка таблицы, дописанная к `out`: ячейки через «;», в конце «\r\n».
+fn push_line<S: AsRef<str>>(out: &mut String, cells: &[S]) {
+    for (i, c) in cells.iter().enumerate() {
+        if i > 0 {
+            out.push(';');
+        }
+        push_cell(out, c.as_ref());
+    }
+    out.push_str("\r\n");
 }
 
 pub fn line<S: AsRef<str>>(cells: &[S]) -> String {
-    let cells: Vec<String> = cells.iter().map(|c| cell(c.as_ref())).collect();
-    cells.join(";") + "\r\n"
+    let mut out = String::new();
+    push_line(&mut out, cells);
+    out
 }
 
 /// Записи таблицы по RFC 4180 (с «;»), по одной: в кавычках — «;», переводы строк и удвоенная кавычка. Незакрытая кавычка —
@@ -336,11 +369,13 @@ fn broken(why: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why.into())
 }
 
-/// Текст файла: метка порядка байтов не в счёт.
+/// Текст файла: метка порядка байтов не в счёт. Байты становятся строкой без копии; с потерей знаков — только при ошибке UTF-8.
 fn read_text(path: &Path) -> io::Result<String> {
-    let bytes = fs::read(path)?;
-    let text = String::from_utf8_lossy(&bytes);
-    Ok(text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_string())
+    let mut text = String::from_utf8(fs::read(path)?).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    if text.starts_with('\u{FEFF}') {
+        text.drain(..'\u{FEFF}'.len_utf8());
+    }
+    Ok(text)
 }
 
 /// Таблица после выгрузки: тронутые месяцы (как записаны), месяцы на диске; «» — записана или писать нечего, иначе почему не
@@ -348,7 +383,7 @@ fn read_text(path: &Path) -> io::Result<String> {
 /// его файлов, если тронут, его нет в таблице или папка месяца либо файл в ней новее таблицы (прошлая запись не удалась, файл
 /// правили или удалили); остальные блоки — из прежней таблицы как есть, без чтения файлов. Таблица не отстала — не пишется.
 /// Прежней нет, у неё другие колонки или она испорчена — собирается вся. На месте таблицы чужой файл — не трогается.
-// ponytail: таблица собирается строкой в памяти, а не потоком, как у C#: с десятками тысяч заявок это десятки мегабайт
+// ponytail: таблица собирается строкой в памяти, а не потоком, как у C#: с десятками тысяч заявок это десятки мегабайт строкой и столько же прежней таблицы; пик — около трёх таблиц
 pub fn write(
     dir: &Path,
     touched: &[String],
@@ -385,15 +420,37 @@ pub fn write(
 
 /// Таблица не того вида, что пишем сейчас, — по заголовку и первой строке: другие колонки или значение не своего вида (таблица
 /// до 0.18.1 — даты через пробел). Её соберёт заново и выгрузка, которой писать нечего: иначе таблица и SCHEMA.md (он
-/// переписан сразу) расходились бы до первой заявки с изменениями.
+/// переписан сразу) расходились бы до первой заявки с изменениями. Читается начало файла, пока обе записи не дочитаны.
 fn outdated(path: &Path) -> io::Result<bool> {
-    let text = read_text(path)?;
-    let mut records = Records(text.chars().peekable());
-    let Some(Ok(header)) = records.next() else { return Ok(true) };
-    if !header.iter().map(String::as_str).eq(COLUMNS.iter().map(|c| c.name)) {
-        return Ok(true);
+    let mut file = fs::File::open(path)?;
+    let (mut head, mut want) = (Vec::new(), 64 * 1024u64);
+    loop {
+        (&mut file).take(want - head.len() as u64).read_to_end(&mut head)?;
+        let text = String::from_utf8_lossy(&head);
+        if let Some(answer) = outdated_in(text.strip_prefix('\u{FEFF}').unwrap_or(&text), head.len() as u64 == want) {
+            return Ok(answer);
+        }
+        want *= 4;
     }
-    Ok(match records.next() {
+}
+
+/// `outdated` по тексту; `cut` — это лишь начало файла. None — запись не дочитана до конца (за ней ещё нет знаков), решать
+/// рано.
+fn outdated_in(text: &str, cut: bool) -> Option<bool> {
+    let mut records = Records(text.chars().peekable());
+    let header = records.next();
+    if cut && records.0.peek().is_none() {
+        return None;
+    }
+    let Some(Ok(header)) = header else { return Some(true) };
+    if !header.iter().map(String::as_str).eq(COLUMNS.iter().map(|c| c.name)) {
+        return Some(true);
+    }
+    let first = records.next();
+    if cut && records.0.peek().is_none() {
+        return None;
+    }
+    Some(match first {
         None => false,
         Some(Err(_)) => true,
         Some(Ok(first)) => first.len() != COLUMNS.len() || COLUMNS.iter().zip(&first).any(|(c, v)| !shape_ok(c, v)),
@@ -418,7 +475,7 @@ fn build(
     progress: &(dyn Fn(String) + Sync),
 ) -> io::Result<Option<Vec<u8>>> {
     let mut out = String::from('\u{FEFF}');
-    out.push_str(&line(&COLUMNS.iter().map(|c| c.name).collect::<Vec<_>>()));
+    push_line(&mut out, &COLUMNS.iter().map(|c| c.name).collect::<Vec<_>>());
     let old_text = old.map(|(_, path)| read_text(path)).transpose()?.unwrap_or_default();
     let mut old_table = old.map(|_| OldTable::new(&old_text)).transpose()?;
     let position: HashMap<String, usize> = months.iter().enumerate().map(|(i, m)| (fold(m), i)).collect();
@@ -513,7 +570,7 @@ impl<'a> OldTable<'a> {
             return Ok(false);
         }
         while self.month()?.is_some_and(|m| same_month(m, month)) {
-            out.push_str(&line(self.current.as_deref().unwrap_or_default()));
+            push_line(out, self.current.as_deref().unwrap_or_default());
             self.next()?;
         }
         Ok(true)

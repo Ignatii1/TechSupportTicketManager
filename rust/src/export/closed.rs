@@ -2,7 +2,7 @@
 //! сбойной заявки, размер страницы, отдых зеркала.
 
 use super::run::human_span;
-use super::{AttachmentScope, Context};
+use super::{AttachmentScope, Context, dotnet_flags};
 use crate::intraservice::query::{CHANGED_ASC_SORT, DateSpan, TaskQuery};
 use crate::intraservice::{Date, Event, Found, User, http_code, is_transient};
 use crate::rules::{ClosedNames, same_name};
@@ -42,24 +42,9 @@ impl ExportReach {
         }
     }
 
-    /// Строка настройки — как у `AttachmentScope::parse`: число или имена через запятую, сложенные как флаги .NET.
+    /// Строка настройки — как у `AttachmentScope::parse`.
     pub fn parse(text: &str) -> Option<ExportReach> {
-        let text = text.trim();
-        if let Ok(n) = text.parse::<i32>() {
-            return Some(Self::from_number(n));
-        }
-        // одна запятая в конце .NET прощает, две и в начале — нет
-        let names = text.strip_suffix(',').unwrap_or(text);
-        let mut bits = 0;
-        for name in names.split(',') {
-            bits |= match name.trim().to_ascii_lowercase().as_str() {
-                "mine" => 0,
-                "closed" => 1,
-                "all" => 2,
-                _ => return None,
-            };
-        }
-        Some(Self::from_number(bits))
+        dotnet_flags(text, &[("mine", 0), ("closed", 1), ("all", 2)]).map(Self::from_number)
     }
 }
 

@@ -882,3 +882,45 @@ fn months_on_disk_come_newest_first_with_counts_and_the_latest_change_of_the_fol
     ];
     assert_eq!(got, want, "месяцы: свежие сверху, «без даты» в конце, чужая папка не месяц");
 }
+
+// ---------- «таблица отстала?» смотрит на начало файла ----------
+
+/// Первая строка таблицы — заявка 712190 с названием в кавычках на десятки тысяч строк: многострочная ячейка длиннее любого первого куска.
+fn long_first_row(created: &str) -> String {
+    let title = format!("\"Excel\n{}\"", "строка названия\n".repeat(20_000));
+    assert!(title.len() > 256 * 1024, "проверка сама: ячейка длиннее 256 КБ");
+    row_of("2026-10", 712190, "Excel", &title, "Открыта", created)
+}
+
+#[test]
+fn a_current_table_with_a_huge_multiline_cell_in_its_first_row_stays_current() {
+    let kb = Kb::base("long-first-current");
+    let current = golden(&[&long_first_row("2026-10-08T10:00:00+03:00"), &r_print(), &r_sept()]);
+    kb.set_table(&current);
+    kb.settle();
+    let stamp = mtime(&kb.table_path());
+    assert_eq!(kb.export(&[]), "");
+    assert_eq!(kb.table(), current, "таблица не отстала — не пересобрана");
+    assert_eq!(mtime(&kb.table_path()), stamp, "и не переписана");
+}
+
+#[test]
+fn a_table_with_a_huge_multiline_cell_and_an_old_date_in_its_first_row_is_rebuilt() {
+    let kb = Kb::base("long-first-old-date");
+    let first = kb.table();
+    kb.set_table(&golden(&[&long_first_row("2026-10-08 10:00:00"), &r_print(), &r_sept()]));
+    kb.settle();
+    assert_eq!(kb.export(&[]), "");
+    assert_eq!(kb.table(), first, "дата через пробел в первой строке за огромной ячейкой — таблица собрана заново");
+}
+
+#[test]
+fn a_table_with_an_old_header_and_a_huge_first_row_is_rebuilt() {
+    let kb = Kb::base("long-first-old-header");
+    let first = kb.table();
+    let old = golden(&[&long_first_row("2026-10-08T10:00:00+03:00"), &r_print(), &r_sept()]).replace(";url;file\r\n", ";url;path\r\n");
+    kb.set_table(&old);
+    kb.settle();
+    assert_eq!(kb.export(&[]), "");
+    assert_eq!(kb.table(), first, "прежний заголовок — таблица собрана заново");
+}

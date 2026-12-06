@@ -9,6 +9,7 @@ pub mod autosync;
 pub mod board;
 pub mod capture;
 pub mod clipboard;
+pub mod disk;
 pub mod dpapi;
 pub mod export;
 pub mod hotkey;

@@ -3,7 +3,7 @@
 //! в своём файле `autosync-rs.json` рядом с exe, как отметка автовыгрузки; нет его — берётся то, что записал TicketBoard.exe.
 
 use crate::autoexport::account_key;
-use crate::export::files::write_atomic;
+use crate::disk::write_atomic;
 use crate::settings::Settings;
 use std::io;
 use std::path::Path;
