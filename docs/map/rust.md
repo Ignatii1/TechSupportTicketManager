@@ -24,7 +24,8 @@ in `backups/`, 30 kept by name; `tickets_json` errs rather than write `[]`; `loa
 PermissionDenied not retried); JSON that isn't a board → `tickets.json.corrupt-yyyyMMdd-HHmmss` and an empty board;
 `null` → empty, file kept; else «tickets.json не прочитан: …» — `tests/startup.rs`, `tests/store.rs`), `src/startup.rs`
 (`prepare`: the mutex → the write probe `check_writable` (`.write-test`, C#'s text) → the store; `Stop::Quiet` = a
-second start exits with no box, `Stop::Box(text)` = `fail` + exit before any window — as `App.OnStartup`),
+second start exits with no box, `Stop::Box(text)` = `fail` + exit before any window — as `App.OnStartup`; a store
+failure is logged to errors.log first; `main` passes the tickets `prepare` read to `App::open_with` — one read),
 `src/single.rs` (the mutex `Local\TicketBoard.SingleInstance`, shared with TicketBoard.exe — one app at a time). The
 read-only board (`App::open(dir, false)`) is no longer opened by `main` (only by checks) and writes nothing, `src/journal.rs` (`errors.log` like `App.AppendLog`, only when the board is ours — the
 client's `Log`, save failures, the panic hook), `src/capture.rs` (`QuickCaptureViewModel` state + `AddFromCapture`),
@@ -365,7 +366,9 @@ read-only board refuses («Доска только для чтения: …») a
   `AutoExportSince/Seen/Dir/MarkReach` (null reach = Mine), tied to `AutoSyncAccount` as in C#; the pass runs on a
   worker thread with a Settings clone and never writes settings.json: `keep_mark` keeps the new mark for
   `take_unsent()`, the window posts it (`Message::AutoExport { line, mark }`) and the UI thread puts it into
-  `State.settings` and saves (`save_settings` — the one writer); `AutoExport::new` ignores a mark of another folder
+  `State.settings` and saves (`save_settings` — the one writer); the week-back start mark is written by the window
+  before it spawns the pass (`AutoExport::start_mark`, C# saves it before any request); `App::finish` (main, after
+  the event loop) delivers what the threads already posted, so a finished pass's mark isn't lost at exit; `AutoExport::new` ignores a mark of another folder
   (`same_folder`) or a reach it doesn't serve. The old `autoexport-rs.json` is read once at start (`read_mark`,
   `move_mark`: this account, same folder and reach, not over a settings.json mark of the same folder and reach with an
   equal or later `since`) and deleted; `can_run` = on, minutes > 0, a client, a writable board;
@@ -407,10 +410,12 @@ read-only board refuses («Доска только для чтения: …») a
   drops a character that doesn't fit whole (C# cuts a surrogate pair in half).
 - `skip.rs` (checks `tests/autosync_skip.rs`, `tests/autosync_app.rs` — the 18-row table of the old start's decisions,
   `tests/settings.rs` + table `settings-autosync`): the «don't bring back» list is settings.json's `AutoSyncSkipIds`
-  (sorted; null = auto-sync never ran for this account) since rust-0.15.0. At start (`app/autosync.rs` `start_state`):
-  `move_over` — the old own `autosync-rs.json` of this account is united with settings.json's list (stamp null or this
-  account) and the stamp set; then `apply_account` = C#'s `ApplySettings` rule (another stamp → skip null, mark
-  forgotten, «была моей» cleared, stamp = this account); export off → mark forgotten; one save if anything changed; the
+  (sorted; null = auto-sync never ran for this account) since rust-0.15.0. At start (`app/autosync.rs` `start_state`),
+  in this order: a mark in settings.json under another account's stamp is forgotten first (it is that account's in any
+  history of runs); `move_over` — the old own `autosync-rs.json` of this account is united with settings.json's list
+  (stamp null or this account) and the stamp set; `apply_account` = C#'s `ApplySettings` rule (another stamp → skip
+  null, mark forgotten, «была моей» cleared, stamp = this account); then `move_mark` (the old own mark is this account's
+  — moved after the rule); export off → mark forgotten; one save if anything changed; the
   own files are deleted only with a URL and a save that worked or wasn't needed (else they stay: the next start
   retries). Nothing is moved or forgotten with no URL, an unread settings.json or a read-only board.
 - The window (`src/app/autosync.rs`, checks `tests/autosync_app.rs` — one window test, 57 sections under `catch_unwind`;

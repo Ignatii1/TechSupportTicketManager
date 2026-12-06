@@ -5,6 +5,19 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-06)
 
+- **Stage Р, round А1 — the Rust app owns its files: `rust-0.15.0`** (the user, 2026-12-06: the Rust app becomes the
+  product after parity with C# 0.26.1 without the writes; `docs/ROADMAP.md` → «Р.»). A parity audit (two opus
+  auditors) found ~50 differences; the stage is split into rounds А1 (this), А2 (settings window, live apply, autostart,
+  tray items, remembered search and export folder), Б (panel: attachments, conversation rows, «В базу знаний», «Спросить
+  базу знаний»; the card menu), В (board polish, the tray icon with the count, search window gaps), then 1.0. А1: the
+  Rust app writes `settings.json` as C#'s `AppSettings` (all 25 fields, unknown ones kept, the password blob as read,
+  C#'s load rules and texts, UTF-16 too); the auto-sync skip list, the account stamp and the auto-export mark live in
+  `settings.json` as in C# (the old `autosync-rs.json` / `autoexport-rs.json` move over once and are deleted); a broken
+  `tickets.json` is set aside as `.corrupt-<time>` and the board starts empty, an unreadable one is a message and an
+  exit (logged); the data folder write probe; a second start exits quietly; also the user's bug — a window shown again
+  after hiding stayed blank until hovered — fixed (`repaint-epoch`). Reviews (correctness, tests) and the lead's
+  `/code-review high`: 10 fixes, each with a red check (`docs/HISTORY.md`, 2026-12-06). **Next:** the user's Windows
+  check (0р below), then round А2.
 - **Refactor and speed before the writes — `v0.26.1` (released, exe 71 373 911 bytes) and `rust-0.14.1` (pre-release,
   exe 13 252 608 bytes, +1.5 KB)** (the user: «перед переходом к пишущим этапам
   пройдись по кодовой базе … найди места для рефакторинга и оптимизации»). Five read-only auditors, then six cards: the
@@ -415,9 +428,18 @@ add a short entry there when you finish; don't read it unless you need the why.
   сбоев одним значением) и общий `next_page` в `walk_found`; виртуальные часы окна в проверках; слияние 39 тестовых
   файлов. Слой 6 (запись в прототипе) не нужен сейчас (пользователь, 2026-12-06): если вернёмся — первой карточкой
   решения записи C# чистыми функциями, чтобы их проверки стали таблицами сверки.
-- [ ] **Прототип на Rust** (`rust-0.14.1`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
+- [ ] **Прототип на Rust** (`rust-0.15.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
   справочники, текст заявки для агента, файлы базы знаний, выгрузка найденного и таблица, вложения, автовыгрузка,
   автообновление доски) — на рабочем ПК.
+  0р. 0.15.0 (свои файлы). Перед проверкой — копия папки программы (там `settings.json`, `tickets.json`). (1) Закрыть
+     TicketBoard.exe, запустить прототип: доска и настройки те же; в папке нет `autosync-rs.json` и `autoexport-rs.json`
+     (переехали в `settings.json`), в `settings.json` появились `AutoSyncAccount` и отметка выгрузки (`AutoExportSince`),
+     а пароль, `LastSearch` и выключатели записи на месте — запустить TicketBoard.exe: он подключается, как раньше.
+     (2) Свернуть окно доски в трей (крестик) и показать снова (значок или клавиша) — всё нарисовано сразу, без
+     наведения; то же с окном поиска и быстрого добавления. (3) Запустить прототип второй раз — ничего не появляется
+     (тихий выход). (4) Закрыть прототип, в копии папки испортить `tickets.json` (стереть `]` в конце) и запустить
+     оттуда — доска пустая, рядом `tickets.json.corrupt-…` со старым содержимым. **Прислать:** что не так; строки
+     errors.log, если есть.
   0п. 0.14.1 (рефакторинг, поведение то же): окно поиска — щелчок, Ctrl, Shift, «+ На доску», «Показать ещё» на 100+
      строках работают как раньше и быстро; прокрутка списка на масштабе 125 % — без следов-линий между строками.
      Доска: стрелки, «в колонку» и перетаскивание переносят карточку; ⟳ у одной карточки, выбрать другую — у неё под
