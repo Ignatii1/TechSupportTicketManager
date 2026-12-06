@@ -324,8 +324,12 @@ fn a_file_that_cannot_be_read_is_retried_then_kept_until_the_first_save() {
     fs::write(blocker.join("inner.txt"), "моё").unwrap();
     let start = Instant::now();
     let (s, problem) = load_settings(&dir);
-    // три попытки с двумя паузами по 200 мс: быстрее нельзя (нижняя граница не флакает на медленной машине)
-    assert!(start.elapsed() >= Duration::from_millis(400), "чтение повторяется 3 раза через 200 мс, ушло {:?}", start.elapsed());
+    // три попытки с двумя паузами по 200 мс: быстрее нельзя (нижняя граница не флакает на медленной машине). Только на
+    // Linux: на Windows чтение папки — «нет доступа», а его, как C# (`UnauthorizedAccess` не `IOException`), не повторяют;
+    // счёт попыток через шов — в settings_denied.rs
+    if cfg!(unix) {
+        assert!(start.elapsed() >= Duration::from_millis(400), "чтение повторяется 3 раза через 200 мс, ушло {:?}", start.elapsed());
+    }
     assert_eq!(s, Settings::default());
     let prefix = "settings.json не прочитан — перезапустите приложение; пока настройки по умолчанию, файл не затирается. ";
     assert!(problem.starts_with(prefix) && problem.len() > prefix.len(), "текст как у C#, и за ним причина:\n{problem}");

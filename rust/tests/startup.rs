@@ -12,6 +12,13 @@ use ticketboard::single;
 use ticketboard::startup::*;
 use ticketboard::store::*;
 
+/// Мьютекс одного экземпляра на Windows — один на сеанс: проверки, что его берут (`single::take`), идут по одной, иначе
+/// соседняя (проверки файла идут параллельно) взяла бы его раньше и эта получила бы «второй запуск». На Linux мьютекса нет.
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("tb-rs-startup-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -262,6 +269,7 @@ fn the_second_start_exits_quietly_and_touches_nothing() {
 
 #[test]
 fn the_first_start_is_ours_with_the_board_and_a_corrupt_file_does_not_stop_it() {
+    let _one = one_at_a_time();
     let dir = temp("first");
     let store = saved(&dir);
     {
@@ -276,6 +284,7 @@ fn the_first_start_is_ours_with_the_board_and_a_corrupt_file_does_not_stop_it() 
 
 #[test]
 fn the_steps_go_in_the_order_of_csharp_mutex_then_probe_then_tickets() {
+    let _one = one_at_a_time();
     // папка данных не пишется и tickets.json — папка: окно с пробой (она раньше), а не с «папка, а не файл»
     let dir = temp("order");
     fs::create_dir(dir.join(".write-test")).unwrap();
@@ -297,6 +306,7 @@ fn log_of(dir: &Path) -> String {
 
 #[test]
 fn an_unreadable_tickets_file_is_logged_before_the_window_text() {
+    let _one = one_at_a_time();
     // C# `App.OnStartup`: `LogError(ex)` и только потом окно с причиной; папка данных пишется (проба прошла) — журнал там же
     let dir = temp("log-unread");
     let file = dir.join("tickets.json");
@@ -309,6 +319,7 @@ fn an_unreadable_tickets_file_is_logged_before_the_window_text() {
 
 #[test]
 fn a_clean_start_a_quiet_exit_and_an_unwritable_folder_log_nothing_and_do_not_crash() {
+    let _one = one_at_a_time();
     let dir = temp("log-none");
     saved(&dir);
     drop(prepare(&dir, single::take()).expect("запуск"));

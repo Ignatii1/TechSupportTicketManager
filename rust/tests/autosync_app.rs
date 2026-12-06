@@ -61,7 +61,9 @@ struct Tmp(PathBuf);
 impl Tmp {
     fn new(tag: &str) -> Tmp {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!("tb-autosync-app-{tag}-{}-{}", std::process::id(), N.fetch_add(1, SeqCst)));
+        // в имени — «\\» и кавычка: на Windows путь — с обратными косыми, и подстановка пути в JSON окружения (`fill`)
+        // должна его экранировать; на Linux так видно то же, что на Windows CI
+        let path = std::env::temp_dir().join(format!("tb-autosync-app-{tag}-{}-{}-x\\y\"z", std::process::id(), N.fetch_add(1, SeqCst)));
         fs::create_dir_all(&path).unwrap();
         Tmp(path)
     }
@@ -317,8 +319,13 @@ impl Env {
         fs::write(dir.join("tickets.json"), format!("[{}]", o.tickets.join(","))).unwrap();
         let kb = serde_json::to_string(&dir.join("kb").display().to_string()).unwrap();
         let export = if o.export { format!(r#","AutoExportClosed":true,"KnowledgeDir":{kb}"#) } else { String::new() };
-        let kb_path = dir.join("kb").display().to_string();
-        let dir_path = dir.path().display().to_string();
+        // пути подставляются внутрь строк JSON: экранированными (на Windows в них «\\»)
+        let in_json = |p: String| {
+            let quoted = serde_json::to_string(&p).unwrap();
+            quoted[1..quoted.len() - 1].to_string()
+        };
+        let kb_path = in_json(dir.join("kb").display().to_string());
+        let dir_path = in_json(dir.path().display().to_string());
         let fill = |text: &str| {
             text.replace("{DIR}", &dir_path).replace("{KB}", &kb_path).replace("{ACCOUNT}", &account_of(&url)).replace("{URL}", &url)
         };
