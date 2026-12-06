@@ -122,6 +122,16 @@ pub fn lifetime(json: &str) -> Option<LifetimePage> {
 /// `{"Tasks": [...]}` или голый массив. Строка без номера — пропуск; без названия — «Заявка #N». Общее число — из Paginator,
 /// нет его — сколько пришло; `HasNextPage` — в Paginator или рядом со списком.
 pub fn search(json: &str) -> Option<SearchPage> {
+    list(json, false)
+}
+
+/// То же со строками, где есть `cut_description` — что сделал бы из описания разбор до 0.15.1 (три прохода по тексту): только
+/// моих открытых, по ним импорт чинит обрезок.
+pub fn search_with_cut(json: &str) -> Option<SearchPage> {
+    list(json, true)
+}
+
+fn list(json: &str, cut: bool) -> Option<SearchPage> {
     let root: Value = serde_json::from_str(json).ok()?;
     let (rows, blocks) = unwrap(&root, "Tasks", "TaskList")?;
     let services = service_names(blocks);
@@ -146,7 +156,7 @@ pub fn search(json: &str) -> Option<SearchPage> {
                 extra: extra_of(t, services.as_ref()),
                 creator_id: int(t, "CreatorId"),
                 executor_ids: ids(t, "ExecutorIds"),
-                cut_description: description.and_then(legacy_text),
+                cut_description: description.filter(|_| cut).and_then(legacy_text),
                 observer_ids: ids(t, "ObserverIds"),
                 observers: names(t, "Observers"),
             })

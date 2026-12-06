@@ -298,6 +298,73 @@ internal static class SearchWindowCheck
             Check("выбранные выгружены файлами — в папки месяцев создания", Directory.GetFiles(Path.Combine(export, "tickets"), "*.md", SearchOption.AllDirectories)
                 .Count(f => Path.GetFileName(f) != "_index.md") == 2 && Directory.Exists(Path.Combine(export, "tickets", "2026-08")) && vm.WorkMessage.StartsWith("Готово. Выбрано — 2"));
             Check("папка запомнена в настройках", s1.KnowledgeDir == export);
+
+            // 6а. запись настроек не роняет поиск, что бы она ни бросила: шифрование пароля (DPAPI) тоже может сбойнуть
+            var encryptWas = AppSettings.Encrypt;
+            try
+            {
+                var sDp = NewSettings();
+                sDp.IntraservicePassword = "секрет";   // с паролем Save вызывает шифрование
+                AppSettings.Encrypt = _ => throw new System.Security.Cryptography.CryptographicException("DPAPI недоступен");
+                var vmDp = Watched(new SearchViewModel(Board(), sDp, NewClient(sDp)));
+                vmDp.Words = "dpapi";
+                await vmDp.SearchCommand.ExecuteAsync(null);
+                Check("шифрование пароля сбойнуло при запоминании условий — поиск всё равно нашёл заявки", vmDp.Results.Count > 0 && vmDp.Total > 0,
+                    () => $"найдено {vmDp.Results.Count}; «{vmDp.Message}»");
+                Check("…и условия запомнены в памяти", sDp.LastSearch?.Words == "dpapi");
+                // сама запись: ошибка — текстом с причиной, а не исключением; успех — пустая строка и файл на месте
+                using var saveDir = new TempDataDir("tb-trysave");
+                var failText = "";
+                try { failText = sDp.TrySave(saveDir.Path); } catch (Exception ex) { failText = "БРОСИЛО " + ex.Message; }
+                Check("TrySave: сбой шифрования — ошибка текстом с причиной", failText.Contains("DPAPI недоступен") && !failText.StartsWith("БРОСИЛО"), () => failText);
+                AppSettings.Encrypt = encryptWas;
+                var okText = new AppSettings { IntraserviceBaseUrl = "https://hd" }.TrySave(saveDir.Path);
+                Check("TrySave: без сбоя — пустая строка и settings.json записан", okText == "" && AppSettings.Load(saveDir.Path, out _).IntraserviceBaseUrl == "https://hd", () => okText);
+                var tryBlock = AppSettings.PathFor(saveDir.Path) + ".tmp";
+                Directory.CreateDirectory(tryBlock);   // на месте временного файла — папка: запись невозможна
+                var ioText = new AppSettings().TrySave(saveDir.Path);
+                Directory.Delete(tryBlock);
+                Check("TrySave: сбой записи на диск — тоже текстом, не пустой", ioText.Length > 0, () => ioText);
+            }
+            finally { AppSettings.Encrypt = encryptWas; }
+
+            // 6б. ссылки открываются через оболочку Windows (в самопроверке — заглушка), а не прямо из модели
+            FileShell.OpenedLinks.Clear();
+            var linkBoard = Board();
+            var withUrl = linkBoard.AddKnown(701, "https://hd/Task/View/701", "Первая", TicketPriority.Mid);
+            var noUrl = new Ticket { Title = "Без ссылки", Url = "" };
+            var blankUrl = new Ticket { Title = "Пробелы", Url = "   " };
+            linkBoard.OpenTicketLinkCommand.Execute(noUrl);
+            linkBoard.OpenTicketLinkCommand.Execute(blankUrl);
+            linkBoard.OpenTicketLinkCommand.Execute(null);
+            Check("доска: пустая ссылка и «нет заявки» оболочке не отдаются", FileShell.OpenedLinks.Count == 0, () => string.Join(" | ", FileShell.OpenedLinks));
+            linkBoard.OpenTicketLinkCommand.Execute(withUrl);
+            Check("доска: ссылка карточки ушла в оболочку как есть", FileShell.OpenedLinks.SequenceEqual(new[] { "https://hd/Task/View/701" }),
+                () => string.Join(" | ", FileShell.OpenedLinks));
+            linkBoard.SelectedTicket = withUrl;
+            linkBoard.OpenLinkCommand.Execute(null);
+            Check("доска: «открыть ссылку» выбранной карточки — тоже", FileShell.OpenedLinks.Count == 2 && FileShell.OpenedLinks[1] == "https://hd/Task/View/701");
+            FileShell.LinkAnswer = "нет браузера";
+            try
+            {
+                var boardOk = true;
+                try { linkBoard.OpenTicketLinkCommand.Execute(withUrl); } catch { boardOk = false; }
+                Check("доска: оболочка не открыла ссылку — молча, без исключения", boardOk && FileShell.OpenedLinks.Count == 3);
+                FileShell.OpenedLinks.Clear();
+                var rowUrl = $"http://127.0.0.1:{port}/Task/View/701";
+                var first = vm.Results.First(r => r.Id == 701);
+                vm.OpenInBrowserCommand.Execute(first);
+                Check("поиск: ссылка строки ушла в оболочку, а отказ показан в окне", FileShell.OpenedLinks.SequenceEqual(new[] { rowUrl })
+                    && vm.WorkMessage == "Не открыть в браузере: нет браузера", () => $"{string.Join(" | ", FileShell.OpenedLinks)}; «{vm.WorkMessage}»");
+            }
+            finally { FileShell.LinkAnswer = ""; }
+            FileShell.OpenedLinks.Clear();
+            vm.OpenInBrowserCommand.Execute(null);
+            vm.OpenInBrowserCommand.Execute(new FoundTicketViewModel(vm.Results[0].Found, ""));
+            Check("поиск: нет строки или пустая ссылка — оболочке не отдаётся", FileShell.OpenedLinks.Count == 0, () => string.Join(" | ", FileShell.OpenedLinks));
+            vm.OpenInBrowserCommand.Execute(vm.Results[0]);
+            Check("поиск: ссылка строки открывается, когда оболочка в порядке", FileShell.OpenedLinks.Count == 1 && FileShell.OpenedLinks[0].EndsWith("/Task/View/" + vm.Results[0].Id),
+                () => string.Join(" | ", FileShell.OpenedLinks));
             // вложения — по настройке (по умолчанию — моих заявок): у моей 701 файл лёг в files/ рядом с tickets/
             Check("…вложение моей заявки — в files", File.Exists(Path.Combine(export, "files", "2026-08", "701", "9701 — скрин.png")));
             await vm.ExportFoundCommand.ExecuteAsync(null);

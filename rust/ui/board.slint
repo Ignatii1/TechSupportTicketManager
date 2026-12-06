@@ -921,10 +921,6 @@ export component MainWindow inherits Window {
                     search.select-all();
                     return accept;
                 }
-                if event.modifiers.control && (event.text == "n" || event.text == "N" || event.text == "т" || event.text == "Т") {
-                    root.new-ticket();
-                    return accept;
-                }
                 if event.text == Key.Escape && root.panel-open {
                     root.panel-open = false;
                     return accept;
@@ -951,7 +947,7 @@ export component MainWindow inherits Window {
                         return accept;
                     }
                 }
-                if !event.modifiers.control && (event.text == "n" || event.text == "N" || event.text == "т" || event.text == "Т") {
+                if event.text == "n" || event.text == "N" || event.text == "т" || event.text == "Т" {
                     root.new-ticket();
                     return accept;
                 }

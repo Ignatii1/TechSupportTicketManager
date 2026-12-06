@@ -1758,6 +1758,13 @@ fn without_has_next_page_the_total_and_the_thousand_decide() {
 }
 
 #[test]
+fn a_negative_paginator_count_is_not_more_than_was_read() {
+    // C# `r.Total > r.Found.Count`: Count −1 при одной строке — не «больше прочитанного»; HasNextPage нет, строк меньше 1000 → «во всех»
+    let page = tasks_page_with(&[task_row(1, Some("Петрова А."), Some(11), None, None, None, None)], r#""Count":-1,"Page":1"#);
+    assert_eq!(nobody_told(move |_| (200, page.clone())), whole(1));
+}
+
+#[test]
 fn unparsed_tickets_say_so_with_the_directorys_code() {
     // T3: 200, а тело не разбирается — не «просмотрено: 0»; код — справочника
     let (client, seen, fake) = fake();

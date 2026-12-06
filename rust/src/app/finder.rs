@@ -252,10 +252,14 @@ pub(super) enum Found {
     Exported { generation: u64, client: u64, me: Option<intraservice::User>, summary: String },
 }
 
+/// Справочник, если он прочитан; нет — пустой.
+fn list(l: &Option<Vec<Ref>>) -> &[Ref] {
+    l.as_deref().unwrap_or_default()
+}
+
 /// Условия из окна; выбор в списках — номерами справочников (`Finder`).
 fn form_of(w: &SearchWindow, f: &Finder) -> SearchFilter {
     let pick = |list: &[Ref], index: i32| -> i32 { usize::try_from(index - 1).ok().and_then(|i| list.get(i)).map_or(0, |r| r.id) };
-    let list = |l: &Option<Vec<Ref>>| l.as_deref().unwrap_or_default().to_vec();
     let (status, status_id) = match w.get_status_index() {
         1 => (SearchStatus::Closed, 0),
         2 => (SearchStatus::Open, 0),
@@ -275,14 +279,14 @@ fn form_of(w: &SearchWindow, f: &Finder) -> SearchFilter {
         status_id,
         service_id: pick(&f.shown_services, w.get_service_index()),
         with_children: w.get_with_children(),
-        type_id: pick(&list(&f.types), w.get_type_index()),
+        type_id: pick(list(&f.types), w.get_type_index()),
         created_from: w.get_created_from().into(),
         created_to: w.get_created_to().into(),
         changed_from: w.get_changed_from().into(),
         changed_to: w.get_changed_to().into(),
         closed_from: w.get_closed_from().into(),
         closed_to: w.get_closed_to().into(),
-        saved_filter_id: pick(&list(&f.filters), w.get_filter_index()),
+        saved_filter_id: pick(list(&f.filters), w.get_filter_index()),
         include_archived: w.get_archived(),
     }
 }
@@ -290,7 +294,6 @@ fn form_of(w: &SearchWindow, f: &Finder) -> SearchFilter {
 /// Условия — в окно; чего нет в списке (не загрузился, нет такого) — «любой» (`SelectWanted`).
 fn set_form(w: &SearchWindow, filter: &SearchFilter, f: &Finder) {
     let place = |list: &[Ref], id: i32| -> i32 { list.iter().position(|r| r.id == id && id > 0).map_or(0, |i| i as i32 + 1) };
-    let list = |l: &Option<Vec<Ref>>| l.as_deref().unwrap_or_default().to_vec();
     w.set_words(filter.words.as_str().into());
     w.set_mine(filter.mine);
     w.set_executor(filter.executor.as_str().into());
@@ -305,8 +308,8 @@ fn set_form(w: &SearchWindow, filter: &SearchFilter, f: &Finder) {
     });
     w.set_service_index(place(&f.shown_services, filter.service_id));
     w.set_with_children(filter.with_children);
-    w.set_type_index(place(&list(&f.types), filter.type_id));
-    w.set_filter_index(place(&list(&f.filters), filter.saved_filter_id));
+    w.set_type_index(place(list(&f.types), filter.type_id));
+    w.set_filter_index(place(list(&f.filters), filter.saved_filter_id));
     w.set_created_from(filter.created_from.as_str().into());
     w.set_created_to(filter.created_to.as_str().into());
     w.set_changed_from(filter.changed_from.as_str().into());
@@ -710,7 +713,7 @@ impl App {
                 return;
             }
             let rows: Vec<intraservice::Found> = f.picked.iter().filter_map(|&i| f.results.rows.get(i).cloned()).collect();
-            App::export_target(s, st).map(|(_, dir)| (Work::Rows(rows), dir))
+            App::export_target(s, st).map(|dir| (Work::Rows(rows), dir))
         };
         match ready {
             Some((work, dir)) => App::start_export(s, state, inbox, work, dir),
@@ -734,7 +737,7 @@ impl App {
                     st.finder.work_message = bad.into();
                     None
                 }
-                None => App::export_target(s, st).map(|(_, dir)| Pending { query, limit, found, dir }),
+                None => App::export_target(s, st).map(|dir| Pending { query, limit, found, dir }),
             }
         };
         let Some(pending) = ready else { return App::show_finder_state(s, &state.borrow()) };
@@ -765,8 +768,7 @@ impl App {
 
     fn start_found(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, p: Pending) {
         // пока думали, могло стать нельзя (доска, клиент): проверить ещё раз
-        let target = App::export_target(s, &mut state.borrow_mut());
-        if target.is_none() {
+        if App::export_target(s, &mut state.borrow_mut()).is_none() {
             return App::show_finder_state(s, &state.borrow());
         }
         App::start_export(s, state, inbox, Work::Found { query: Box::new(p.query), limit: p.limit, found: p.found }, p.dir);
@@ -779,14 +781,14 @@ impl App {
 
     /// Куда писать: доска своя, клиент есть, папка — полный путь без части с пробелом или точкой в конце; нет — причина
     /// строкой под кнопками и None.
-    fn export_target(s: &SearchWindow, st: &mut State) -> Option<(Arc<intraservice::Client>, String)> {
+    fn export_target(s: &SearchWindow, st: &mut State) -> Option<String> {
         let dir = s.get_folder().trim().to_string();
         let why = match (&st.store, st.client.clone()) {
             (None, _) => EXPORT_READ_ONLY.to_string(),
             (_, Err(why)) => why,
             (_, Ok(_)) if !Path::new(&dir).is_absolute() => "Папка — полный путь, например D:\\Obsidian\\База\\Заявки".into(),
             (_, Ok(_)) if let Some(part) = export::files::bad_folder_part(Path::new(&dir)) => export::files::bad_folder_message(&part),
-            (_, Ok(client)) => return Some((client, dir)),
+            (_, Ok(_)) => return Some(dir),
         };
         st.finder.work_message = why;
         None
@@ -1237,9 +1239,14 @@ impl App {
         });
         let state = self.state.clone();
         self.finder.on_open(move |i| {
-            let st = state.borrow();
-            if let Some(f) = usize::try_from(i).ok().and_then(|i| st.finder.results.rows.get(i)) {
-                open_url(&st.settings.ticket_url(f.id));
+            // адрес копируем и отпускаем состояние до вызова оболочки
+            let (url, opener) = {
+                let st = state.borrow();
+                let url = usize::try_from(i).ok().and_then(|i| st.finder.results.rows.get(i)).map(|f| st.settings.ticket_url(f.id));
+                (url, st.opener.clone())
+            };
+            if let Some(url) = url {
+                opener(&url);
             }
         });
         let (sw, main, state, inbox, timer) =

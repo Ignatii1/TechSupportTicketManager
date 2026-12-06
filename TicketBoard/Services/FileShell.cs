@@ -25,6 +25,21 @@ internal static class FileShell
         }
     }
 
+    /// <summary>Открыть ссылку в браузере по умолчанию; "" — открылась, иначе причина. Ловит всё, как прежний вызов на доске:
+    /// ссылку вписывают руками, и странная строка не должна ронять программу по двойному щелчку.</summary>
+    public static string OpenLink(string url)
+    {
+        try
+        {
+            using var _ = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            return "";
+        }
+        catch (Exception e)
+        {
+            return e.Message;
+        }
+    }
+
     /// <summary>Windows считает такое окончание опасным (AssocIsDangerous: свой список и флаг «всегда небезопасно» у типа в
     /// реестре — знает и о типах, что поставили программы) — запасная сеть к Attachments.Runs. Не ответила — опасно.</summary>
     public static bool IsDangerous(string path)

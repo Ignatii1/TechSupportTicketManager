@@ -610,7 +610,7 @@ impl Board {
         self.columns.iter_mut().flatten().find(|t| t.id == key)
     }
 
-    /// Перенести карточку в колонку (наверх). false — нет такой или она уже там.
+    /// Перенести карточку в колонку (наверх). Колонка, откуда она ушла; None — нет такой или она уже там.
     pub fn move_card(&mut self, key: &str, to: Status, now: Date) -> Option<Status> {
         let from = self.find(key).map(|t| t.status)?;
         if from == to {
@@ -620,14 +620,19 @@ impl Board {
         let mut t = self.columns[from.index()].remove(i);
         t.move_to(to, now);
         self.columns[to.index()].insert(0, t);
-        Some(to) // заглушка R-2: должно быть Some(from)
+        Some(from)
     }
 
     /// ←/→ (`MoveSelected`): на delta колонок, у края — дальше некуда.
     pub fn shift(&mut self, key: &str, delta: i32, now: Date) -> bool {
-        let Some(from) = self.find(key).map(|t| t.status.index() as i32) else { return false };
-        let to = (from + delta).clamp(0, Status::ALL.len() as i32 - 1);
-        to != from && self.move_card(key, Status::ALL[to as usize], now).is_some()
+        let Some(to) = self.find(key).and_then(|t| Board::shifted(t.status, delta)) else { return false };
+        self.move_card(key, to, now).is_some()
+    }
+
+    /// Колонка через delta от `from`; у края — дальше некуда, None — остаётся там же.
+    pub fn shifted(from: Status, delta: i32) -> Option<Status> {
+        let to = (from.index() as i32 + delta).clamp(0, Status::ALL.len() as i32 - 1);
+        (to != from.index() as i32).then(|| Status::ALL[to as usize])
     }
 
     /// Новая карточка — во «Входящие» сверху (`Insert`).

@@ -620,11 +620,7 @@ public sealed partial class SearchViewModel : ObservableObject
         TrySave();
     }
 
-    private void TrySave()
-    {
-        try { _settings.Save(App.DataDir); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* не запомнится — поиску не мешает */ }
-    }
+    private void TrySave() => _settings.TrySave(App.DataDir);   // не запомнится — поиску не мешает
 
     // ---------- строки: выбор, просмотр ----------
 
@@ -728,13 +724,12 @@ public sealed partial class SearchViewModel : ObservableObject
     private void OpenInBrowser(FoundTicketViewModel? row)
     {
         if (row is null || row.Url.Length == 0) return;
-        try { Process.Start(new ProcessStartInfo(row.Url) { UseShellExecute = true }); }
-        catch (Exception ex) { WorkMessage = $"Не открыть в браузере: {ex.Message}"; }   // нет браузера по умолчанию — окно роняться не должно
+        var error = FileShell.OpenLink(row.Url);   // нет браузера по умолчанию — окно роняться не должно
+        if (error.Length > 0) WorkMessage = $"Не открыть в браузере: {error}";
     }
 
     // ---------- буфер обмена и файлы ----------
 
-    private bool CanWork() => !IsWorking;
     private bool CanWorkOnSelected() => !IsWorking && SelectedCount > 0;
     private bool CanExportFound() => !IsWorking && _last is not null && !IsStale && Total > 0;
 
@@ -935,11 +930,9 @@ public sealed partial class SearchViewModel : ObservableObject
             && !AppSettings.SameFolder(_settings.AutoExportDir ?? _settings.KnowledgeDir, setting, App.DataDir)
             ? "\nАвтовыгрузка теперь тоже пишет в эту папку (папка у них общая) и начнёт здесь с недели назад." : "";
         _settings.KnowledgeDir = setting;
-        try { _settings.Save(App.DataDir); }
-        catch (Exception ex)   // не только ввод-вывод: пароль при записи шифруется (DPAPI); бросать посреди выгрузки нельзя
-        {
-            note += $"\nНастройки не сохранились ({ex.Message}): новая папка пока только в памяти — после перезапуска она останется, только если настройки до того сохранятся.";
-        }
+        var error = _settings.TrySave(App.DataDir);   // бросать посреди выгрузки нельзя
+        if (error.Length > 0)
+            note += $"\nНастройки не сохранились ({error}): новая папка пока только в памяти — после перезапуска она останется, только если настройки до того сохранятся.";
         return note;
     }
 

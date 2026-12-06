@@ -74,7 +74,14 @@ public partial class App : Application
         var settings = _settings = AppSettings.Load(DataDir, out var settingsProblem);
         var parser = new IntraserviceLinkParser(settings);
         var intraservice = _intraservice = HttpIntraserviceClient.From(settings);
-        _vm = new MainViewModel(new TicketStore(DataDir), settings, parser, intraservice) { Log = AppendLog };
+        try { _vm = new MainViewModel(new TicketStore(DataDir), settings, parser, intraservice) { Log = AppendLog }; }
+        catch (IOException ex)   // tickets.json не прочитан: без окна и трея процесс висел бы, держа мьютекс, — скажем причину и выйдем
+        {
+            LogError(ex);
+            MessageBox.Show(ex.Message, "Заявки", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown();
+            return;
+        }
 
         // Тема: WPF-UI следит за системой, мы подкладываем свои токены и иконку трея под неё.
         ApplicationThemeManager.Changed += (theme, _) =>

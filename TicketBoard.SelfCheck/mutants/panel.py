@@ -5,6 +5,7 @@ AREAS = ['panel']
 TICKET = 'TicketBoard/Models/Ticket.cs'
 VM = 'TicketBoard/ViewModels/MainViewModel.cs'
 VMA = 'TicketBoard/ViewModels/MainViewModel.Attachments.cs'
+ATT = 'TicketBoard/Services/KnowledgeExport.Attachments.cs'   # Attachments.DownloadToTempAsync — одна на панель и выгрузку
 VMI = 'TicketBoard/ViewModels/MainViewModel.Intraservice.cs'
 VMS = 'TicketBoard/ViewModels/MainViewModel.AutoSync.cs'
 VMC = 'TicketBoard/ViewModels/MainViewModel.Comments.cs'
@@ -106,7 +107,7 @@ MUTANTS = [
      '        if (Attachments.Runs(a.File.Name) || FileShell.IsDangerous(path))'),
     ('the cache named by the base rule', VMA,
      'Attachments.CachePath(FilesFolder(client.BaseUrl, a.TicketId), a.File.Id, a.File.Name)',
-     'Attachments.DiskPath(FilesFolder(client.BaseUrl, a.TicketId), a.File.Id, a.File.Name)'),
+     'Path.Combine(FilesFolder(client.BaseUrl, a.TicketId), Attachments.DiskName(a.File.Id, a.File.Name, 200))'),
     ('the shown name keeps invisible signs', VMA,
      'public string Name => Attachments.Visible(File.Name ?? "") is',
      'public string Name => (File.Name ?? "") is'),
@@ -122,21 +123,21 @@ MUTANTS = [
     ('a download error not said', VMA,
      '            if (error.Length > 0) { a.Status = $"не скачалось: {HttpIntraserviceClient.Brief(error)}"; return ""; }',
      '            if (error.Length > 0) return "";'),
-    ('a download straight to the name', VMA,
+    ('a download straight to the name', ATT,
      '                tmp = $"{target}.{Random.Shared.Next(0x10000):x4}.tmp";',
      '                tmp = target;'),
     ('a failed download leaves its temp', VMA,
      '        finally\n        {\n            if (tmp is not null) KnowledgeExport.TryDelete(tmp);',
      '        finally\n        {\n            if (false) KnowledgeExport.TryDelete(tmp);'),
-    ('a retry leaves the earlier temp', VMA,
+    ('a retry leaves the earlier temp', ATT,
      '                if (tmp is not null) KnowledgeExport.TryDelete(tmp);   // от прошлой попытки\n',
      ''),
-    ('a network failure not retried', VMA,
-     '}, r => r.Error, retry: true, CancellationToken.None,',
-     '}, r => r.Error, retry: false, CancellationToken.None,'),
+    ('a network failure not retried', ATT,
+     '}, r => r.Error, retry: true, ct, onRetry);',
+     '}, r => r.Error, retry: false, ct, onRetry);'),
     ('a busy move not retried', VMA,
-     '            await KnowledgeExport.MoveWhenFreeAsync(tmp!, target, CancellationToken.None);',
-     '            File.Move(tmp!, target, overwrite: true);'),
+     '            await KnowledgeExport.MoveWhenFreeAsync(tmp, target, CancellationToken.None);',
+     '            File.Move(tmp, target, overwrite: true);'),
     ('the cache is writable', VMA,
      '            File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);\n',
      ''),

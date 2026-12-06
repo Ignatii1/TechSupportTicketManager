@@ -5,6 +5,7 @@ use crate::board::{Board, Date, Priority, Status, Ticket};
 use crate::intraservice::{Found, MyOpen};
 use crate::rules::{ClosedNames, seen_from};
 use crate::settings::Settings;
+use std::collections::HashSet;
 
 pub const IMPORT_TITLE: &str = "Импорт моих заявок";
 pub const REFRESH_TITLE: &str = "Обновление статусов";
@@ -84,14 +85,11 @@ pub fn to_refresh(board: &Board) -> Vec<(String, i32)> {
 /// Закрытые: названия из настроек и статусы справочника с признаком «выполнена» или «конечный» (`ClosedBy`); справочник не
 /// пришёл — только список.
 pub fn closed_names(settings: &Settings, statuses: &Result<Vec<crate::intraservice::Status>, String>) -> ClosedNames {
-    let mut closed = settings.closed_names();
-    if let Ok(list) = statuses {
-        let flagged: Vec<String> = list.iter().filter(|s| s.closed_by(&closed)).map(|s| s.name.clone()).collect();
-        for name in flagged {
-            closed.add(&name);
-        }
+    let closed = settings.closed_names();
+    match statuses {
+        Ok(list) => closed.with_flagged(list),
+        Err(_) => closed,
     }
-    closed
 }
 
 /// Итог F5: сколько перечитано, первая ошибка с номером, справочник; `show` — ошибка целиком (окно итога) или одной
@@ -111,15 +109,14 @@ pub fn summary(fresh: usize, failed: &[(i32, String)], status_error: Option<&str
 /// с этим же статусом — иначе каждое F5 спрашивало бы о них снова. В порядке доски, а не ответов (у C# — как ответили):
 /// список в вопросе от раза к разу тот же.
 pub fn closed_to_move(board: &Board, fresh: &[String], closed: &ClosedNames) -> Vec<String> {
-    board
-        .all()
-        .filter(|t| {
-            fresh.contains(&t.id)
-                && t.status != Status::Done
-                && t.external_status.as_deref().is_some_and(|st| closed.contains(st) && t.kept_open_status.as_deref() != Some(st))
-        })
-        .map(|t| t.id.clone())
-        .collect()
+    let fresh: HashSet<&str> = fresh.iter().map(String::as_str).collect();
+    board.all().filter(|t| fresh.contains(t.id.as_str()) && waits_to_move(t, closed)).map(|t| t.id.clone()).collect()
+}
+
+/// Закрыта в Интрасервисе, не в «Готово» и не оставлена с этим же статусом — ждёт переноса (без «перечитана сейчас»).
+pub fn waits_to_move(t: &Ticket, closed: &ClosedNames) -> bool {
+    t.status != Status::Done
+        && t.external_status.as_deref().is_some_and(|st| closed.contains(st) && t.kept_open_status.as_deref() != Some(st))
 }
 
 /// Вопрос о переносе: итог, потом — какие закрыты (до десяти): «да» на неизвестно что — не согласие.

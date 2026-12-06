@@ -157,8 +157,19 @@ public sealed class AppSettings
         ReadCommentHandling = JsonCommentHandling.Skip,
     };
 
+    /// <summary>Шифрование пароля (DPAPI) — шов самопроверки: проверка подменяет его на сбой, чтобы убедиться, что запись
+    /// настроек не роняет вызывающего.</summary>
+    internal static Func<byte[], byte[]> Encrypt { get; set; } = bytes => ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser);
+
     private static string Protect(string plain) => plain.Length == 0 ? ""
-        : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(plain), null, DataProtectionScope.CurrentUser));
+        : Convert.ToBase64String(Encrypt(Encoding.UTF8.GetBytes(plain)));
+
+    /// <summary>Save, который не бросает: "" — записано, иначе причина. Ловит и сбой DPAPI, не только диск.</summary>
+    public string TrySave(string dir)
+    {
+        try { Save(dir); return ""; }
+        catch (Exception ex) { return ex.Message; }   // не только диск: пароль при записи шифруется (DPAPI)
+    }
 
     private static string Unprotect(string? stored)
     {

@@ -25,7 +25,11 @@ RUST = ROOT / "rust"
 # какие цели cargo test держат файл (без -C каждый мутант собирает все цели проверок: минута вместо восьми секунд);
 # "lib" - модули #[cfg(test)] внутри src (cargo test --lib): без неё их проверки мутантов не видят
 CHECKS = {
-    "src/app.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app"],
+    "src/app.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message"],
+    "src/app/panel.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message"],
+    "src/app/refresh.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message"],
+    "src/app/dialog.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message"],
+    "src/app/conversations.rs": ["ui", "autosync_app", "sync_message"],
     "src/app/autosync.rs": ["autosync_app"],
     "src/autosync.rs": ["autosync_read", "autosync_apply", "autosync_app"],
     "src/autosync/read.rs": ["autosync_read", "autosync_app"],
@@ -35,7 +39,7 @@ CHECKS = {
     "src/autoexport.rs": ["autoexport_app"],
     "src/keys.rs": ["keys", "lib"],
     "src/board.rs": ["board"],
-    "src/app/finder.rs": ["finder", "finder_review", "finder_lists", "finder_copy", "finder_export", "finder_found"],
+    "src/app/finder.rs": ["finder", "finder_review", "finder_lists", "finder_copy", "finder_export", "finder_found", "finder_open"],
     "src/intraservice/mod.rs": ["intraservice", "download", "directories", "search", "export_read", "export_found", "autoexport_pass", "lib"],
     "src/settings.rs": ["settings", "download", "autoexport_rules"],
     "src/search.rs": ["search", "finder_found", "lib"],
