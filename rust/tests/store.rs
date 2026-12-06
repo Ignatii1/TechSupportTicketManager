@@ -7,6 +7,7 @@ use chrono::NaiveDate;
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 use ticketboard::board::*;
 use ticketboard::store::*;
 
@@ -239,4 +240,21 @@ fn repeated_note_ids_get_their_own() {
     assert_eq!(tickets[1].notes[0].id, n, "в другой карточке — свой счёт");
     assert!(tickets[0].delete_note(n));
     assert_eq!(tickets[0].notes.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), ["b"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_is_tried_three_times_with_the_real_pause() {
+    // `TicketStore.ReadText`: три попытки через 200 мс на любую ошибку, кроме «нет доступа». Файл-ссылка на самого себя —
+    // настоящая ошибка чтения (ELOOP: не «нет файла» и не «нет доступа»), а не шов проверки
+    let dir = temp("eloop");
+    let store = Store::new(&dir);
+    std::os::unix::fs::symlink("tickets.json", store.file()).unwrap();
+    let start = std::time::Instant::now();
+    let err = store.load().expect_err("ссылка на себя не читается");
+    let took = start.elapsed();
+    assert!(err.starts_with("tickets.json не прочитан: "), "{err}");
+    assert!(took >= Duration::from_millis(400), "две паузы по 200 мс между тремя попытками, а прошло {took:?}");
+    fs::remove_file(store.file()).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
 }

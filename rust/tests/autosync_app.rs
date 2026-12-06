@@ -306,6 +306,8 @@ struct Env {
     opened: Rc<RefCell<Vec<String>>>,
     /// `settings.json` до запуска окна — для «не тронут».
     fresh: Vec<u8>,
+    /// Вся папка (имена и байты) до запуска окна — для «папка байт в байт та же».
+    listing_before: Vec<(String, Vec<u8>)>,
 }
 
 impl Env {
@@ -316,7 +318,10 @@ impl Env {
         let kb = serde_json::to_string(&dir.join("kb").display().to_string()).unwrap();
         let export = if o.export { format!(r#","AutoExportClosed":true,"KnowledgeDir":{kb}"#) } else { String::new() };
         let kb_path = dir.join("kb").display().to_string();
-        let fill = |text: &str| text.replace("{KB}", &kb_path).replace("{ACCOUNT}", &account_of(&url)).replace("{URL}", &url);
+        let dir_path = dir.path().display().to_string();
+        let fill = |text: &str| {
+            text.replace("{DIR}", &dir_path).replace("{KB}", &kb_path).replace("{ACCOUNT}", &account_of(&url)).replace("{URL}", &url)
+        };
         let stamp = match (o.skip_account.as_deref().map(fill), &o.skip) {
             (Some(account), _) => format!(r#","AutoSyncAccount":{}"#, serde_json::to_string(&account).unwrap()),
             (None, Some(_)) if o.no_stamp => String::new(),
@@ -344,6 +349,7 @@ impl Env {
             fs::write(dir.join("autoexport-rs.json"), fill(mark)).unwrap();
         }
         let fresh = fs::read(dir.join("settings.json")).unwrap_or_default();
+        let listing_before = listing(dir.path());
         let app = App::open(dir.path(), !o.read_only).unwrap();
         if !o.no_client {
             app.use_client(Some(Client::new(&url, "me", "p", Duration::from_secs(10))));
@@ -359,7 +365,7 @@ impl Env {
         let opened = Rc::new(RefCell::new(Vec::new()));
         let sink = opened.clone();
         app.use_opener(move |url| sink.borrow_mut().push(url.to_string()));
-        Env { app, dir, url, seen, world, jobs: jobs.clone(), notes, opened, fresh }
+        Env { app, dir, url, seen, world, jobs: jobs.clone(), notes, opened, fresh, listing_before }
     }
 
     fn with(&self, change: impl FnOnce(&mut World)) {
@@ -411,6 +417,21 @@ impl Env {
         (s.auto_export_since, s.auto_export_seen, s.auto_export_dir, s.auto_export_mark_reach)
     }
 
+    /// Папка сейчас: имена и байты.
+    fn listing_now(&self) -> Vec<(String, Vec<u8>)> {
+        listing(self.dir.path())
+    }
+
+    /// Переписать `settings.json` не так, как пишет программа (компактно, ключи по алфавиту, лишнее поле), и вернуть его байты:
+    /// ненужная перезапись программой поменяла бы их — «не переписан» без этого сравнивало бы файл с тем, что записала она сама.
+    fn scramble_settings(&self) -> Vec<u8> {
+        let mut json: serde_json::Value = serde_json::from_slice(&self.settings_bytes()).unwrap();
+        json["ZzПосторонее"] = serde_json::json!(1);
+        let text = serde_json::to_string(&json).unwrap();
+        fs::write(self.dir.join("settings.json"), &text).unwrap();
+        text.into_bytes()
+    }
+
     /// Весь `settings.json` как лежит на диске: «не тронут» — это байты.
     fn settings_bytes(&self) -> Vec<u8> {
         fs::read(self.dir.join("settings.json")).unwrap_or_default()
@@ -423,6 +444,16 @@ impl Env {
     fn select(&self, n: i32) {
         self.app.window.invoke_select(key(n).into());
     }
+}
+
+fn listing(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut all: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), fs::read(&p).unwrap_or_default()))
+        .collect();
+    all.sort();
+    all
 }
 
 fn account_of(url: &str) -> String {
@@ -1373,24 +1404,24 @@ fn deleting_a_numbered_card_adds_its_number_to_the_skip_list(jobs: &Jobs) {
     assert_eq!(env.skip_state(), (Some(vec![150, 200]), Some(account_of(&env.url))), "номер удалённой — в пропусках");
     delete(101);
     assert_eq!(env.skip_state().0, Some(vec![101, 150, 200]), "по возрастанию, а не по порядку удаления");
-    // без номера — в список нечего добавлять: settings.json не переписан
-    let before = env.settings_bytes();
+    // без номера — в список нечего добавлять: settings.json не переписан (файл до шага — не в том виде, как пишет программа)
+    let before = env.scramble_settings();
     delete(900);
-    assert_eq!(env.settings_bytes(), before, "карточка без номера settings.json не меняет");
+    assert!(env.settings_bytes() == before, "карточка без номера settings.json не меняет");
     assert!(!env.dir.join(skip::FILE).exists(), "своего файла не появилось");
 }
 
 fn deleting_before_the_first_pass_writes_nothing(jobs: &Jobs) {
     // списка ещё нет (первый заход его заведёт): удаление ничего не пишет — первый заход учтёт карточку сам
     let env = Env::open("skip-delete-early", jobs, Opts { tickets: vec![card(101, "Принтер", "Inbox", "")], ..Opts::default() });
-    let before = env.settings_bytes();
+    let before = env.scramble_settings();
     env.select(101);
     env.app.window.invoke_delete_card();
     env.app.window.invoke_dialog_accept();
     env.app.save_now();
     assert_eq!(keys(&env.app, 0).len(), 0, "карточка удалена");
     assert_eq!(env.skip_state().0, None, "списка не было — и не появилось");
-    assert_eq!(env.settings_bytes(), before, "settings.json не переписан");
+    assert!(env.settings_bytes() == before, "settings.json не переписан");
 }
 
 fn import_takes_the_imported_numbers_out_of_the_skip_list_and_rewrites_only_on_change(jobs: &Jobs) {
@@ -1407,9 +1438,23 @@ fn import_takes_the_imported_numbers_out_of_the_skip_list_and_rewrites_only_on_c
     assert_eq!(env.skip_state(), (Some(vec![9]), Some(account_of(&env.url))));
     // импорт ничего нового не принёс — settings.json не трогается (байт в байт); C# `AllowAutoSync`: один раз на пачку и только
     // если что-то поменялось
-    let before = env.settings_bytes();
+    let before = env.scramble_settings();
     import(&env);
-    assert_eq!(env.settings_bytes(), before, "список не менялся — settings.json не переписан");
+    assert!(env.settings_bytes() == before, "список не менялся — settings.json не переписан");
+}
+
+fn the_skip_list_is_written_in_ascending_order_whatever_order_it_was_read_in(jobs: &Jobs) {
+    // C# `SaveSkip`: `skip.Order().ToArray()` — список из settings.json мог лежать как угодно
+    let env = Env::open(
+        "skip-order",
+        jobs,
+        Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], skip: Some(vec![9, 7, 5]), ..Opts::default() },
+    );
+    env.with(|w| w.list = vec![row(101, "Заявка", "Открыта", NEW), row(7, "Семь", "Открыта", NEW)]);
+    env.app.window.invoke_import_mine();
+    until(&env.jobs, "конец импорта", || !env.app.window.get_importing());
+    env.app.window.invoke_dialog_close();
+    assert_eq!(env.skip_state().0, Some(vec![5, 9]), "7 снята, остальные — по возрастанию");
 }
 
 fn quick_capture_of_a_numbered_ticket_takes_it_out_of_the_skip_list(jobs: &Jobs) {
@@ -1420,9 +1465,9 @@ fn quick_capture_of_a_numbered_ticket_takes_it_out_of_the_skip_list(jobs: &Jobs)
         env.app.capture.invoke_edited(text.into());
         env.app.capture.invoke_accepted();
     };
-    let before = env.settings_bytes();
+    let before = env.scramble_settings();
     add("Купить картридж"); // без номера — список не трогается
-    assert_eq!(env.settings_bytes(), before, "карточка без номера settings.json не меняет");
+    assert!(env.settings_bytes() == before, "карточка без номера settings.json не меняет");
     add(&format!("{}/Task/View/70112", env.url.trim_end_matches('/')));
     assert_eq!(env.skip_state(), (Some(vec![5]), Some(account_of(&env.url))), "добавили руками — автообновление снова ведёт её");
 }
@@ -1492,9 +1537,23 @@ fn a_start_with_the_account_not_stamped_stamps_it_and_saves_when_there_is_an_add
     assert_eq!(got, KEPT, "учётная запись не была записана — «была моей» помнится");
     assert_eq!(env.skip_state(), (None, Some(account_of(&env.url))), "учётная запись записана в settings.json, списка по-прежнему нет");
     // адреса нет (настройки по умолчанию в памяти, файл — без адреса): не сохраняем — ни записи, ни забытого
-    let no_url = Env::open("stamp-no-url", jobs, Opts { settings: Some(r#"{"WipLimit":0}"#.into()), ..Opts::default() });
-    assert_eq!(no_url.settings_bytes(), no_url.fresh, "адреса нет — settings.json не переписан");
+    // и прежние файлы остаются: чьи они, без адреса не сказать — не переносятся и не удаляются
+    let no_url = Env::open(
+        "stamp-no-url",
+        jobs,
+        Opts {
+            settings: Some(r#"{"WipLimit":0}"#.into()),
+            legacy_skip: Some(vec![1]),
+            legacy_mark: Some(mark_json("{KB}", "{ACCOUNT}", "Mine", "2026-11-22T08:00:00+00:00", &[5])),
+            ..Opts::default()
+        },
+    );
+    assert!(no_url.settings_bytes() == no_url.fresh, "адреса нет — settings.json не переписан");
     assert_eq!(no_url.skip_state().1, None, "и учётной записи в нём нет");
+    assert!(
+        no_url.dir.join(skip::FILE).exists() && no_url.dir.join("autoexport-rs.json").exists(),
+        "адреса нет — прежние файлы не удалены"
+    );
 }
 
 fn a_start_with_nothing_to_change_writes_nothing(jobs: &Jobs) {
@@ -1505,7 +1564,7 @@ fn a_start_with_nothing_to_change_writes_nothing(jobs: &Jobs) {
         jobs,
         Opts { skip: Some(vec![4]), export: true, more_settings: MARK_IN_SETTINGS.into(), ..Opts::default() },
     );
-    assert_eq!(env.settings_bytes(), env.fresh, "ничего не поменялось — ничего не записано");
+    assert!(env.settings_bytes() == env.fresh, "ничего не поменялось — ничего не записано");
     assert_eq!(env.mark_fields().1, Some(vec![9]), "отметка цела");
 }
 
@@ -1518,7 +1577,7 @@ fn a_start_with_the_export_off_forgets_the_mark_and_saves(jobs: &Jobs) {
     assert_eq!(env.skip_state().1, Some(account_of(&env.url)), "учётная запись не тронута");
     // отметки нет — нечего забывать, нечего писать
     let env = Env::open("export-off-no-mark", jobs, Opts { skip_account: own, ..Opts::default() });
-    assert_eq!(env.settings_bytes(), env.fresh, "отметки нет — settings.json не переписан");
+    assert!(env.settings_bytes() == env.fresh, "отметки нет — settings.json не переписан");
 }
 
 fn forgetting_who_was_mine_is_saved_at_once_and_the_old_file_is_gone(jobs: &Jobs) {
@@ -1557,7 +1616,7 @@ fn a_read_only_board_forgets_nothing_writes_nothing_and_deletes_nothing(jobs: &J
         },
     );
     assert_eq!(got, KEPT, "доска только для чтения — «была моей» не забыто");
-    assert_eq!(env.settings_bytes(), env.fresh, "settings.json — байт в байт");
+    assert!(env.settings_bytes() == env.fresh, "settings.json — байт в байт");
     assert!(env.dir.join(skip::FILE).exists() && env.dir.join("autoexport-rs.json").exists(), "прежние файлы не удалены");
     // выгрузка выключена, отметка стоит: только чтение её не забывает и не пишет (C# забыл бы и записал — у него писать можно)
     let env = Env::open(
@@ -1565,13 +1624,62 @@ fn a_read_only_board_forgets_nothing_writes_nothing_and_deletes_nothing(jobs: &J
         jobs,
         Opts { skip_account: Some("{ACCOUNT}".into()), more_settings: MARK_IN_SETTINGS.into(), read_only: true, ..Opts::default() },
     );
-    assert_eq!(env.settings_bytes(), env.fresh, "выгрузка выключена, но доска только для чтения — settings.json байт в байт");
+    assert!(env.settings_bytes() == env.fresh, "выгрузка выключена, но доска только для чтения — settings.json байт в байт");
+}
+
+fn a_read_only_board_leaves_the_folder_byte_identical_even_with_stale_files_of_another_account(jobs: &Jobs) {
+    // settings.json — этой учётной записи, прежние файлы — другой: хозяин их удалил бы как устаревшие, доска только для чтения — нет
+    let env = Env::open(
+        "ro-folder",
+        jobs,
+        Opts {
+            skip: Some(vec![5]),
+            legacy_skip: Some(vec![1]),
+            legacy_account: Some(OTHER.into()),
+            legacy_mark: Some(mark_json("{KB}", OTHER, "Mine", "2026-11-22T08:00:00+00:00", &[5])),
+            read_only: true,
+            ..Opts::default()
+        },
+    );
+    let names = |l: &[(String, Vec<u8>)]| l.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    assert!(
+        env.listing_now() == env.listing_before,
+        "папка байт в байт та же: ничего не записано, не перенесено, не удалено (было {:?}, стало {:?})",
+        names(&env.listing_before),
+        names(&env.listing_now())
+    );
+}
+
+fn a_read_only_board_reads_the_settings_it_does_not_write(jobs: &Jobs) {
+    // читает настоящие настройки (адрес, логин, пароль → «Проверить подключение» есть), а не значения по умолчанию
+    let env = Env::open("ro-reads", jobs, Opts { read_only: true, ..Opts::default() });
+    assert!(env.app.window.get_can_check(), "адрес, логин и пароль из settings.json прочитаны");
+    // испорчен — доска говорит об этом и файл не затирает
+    let env = Env::open("ro-corrupt", jobs, Opts { settings: Some("{ \"WipLimit\": ".into()), read_only: true, ..Opts::default() });
+    let notice = env.app.window.get_notice().to_string();
+    assert!(
+        notice.starts_with("settings.json испорчен — пока настройки по умолчанию, файл не затирается. "),
+        "в уведомлении — причина: {notice}"
+    );
+    assert!(env.settings_bytes() == env.fresh, "испорченный файл не тронут");
+}
+
+fn the_account_forgotten_on_the_cards_is_saved_without_any_other_edit(jobs: &Jobs) {
+    // другая учётная запись: «была моей» забыта у всех — и доска записана сама (`dirty`), без правки карточки
+    let env = Env::open(
+        "forget-dirty",
+        jobs,
+        Opts { tickets: mine_tickets(), skip: Some(vec![1]), skip_account: Some(OTHER.into()), ..Opts::default() },
+    );
+    env.app.save_now();
+    let text = fs::read_to_string(env.dir.join("tickets.json")).unwrap();
+    assert!(!text.contains("AssignedToMe"), "в tickets.json «была моей» не осталось: {text}");
 }
 
 fn the_same_account_and_unreadable_settings_forget_nothing(jobs: &Jobs) {
     let (env, same) = started("account-same", jobs, Opts { tickets: mine_tickets(), skip: Some(vec![1]), ..Opts::default() });
     assert_eq!(same, KEPT, "та же учётная запись — всё помнится");
-    assert_eq!(env.settings_bytes(), env.fresh, "и ничего не записано");
+    assert!(env.settings_bytes() == env.fresh, "и ничего не записано");
     // settings.json испорчен: прочитан не будет — настройки по умолчанию, это не «другая учётная запись», и переносить нечего
     let legacy = || Opts {
         tickets: mine_tickets(),
@@ -1616,10 +1724,28 @@ fn the_own_mark_of_this_account_folder_and_reach_becomes_the_mark_in_settings_js
     assert_eq!(got, (Some(when(FILE_SINCE)), Some(vec![5]), kb_of(&env), Some(ExportReach::Mine)), "отметка прежнего файла — отметка C#");
     assert!(!env.dir.join("autoexport-rs.json").exists(), "прежний файл удалён");
     // второй запуск: переносить нечего, settings.json не переписан
-    let after = env.settings_bytes();
+    let after = env.scramble_settings();
     let second = App::open(env.dir.path(), true).unwrap();
-    assert_eq!(env.settings_bytes(), after, "второй запуск ничего не переносит и не пишет");
+    assert!(env.settings_bytes() == after, "второй запуск ничего не переносит и не пишет");
     drop(second);
+}
+
+fn a_moved_mark_keeps_the_folder_as_it_is_typed_in_the_settings(jobs: &Jobs) {
+    // C# `FolderSetting` = `KnowledgeDir.Trim()`: папка по умолчанию — пустая строка, хотя в прежнем файле лежал полный путь к ней
+    let env = Env::open(
+        "mark-default-folder",
+        jobs,
+        Opts {
+            legacy_mark: Some(mark_json("{DIR}/knowledge", "{ACCOUNT}", "Mine", FILE_SINCE, &[5])),
+            more_settings: r#","AutoExportClosed":true"#.into(),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(
+        env.mark_fields(),
+        (Some(when(FILE_SINCE)), Some(vec![5]), Some(String::new()), Some(ExportReach::Mine)),
+        "в отметке — папка, как в настройках (пусто), не путь из прежнего файла"
+    );
 }
 
 fn a_mark_of_another_account_folder_or_reach_is_not_moved_and_the_file_is_deleted(jobs: &Jobs) {
@@ -1659,6 +1785,15 @@ fn the_mark_in_settings_json_wins_only_when_it_is_for_the_same_folder_and_reach_
     // позже, но для другого охвата — переносится
     let (env, got) = moved_mark("mark-reach", jobs, file(), &theirs("2026-11-24T10:00:00+00:00", "{KB}", r#""Closed""#), Opts::default());
     assert_eq!(got, moved(&env), "в settings.json позже, но для другого охвата — заменена");
+    // папка отметки не записана (null; C#: `AutoExportDir is { }` — годится любая): позже — остаётся
+    let (env, got) = moved_mark(
+        "mark-null-dir",
+        jobs,
+        file(),
+        r#","AutoExportSince":"2026-11-24T10:00:00+00:00","AutoExportSeen":[9],"AutoExportDir":null,"AutoExportMarkReach":"Mine""#,
+        Opts::default(),
+    );
+    assert_eq!(got, (Some(when("2026-11-24T10:00:00+00:00")), Some(vec![9]), None, Some(ExportReach::Mine)), "{:?}", env.dir.path());
     // охват null — «мои», как у C#: позже — остаётся (с null)
     let (env, got) = moved_mark("mark-null-reach", jobs, file(), &theirs("2026-11-24T10:00:00+00:00", "{KB}", "null"), Opts::default());
     assert_eq!(got, kept("2026-11-24T10:00:00+00:00", None, &env), "охват null — это «мои»: отметка того же охвата, позже — остаётся");
@@ -1689,9 +1824,9 @@ fn the_own_skip_file_of_this_account_moves_into_settings_json_and_is_deleted(job
     let env = Env::open("skip-move", jobs, Opts { legacy_skip: Some(vec![7, 3]), ..Opts::default() });
     assert_eq!(env.skip_state(), (Some(vec![3, 7]), Some(account_of(&env.url))), "номера — в settings.json по возрастанию");
     assert!(!env.dir.join(skip::FILE).exists(), "прежний файл удалён");
-    let after = env.settings_bytes();
+    let after = env.scramble_settings();
     let second = App::open(env.dir.path(), true).unwrap();
-    assert_eq!(env.settings_bytes(), after, "второй запуск ничего не переносит и не пишет");
+    assert!(env.settings_bytes() == after, "второй запуск ничего не переносит и не пишет");
     drop(second);
     // и свой файл другой учётной записи — не переносится, а удаляется
     let env = Env::open(
@@ -1977,6 +2112,14 @@ fn the_board_window_with_auto_sync() {
             "А1-2. учётная запись не записана — записывается, с адресом",
             a_start_with_the_account_not_stamped_stamps_it_and_saves_when_there_is_an_address,
         ),
+        (
+            "А1-5. только чтение — папка байт в байт",
+            a_read_only_board_leaves_the_folder_byte_identical_even_with_stale_files_of_another_account,
+        ),
+        ("А1-5. только чтение читает настройки", a_read_only_board_reads_the_settings_it_does_not_write),
+        ("А1-5. забытое «была моей» записано без правок", the_account_forgotten_on_the_cards_is_saved_without_any_other_edit),
+        ("А1-5. пропуски пишутся по возрастанию", the_skip_list_is_written_in_ascending_order_whatever_order_it_was_read_in),
+        ("А1-5. перенесённая отметка — папка как в настройках", a_moved_mark_keeps_the_folder_as_it_is_typed_in_the_settings),
         ("А1-2. нечего менять — ничего не пишется", a_start_with_nothing_to_change_writes_nothing),
         ("А1-2. выгрузка выключена — отметка забыта и записана", a_start_with_the_export_off_forgets_the_mark_and_saves),
         ("А1-2. только чтение — ничего не пишется и не удаляется", a_read_only_board_forgets_nothing_writes_nothing_and_deletes_nothing),

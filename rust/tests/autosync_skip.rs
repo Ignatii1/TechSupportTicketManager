@@ -84,5 +84,6 @@ fn a_card_brought_back_by_hand_is_followed_again() {
     assert_eq!(allow(Some(&[1, 2]), &[]), None, "вернули пустую пачку");
     assert_eq!(allow(Some(&[1, 2, 3]), &[2]), Some(vec![1, 3]));
     assert_eq!(allow(Some(&[3, 1, 2]), &[1, 3, 9]), Some(vec![2]), "часть пачки в списке, часть нет; по возрастанию");
+    assert_eq!(allow(Some(&[9, 7, 5]), &[7]), Some(vec![5, 9]), "список из settings.json мог лежать не по порядку: пишется `Order()`");
     assert_eq!(allow(Some(&[1, 2]), &[2, 2, 1]), Some(vec![]), "список опустел — это список, не «нет списка»");
 }

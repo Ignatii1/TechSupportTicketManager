@@ -33,12 +33,22 @@ fn the_board_shows_the_tickets_prepare_returned_even_if_the_file_changed_after()
     // после `prepare` файл стал нечитаемым (занят антивирусом) и другим: вторым чтением доска не воспользуется
     fs::remove_file(store.file()).unwrap();
     fs::create_dir(store.file()).unwrap();
+    let tickets_again = tickets.clone();
     let app = App::open_with(&dir, true, tickets).unwrap();
     assert!(app.writable(), "доска своя и пишется: второго чтения, что её понижает до «только чтение», нет");
     let mut titles: Vec<String> =
         app.window.get_columns().iter().flat_map(|c| c.cards.iter().map(|card| card.title.to_string()).collect::<Vec<_>>()).collect();
     titles.sort();
     assert_eq!(titles, ["Монитор", "Принтер"], "на доске — карточки, что вернула prepare");
+    drop(app);
+    // и вторая половина: файл стал другим, но читаемым — доска всё равно показывает то, что вернула prepare
+    fs::remove_dir(store.file()).unwrap();
+    store.write(&Board::new(vec![card("Чужая")])).unwrap();
+    let app = App::open_with(&dir, true, tickets_again).unwrap();
+    let mut titles: Vec<String> =
+        app.window.get_columns().iter().flat_map(|c| c.cards.iter().map(|card| card.title.to_string()).collect::<Vec<_>>()).collect();
+    titles.sort();
+    assert_eq!(titles, ["Монитор", "Принтер"], "файл на диске другой и читается, а доска — прежняя: второго чтения нет");
     drop(app);
     let _released = owner; // мьютекс отпускается в конце проверки (на Linux у `Owner` нет `Drop` — clippy против `drop`)
     fs::remove_dir_all(&dir).unwrap();

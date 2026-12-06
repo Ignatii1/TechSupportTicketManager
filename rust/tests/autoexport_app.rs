@@ -1669,6 +1669,10 @@ fn the_tick_runs_a_pass_and_the_line_lands_in_the_tray_tip(jobs: &common::window
     assert_eq!(fs::read(dir.join("tickets.json")).unwrap(), board, "доска не тронута");
     let after = json(&dir);
     assert!(after["AutoExportSince"].is_string(), "отметка — в settings.json: {after}");
+    // отметка — конец захода (последняя выгруженная и номера её минуты), а не начальная «неделя назад»
+    assert_eq!(after["AutoExportSeen"], serde_json::json!([1]), "номера выгруженных: {after}");
+    let since = chrono::DateTime::parse_from_rfc3339(after["AutoExportSince"].as_str().unwrap()).unwrap();
+    assert!((since - changed).num_seconds().abs() < 60, "отметка — минута изменения выгруженной заявки: {since} против {changed}");
     for (name, value) in settings.as_object().unwrap() {
         if !name.starts_with("AutoExport") || name == "AutoExportClosed" || name == "AutoExportReach" {
             assert_eq!(&after[name], value, "поле {name} не тронуто");

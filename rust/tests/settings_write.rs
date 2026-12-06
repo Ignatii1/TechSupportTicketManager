@@ -437,6 +437,26 @@ fn a_utf16_file_with_a_bom_is_read_with_its_values_and_stays_in_place() {
 }
 
 #[test]
+fn a_utf8_file_with_a_bom_is_read_with_its_values_and_stays_in_place() {
+    // «Блокнот» пишет UTF-8 с меткой EF BB BF: C# её снимает, значения читаются, файл не «испорчен»
+    let text = "{\"IntraserviceBaseUrl\": \"https://hd.example.ru\", \"IntraserviceLogin\": \"Иван\", \"WipLimit\": 7}";
+    let dir = temp("utf8-bom");
+    let bytes = [b"\xEF\xBB\xBF".as_slice(), text.as_bytes()].concat();
+    fs::write(dir.join("settings.json"), &bytes).unwrap();
+    for (what, (s, problem)) in [("запись", load_settings(&dir)), ("чтение", read_settings(&dir))] {
+        assert_eq!(problem, "", "{what}: читается без сообщения");
+        assert_eq!(
+            (s.base_url.as_str(), s.login.as_str(), s.wip_limit),
+            ("https://hd.example.ru", "Иван", 7),
+            "{what}: значения из файла, не по умолчанию"
+        );
+    }
+    assert_eq!(fs::read(dir.join("settings.json")).unwrap(), bytes, "файл на месте и не переписан");
+    assert!(corrupt_asides(&dir).is_empty(), "ничего не отложено: {:?}", corrupt_asides(&dir));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_save_after_a_utf16_read_writes_utf8_without_a_bom() {
     // C# `File.WriteAllText` — UTF-8 без метки: после первой записи файл уже в нём, и в нём те же значения
     let dir = temp("utf16-save");
