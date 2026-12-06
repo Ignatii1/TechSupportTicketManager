@@ -195,10 +195,11 @@ fn an_unreadable_file_is_left_alone_and_a_failed_write_says_why() {
     let dir = temp("broken");
     let store = Store::new(&dir);
     fs::write(store.file(), "[{\"Id\": \"a\", ").unwrap();
-    let err = store.load().expect_err("битый файл — ошибка");
-    assert!(err.starts_with("tickets.json не прочитан"), "{err}");
-    assert_eq!(fs::read(store.file()).unwrap(), b"[{\"Id\": \"a\", ", "файл не тронут");
-    assert!(fs::read_dir(&dir).unwrap().count() == 1, "ничего рядом не появилось");
+    // битый файл (как C# 0.26.1) — отложен как был, доска пустая; подробности — tests/startup.rs
+    assert_eq!(store.load().map(|t| t.len()), Ok(0), "битый файл — пустая доска");
+    let names: Vec<String> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    assert!(names.len() == 1 && names[0].starts_with("tickets.json.corrupt-"), "рядом только отложенный файл: {names:?}");
+    assert_eq!(fs::read(dir.join(&names[0])).unwrap(), b"[{\"Id\": \"a\", ", "отложен как был");
 
     // на месте файла — папка: записать нельзя, ошибка словами
     let dir = temp("blocked");

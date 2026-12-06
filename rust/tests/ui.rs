@@ -701,11 +701,11 @@ fn the_board_window() {
     // файл не прочитался — только чтение: причина — в шапке, в папке ничего не тронуто (и журнала нет)
     let broken = dir.join("битая");
     std::fs::create_dir_all(&broken).unwrap();
-    std::fs::write(broken.join("tickets.json"), "[{\"Id\": ").unwrap();
+    std::fs::create_dir(broken.join("tickets.json")).unwrap(); // битый файл теперь откладывается; не читается — папка на его месте
     let before = snapshot(&broken);
     let bad = App::open(&broken, true).unwrap();
     assert!(!bad.writable());
-    assert!(bad.window.get_notice().contains("TicketBoard.exe отложит его в сторону сам"), "{}", bad.window.get_notice());
+    assert!(bad.window.get_notice().contains("файл не тронут."), "{}", bad.window.get_notice());
     bad.window.invoke_select(id('a').into());
     bad.window.invoke_edit_title("x".into());
     bad.save_now();
