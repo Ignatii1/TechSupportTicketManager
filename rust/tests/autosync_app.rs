@@ -61,9 +61,10 @@ struct Tmp(PathBuf);
 impl Tmp {
     fn new(tag: &str) -> Tmp {
         static N: AtomicUsize = AtomicUsize::new(0);
-        // в имени — «\\» и кавычка: на Windows путь — с обратными косыми, и подстановка пути в JSON окружения (`fill`)
-        // должна его экранировать; на Linux так видно то же, что на Windows CI
-        let path = std::env::temp_dir().join(format!("tb-autosync-app-{tag}-{}-{}-x\\y\"z", std::process::id(), N.fetch_add(1, SeqCst)));
+        // на Linux в имени — «\\» и кавычка: на Windows путь и так с обратными косыми (а кавычку в имени Windows не
+        // разрешает), и подстановка пути в JSON окружения (`fill`) должна его экранировать — на Linux видно то же
+        let odd = if cfg!(unix) { "-x\\y\"z" } else { "" };
+        let path = std::env::temp_dir().join(format!("tb-autosync-app-{tag}-{}-{}{odd}", std::process::id(), N.fetch_add(1, SeqCst)));
         fs::create_dir_all(&path).unwrap();
         Tmp(path)
     }
