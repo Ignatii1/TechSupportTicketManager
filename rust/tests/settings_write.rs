@@ -390,7 +390,10 @@ fn a_duplicate_key_takes_the_last_value_and_is_written_once() {
     assert_eq!(get(&f, "WipLimit"), &serde_json::json!(9));
     assert_eq!(get(&f, "Hotkey"), &serde_json::json!("B"));
     assert_eq!(get(&f, "Future"), &serde_json::json!(2));
-    assert_eq!(get(&f, "LastSearch"), &serde_json::json!({"Words": "x"}));
+    assert_eq!(
+        get(&f, "LastSearch"),
+        &serde_json::json!({"Words": "x", "Mine": false, "Executor": "", "Creator": "", "Status": "Any", "StatusId": 0, "ServiceId": 0, "WithChildren": true, "TypeId": 0, "CreatedFrom": "", "CreatedTo": "", "ChangedFrom": "", "ChangedTo": "", "ClosedFrom": "", "ClosedTo": "", "SavedFilterId": 0, "IncludeArchived": true, "Limit": 500, "ObserverMine": false, "Observer": ""})
+    );
     assert_eq!(parse_settings(r#"{"WipLimit": 1, "WipLimit": 9}"#).map(|s| s.wip_limit), Ok(9), "и при разборе без файла");
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -404,7 +407,10 @@ fn a_hand_edited_file_with_comments_and_trailing_commas_is_read_and_written_as_p
     );
     let f = fields(&saved);
     assert_eq!(get(&f, "IntraserviceBaseUrl"), &serde_json::json!("https://hd"));
-    assert_eq!(get(&f, "LastSearch"), &serde_json::json!({"Words": "x"}));
+    assert_eq!(
+        get(&f, "LastSearch"),
+        &serde_json::json!({"Words": "x", "Mine": false, "Executor": "", "Creator": "", "Status": "Any", "StatusId": 0, "ServiceId": 0, "WithChildren": true, "TypeId": 0, "CreatedFrom": "", "CreatedTo": "", "ChangedFrom": "", "ChangedTo": "", "ClosedFrom": "", "ClosedTo": "", "SavedFilterId": 0, "IncludeArchived": true, "Limit": 500, "ObserverMine": false, "Observer": ""})
+    );
     assert_eq!(get(&f, "Future"), &serde_json::json!([1, 2]));
     assert!(
         !saved.contains("// мой сервер") && !saved.contains("/* блок */") && !saved.contains("// c"),

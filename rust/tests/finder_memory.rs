@@ -102,18 +102,31 @@ fn compact_ascii(raw: &str) -> String {
     out
 }
 
+/// Сознательное отличие (решение ведущего): C# пишет null у строки назад как null, Rust читает его как "" (таблица
+/// `search-last-read`) и пишет "" — null у строки позже уронил бы C# (NRE). Поэтому в ответе C# null у строк считается "".
+fn null_strings_as_empty(text: &str) -> String {
+    text.replace("\":null", "\":\"\"")
+}
+
 #[test]
 fn last_search_is_written_as_csharp_writes_it() {
     // то, что Rust пишет в `LastSearch`: те же поля в том же порядке, статус именем, пишется и `Limit` — как `AppSettings.Save`
-    let wrong = common::parity_mismatches("search-last-write", |c| match parse_settings(&format!("{{\"LastSearch\": {}}}", c[0])) {
-        Err(_) => "ОШИБКА".into(),
-        Ok(s) => {
-            let text = settings_json(&s);
-            let fields: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
-                serde_json::from_str(&text).expect("файл настроек — объект");
-            compact_ascii(fields.get("LastSearch").expect("поле LastSearch есть всегда").get())
+    let mut wrong = Vec::new();
+    for (line, cells) in common::parity("search-last-write") {
+        let (expected, inputs) = cells.split_last().expect("в строке есть ячейки");
+        let expected = null_strings_as_empty(expected);
+        let got = match parse_settings(&format!("{{\"LastSearch\": {}}}", inputs[0])) {
+            Err(_) => "ОШИБКА".to_string(),
+            Ok(s) => {
+                let fields: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
+                    serde_json::from_str(&settings_json(&s)).expect("файл настроек — объект");
+                compact_ascii(fields.get("LastSearch").expect("поле LastSearch есть всегда").get())
+            }
+        };
+        if got != expected {
+            wrong.push(format!("search-last-write.tsv, строка {line}: входы {inputs:?}\n   здесь: {got}\n   C#:    {expected}"));
         }
-    });
+    }
     assert!(wrong.is_empty(), "расходятся с C#:\n{}", wrong.join("\n"));
 }
 
@@ -389,7 +402,7 @@ fn null_strings_are_empty(jobs: &Jobs) {
 }
 
 /// 5. Быстрый поиск с доски, окно спрятано, открыто снова: условия — из settings.json (с «Не больше»), список забыт; сам быстрый
-/// поиск в settings.json ничего не меняет.
+///    поиск в settings.json ничего не меняет.
 fn quick_search_reopens_with_the_stored(jobs: &Jobs) {
     let stored = last(json!({"Words": "vpn", "Mine": true, "Status": "Closed", "Limit": 77, "CreatedFrom": "01.10.2026"}));
     let e = env("quick", jobs, true, json!({"LastSearch": stored}));
@@ -494,7 +507,7 @@ fn clear_does_not_save(jobs: &Jobs) {
 }
 
 /// 11. Выпадающий список не загрузился (справочников нет) — запомненные номера сервиса, типа, фильтра и статуса не стираются:
-/// берутся «желаемые», а не видимый выбор.
+///     берутся «желаемые», а не видимый выбор.
 fn unloaded_directories_keep_the_stored_ids(jobs: &Jobs) {
     let before =
         last(json!({"Status": "One", "StatusId": 29, "ServiceId": 844, "TypeId": 3, "SavedFilterId": 9, "Words": "vpn", "Limit": 77}));
@@ -639,7 +652,7 @@ fn relative_folder_saves_nothing(jobs: &Jobs) {
 }
 
 /// 19. «Кто я» не узнан — выгрузка не начата, папка не запомнена (запоминает только та, что дошла до записи); отвечает сервер —
-/// следующая выгрузка запоминает.
+///     следующая выгрузка запоминает.
 fn not_started_export_saves_nothing(jobs: &Jobs) {
     let e = env("folder-not-started", jobs, true, json!({"KnowledgeDir": "/было/так"}));
     e.me_down.store(true, Ordering::SeqCst);
