@@ -12,6 +12,11 @@ pub enum Stop {
     Box(String),
 }
 
+/// `--minimized` (автозапуск): окно доски при старте не показывается. Точное совпадение, регистр важен, место любое (`e.Args.Contains`).
+pub fn minimized(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--minimized")
+}
+
 /// Папка данных пишется (создать, `.write-test` создать и удалить); нет — текст C# `OnStartup`.
 pub fn check_writable(dir: &Path) -> Result<(), String> {
     let probe = dir.join(".write-test");

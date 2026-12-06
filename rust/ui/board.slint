@@ -2392,42 +2392,86 @@ export component SettingsWindow inherits Window {
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("app.png");
     in property <string> tip: "Заявки — прототип на Rust";
+    // подписи и серые пункты — из состояния приложения (`App::tray_menu`), main.rs обновляет их
+    in property <string> capture-title: "Быстрое добавление";
+    in property <bool> import-enabled: true;
+    in property <bool> refresh-enabled: true;
+    // запись автозапуска в реестре; щелчок по пункту переключает галочку сам, дальше пункт живёт своей
+    in property <bool> autostart: false;
     tooltip: root.tip;
-    callback show-board();
+    callback open();
+    callback capture();
     callback import-mine();
     callback refresh-all();
     callback open-search();
+    callback data-folder();
+    callback toggle-autostart(bool);
+    callback open-settings();
     callback quit();
     clicked => {
-        root.show-board();
+        root.open();
     }
 
     Menu {
         MenuItem {
-            title: "Показать доску";
+            title: "Открыть";
             activated => {
-                root.show-board();
+                root.open();
+            }
+        }
+
+        MenuItem {
+            title: root.capture-title;
+            activated => {
+                root.capture();
             }
         }
 
         MenuItem {
             title: "Импорт моих заявок";
+            enabled: root.import-enabled;
             activated => {
                 root.import-mine();
             }
         }
 
         MenuItem {
-            title: "Обновить статусы";
+            title: "Обновить статусы\u{9}F5";
+            enabled: root.refresh-enabled;
             activated => {
                 root.refresh-all();
             }
         }
 
         MenuItem {
-            title: "Поиск заявок…";
+            title: "Поиск заявок и выгрузка…";
             activated => {
                 root.open-search();
+            }
+        }
+
+        MenuSeparator { }
+
+        MenuItem {
+            title: "Запускать вместе с Windows";
+            checkable: true;
+            checked: root.autostart;
+            activated => {
+                root.toggle-autostart(self.checked);
+            }
+        }
+
+        MenuItem {
+            title: "Открыть папку с данными";
+            activated => {
+                root.data-folder();
+            }
+        }
+
+        MenuItem {
+            title: "Настройки…";
+            activated => {
+                root.open-settings();
             }
         }
 

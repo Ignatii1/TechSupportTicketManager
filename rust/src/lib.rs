@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod autoexport;
+pub mod autostart;
 pub mod autosync;
 pub mod board;
 pub mod capture;
@@ -27,5 +28,6 @@ pub mod single;
 pub mod startup;
 pub mod store;
 pub mod sync;
+pub mod tray;
 
 slint::include_modules!();

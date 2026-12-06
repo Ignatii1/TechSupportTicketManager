@@ -6,12 +6,14 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 use ticketboard::Tray;
 use ticketboard::app::{App, show_board};
 use ticketboard::autoexport::FIRST_PASS;
 use ticketboard::metrics::since_start;
+use ticketboard::tray::{self, TrayAction};
 
 /// Окно с ошибкой: у exe нет консоли, без него падение было бы молчаливым. В `errors.log` — только когда доска своя
 /// (`run` ставит свой обработчик): в режиме чтения прототип ничего не пишет.
@@ -61,7 +63,11 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
         }));
     }
     app.window.window().on_close_requested(|| CloseRequestResponse::HideWindow);
-    app.window.show()?;
+    // `--minimized` (автозапуск): доска остаётся в трее
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !ticketboard::startup::minimized(&args) {
+        app.window.show()?;
+    }
     app.startup_stage("окно", since_start());
     let shown = app.clone();
     Timer::single_shot(Duration::ZERO, move || shown.mark_shown());
@@ -73,24 +79,26 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     day.start(TimerMode::Repeated, Duration::from_secs(60), move || aged.tick());
 
     let tray = Tray::new()?;
+    let autostart = Rc::new(Cell::new(ticketboard::autostart::is_enabled()));
+    tray.set_autostart(autostart.get());
     let weak = app.window.as_weak();
-    tray.on_show_board(move || {
+    tray.on_open(move || {
         if let Some(w) = weak.upgrade() {
             show_board(&w, true);
         }
     });
-    // импорт и F5 из трея: итог — поверх доски, так что сначала показать её
+    let shown = app.clone();
+    tray.on_capture(move || shown.show_capture());
+    // импорт и F5 из трея — без доски на экране, как у C#: итог показывает своё окно
     let weak = app.window.as_weak();
     tray.on_import_mine(move || {
         if let Some(w) = weak.upgrade() {
-            show_board(&w, true);
             w.invoke_import_mine();
         }
     });
     let weak = app.window.as_weak();
     tray.on_refresh_all(move || {
         if let Some(w) = weak.upgrade() {
-            show_board(&w, true);
             w.invoke_refresh_all();
         }
     });
@@ -101,8 +109,39 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
             w.invoke_open_search();
         }
     });
+    let data = dir.clone();
+    tray.on_data_folder(move || open_folder(&data));
+    let toggled = autostart.clone();
+    let (journal, weak) = (dir.clone(), tray.as_weak());
+    tray.on_toggle_autostart(move |on| {
+        // запись не удалась — галочка встаёт по реестру, причина в журнале (как `LogError` у C#)
+        if let Err(e) = ticketboard::autostart::set(on) {
+            ticketboard::journal::append(&journal, &e);
+        }
+        toggled.set(ticketboard::autostart::is_enabled());
+        if let Some(t) = weak.upgrade() {
+            t.set_autostart(toggled.get());
+        }
+    });
+    let shown = app.clone();
+    tray.on_open_settings(move || shown.show_settings());
     tray.on_quit(|| {
         let _ = slint::quit_event_loop();
+    });
+    // ponytail: у `SystemTrayIcon` Slint нет сигнала «меню открывается» — подписи и серые пункты берутся из состояния
+    // приложения каждые полсекунды (меню открыто дольше — оно обновится само); потолок — полсекунды отставания
+    let menu = Timer::default();
+    let (watched, weak) = (app.clone(), tray.as_weak());
+    let mark = autostart.clone();
+    menu.start(TimerMode::Repeated, Duration::from_millis(500), move || {
+        let Some(t) = weak.upgrade() else { return };
+        let items = watched.tray_menu(mark.get());
+        let by = |a: TrayAction| items.iter().find(|i| i.action == Some(a)).cloned();
+        if let (Some(capture), Some(import), Some(refresh)) = (by(TrayAction::Capture), by(TrayAction::Import), by(TrayAction::Refresh)) {
+            t.set_capture_title(capture.text.into());
+            t.set_import_enabled(import.enabled);
+            t.set_refresh_enabled(refresh.enabled);
+        }
     });
 
     // подсказка трея — с итогом автовыгрузки (его присылает каждый заход: `auto_tick` после автообновления)
@@ -133,15 +172,26 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
         )
     });
 
+    // уведомления запуска (проблема настроек, клавиша, http) — как у C#; окно значка Slint появляется с циклом событий, так что
+    // показ — первым его делом
+    let mut start_notes: Vec<(String, String)> = Vec::new();
+
     // клавиша: менеджер живёт, пока клавиша занята; новую берём после того, как прежний снят (его `Drop` снимает клавишу)
     #[cfg(windows)]
     let hotkey = Rc::new(std::cell::RefCell::new(match hotkey::register(&app) {
         Ok(h) => Some(h),
         Err(e) => {
-            app.add_notice(&e);
+            start_notes.push(tray::hotkey_failure_note(&e));
             None
         }
     }));
+    start_notes.extend(tray::http_note(app.has_client(), &app.base_url()));
+    start_notes.extend(tray::settings_problem_note(&app.settings_problem()));
+    Timer::single_shot(Duration::ZERO, move || {
+        for (title, text) in &start_notes {
+            ticketboard::notify::show(title, text, Box::new(|| {}));
+        }
+    });
 
     // настройки применены (окно «Настройки»): таймер заново, клавиша заново, предупреждение об http — как `App.ApplySettings`
     let (weak_app, auto) = (Rc::downgrade(&app), auto.clone());
@@ -156,12 +206,13 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
             match hotkey::register(&app) {
                 Ok(h) => *hotkey.borrow_mut() = Some(h),
                 Err(e) => {
-                    ticketboard::notify::show("Хоткей не работает", &format!("{e}\nПоменяй хоткей в настройках"), Box::new(|| {}));
+                    let (title, text) = tray::hotkey_failure_note(&e);
+                    ticketboard::notify::show(&title, &text, Box::new(|| {}));
                 }
             }
         }
-        if app.has_client() && settings.base_url.trim().to_lowercase().starts_with("http://") {
-            ticketboard::notify::show("Интрасервис по http", "Пароль передаётся открытым текстом. Лучше адрес https://", Box::new(|| {}));
+        if let Some((title, text)) = tray::http_note(app.has_client(), &settings.base_url) {
+            ticketboard::notify::show(&title, &text, Box::new(|| {}));
         }
     });
 
@@ -170,6 +221,19 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     app.finish(); // заход бросает работу, пришедшее от потоков разобрано (отметка выгрузки), правки последних 600 мс записаны
     Ok(())
 }
+
+/// Папка данных — в проводнике (`Process.Start(DataDir)` с оболочкой у C#).
+#[cfg(windows)]
+fn open_folder(dir: &std::path::Path) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, w};
+    // SAFETY: строки живут до конца вызова
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(dir.as_os_str()), None, None, SW_SHOWNORMAL) };
+}
+
+#[cfg(not(windows))]
+fn open_folder(_dir: &std::path::Path) {}
 
 /// Таймер автообновления и автовыгрузки заново: первый заход через 15 с, дальше — по периоду; нечему идти — таймера нет.
 fn arm_auto(app: &Rc<App>, auto: &Rc<Timer>) {

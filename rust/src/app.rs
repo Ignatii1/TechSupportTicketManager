@@ -179,6 +179,8 @@ struct State {
     /// Шапка: откуда доска и что с ней; не записалось — почему, впереди.
     notice: String,
     save_problem: String,
+    /// Что сказала загрузка настроек (пусто — всё прочитано): main.rs показывает это уведомлением у значка.
+    settings_problem: String,
     /// Автовыгрузка закрытых (`autoexport.rs`): пока идёт заход, состояние держит его поток.
     export: Arc<Mutex<AutoExport>>,
     /// Выход: заход бросает работу и итога не пишет.
@@ -420,6 +422,7 @@ impl App {
             card_read: HashMap::new(),
             notice,
             save_problem: String::new(),
+            settings_problem: problem.clone(),
             sync: autosync::AutoSync::default(),
             conversations: Default::default(),
             opener: Rc::new(open_url),
@@ -552,6 +555,22 @@ impl App {
     /// Глобальная клавиша быстрого добавления из настроек.
     pub fn hotkey(&self) -> String {
         self.state.borrow().settings.hotkey.clone()
+    }
+
+    /// Адрес Интрасервиса из настроек (предупреждение об http при запуске).
+    pub fn base_url(&self) -> String {
+        self.state.borrow().settings.base_url.clone()
+    }
+
+    /// Проблема загрузки настроек (`load_settings`); пусто — настройки прочитаны.
+    pub fn settings_problem(&self) -> String {
+        self.state.borrow().settings_problem.clone()
+    }
+
+    /// Меню трея по состоянию: клавиша из настроек, идущие импорт и F5; `autostart` — запись в реестре (её читает main.rs).
+    pub fn tray_menu(&self, autostart: bool) -> Vec<crate::tray::TrayItem> {
+        let st = self.state.borrow();
+        crate::tray::menu(&st.settings.hotkey, st.importing, st.refreshing, autostart)
     }
 
     /// Куда «Копировать» кладёт текст (проверки окна — вместо буфера обмена Windows): true — положено, false — буфер занят.
