@@ -1,11 +1,11 @@
 //! Автообновление в окне (`MainViewModel.AutoSync.cs` — таймер, применение, уведомление; `.Comments.cs` — «прочитано»):
 //! заход идёт в потоке (`autosync::read::fetch`), применяется в потоке окна (`autosync::apply::apply`), итог — в заголовке
-//! окна, в errors.log, в `autosync-rs.json` и одним уведомлением; потом — заход автовыгрузки (один таймер на оба).
+//! окна, в errors.log, в `settings.json` (`AutoSyncSkipIds`) и одним уведомлением; потом — заход автовыгрузки (один таймер на оба).
 
 use super::*;
 use crate::autosync::apply::{self, Context};
 use crate::autosync::news::{self, Click, Note};
-use crate::autosync::skip::{self, Saved};
+use crate::autosync::skip;
 use crate::autosync::{Fetched, Memory, Snapshot, read};
 
 /// Переписка в памяти живёт столько (`CommentCacheLife`): приложение сутками в трее, а в заявку за это время пишут.
@@ -17,8 +17,6 @@ pub(super) struct AutoSync {
     pub memory: Option<Memory>,
     /// Что показывает заголовок: «обновлено», «не удалось», закрытые названия последнего удачного захода.
     pub last: Memory,
-    /// Список «не возвращать на доску» (`AutoSyncSkipIds`); None — автообновление ещё не запускалось.
-    pub skip: Option<Vec<i32>>,
     /// Что сделать по щелчку на последнем уведомлении (у Windows щелчок не говорит, по какому).
     pub click: Option<Click>,
     /// Показать уведомление: `notify::show` (main.rs), проверки подменяют.
@@ -34,7 +32,6 @@ impl Default for AutoSync {
         AutoSync {
             memory: Some(Memory::default()),
             last: Memory::default(),
-            skip: None,
             click: None,
             notify: Rc::new(|_| false),
             notify_failed: false,
@@ -48,13 +45,23 @@ fn can_sync(st: &State) -> bool {
     st.store.is_some() && st.client.is_ok() && st.settings.auto_sync_minutes > 0
 }
 
-/// Список пропусков — на диск (`SaveSkip`): в памяти он верный в любом случае.
-fn save_skip(st: &State) {
-    let Some(skip) = &st.sync.skip else { return };
-    let saved = Saved { account: autoexport::account_key(&st.settings), skip: skip.clone() };
-    if let Err(e) = skip::write(&st.data_dir, &saved) {
-        log(st, &format!("Автообновление: не удалось записать {}: {e}", skip::FILE));
+/// `settings.json` — на диск (`TrySave` + `LogSaveError`): пишет только окно, один писатель; доска только для чтения не пишет
+/// ничего. Не вышло — в лог текстом C#, в памяти верно — до следующей записи.
+pub(super) fn save_settings(st: &mut State) -> bool {
+    if st.store.is_none() {
+        return false;
     }
+    let saved = st.settings.save(&st.data_dir);
+    if let Err(e) = &saved {
+        log(st, &format!("Не удалось сохранить settings.json: {e}"));
+    }
+    saved.is_ok()
+}
+
+/// Новый список пропусков (`SaveSkip`): в память и на диск.
+fn save_skip(st: &mut State, skip: Vec<i32>) {
+    st.settings.auto_sync_skip_ids = Some(skip);
+    save_settings(st);
 }
 
 impl App {
@@ -127,7 +134,12 @@ impl App {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
             let closed = fetched.mine.closed.clone();
-            let ctx = Context { settings: &st.settings, saved_skip: st.sync.skip.as_deref(), refreshing: st.refreshing, now: now() };
+            let ctx = Context {
+                settings: &st.settings,
+                saved_skip: st.settings.auto_sync_skip_ids.as_deref(),
+                refreshing: st.refreshing,
+                now: now(),
+            };
             let applied = apply::apply(&mut st.board, fetched, &mut memory, &ctx);
             let note = news::note(&applied.news, &st.board, &closed, memory.me.as_ref());
             st.sync.last =
@@ -137,8 +149,7 @@ impl App {
                 log(st, line);
             }
             if let Some(skip) = &applied.skip {
-                st.sync.skip = Some(skip.clone());
-                save_skip(st);
+                save_skip(st, skip.clone());
             }
             // переписку, прочитанную заходом, панель покажет без запроса; у выбранной — сразу, но не «прочитано»: человек мог
             // и отойти от экрана (погасит значок его действие)
@@ -247,26 +258,36 @@ impl App {
     /// Карточку удалили с доски — автообновление её не вернёт, пока заявка открыта (`SkipOnAutoSync`).
     pub(super) fn skip_on_sync(st: &mut State, id: Option<i32>) {
         let Some(id) = id else { return };
-        if let Some(skip) = skip::forget(st.sync.skip.as_deref(), id) {
-            st.sync.skip = Some(skip);
-            save_skip(st);
+        if let Some(skip) = skip::forget(st.settings.auto_sync_skip_ids.as_deref(), id) {
+            save_skip(st, skip);
         }
     }
 
     /// Заявки вернули на доску руками (импорт, быстрое добавление, «+ На доску») — автообновление снова их ведёт
     /// (`AllowAutoSync`).
     pub(super) fn allow_on_sync(st: &mut State, ids: &[i32]) {
-        if let Some(skip) = skip::allow(st.sync.skip.as_deref(), ids) {
-            st.sync.skip = Some(skip);
-            save_skip(st);
+        if let Some(skip) = skip::allow(st.settings.auto_sync_skip_ids.as_deref(), ids) {
+            save_skip(st, skip);
         }
     }
 
-    /// С чего начинает запуск (`ApplySettings`): список пропусков; учётная запись сменилась — «была моей» забыть.
-    pub(super) fn start_skip(st: &mut State) {
-        let start = skip::start(&st.data_dir, &st.settings);
-        st.sync.skip = start.saved;
-        if start.forget_assigned {
+    /// Состояние автообновления и автовыгрузки при запуске: перенос прежних файлов `autosync-rs.json` и `autoexport-rs.json` в
+    /// настройки (один раз), потом `ApplySettings` — учётная запись и выключенная выгрузка; записывается, только если что-то
+    /// поменялось. Адреса нет — чьи это списки, неизвестно: ничего не переносим, не забываем и не удаляем.
+    pub(super) fn start_state(st: &mut State) {
+        let before = st.settings.clone();
+        let has_url = !st.settings.base_url.trim().is_empty();
+        let mut forget_assigned = false;
+        if has_url {
+            forget_assigned = skip::move_over(&mut st.settings, skip::read(&st.data_dir).as_ref());
+            autoexport::move_mark(&mut st.settings, autoexport::read_mark(&st.data_dir).as_ref(), &st.data_dir);
+            forget_assigned |= skip::apply_account(&mut st.settings);
+        }
+        // выключили выгрузку — отметка забыта: включат — неделя назад, а не с отметки, до которой выгрузка давно отстала
+        if !st.settings.auto_export_closed && st.settings.auto_export_since.is_some() {
+            autoexport::forget_mark(&mut st.settings);
+        }
+        if forget_assigned {
             let keys: Vec<String> = st.board.all().filter(|t| t.assigned_to_me.is_some()).map(|t| t.id.clone()).collect();
             for key in &keys {
                 if let Some(t) = st.board.find_mut(key) {
@@ -274,9 +295,14 @@ impl App {
                 }
             }
             st.dirty |= !keys.is_empty();
-            // свой файл — уже этой учётной записи, иначе следующий запуск забудет снова (у C# — `AutoSyncAccount` сразу на
-            // диск); списка ещё нет — запишет первый заход
-            save_skip(st);
+        }
+        // прежние файлы удаляются, когда их перенесли и записали (не записалось — следующий запуск перенесёт снова) или
+        // когда они устарели и писать нечего
+        let saved = st.settings == before || save_settings(st);
+        if has_url && saved {
+            for file in [skip::FILE, autoexport::MARK_FILE] {
+                let _ = std::fs::remove_file(st.data_dir.join(file));
+            }
         }
     }
 }

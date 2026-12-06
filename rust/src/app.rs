@@ -60,8 +60,11 @@ enum Message {
         result: Result<String, String>,
     },
     Report(String),
-    /// Итог захода автовыгрузки — строкой в подсказку трея.
-    AutoExport(String),
+    /// Итог захода автовыгрузки: строка в подсказку трея и отметка, что заход поставил, — её в `settings.json` пишет окно.
+    AutoExport {
+        line: Option<String>,
+        mark: Option<autoexport::SavedMark>,
+    },
     Imported(Box<intraservice::MyOpen>),
     Refreshed(Box<Refreshed>),
     /// Тихое чтение открытой карточки; `mark` — её отметка свежести (не прочиталась — прежняя обратно); `client` — кто
@@ -330,10 +333,13 @@ impl App {
         window.set_writable(writable);
         window.set_can_check(settings.has_api());
         let parser = LinkParser::new(&settings.id_pattern);
+        // settings.json не прочитан — настройки по умолчанию, но это не «выключили»: автовыгрузка ничего не трогает (у C# отметка
+        // остаётся в том же settings.json); отметку в настройки пишет окно, не поток захода
+        let export_of = |settings: &Settings, journal: Option<PathBuf>| {
+            Arc::new(Mutex::new(AutoExport::new(settings, dir, if problem.is_empty() { journal } else { None })))
+        };
         let mut st = State {
-            // settings.json не прочитан — настройки по умолчанию, но это не «выключили»: автовыгрузка ничего не трогает (у C# отметка
-            // остаётся в том же settings.json)
-            export: Arc::new(Mutex::new(AutoExport::new(&settings, dir, if problem.is_empty() { journal.clone() } else { None }))),
+            export: export_of(&settings, journal.clone()),
             export_stop: Arc::default(),
             export_options: crate::export::run::Options::default(),
             export_line: String::new(),
@@ -371,10 +377,11 @@ impl App {
             conversations: Default::default(),
             opener: Rc::new(open_url),
         };
-        // список «не возвращать на доску» и смена учётной записи — только у своей доски с прочитанными настройками: настройки
-        // по умолчанию — не «другая учётная запись»
+        // перенос прежних файлов, список «не возвращать на доску», смена учётной записи — только у своей доски с прочитанными
+        // настройками: настройки по умолчанию — не «другая учётная запись»; отметку автовыгрузка берёт уже после этого
         if writable && problem.is_empty() {
-            App::start_skip(&mut st);
+            App::start_state(&mut st);
+            st.export = export_of(&st.settings, st.journal.clone());
         }
         if !problem.is_empty() {
             log(&st, &problem);
@@ -435,9 +442,10 @@ impl App {
             };
             let _ = started.send(export.can_run(true));
             let line = export.pass(&client, now(), &stop, &options);
+            let mark = export.take_unsent();
             drop(export);
-            if let Some(line) = line {
-                post(&inbox, &weak, Message::AutoExport(line));
+            if line.is_some() || mark.is_some() {
+                post(&inbox, &weak, Message::AutoExport { line, mark });
             }
         });
         answer.recv().unwrap_or(false)
@@ -927,10 +935,17 @@ impl App {
                 state.borrow_mut().capture.answer(generation, result);
                 App::show_capture_in_window(c, &state.borrow());
             }
-            Message::AutoExport(line) => {
+            Message::AutoExport { line, mark } => {
                 let sink = {
                     let mut st = state.borrow_mut();
-                    st.export_line = line;
+                    // `settings.json` пишет одно окно: заход отдал отметку сюда (`KeepMark`)
+                    if let Some(mark) = mark {
+                        mark.put_into(&mut st.settings);
+                        autosync::save_settings(&mut st);
+                    }
+                    if let Some(line) = line {
+                        st.export_line = line;
+                    }
                     st.tray_sink.clone()
                 };
                 if let Some(show) = sink {

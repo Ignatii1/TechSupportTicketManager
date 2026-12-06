@@ -451,7 +451,7 @@ impl App {
     fn show_search_in(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, words: Option<&str>) {
         {
             let mut st = state.borrow_mut();
-            // папка выгрузки — из настроек (`KnowledgePath`); правка в окне живёт до выхода (настройки прототип не пишет)
+            // папка выгрузки — из настроек (`KnowledgePath`); правка в окне живёт до выхода (запоминание папки — раунд А2)
             if s.get_folder().trim().is_empty() {
                 s.set_folder(st.settings.knowledge_path(&st.data_dir).to_string_lossy().as_ref().into());
             }

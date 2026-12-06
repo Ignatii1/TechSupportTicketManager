@@ -2,7 +2,6 @@
 //! Сам заход — `export::pass::run_pass`, правила — `export::closed`; окно только зовёт `AutoExport::pass` в потоке и показывает
 //! строку итога в подсказке трея (`app.rs`).
 
-use crate::disk::write_atomic;
 use crate::export::closed::{BUDGET, ExportFailures, ExportMark, ExportReach, ExportScope, due, mark_serves, took};
 use crate::export::files::{self, ignore_temps_in_git};
 use crate::export::pass::run_pass;
@@ -12,7 +11,6 @@ use crate::journal;
 use crate::settings::Settings;
 use chrono::DateTime;
 use std::collections::{BTreeMap, HashSet};
-use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -20,8 +18,8 @@ use std::time::{Duration, Instant};
 /// Первый заход — через столько после запуска (`ApplyAutoSync`).
 pub const FIRST_PASS: Duration = Duration::from_secs(15);
 
-/// Файл отметки прототипа — рядом с exe: `settings.json` он не пишет, а отметки C# (`AutoExportSince`…) не читает — одно
-/// приложение за раз.
+/// Прежний файл отметки (до А1-2) — рядом с exe; теперь отметка в `settings.json` (`AutoExportSince`…), как у C#, а этот
+/// файл читает и удаляет только перенос при запуске.
 pub const MARK_FILE: &str = "autoexport-rs.json";
 
 /// Заголовок подсказки трея.
@@ -96,16 +94,38 @@ pub fn read_mark(data_dir: &Path) -> Option<SavedMark> {
     })
 }
 
-/// Записать отметку атомарно: оборванная запись не оставит полфайла.
-pub fn write_mark(data_dir: &Path, mark: &SavedMark) -> io::Result<()> {
-    let json = serde_json::json!({
-        "folder": mark.folder,
-        "account": mark.account,
-        "reach": mark.reach.to_string(),
-        "since": mark.since.to_rfc3339(),
-        "seen": mark.seen,
+/// Забыть отметку (`ForgetExport`, поля настроек): следующий заход начнёт как первый — с недели назад.
+pub fn forget_mark(settings: &mut Settings) {
+    (settings.auto_export_since, settings.auto_export_seen, settings.auto_export_dir, settings.auto_export_mark_reach) =
+        (None, None, None, None);
+}
+
+/// Перенос прежнего файла отметки в настройки (однократный, при запуске): только отметка этой учётной записи, этой папки и
+/// этого охвата, и не раньше той, что в настройках уже стоит для той же папки и охвата. Остальное устарело.
+pub fn move_mark(settings: &mut Settings, own: Option<&SavedMark>, data_dir: &Path) {
+    let Some(own) = own else { return };
+    if own.account != account_key(settings)
+        || !same_folder(&own.folder, &settings.knowledge_dir, data_dir)
+        || own.reach != settings.auto_export_reach
+    {
+        return;
+    }
+    let theirs_wins = settings.auto_export_since.is_some_and(|since| {
+        settings.auto_export_dir.as_deref().is_none_or(|d| same_folder(d, &own.folder, data_dir))
+            && settings.auto_export_mark_reach.unwrap_or(ExportReach::Mine) == own.reach
+            && since >= own.since
     });
-    write_atomic(&data_dir.join(MARK_FILE), &serde_json::to_string_pretty(&json).map_err(io::Error::other)?)
+    if !theirs_wins {
+        SavedMark { folder: settings.knowledge_dir.trim().to_string(), ..own.clone() }.put_into(settings);
+    }
+}
+
+impl SavedMark {
+    /// Четыре поля отметки в настройках (`KeepMark`).
+    pub fn put_into(&self, settings: &mut Settings) {
+        (settings.auto_export_since, settings.auto_export_seen, settings.auto_export_dir, settings.auto_export_mark_reach) =
+            (Some(self.since), Some(self.seen.clone()), Some(self.folder.clone()), Some(self.reach));
+    }
 }
 
 /// Состояние автовыгрузки между заходами (поля `MainViewModel`: отметка, «не мои», сбойные, отдых зеркала, прежняя ошибка).
@@ -116,6 +136,8 @@ pub struct AutoExport {
     /// Папка `errors.log` — только у доски, что пишется.
     journal: Option<PathBuf>,
     mark: Option<SavedMark>,
+    /// Отметка, которую окно ещё не получило: `settings.json` пишет одно окно, заход его не пишет (`take_unsent`).
+    unsent: Option<SavedMark>,
     not_mine: BTreeMap<i32, Date>,
     failures: ExportFailures,
     /// Зеркало отдыхает: охват и начало его последнего захода, догнавшего без ошибок (`_exportRest`).
@@ -128,23 +150,27 @@ pub struct AutoExport {
 }
 
 impl AutoExport {
-    /// Читает отметку и забывает чужую: другая папка, другая учётная запись или охват, которому она не служит.
+    /// Берёт отметку из настроек и не верит чужой: другая папка или охват, которому она не служит. Другую учётную запись и
+    /// выключенную выгрузку забывает запуск окна (`ApplySettings`) — до этого отметки в настройках уже нет.
     pub fn new(settings: &Settings, data_dir: &Path, journal: Option<PathBuf>) -> AutoExport {
-        // автовыгрузку выключили — отметка забыта (`MainViewModel`: `!AutoExportClosed` → `ForgetExport`): включат — неделя назад, а не
-        // с отметки, до которой выгрузка давно отстала; доска только для чтения — файл не трогаем
-        if !settings.auto_export_closed && journal.is_some() {
-            let _ = std::fs::remove_file(data_dir.join(MARK_FILE));
-        }
-        let mark = read_mark(data_dir).filter(|m| {
-            same_folder(&m.folder, &settings.knowledge_dir, data_dir)
-                && m.account == account_key(settings)
-                && mark_serves(Some(m.reach), settings.auto_export_reach)
+        // папка отметки не записана — годится любая (`AutoExportDir is { } markDir && …`); охват null — «мои»
+        let mark = settings.auto_export_since.filter(|_| {
+            settings.auto_export_dir.as_deref().is_none_or(|d| same_folder(d, &settings.knowledge_dir, data_dir))
+                && mark_serves(Some(settings.auto_export_mark_reach.unwrap_or(ExportReach::Mine)), settings.auto_export_reach)
+        });
+        let mark = mark.map(|since| SavedMark {
+            folder: settings.auto_export_dir.clone().unwrap_or_default(),
+            account: account_key(settings),
+            reach: settings.auto_export_mark_reach.unwrap_or(ExportReach::Mine),
+            since,
+            seen: settings.auto_export_seen.clone().unwrap_or_default(),
         });
         AutoExport {
             settings: settings.clone(),
             data_dir: data_dir.to_path_buf(),
             journal,
             mark,
+            unsent: None,
             not_mine: BTreeMap::new(),
             failures: ExportFailures::default(),
             rest: None,
@@ -152,6 +178,11 @@ impl AutoExport {
             last_error: String::new(),
             gitignore_logged: HashSet::new(),
         }
+    }
+
+    /// Отметка, поставленная после прошлого вызова, — окну: оно положит её в свои настройки и запишет.
+    pub fn take_unsent(&mut self) -> Option<SavedMark> {
+        self.unsent.take()
     }
 
     /// Автовыгрузка может идти (`ExportCanRun`): включена, автообновление не на нуле, сервер задан; и доска пишется —
@@ -279,7 +310,7 @@ impl AutoExport {
         Some(format!("база знаний: {}, {done}{given_up}{}", end().format("%H:%M"), if pass.more { ", догоняю" } else { "" }))
     }
 
-    /// Отметку — в память и в `autoexport-rs.json`, вместе с папкой и охватом, к которым она относится (`KeepMark`).
+    /// Отметку — в память и в `settings.json`, вместе с папкой и охватом, к которым она относится (`KeepMark`).
     fn keep_mark(&mut self, mark: ExportMark, reach: ExportReach) -> ExportMark {
         let saved = SavedMark {
             folder: self.settings.knowledge_dir.trim().to_string(),
@@ -288,9 +319,8 @@ impl AutoExport {
             since: mark.since,
             seen: mark.seen.clone(),
         };
-        if let Err(e) = write_mark(&self.data_dir, &saved) {
-            self.log(&format!("Не удалось сохранить {MARK_FILE}: {e}")); // в памяти верно — до следующего раза
-        }
+        saved.put_into(&mut self.settings);
+        self.unsent = Some(saved.clone());
         self.mark = Some(saved);
         mark
     }

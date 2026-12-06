@@ -1,11 +1,9 @@
-//! Список «не возвращать на доску» на диске (`AutoSyncSkipIds`, `AutoSyncAccount`, `SkipOnAutoSync`, `AllowAutoSync`,
-//! начало `ApplySettings`). Прототип не пишет `settings.json` (одно приложение за раз — пользователь, 2026-11-26): список —
-//! в своём файле `autosync-rs.json` рядом с exe, как отметка автовыгрузки; нет его — берётся то, что записал TicketBoard.exe.
+//! Список «не возвращать на доску» (`AutoSyncSkipIds`, `AutoSyncAccount`, `SkipOnAutoSync`, `AllowAutoSync`, начало
+//! `ApplySettings`). С А1-2 он лежит в `settings.json`, как у TicketBoard.exe; здесь — правила списка и однократный перенос
+//! прежнего файла `autosync-rs.json` (его писала версия до А1-2) при запуске.
 
-use crate::autoexport::account_key;
-use crate::disk::write_atomic;
+use crate::autoexport::{account_key, forget_mark};
 use crate::settings::Settings;
-use std::io;
 use std::path::Path;
 
 /// Файл рядом с exe.
@@ -26,48 +24,41 @@ pub fn read(data_dir: &Path) -> Option<Saved> {
     Some(Saved { account: json.get("account")?.as_str()?.to_string(), skip })
 }
 
-/// Записать атомарно (временный файл и замена).
-pub fn write(data_dir: &Path, saved: &Saved) -> io::Result<()> {
-    let json = serde_json::json!({"account": saved.account, "skip": saved.skip});
-    write_atomic(&data_dir.join(FILE), &serde_json::to_string_pretty(&json).map_err(io::Error::other)?)
-}
-
-/// С чего начинает запуск (`ApplySettings`): список пропусков (None — автообновление этой учётной записи ещё не
-/// запускалось: первый заход — отсчёт) и надо ли забыть «была моей» на всех карточках (список был у другой учётной записи).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Start {
-    pub saved: Option<Vec<i32>>,
-    pub forget_assigned: bool,
-}
-
-/// Свой файл, а нет его — `AutoSyncSkipIds` и `AutoSyncAccount` из `settings.json` (их записал TicketBoard.exe). Учётная
-/// запись записана и не та — пропуски заново и «была моей» забыть; не записана — пропуски, какие есть. Свой файл другой
-/// учётной записи, а TicketBoard.exe записал эту — он сменил её и «была моей» забыл сам (`ApplySettings`): снова не забываем.
-pub fn start(data_dir: &Path, settings: &Settings) -> Start {
+/// Перенос прежнего файла в настройки (однократный, при запуске): его номера этой учётной записи складываются с
+/// `AutoSyncSkipIds` и она становится `AutoSyncAccount`. Правило разбора — решения прежнего `start` (по строкам). Возвращает,
+/// надо ли забыть «была моей»: файл другой учётной записи, а в настройках её нет — прежний запуск забывал, хотя C# при `null`
+/// не забывает.
+pub fn move_over(settings: &mut Settings, own: Option<&Saved>) -> bool {
     let me = account_key(settings);
-    // нет адреса (settings.json нет — пустые настройки): чей это список, неизвестно — ничего не читаем и не забываем
-    if me.split('|').next().is_none_or(str::is_empty) {
-        return Start { saved: None, forget_assigned: false };
+    let Some(own) = own else { return false };
+    if own.account != me {
+        return settings.auto_sync_account.is_none();
     }
-    let own = read(data_dir);
-    // списки обоих приложений складываются: ходят по очереди, и удалённое в любом из них не должно вернуться
-    let own_list = own.as_ref().filter(|o| o.account == me).map(|o| o.skip.as_slice());
-    let exe_list = settings.auto_sync_skip_ids.as_deref().filter(|_| settings.auto_sync_account.as_ref().is_none_or(|a| *a == me));
-    let saved = match (own_list, exe_list) {
-        (None, None) => None,
-        (None, Some(exe)) => Some(exe.to_vec()), // только запись TicketBoard.exe — как есть
-        (a, b) => {
-            let mut all = [a.unwrap_or_default(), b.unwrap_or_default()].concat();
-            all.sort_unstable();
-            all.dedup();
-            Some(all)
-        }
-    };
-    let forget_assigned = match &own {
-        Some(o) => o.account != me && settings.auto_sync_account.as_ref() != Some(&me),
-        None => settings.auto_sync_account.as_ref().is_some_and(|a| *a != me),
-    };
-    Start { saved, forget_assigned }
+    // списки обоих приложений складываются: ходят по очереди, и удалённое в любом из них не должно вернуться; список
+    // с чужой учётной записью не складывается — он забудется ниже
+    let exe = settings.auto_sync_skip_ids.as_deref().filter(|_| settings.auto_sync_account.as_ref().is_none_or(|a| *a == me));
+    let mut all = [own.skip.as_slice(), exe.unwrap_or_default()].concat();
+    all.sort_unstable();
+    all.dedup();
+    settings.auto_sync_skip_ids = Some(all);
+    settings.auto_sync_account = Some(me);
+    false
+}
+
+/// Правило `ApplySettings`: учётная запись в настройках не эта — «была моей», пропуски и отметка выгрузки забываются, если
+/// она была записана; потом записывается эта. Возвращает, надо ли забыть «была моей» у карточек.
+pub fn apply_account(settings: &mut Settings) -> bool {
+    let me = account_key(settings);
+    if settings.auto_sync_account.as_ref() == Some(&me) {
+        return false;
+    }
+    let forget = settings.auto_sync_account.is_some();
+    if forget {
+        settings.auto_sync_skip_ids = None;
+        forget_mark(settings);
+    }
+    settings.auto_sync_account = Some(me);
+    forget
 }
 
 /// Карточку удалили с доски — не возвращать её (`SkipOnAutoSync`): новый список, если поменялся; автообновление ещё не
