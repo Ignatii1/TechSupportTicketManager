@@ -46,26 +46,27 @@ impl AttachmentScope {
         }
     }
 
-    /// Строка настройки: число или имена через запятую без учёта регистра и пробелов; имена складываются как флаги .NET
-    /// («All, None» — 3). Всё прочее (в том числе число среди имён) — None: файл не читается.
+    /// Строка настройки (`dotnet_flags`): None — файл не читается.
     pub fn parse(text: &str) -> Option<AttachmentScope> {
-        let text = text.trim();
-        if let Ok(n) = text.parse::<i32>() {
-            return Some(Self::from_number(n));
-        }
-        // одна запятая в конце .NET прощает («All,» и «All, »), две и в начале — нет
-        let names = text.strip_suffix(',').unwrap_or(text);
-        let mut bits = 0;
-        for name in names.split(',') {
-            bits |= match name.trim().to_ascii_lowercase().as_str() {
-                "mine" => 0,
-                "all" => 1,
-                "none" => 2,
-                _ => return None,
-            };
-        }
-        Some(Self::from_number(bits))
+        dotnet_flags(text, &[("mine", 0), ("all", 1), ("none", 2)]).map(Self::from_number)
     }
+}
+
+/// Число или имена через запятую без учёта регистра и пробелов; имена складываются как флаги .NET («All, None» — 3).
+/// Всё прочее (в том числе число среди имён) — None.
+pub fn dotnet_flags(text: &str, names: &[(&str, i32)]) -> Option<i32> {
+    let text = text.trim();
+    if let Ok(n) = text.parse::<i32>() {
+        return Some(n);
+    }
+    // одна запятая в конце .NET прощает («All,» и «All, »), две и в начале — нет
+    let list = text.strip_suffix(',').unwrap_or(text);
+    let mut bits = 0;
+    for name in list.split(',') {
+        let name = name.trim().to_ascii_lowercase();
+        bits |= names.iter().find(|(n, _)| *n == name)?.1;
+    }
+    Some(bits)
 }
 
 /// Качать ли вложения заявки при такой настройке и такой моей роли (`Attachments.Downloads`).
@@ -425,39 +426,10 @@ fn in_time_order(events: &[Event]) -> Vec<&Event> {
     ordered
 }
 
-/// Я в заявке — по номерам, а нет их — по именам (`Myself`).
-struct Myself<'a>(&'a User);
-
-impl Myself<'_> {
-    fn is_me(&self, name: &str) -> bool {
-        !self.0.name.trim().is_empty() && same_name(name, &self.0.name)
-    }
-
-    fn named_in(&self, names: &Option<String>) -> bool {
-        names.as_deref().unwrap_or("").split(',').map(str::trim).filter(|n| !n.is_empty()).any(|n| self.is_me(n))
-    }
-
-    fn executes(&self, f: &Found) -> bool {
-        f.executor_ids.as_ref().map_or_else(|| self.named_in(&f.executors), |ids| ids.contains(&self.0.id))
-    }
-
-    fn initiated(&self, f: &Found) -> bool {
-        f.creator_id.map_or_else(|| self.named_in(&f.creator), |id| id == self.0.id)
-    }
-
-    fn observes(&self, f: &Found) -> bool {
-        f.observer_ids.as_ref().map_or_else(|| self.named_in(&f.observers), |ids| ids.contains(&self.0.id))
-    }
-
-    fn wrote(&self, e: &Event) -> bool {
-        e.author_id.map_or_else(|| self.is_me(&e.author), |id| id == self.0.id)
-    }
-}
-
 /// Моя роль — первая подходящая: исполнитель, инициатор, участник, наблюдатель; кто я — не знаем: «» (`RoleOf`).
 pub fn role_of(f: &Found, events: &[Event], context: &Context) -> String {
     let Some(me) = &context.me else { return String::new() };
-    let i = Myself(me);
+    let i = closed::Myself { me };
     let role = if i.executes(f) {
         "исполнитель"
     } else if i.initiated(f) {
@@ -474,17 +446,8 @@ pub fn role_of(f: &Found, events: &[Event], context: &Context) -> String {
 
 /// Начало текста — до 300 единиц UTF-16 (суррогатная пара не рвётся), обрезанное — с «…» (`Begin`).
 fn begin(text: &str) -> String {
-    let mut units = 0;
-    let mut out = String::new();
-    for c in text.chars() {
-        units += c.len_utf16();
-        if units > CLOSING_COMMENT_CHARS {
-            out.push('…');
-            return out;
-        }
-        out.push(c);
-    }
-    out
+    let head = files::cut(text, CLOSING_COMMENT_CHARS);
+    if head.len() == text.len() { text.to_string() } else { format!("{head}…") }
 }
 
 fn blank(s: &Option<String>) -> bool {

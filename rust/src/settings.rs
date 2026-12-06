@@ -96,39 +96,33 @@ fn nullable<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> R
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
-/// `KnowledgeAttachments` (`JsonStringEnumConverter`): имя, имена через запятую или число; null, дробь, bool и незнакомое
-/// имя — ошибка, файл не читается.
-fn scope<'de, D: Deserializer<'de>>(d: D) -> Result<crate::export::AttachmentScope, D::Error> {
-    use crate::export::AttachmentScope;
+/// Enum настройки (`JsonStringEnumConverter`): имя, имена через запятую или число; null, дробь, bool и незнакомое имя —
+/// ошибка, файл не читается.
+fn flags<'de, D: Deserializer<'de>, T>(d: D, field: &str, parse: fn(&str) -> Option<T>, from_number: fn(i32) -> T) -> Result<T, D::Error> {
     use serde::de::Error;
     // по тексту значения, а не по разобранному числу: «-0» .NET читает как 0, а «-0.0» и «1e0» — нет, serde же видит в
     // обоих дробное
     let raw = Box::<serde_json::value::RawValue>::deserialize(d)?;
     let text = raw.get();
-    let scope = if text.starts_with('"') {
-        serde_json::from_str::<String>(text).ok().and_then(|s| AttachmentScope::parse(&s))
+    let value = if text.starts_with('"') {
+        serde_json::from_str::<String>(text).ok().and_then(|s| parse(&s))
     } else if text.strip_prefix('-').unwrap_or(text).bytes().all(|b| b.is_ascii_digit()) {
-        text.parse::<i32>().ok().map(AttachmentScope::from_number)
+        text.parse::<i32>().ok().map(from_number)
     } else {
         None
     };
-    scope.ok_or_else(|| D::Error::custom(format!("KnowledgeAttachments: {text} не годится")))
+    value.ok_or_else(|| D::Error::custom(format!("{field}: {text} не годится")))
+}
+
+fn scope<'de, D: Deserializer<'de>>(d: D) -> Result<crate::export::AttachmentScope, D::Error> {
+    use crate::export::AttachmentScope;
+    flags(d, "KnowledgeAttachments", AttachmentScope::parse, AttachmentScope::from_number)
 }
 
 /// `AutoExportReach` — так же, как `KnowledgeAttachments` (числа без имени тоже читаются).
 fn reach<'de, D: Deserializer<'de>>(d: D) -> Result<crate::export::closed::ExportReach, D::Error> {
     use crate::export::closed::ExportReach;
-    use serde::de::Error;
-    let raw = Box::<serde_json::value::RawValue>::deserialize(d)?;
-    let text = raw.get();
-    let reach = if text.starts_with('"') {
-        serde_json::from_str::<String>(text).ok().and_then(|s| ExportReach::parse(&s))
-    } else if text.strip_prefix('-').unwrap_or(text).bytes().all(|b| b.is_ascii_digit()) {
-        text.parse::<i32>().ok().map(ExportReach::from_number)
-    } else {
-        None
-    };
-    reach.ok_or_else(|| D::Error::custom(format!("AutoExportReach: {text} не годится")))
+    flags(d, "AutoExportReach", ExportReach::parse, ExportReach::from_number)
 }
 
 /// Поля файла под их именами в `settings.json`; остальные прототипу не нужны. null в

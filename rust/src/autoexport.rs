@@ -2,8 +2,9 @@
 //! Сам заход — `export::pass::run_pass`, правила — `export::closed`; окно только зовёт `AutoExport::pass` в потоке и показывает
 //! строку итога в подсказке трея (`app.rs`).
 
+use crate::disk::write_atomic;
 use crate::export::closed::{BUDGET, ExportFailures, ExportMark, ExportReach, ExportScope, due, mark_serves, took};
-use crate::export::files::{ignore_temps_in_git, write_atomic};
+use crate::export::files::{self, ignore_temps_in_git};
 use crate::export::pass::run_pass;
 use crate::export::run::Options;
 use crate::intraservice::{Client, Date, User};
@@ -34,20 +35,11 @@ pub fn next_pass_in(minutes: i32) -> Duration {
 /// Подсказка трея: заголовок и строка автовыгрузки, не длиннее 127 единиц UTF-16, иначе первые 126 и «…» (`UpdateTrayIcon`).
 pub fn tray_tip(state: &str) -> String {
     let tip = if state.is_empty() { TRAY_HEAD.to_string() } else { format!("{TRAY_HEAD}\n{state}") };
-    if tip.encode_utf16().count() <= 127 {
+    if files::u16len(&tip) <= 127 {
         return tip;
     }
     // знак, что не влезает в 126 единиц целиком, не режем пополам
-    let mut cut = String::new();
-    let mut units = 0;
-    for c in tip.chars() {
-        units += c.len_utf16();
-        if units > 126 {
-            break;
-        }
-        cut.push(c);
-    }
-    cut + "…"
+    format!("{}…", files::cut(&tip, 126))
 }
 
 /// Учётная запись (`AccountKey`): адрес без «/» на конце и логин, без учёта регистра.

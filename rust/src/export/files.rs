@@ -2,15 +2,19 @@
 //! наш, запись через временный файл, оглавления, вложения, что уже лежат в базе (ссылкой; не качаются). Длины и обрезка — в
 //! единицах UTF-16, как у C#: один и тот же путь и имя у обоих приложений, иначе файл переписывался бы каждый раз.
 
+// write_atomic зовут из этого модуля и проверки через `files::*`
 use super::table;
 use super::{Attachment, AttachmentScope, AttachmentState, downloads, mask, md, one_line, visible};
+pub use crate::disk::write_atomic;
+use crate::disk::{sweep_with, temp_base};
 use crate::intraservice::{Date, Found, TaskFile};
+use crate::rules::fold;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 pub const TICKETS_FOLDER: &str = "tickets";
 pub const INDEX_FILE: &str = "_index.md";
@@ -27,26 +31,8 @@ pub type Props = Vec<(String, String)>;
 
 const SOURCE_NAME: &str = "intraservice";
 const SEPARATOR: &str = " — ";
-/// Паузы перед повторами записи, когда файл на миг держит антивирус или индексатор Windows (`WriteRetryDelays`).
-const WRITE_RETRY: [Duration; 3] = [Duration::from_millis(100), Duration::from_millis(300), Duration::from_secs(1)];
-/// Старше — точно не пишется сейчас: убираем (`StaleTemp`).
-const STALE_TEMP: Duration = Duration::from_secs(10 * 60);
 
 // ---------- сравнение без регистра ----------
-
-/// Знак для сравнения без регистра, как `OrdinalIgnoreCase` у .NET: простое верхнее написание по одному знаку (σ и ς — один
-/// знак; знак Кельвина — не «k»); то, у чего верхнее — несколько знаков (ß), остаётся как есть.
-fn fold_char(c: char) -> char {
-    let mut up = c.to_uppercase();
-    match (up.next(), up.next()) {
-        (Some(u), None) => u,
-        _ => c,
-    }
-}
-
-pub(super) fn fold(s: &str) -> String {
-    s.chars().map(fold_char).collect()
-}
 
 /// `a.EndsWith(b, OrdinalIgnoreCase)`.
 fn ends_with_ci(a: &str, b: &str) -> bool {
@@ -55,19 +41,20 @@ fn ends_with_ci(a: &str, b: &str) -> bool {
 
 // ---------- длины в единицах UTF-16 ----------
 
-fn u16len(s: &str) -> usize {
+pub fn u16len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
 /// Начало строки не длиннее n единиц UTF-16; пару-заменитель не режет (`Cut`).
-fn cut(s: &str, n: usize) -> String {
+pub fn cut(s: &str, n: usize) -> &str {
     let mut units = 0;
-    s.chars()
-        .take_while(|c| {
-            units += c.len_utf16();
-            units <= n
-        })
-        .collect()
+    for (at, c) in s.char_indices() {
+        units += c.len_utf16();
+        if units > n {
+            return &s[..at];
+        }
+    }
+    s
 }
 
 fn trim_end_dots(s: &str) -> &str {
@@ -100,7 +87,7 @@ fn clean_name(s: &str) -> String {
 pub fn file_name(id: i32, title: &str, title_max: usize) -> String {
     let mut clean = clean_name(&mask(&one_line(title)));
     if u16len(&clean) > title_max {
-        clean = trim_end_dots(&cut(&clean, title_max)).to_string();
+        clean = trim_end_dots(cut(&clean, title_max)).to_string();
     }
     if clean.is_empty() { format!("{id}.md") } else { format!("{id}{SEPARATOR}{clean}.md") }
 }
@@ -293,40 +280,60 @@ fn files_in_base(root: &Path, scope: AttachmentScope, shard: &str, id: i32, prop
 /// (`ReadProps`). Строки — как у `StreamReader`: «\n», «\r», «\r\n»; не больше 60 строк свойств.
 pub fn read_props(path: &Path) -> Option<Vec<(String, String)>> {
     use std::io::Read;
-    // ponytail: читаются первые 256 КБ — свойства файла заявки короче в сотни раз; длиннее строки у C# прочлись бы целиком
+    // ponytail: сначала первые 8 КБ — свойства файла заявки обычно в них; не хватило — первые 256 КБ (длиннее строки у C# прочлись
+    // бы целиком)
+    let mut file = fs::File::open(path).ok()?;
     let mut raw = Vec::new();
-    fs::File::open(path).ok()?.take(256 * 1024).read_to_end(&mut raw).ok()?;
-    let text = String::from_utf8_lossy(&raw);
-    let mut rest: &str = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+    (&mut file).take(PROPS_HEAD).read_to_end(&mut raw).ok()?;
+    if let Some(answer) = props_in(&String::from_utf8_lossy(&raw), raw.len() < PROPS_HEAD as usize) {
+        return answer;
+    }
+    (&mut file).take(PROPS_MAX - PROPS_HEAD).read_to_end(&mut raw).ok()?;
+    props_in(&String::from_utf8_lossy(&raw), true).flatten()
+}
+
+const PROPS_HEAD: u64 = 8 * 1024;
+const PROPS_MAX: u64 = 256 * 1024;
+
+/// Свойства в тексте; `whole` — это весь прочитанный файл, а не его начало. Ответ — Some(свойства или None), а когда начала не
+/// хватило, чтобы решить (строка не дочитана, закрывающей «---» ещё нет), — None: читать дальше.
+fn props_in(text: &str, whole: bool) -> Option<Option<Vec<(String, String)>>> {
+    let mut rest: &str = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let mut cut = false;
     // строка — как у `StreamReader.ReadLine`: до «\n», «\r» или «\r\n»; после последнего перевода пусто — строк больше нет
     let mut next = || {
-        if rest.is_empty() {
+        let end = rest.find(['\n', '\r']);
+        if rest.is_empty() || end.is_none() && !whole {
+            cut = !whole; // у начала файла строка без перевода не дочитана
             return None;
         }
-        let end = rest.find(['\n', '\r']).unwrap_or(rest.len());
+        let end = end.unwrap_or(rest.len());
         let line = &rest[..end];
         let tail = &rest[end..];
         rest = tail.strip_prefix("\r\n").or_else(|| tail.strip_prefix(['\n', '\r'])).unwrap_or(tail);
         Some(line)
     };
-    if next()? != "---" {
-        return None;
-    }
     let mut props: Vec<(String, String)> = Vec::new();
-    for _ in 0..60 {
-        let Some(line) = next() else { break };
-        if line == "---" {
-            return Some(props);
-        }
-        if let Some(colon) = line.find(':').filter(|&c| c > 0) {
-            let (key, value) = (line[..colon].trim().to_string(), unquote(line[colon + 1..].trim()));
-            match props.iter_mut().find(|(k, _)| *k == key) {
-                Some(p) => p.1 = value,
-                None => props.push((key, value)),
+    let first = next();
+    if first.is_some_and(|l| l != "---") {
+        return Some(None);
+    }
+    if first.is_some() {
+        for _ in 0..60 {
+            let Some(line) = next() else { break };
+            if line == "---" {
+                return Some(Some(props));
+            }
+            if let Some(colon) = line.find(':').filter(|&c| c > 0) {
+                let (key, value) = (line[..colon].trim().to_string(), unquote(line[colon + 1..].trim()));
+                match props.iter_mut().find(|(k, _)| *k == key) {
+                    Some(p) => p.1 = value,
+                    None => props.push((key, value)),
+                }
             }
         }
     }
-    None
+    if cut { None } else { Some(None) }
 }
 
 /// Значение свойства без кавычек — только когда обе на месте; внутри `\"` и `\\` (`Unquote`: сперва кавычки).
@@ -358,7 +365,7 @@ fn fit(name: &str, budget: i64) -> String {
         dot.map(|d| chars[d..].iter().collect::<String>()).filter(|e| u16len(e) <= 10 && !e.contains(' ')).unwrap_or_default();
     let stem_part: String = chars[..chars.len() - ext.chars().count()].iter().collect();
     let room = budget - u16len(&ext) as i64;
-    let stem = if room <= 0 { String::new() } else { trim_end_dots(&cut(&stem_part, room as usize)).to_string() };
+    let stem = if room <= 0 { String::new() } else { trim_end_dots(cut(&stem_part, room as usize)).to_string() };
     if ext.is_empty() || !stem.is_empty() { stem + &ext } else { String::new() }
 }
 
@@ -591,181 +598,7 @@ pub(super) fn volume_note(dir: &Path) -> String {
     }
 }
 
-/// Временный файл закачки вложения рядом с его местом: «номер — имя.1a2b.tmp» (`FileTemp`).
-pub(super) fn file_temp(target: &Path) -> PathBuf {
-    let mut name = target.as_os_str().to_os_string();
-    name.push(format!(".{}.tmp", random4()));
-    PathBuf::from(name)
-}
-
-/// Подменить закачанным файлом место вложения; занято на время — повтор после пауз записи (`MoveWhenFreeAsync`).
-/// `mv` — сама подмена (`fs::rename`; у проверок — занятый файл, его на Linux не устроить).
-pub(super) fn move_into_place(from: &Path, to: &Path, mv: fn(&Path, &Path) -> io::Result<()>, stop: &dyn Fn() -> bool) -> io::Result<()> {
-    move_when_free_until(from, to, &mv, &WRITE_RETRY, stop)
-}
-
-/// Подменить файл только что закрытым временным: антивирус или индексатор может держать его миг — подмена повторяется после
-/// пауз, как у `write_atomic`; `mv` — подмена самой подмены (`MoveFile` у C#), занятый файл на Linux не устроить
-/// (`MoveWhenFreeAsync`).
-#[cfg(test)]
-fn move_when_free(from: &Path, to: &Path, mv: &dyn Fn(&Path, &Path) -> io::Result<()>, pauses: &[Duration]) -> io::Result<()> {
-    move_when_free_until(from, to, mv, pauses, &|| false)
-}
-
-/// `move_when_free`, но паузы слушают «Остановить» (`stop`): остановили — `Interrupted`, временный убирает тот, кто звал.
-fn move_when_free_until(
-    from: &Path,
-    to: &Path,
-    mv: &dyn Fn(&Path, &Path) -> io::Result<()>,
-    pauses: &[Duration],
-    stop: &dyn Fn() -> bool,
-) -> io::Result<()> {
-    for pause in pauses {
-        match mv(from, to) {
-            Err(e) if is_busy(&e) => {
-                // паузу ждём кусками: остановили — ждать нечего (у C# — `Task.Delay(…, ct)`)
-                let until = std::time::Instant::now() + *pause;
-                while std::time::Instant::now() < until {
-                    if stop() {
-                        return Err(io::Error::from(io::ErrorKind::Interrupted));
-                    }
-                    std::thread::sleep((until - std::time::Instant::now()).min(Duration::from_millis(50)));
-                }
-            }
-            result => return result,
-        }
-    }
-    mv(from, to)
-}
-
-/// Файл занят на время: нарушение совместного доступа (32) или блокировки (33) в Windows, отказ в доступе. Другая ошибка (на
-/// месте файла папка, диск полон, путь длинный) от повтора не пройдёт (`IsBusy`).
-fn is_busy(e: &io::Error) -> bool {
-    e.kind() == io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(32 | 33))
-}
-
-/// Четыре шестнадцатеричных знака — имя временного своё у каждой попытки: оставшийся от сбоя или чужой «X.md.tmp» записи не
-/// мешает.
-fn random4() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static N: AtomicU32 = AtomicU32::new(0);
-    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u32(N.fetch_add(1, Ordering::Relaxed));
-    format!("{:04x}", h.finish() & 0xFFFF)
-}
-
-/// Сначала во временный файл («X.md.1a2b.tmp»), потом подменой: оборванная запись не оставит полфайла. Не вышло — временный
-/// убираем. Занят на время (антивирус, индексатор) — повторяем после пауз: временный пишется заново, только если занят был он
-/// сам, а занят файл на месте — повторяется одна подмена. UTF-8 без метки (`WriteAtomic`).
-pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    write_atomic_with(path, text.as_bytes(), |tmp, bytes| fs::write(tmp, bytes), |from, to| fs::rename(from, to), &WRITE_RETRY)
-}
-
-/// Записать файл заявки не дало то, что лежит на его месте: временный рядом записался (`PathBlockedException`). Текст — прежней
-/// ошибки; не записался и временный — беда папки (диск полон, нет доступа), её ошибка остаётся как есть.
-#[derive(Debug)]
-struct PathBlocked(io::Error);
-
-impl std::fmt::Display for PathBlocked {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl std::error::Error for PathBlocked {}
-
-/// Ошибка записи — «путь занят» (`ex is PathBlockedException`).
-pub fn is_path_blocked(e: &io::Error) -> bool {
-    e.get_ref().is_some_and(|inner| inner.is::<PathBlocked>())
-}
-
-/// `write_atomic` для таблицы: дата записи файла — начало записи, а не конец (`FromStart`). Временный файл создаётся первым,
-/// его дата (по часам файловой системы — тем же, что у файлов заявок, даже на сетевом диске) запоминается; `build` собирает
-/// байты уже после этого, и дата возвращается временному перед подменой: файл заявки, что поменялся, пока собиралась таблица,
-/// окажется новее её, и его месяц перечитается в следующий раз. `build`: `None` — остановили, ничего не пишется (`Ok(false)`);
-/// ошибка — как у записи: занят на время (и месяц, что она читала) — собирается заново после паузы, как у C# `WriteAtomic`.
-pub fn write_atomic_from_start(path: &Path, mut build: impl FnMut() -> io::Result<Option<Vec<u8>>>) -> io::Result<bool> {
-    use std::io::Write;
-    let mut stopped = false;
-    let result = write_atomic_with(
-        path,
-        &[],
-        |tmp, _| {
-            let mut file = fs::File::create(tmp)?;
-            let start = file.metadata()?.modified()?;
-            let Some(bytes) = build()? else {
-                stopped = true;
-                return Err(io::Error::other("остановлено"));
-            };
-            file.write_all(&bytes)?;
-            file.set_modified(start)
-        },
-        |from, to| fs::rename(from, to),
-        &WRITE_RETRY,
-    );
-    match result {
-        Ok(()) => Ok(true),
-        Err(_) if stopped => Ok(false),
-        Err(e) => Err(e),
-    }
-}
-
-/// `write_atomic` с подменой записи, переименования и пауз: занятый на время файл на Linux не устроить, а повтор проверить
-/// надо.
-fn write_atomic_with(
-    path: &Path,
-    bytes: &[u8],
-    mut write: impl FnMut(&Path, &[u8]) -> io::Result<()>,
-    mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
-    pauses: &[Duration],
-) -> io::Result<()> {
-    let tmp_of = || {
-        let mut name = path.as_os_str().to_os_string();
-        name.push(format!(".{}.tmp", random4()));
-        PathBuf::from(name)
-    };
-    let mut attempt = 0;
-    let tmp = loop {
-        let tmp = tmp_of();
-        match write(&tmp, bytes) {
-            Ok(()) => break tmp,
-            Err(e) => {
-                let _ = fs::remove_file(&tmp);
-                if !is_busy(&e) || attempt >= pauses.len() {
-                    return Err(e);
-                }
-            }
-        }
-        std::thread::sleep(pauses[attempt]);
-        attempt += 1;
-    };
-    for pause in pauses.iter().map(Some).chain([None]) {
-        // на Windows rename заменяет существующий файл (MoveFileEx с заменой)
-        match (rename(&tmp, path), pause) {
-            (Ok(()), _) => return Ok(()),
-            (Err(e), Some(pause)) if is_busy(&e) => std::thread::sleep(*pause),
-            (Err(e), _) => {
-                let _ = fs::remove_file(&tmp);
-                // временный записался, подмена — нет: мешает то, что на месте самого файла (`PathBlockedException`)
-                return Err(io::Error::new(e.kind(), PathBlocked(e)));
-            }
-        }
-    }
-    unreachable!("последний круг без паузы возвращает результат")
-}
-
 // ---------- оборванные записи ----------
-
-/// Имя после «.xxxx.tmp»: четыре шестнадцатеричных знака; что осталось до них — основа (маленькие буквы: сравнение без
-/// регистра).
-fn temp_base(name: &str) -> Option<String> {
-    let lower = name.to_ascii_lowercase();
-    let stem = lower.strip_suffix(".tmp")?;
-    let at = stem.len().checked_sub(5)?;
-    let hex = stem.get(at..)?;
-    (hex.starts_with('.') && hex[1..].bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then(|| stem[..at].to_string())
-}
 
 /// Наш временный файл записи оглавления, таблицы или памятки (`IndexTemp`).
 fn is_index_temp(name: &str) -> bool {
@@ -781,23 +614,6 @@ fn is_ticket_temp(name: &str) -> bool {
 /// Временный файл закачки вложения «номер — имя.xxxx.tmp» (`FileTemp`).
 fn is_file_temp(name: &str) -> bool {
     temp_base(name).is_some_and(|b| id_digits(&b).is_some())
-}
-
-fn sweep_with(folder: &Path, ours: impl Fn(&str) -> bool) {
-    let Ok(entries) = fs::read_dir(folder) else { return };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !ends_with_ci(&name, ".tmp") || !ours(&name) || !entry.file_type().is_ok_and(|t| t.is_file()) {
-            continue;
-        }
-        let stale = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|age| age > STALE_TEMP));
-        if stale {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
 }
 
 /// Убрать в папке временные файлы оборванных записей — оглавлений и заявок, — старше десяти минут: свежие (их, может, пишут
@@ -1076,6 +892,7 @@ fn write_indexes_with(
 mod tests {
     use super::*;
     use crate::intraservice::Extra;
+    use std::time::Duration;
 
     /// Временная папка проверки (без неё `Drop` не убрал бы за упавшей проверкой — убирает следующий запуск тем же именем).
     fn tmp(tag: &str) -> PathBuf {
@@ -1206,24 +1023,6 @@ mod tests {
     }
 
     #[test]
-    fn a_busy_file_is_a_sharing_violation_a_lock_or_a_refusal_and_nothing_else() {
-        assert!(is_busy(&io::Error::from(io::ErrorKind::PermissionDenied)));
-        assert!(is_busy(&io::Error::from_raw_os_error(32)));
-        assert!(is_busy(&io::Error::from_raw_os_error(33)));
-        assert!(!is_busy(&io::Error::from(io::ErrorKind::NotFound)));
-        assert!(!is_busy(&io::Error::from_raw_os_error(2)));
-        assert!(!is_busy(&io::Error::other("диск полон")));
-    }
-
-    #[test]
-    fn the_temp_suffix_is_four_hex_digits() {
-        for _ in 0..50 {
-            let s = random4();
-            assert!(s.len() == 4 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')), "{s:?}");
-        }
-    }
-
-    #[test]
     fn an_attachment_temp_is_a_number_a_name_four_hex_digits_and_tmp() {
         for yes in ["5 — a.pdf.1a2b.tmp", "12.1A2B.tmp"] {
             assert!(is_file_temp(yes), "{yes}");
@@ -1259,96 +1058,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// Подставная запись или подмена: первые `busy` вызовов — «занят» (или `fail` — другая ошибка), дальше — настоящая.
-    struct Flaky {
-        calls: usize,
-        busy: usize,
-        fail: bool,
-    }
-
-    impl Flaky {
-        fn new(busy: usize, fail: bool) -> Self {
-            Flaky { calls: 0, busy, fail }
-        }
-
-        fn next(&mut self) -> Option<io::Error> {
-            self.calls += 1;
-            if self.calls > self.busy {
-                None
-            } else if self.fail {
-                Some(io::Error::other("диск полон"))
-            } else {
-                Some(io::Error::from(io::ErrorKind::PermissionDenied))
-            }
-        }
-    }
-
-    const NO_PAUSES: [Duration; 3] = [Duration::ZERO; 3];
-
-    /// Запись через подставные: (итог, вызовов записи, вызовов подмены, что лежит в папке).
-    fn write_flaky(tag: &str, mut w: Flaky, mut r: Flaky) -> (io::Result<()>, usize, usize, Vec<String>) {
-        let dir = tmp(tag);
-        let path = dir.join("1 — заявка.md");
-        let result = write_atomic_with(
-            &path,
-            "текст".as_bytes(),
-            |tmp, bytes| w.next().map_or_else(|| fs::write(tmp, bytes), Err),
-            |from, to| r.next().map_or_else(|| fs::rename(from, to), Err),
-            &NO_PAUSES,
-        );
-        let mut names: Vec<String> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-        names.sort();
-        let _ = fs::remove_dir_all(&dir);
-        (result, w.calls, r.calls, names)
-    }
-
-    #[test]
-    fn busy_temp_is_written_again_after_pauses() {
-        // временный занят дважды — третья попытка ложится, подмена одна
-        let (result, writes, renames, names) = write_flaky("busy-write", Flaky::new(2, false), Flaky::new(0, false));
-        assert!(result.is_ok(), "{result:?}");
-        assert_eq!((writes, renames, names), (3, 1, vec!["1 — заявка.md".to_string()]));
-    }
-
-    #[test]
-    fn busy_temp_gives_up_after_the_last_pause() {
-        // занят дольше всех пауз: попытка и по одной после каждой паузы, потом ошибка; подменять нечего
-        let (result, writes, renames, names) = write_flaky("busy-write-long", Flaky::new(10, false), Flaky::new(0, false));
-        assert_eq!(result.map_err(|e| e.kind()), Err(io::ErrorKind::PermissionDenied));
-        assert_eq!((writes, renames, names), (1 + NO_PAUSES.len(), 0, Vec::<String>::new()));
-    }
-
-    #[test]
-    fn other_temp_error_is_not_retried() {
-        // не «занят» (диск полон) — от повтора не пройдёт, сразу ошибка
-        let (result, writes, renames, _) = write_flaky("full-write", Flaky::new(10, true), Flaky::new(0, false));
-        assert_eq!(result.map_err(|e| e.to_string()), Err("диск полон".to_string()));
-        assert_eq!((writes, renames), (1, 0));
-    }
-
-    #[test]
-    fn busy_target_repeats_only_the_rename() {
-        // файл на месте занят (открыт) дважды — временный не пишется заново, повторяется подмена
-        let (result, writes, renames, names) = write_flaky("busy-rename", Flaky::new(0, false), Flaky::new(2, false));
-        assert!(result.is_ok(), "{result:?}");
-        assert_eq!((writes, renames, names), (1, 3, vec!["1 — заявка.md".to_string()]));
-    }
-
-    #[test]
-    fn busy_target_gives_up_and_removes_the_temp() {
-        // занят дольше всех пауз: подмена и по одной после каждой паузы, ошибка, временный убран
-        let (result, writes, renames, names) = write_flaky("busy-rename-long", Flaky::new(0, false), Flaky::new(10, false));
-        assert_eq!(result.map_err(|e| e.kind()), Err(io::ErrorKind::PermissionDenied));
-        assert_eq!((writes, renames, names), (1, 1 + NO_PAUSES.len(), Vec::<String>::new()));
-    }
-
-    #[test]
-    fn other_rename_error_is_not_retried_and_removes_the_temp() {
-        let (result, writes, renames, names) = write_flaky("full-rename", Flaky::new(0, false), Flaky::new(10, true));
-        assert_eq!(result.map_err(|e| e.to_string()), Err("диск полон".to_string()));
-        assert_eq!((writes, renames, names), (1, 1, Vec::<String>::new()));
-    }
-
     #[test]
     fn a_folder_part_ending_in_a_space_or_a_dot_is_named() {
         let part = |p: &str| bad_folder_part(Path::new(p));
@@ -1364,33 +1073,6 @@ mod tests {
             bad_folder_message("папка "),
             "Папка «папка » в пути кончается пробелом или точкой — Windows её не найдёт. Уберите их из поля."
         );
-    }
-
-    #[test]
-    fn a_busy_build_is_built_again() {
-        // занят на время месяц или прежняя таблица, пока собиралась (антивирус, Excel): как C# `WriteAtomic` — собрать ещё раз,
-        // а не сказать «остановлено», когда никто не останавливал
-        let dir = tmp("busy-build");
-        let path = dir.join("tickets.csv");
-        let calls = std::cell::Cell::new(0);
-        let wrote = write_atomic_from_start(&path, || {
-            calls.set(calls.get() + 1);
-            if calls.get() == 1 {
-                Err(io::Error::new(io::ErrorKind::PermissionDenied, "месяц занят"))
-            } else {
-                Ok(Some(b"id;title\r\n".to_vec()))
-            }
-        });
-        assert!(matches!(wrote, Ok(true)), "{wrote:?}");
-        assert_eq!(calls.get(), 2, "собрана второй раз");
-        assert_eq!(fs::read(&path).unwrap(), b"id;title\r\n");
-        let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
-        assert_eq!(left.len(), 1, "временных не осталось: {left:?}");
-        // занят всё время — ошибка своя, а не «остановлено»
-        let e = write_atomic_from_start(&dir.join("other.csv"), || Err(io::Error::new(io::ErrorKind::PermissionDenied, "месяц занят")))
-            .unwrap_err();
-        assert_eq!(e.to_string(), "месяц занят");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1416,90 +1098,6 @@ mod tests {
     }
 
     // ---------- вложения: подмены `MoveFile` и `FileList` (карточка 4.4-2; сценарии самопроверки C#) ----------
-
-    #[test]
-    fn a_stop_ends_the_wait_for_a_busy_file() {
-        // C# `MoveWhenFreeAsync`: паузы — `Task.Delay(…, ct)`; остановили — ждать нечего, а вложение после «Остановить» легло бы
-        let dir = tmp("busy-stop");
-        let (from, to) = (dir.join("9941 — занят.txt.ab12.tmp"), dir.join("9941 — занят.txt"));
-        fs::write(&from, "x").unwrap();
-        let calls = std::cell::Cell::new(0);
-        let started = std::time::Instant::now();
-        let result = move_when_free_until(
-            &from,
-            &to,
-            &|_, _| {
-                calls.set(calls.get() + 1);
-                Err(io::Error::from_raw_os_error(32))
-            },
-            &[Duration::from_millis(500); 3],
-            &|| calls.get() >= 1,
-        );
-        assert_eq!(result.map_err(|e| e.kind()), Err(io::ErrorKind::Interrupted));
-        assert_eq!(calls.get(), 1, "после остановки не пробуем");
-        assert!(started.elapsed() < Duration::from_millis(400), "и не ждём пауз");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    /// Подмена переименования: первые `busy` вызовов — «занят» (код 32 — нарушение совместного доступа, как у C#), или `fail` —
-    /// другая ошибка, дальше — настоящая. (Итог, вызовов, остался ли временный, что лежит на месте.)
-    fn move_flaky(tag: &str, busy: usize, fail: bool, pauses: &[Duration]) -> (io::Result<()>, usize, bool, Option<String>) {
-        let dir = tmp(tag);
-        let (from, to) = (dir.join("9940 — занят.txt.ab12.tmp"), dir.join("9940 — занят.txt"));
-        fs::write(&from, "содержимое").unwrap();
-        let calls = std::cell::Cell::new(0);
-        let result = move_when_free(
-            &from,
-            &to,
-            &|a, b| {
-                calls.set(calls.get() + 1);
-                match (calls.get() <= busy, fail) {
-                    (true, true) => Err(io::Error::other("диск полон")),
-                    (true, false) => Err(io::Error::from_raw_os_error(32)),
-                    (false, _) => fs::rename(a, b),
-                }
-            },
-            pauses,
-        );
-        let placed = fs::read_to_string(&to).ok();
-        let left = from.exists();
-        let _ = fs::remove_dir_all(&dir);
-        (result, calls.get(), left, placed)
-    }
-
-    #[test]
-    fn a_busy_move_is_repeated_and_the_file_lands() {
-        // C# 619: подмена занята дважды (нарушение совместного доступа) — третья проходит: `moves == 3`, файл на месте
-        let (result, calls, temp_left, placed) = move_flaky("move-busy", 2, false, &NO_PAUSES);
-        assert!(result.is_ok(), "{result:?}");
-        assert_eq!((calls, temp_left, placed.as_deref()), (3, false, Some("содержимое")));
-    }
-
-    #[test]
-    fn a_move_that_stays_busy_gives_up_after_the_last_pause() {
-        // `attempt < WriteRetryDelays.Length`: попытка и по одной после каждой из трёх пауз — четыре; потом ошибка как есть
-        let (result, calls, temp_left, placed) = move_flaky("move-busy-long", 100, false, &NO_PAUSES);
-        assert_eq!(result.map_err(|e| e.raw_os_error()), Err(Some(32)));
-        assert_eq!((calls, temp_left, placed), (1 + NO_PAUSES.len(), true, None), "временный убирает тот, кто скачивал");
-    }
-
-    #[test]
-    fn a_move_that_fails_for_another_reason_is_not_retried() {
-        // `IsBusy`: диск полон, на месте папка — от повтора не пройдёт
-        let (result, calls, _, placed) = move_flaky("move-full", 100, true, &NO_PAUSES);
-        assert_eq!(result.map_err(|e| e.to_string()), Err("диск полон".to_string()));
-        assert_eq!((calls, placed), (1, None));
-    }
-
-    #[test]
-    fn a_busy_move_waits_for_each_pause() {
-        // паузы — настоящие: три по 25 мс — не меньше 75 мс (нижняя граница не мигает на медленной машине)
-        let started = std::time::Instant::now();
-        let (result, calls, _, _) = move_flaky("move-pauses", 3, false, &[Duration::from_millis(25); 3]);
-        assert!(result.is_ok(), "{result:?}");
-        assert_eq!(calls, 4);
-        assert!(started.elapsed() >= Duration::from_millis(75), "паузы не выдержаны: {:?}", started.elapsed());
-    }
 
     /// Вложение, которое «скачал» подставной `download`: что просили, то и записано.
     fn fake_download(calls: &std::cell::RefCell<Vec<(i32, String)>>) -> impl FnMut(&TaskFile, &str, &Path, &Path) -> Attachment + '_ {
