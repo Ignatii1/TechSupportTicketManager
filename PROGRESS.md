@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-06)
 
-- **Stage Р, round А1 — the Rust app owns its files: `rust-0.15.0`** (the user, 2026-12-06: the Rust app becomes the
+- **Stage Р, round А1 — the Rust app owns its files: `rust-0.15.0`** (pre-release, exe 13 305 856 bytes, +53 KB) (the user, 2026-12-06: the Rust app becomes the
   product after parity with C# 0.26.1 without the writes; `docs/ROADMAP.md` → «Р.»). A parity audit (two opus
   auditors) found ~50 differences; the stage is split into rounds А1 (this), А2 (settings window, live apply, autostart,
   tray items, remembered search and export folder), Б (panel: attachments, conversation rows, «В базу знаний», «Спросить
