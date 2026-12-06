@@ -32,7 +32,7 @@ client's `Log`, save failures, the panic hook), `src/capture.rs` (`QuickCaptureV
 `src/sync.rs` (`Apply`/`ApplyCard`), `src/refresh.rs` (2.2: `ImportMine`/`NewCard`, `RefreshAll`'s rules — what to
 re-read, `ClosedNames` with the directory's flags, the summary, `ClosedToMove` in board order, the move question,
 «Оставить»/«Перенести»), `src/hotkey.rs` (`HotkeyService.TryParse` names), `src/clipboard.rs` (Win32 text),
-`src/settings.rs` (`settings.json` as C#'s `AppSettings` since rust-0.15.0: `load_settings` — C#'s `Load` rules and
+`src/settings/mod.rs` (`settings.json` as C#'s `AppSettings` since rust-0.15.0: `load_settings` — C#'s `Load` rules and
 texts: missing → defaults + a defaults file, 3 reads 200 ms apart, corrupt → `settings.json.corrupt-<ts>` + defaults
 file, unreadable → defaults and the unread flag: the first `save` moves the old file to `settings.json.unread-<ts>`;
 `read_settings` — the same reading, writes and moves nothing (the read-only board); `settings_json` writes all 25 C#
@@ -40,7 +40,10 @@ fields in `AppSettings`' order, enum names, nulls, STJ dates (`board::date`); `k
 (`LastSearch`, `StatusOnMove`, the write and Claude switches, unknown fields) and writes it back unchanged; the password
 blob is written as read (deliberate: C# re-encrypted it and wiped an undecryptable one); duplicate keys — the last, as
 STJ; comments and trailing commas — `strip_jsonc`; checks `tests/settings_write.rs` + table `settings-write`,
-`tests/settings_readonly.rs`, `tests/settings.rs`), `src/dpapi.rs`
+`tests/settings_readonly.rs`, `tests/settings.rs`; `src/settings/form.rs` — the settings form's rules as
+`SettingsViewModel`: `Form`, `check` with C#'s texts (the pattern's parse error is regex-lite's, deliberately),
+`http_warning`, `connection_input`, `apply` (C#'s trims, the password rule), `account_changed` (`ToLowerInvariant` per
+char) — tables `settings-form-*`, `tests/settings_form.rs`), `src/dpapi.rs`
 (CurrentUser, no entropy, base64). Network: `src/intraservice/mod.rs` (`GET api/task/{id}?include=status`, ureq 3 +
 native-tls with the Windows store — `RootCerts::PlatformVerifier`, never the bundled roots; redirects not followed;
 errors in the C# phrases, bodies through `redact` — secrets and any `Basic <token>`; `system_proxy` reads the WinINet

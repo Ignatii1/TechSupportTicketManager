@@ -6,8 +6,8 @@
 mod common;
 
 use std::cell::{Cell, RefCell};
-use ticketboard::export::closed::ExportReach;
 use ticketboard::export::AttachmentScope;
+use ticketboard::export::closed::ExportReach;
 use ticketboard::settings::form::*;
 use ticketboard::settings::*;
 

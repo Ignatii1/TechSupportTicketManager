@@ -47,8 +47,9 @@ CHECKS = {
     # with_flagged зовут F5 и автообновление — его держат их проверки, не tests/rules.rs
     "src/rules.rs": ["rules", "lib", "sync", "refresh", "autosync_apply", "autosync_read"],
     "src/intraservice/mod.rs": ["intraservice", "download", "directories", "search", "export_read", "export_found", "autoexport_pass", "lib"],
-    "src/settings.rs": ["settings", "settings_write", "settings_readonly", "settings_denied", "download", "autoexport_rules",
-                        "ui", "autosync_app"],
+    "src/settings/mod.rs": ["settings", "settings_write", "settings_readonly", "settings_denied", "download",
+                            "autoexport_rules", "ui", "autosync_app"],
+    "src/settings/form.rs": ["settings_form"],
     "src/search.rs": ["search", "finder_found", "lib"],
     "src/export.rs": ["export", "download", "export_read", "export_files", "export_rows"],
     "src/export/files.rs": ["export_files", "export_attachments", "export_rows", "export_table", "autoexport_pass", "export_turn", "lib"],
