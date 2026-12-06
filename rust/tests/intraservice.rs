@@ -329,6 +329,53 @@ fn a_redirect_is_not_followed() {
     assert_eq!(seen.lock().unwrap().len(), 1, "за переадресацией — ни шагу");
 }
 
+const CUT_LIST: &str =
+    r#"{"Tasks":[{"Id":1,"Name":"A","Description":"остаток < 5 шт, заказ > 10 шт"}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}"#;
+
+#[test]
+fn my_open_rows_carry_what_the_old_parser_made_of_the_description() {
+    // C# заполняет CutDescription у строк списка «моих открытых» (по нему sync::apply чинит обрезок до 0.15.1)
+    let (url, _) = route(|_| Reply::json(CUT_LIST));
+    let found = client(&url).get_executor_tasks(7, &[31], 1).unwrap().found;
+    assert_eq!(found[0].description.as_deref(), Some("остаток < 5 шт, заказ > 10 шт"));
+    assert_eq!(found[0].cut_description.as_deref(), Some("остаток  10 шт"));
+}
+
+#[test]
+fn rows_of_other_lists_do_not_carry_the_old_parsers_text() {
+    // поиск и выгрузка его не читают — лишних трёх проходов по описанию каждой строки не делаем
+    let (url, _) = route(|_| Reply::json(CUT_LIST));
+    let c = client(&url);
+    let q = query::TaskQuery::default();
+    assert_eq!(c.find_tasks(&q, 1).unwrap().found[0].cut_description, None, "find_tasks");
+    assert_eq!(c.get_task_list(&q, 1, true, Duration::from_secs(5)).unwrap().found[0].cut_description, None, "get_task_list");
+    assert_eq!(c.get_tasks_page(&q, 10, Duration::from_secs(5)).unwrap().found[0].cut_description, None, "get_tasks_page");
+    let row = &c.find_tasks(&q, 1).unwrap().found[0];
+    assert_eq!(row.description.as_deref(), Some("остаток < 5 шт, заказ > 10 шт"), "само описание на месте");
+}
+
+#[test]
+fn a_3xx_without_a_location_is_a_refusal_by_code_not_a_login_redirect() {
+    // HttpClient идёт только за 300-303/307/308 с Location; 302 без него и 304 — не переадресация: `RefusalAsync` → «ошибка сервера»
+    for code in [302, 304] {
+        let (url, seen) = route(move |_| Reply::new(code, "text/html", ""));
+        let err = client(&url).get_task(5).unwrap_err();
+        assert_eq!(err, format!("ошибка сервера (HTTP {code})"), "{code} без Location");
+        assert_eq!(seen.lock().unwrap().len(), 1, "и за ним никуда не ходят");
+    }
+}
+
+#[test]
+fn a_302_with_a_location_keeps_the_login_page_text() {
+    let (url, _) = route(|_| {
+        let mut r = Reply::new(302, "text/html", "");
+        r.location = Some("/Account/Login".into());
+        r
+    });
+    let err = client(&url).get_task(5).unwrap_err();
+    assert_eq!(err, "переадресация (HTTP 302) на /Account/Login — похоже на страницу входа, а не на API");
+}
+
 #[test]
 fn no_server_and_a_silent_one() {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // порт закрыт: слушатель ушёл

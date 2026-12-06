@@ -1,4 +1,4 @@
-//! Форма поиска без окна (`TicketSearch.cs`): даты полей «с» и «по» → период.
+//! Форма поиска без окна (`TicketSearch.cs`): даты полей «с» и «по» → период, люди и сервисы формы → отбор (`resolve`), страницы списка.
 
 use std::collections::{HashMap, HashSet};
 
@@ -207,9 +207,9 @@ pub fn resolve(client: &Client, f: &SearchFilter, statuses: &[Status], services:
 
     // условия без людей: по ним ищется человек среди заявок, когда справочник сотрудников закрыт
     let rest = TaskQuery {
-        status_ids: status_ids.clone(),
+        status_ids,
         search: words.to_string(),
-        service_ids: service_ids.clone(),
+        service_ids,
         type_ids: if f.type_id > 0 { vec![f.type_id] } else { Vec::new() },
         created,
         changed,
@@ -241,21 +241,7 @@ pub fn resolve(client: &Client, f: &SearchFilter, statuses: &[Status], services:
         observers.extend(find_people(client, f.observer.trim(), "Наблюдатель", &rest, &mut notes)?);
     }
 
-    let query = TaskQuery {
-        executor_ids: distinct(executors),
-        status_ids,
-        search: words.to_string(),
-        creator_ids: creators,
-        service_ids,
-        type_ids: if f.type_id > 0 { vec![f.type_id] } else { Vec::new() },
-        created,
-        changed,
-        closed: closed_span,
-        filter_id: (f.saved_filter_id > 0).then_some(f.saved_filter_id),
-        include_archived: f.include_archived,
-        observer_ids: distinct(observers),
-        ..TaskQuery::default()
-    };
+    let query = TaskQuery { executor_ids: distinct(executors), creator_ids: creators, observer_ids: distinct(observers), ..rest };
     // у исполнителя «Я» стоит по умолчанию, а условия — по «И»: вместе с наблюдателем это только мои заявки с ним — не все его
     if f.mine && f.observer_mine {
         notes.push(

@@ -201,6 +201,15 @@ impl ClosedNames {
         }
     }
 
+    /// Эти же названия и названия статусов справочника, закрытых по признаку «выполнена» или «конечный» (`ClosedBy`).
+    pub fn with_flagged(&self, statuses: &[crate::intraservice::Status]) -> ClosedNames {
+        let mut names = self.clone();
+        for s in statuses.iter().filter(|s| s.closed_by(self)) {
+            names.add(&s.name);
+        }
+        names
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
