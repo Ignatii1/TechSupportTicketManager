@@ -250,7 +250,7 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> CardD
 /// Шапка: чья доска и где она; не прочитались настройки — сначала это.
 pub fn notice(dir: &Path, problem: &str, writable: bool, unread: Option<&str>) -> String {
     let base = match (writable, unread) {
-        (_, Some(e)) => format!("{e} — доска только для чтения, файл не тронут: TicketBoard.exe отложит его в сторону сам."),
+        (_, Some(e)) => format!("{e} — доска только для чтения, файл не тронут."),
         (true, None) => format!("Доска — {}; пока открыт прототип, TicketBoard.exe не запустится.", dir.display()),
         (false, None) => "TicketBoard.exe открыт — доска только для чтения. Закройте его и запустите прототип снова.".to_string(),
     };
@@ -1156,7 +1156,7 @@ mod tests {
         );
         assert_eq!(
             notice(dir, "", true, Some("tickets.json не прочитан: x")),
-            "tickets.json не прочитан: x — доска только для чтения, файл не тронут: TicketBoard.exe отложит его в сторону сам."
+            "tickets.json не прочитан: x — доска только для чтения, файл не тронут."
         );
         assert!(notice(dir, "settings.json не прочитан: x", true, None).starts_with("settings.json не прочитан: x. Доска —"));
     }

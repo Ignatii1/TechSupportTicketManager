@@ -2,6 +2,7 @@
 
 use crate::board::Ticket;
 use crate::single::Owner;
+use crate::store::Store;
 use std::path::Path;
 
 /// Почему запуск остановлен: `Quiet` — второй запуск, выход без окна; `Box` — текст для окна с ошибкой.
@@ -12,11 +13,22 @@ pub enum Stop {
 }
 
 /// Папка данных пишется (создать, `.write-test` создать и удалить); нет — текст C# `OnStartup`.
-pub fn check_writable(_dir: &Path) -> Result<(), String> {
-    Ok(())
+pub fn check_writable(dir: &Path) -> Result<(), String> {
+    let probe = dir.join(".write-test");
+    let ok = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&probe, "")).and_then(|_| std::fs::remove_file(&probe));
+    ok.map_err(|_| {
+        format!(
+            "Нет доступа на запись в папку программы:\n{}\n\nПеренеси TicketBoard.exe в папку, куда можно писать \
+             (например %LOCALAPPDATA%\\Programs\\TicketBoard), и запусти снова.",
+            dir.display()
+        )
+    })
 }
 
 /// Шаги запуска по порядку: `taken` (результат `single::take`) → `check_writable` → `Store::load`.
-pub fn prepare(_dir: &Path, _taken: Option<Owner>) -> Result<(Owner, Vec<Ticket>), Stop> {
-    Err(Stop::Box(String::new()))
+pub fn prepare(dir: &Path, taken: Option<Owner>) -> Result<(Owner, Vec<Ticket>), Stop> {
+    let owner = taken.ok_or(Stop::Quiet)?;
+    check_writable(dir).map_err(Stop::Box)?;
+    let tickets = Store::new(dir).load().map_err(Stop::Box)?;
+    Ok((owner, tickets))
 }
