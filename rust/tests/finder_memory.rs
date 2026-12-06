@@ -629,7 +629,7 @@ fn ticket_dir(name: &str, sub: &str) -> String {
 }
 
 /// 24. Папка выгрузки, запомненная окном поиска, — и папка автовыгрузки (`AutoExportAsync` читает `KnowledgePath` на каждом заходе):
-/// следующий заход пишет в новую папку, а отметка прежней папки забыта и ставится новой.
+///     следующий заход пишет в новую папку, а отметка прежней папки забыта и ставится новой.
 fn auto_export_follows_the_remembered_folder(jobs: &Jobs) {
     let (old, new) = (ticket_dir("auto-follows", "f"), ticket_dir("auto-follows", "g"));
     let e = env(
