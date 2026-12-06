@@ -30,16 +30,19 @@ struct Pending {
 /// Состояние окна поиска: живёт, пока жива программа (окно только прячется).
 #[derive(Default)]
 pub(super) struct Finder {
-    /// Условия последнего удавшегося поиска человека (`LastSearch`, только в памяти): их возвращает открытие окна после
-    /// быстрого поиска; None — ещё не искали, тогда «мои закрытые».
-    last: Option<SearchFilter>,
-    /// «Не больше, заявок» того поиска (`LastSearch.Limit`); не число — прежнее, None — 500. Условием поиска оно не считается.
-    last_limit: Option<i32>,
-    /// На экране быстрый поиск с доски (`_quickMode`): спрятанное окно откроется с `last`.
+    /// Что выбрано в выпадающих списках по запомненному (`_wanted`): справочник мог не загрузиться или потерять номер, а в окне
+    /// тогда «любой» — запомнить такой выбор значило бы стереть номер (`wanted_of`). Остальные члены здесь не читаются.
+    wanted: SearchFilter,
+    /// На экране быстрый поиск с доски (`_quickMode`): спрятанное окно откроется с `LastSearch` из настроек.
     quick: bool,
-    /// Условия идущего поиска, начат ли он человеком и «не больше» при нём: удастся — «условия изменены» сверяется с ними
-    /// (`IsStale`), а поиск человека станет `last` (с `last_limit`) и закончит быстрый (`Remember`).
-    searched: Option<(SearchFilter, bool, i32)>,
+    /// Условия идущего поиска (с «не больше» при нём) и начат ли он человеком: удастся — «условия изменены» сверяется с ними
+    /// (`IsStale`), а поиск человека уйдёт в `LastSearch` и закончит быстрый (`Remember`).
+    searched: Option<(SearchFilter, bool)>,
+    /// Папка идущей выгрузки (поле окна к её началу) и что дописать к итогу, когда её запомнили (`RememberFolder`).
+    export_dir: String,
+    folder_note: String,
+    /// Был ли клиент Интрасервиса при прошлой смене (`forget_found`): запомненные номера забываются, только если сменили его.
+    had_client: bool,
     /// Номер поиска: новый поиск, «ещё» и смена клиента его меняют — ответы с прежним номером не нужны.
     generation: u64,
     resolved: Option<Resolved>,
@@ -330,11 +333,48 @@ pub(super) enum Found {
     Exporting { generation: u64, line: String },
     /// `client` — номер клиента (`references_generation`) на старте: «кто я» прежнего сервера новому не нужен.
     Exported { generation: u64, client: u64, me: Option<intraservice::User>, summary: String },
+    /// Выгрузка пошла — первая заявка легла в папку (`Options::started`): папку пора запомнить.
+    Started { generation: u64 },
 }
 
 /// Справочник, если он прочитан; нет — пустой.
 fn list(l: &Option<Vec<Ref>>) -> &[Ref] {
     l.as_deref().unwrap_or_default()
+}
+
+/// Строка списка (после «любой») с этим номером; нет номера или такого в списке — 0, «любой».
+fn place(list: &[Ref], id: i32) -> i32 {
+    list.iter().position(|r| r.id == id && id > 0).map_or(0, |i| i as i32 + 1)
+}
+
+/// Строка списка статусов окна для этих условий (чего нет в справочнике — «любой»).
+fn status_index(f: &Finder, filter: &SearchFilter) -> i32 {
+    match filter.status {
+        SearchStatus::Any => 0,
+        SearchStatus::Closed => 1,
+        SearchStatus::Open => 2,
+        SearchStatus::One => f.statuses.as_ref().and_then(|l| l.iter().position(|s| s.id == filter.status_id)).map_or(0, |i| i as i32 + 3),
+    }
+}
+
+/// Условия для запоминания (`_wanted`): выбор в списках, который человек не трогал с тех пор, как окно показало запомненное,
+/// остаётся запомненным — справочник не загрузился или в нём нет номера, и в окне «любой»; тронул — то, что выбрано.
+fn wanted_of(w: &SearchWindow, f: &Finder) -> SearchFilter {
+    let mut now = form_of(w, f);
+    let was = &f.wanted;
+    if w.get_status_index() == status_index(f, was) {
+        (now.status, now.status_id) = (was.status, was.status_id);
+    }
+    if w.get_service_index() == place(&f.shown_services, was.service_id) {
+        now.service_id = was.service_id;
+    }
+    if w.get_type_index() == place(list(&f.types), was.type_id) {
+        now.type_id = was.type_id;
+    }
+    if w.get_filter_index() == place(list(&f.filters), was.saved_filter_id) {
+        now.saved_filter_id = was.saved_filter_id;
+    }
+    now
 }
 
 /// Условия из окна; выбор в списках — номерами справочников (`Finder`).
@@ -368,24 +408,19 @@ fn form_of(w: &SearchWindow, f: &Finder) -> SearchFilter {
         closed_to: w.get_closed_to().into(),
         saved_filter_id: pick(list(&f.filters), w.get_filter_index()),
         include_archived: w.get_archived(),
+        limit: search::limit_of(&w.get_limit()),
     }
 }
 
 /// Условия — в окно; чего нет в списке (не загрузился, нет такого) — «любой» (`SelectWanted`).
 fn set_form(w: &SearchWindow, filter: &SearchFilter, f: &Finder) {
-    let place = |list: &[Ref], id: i32| -> i32 { list.iter().position(|r| r.id == id && id > 0).map_or(0, |i| i as i32 + 1) };
     w.set_words(filter.words.as_str().into());
     w.set_mine(filter.mine);
     w.set_executor(filter.executor.as_str().into());
     w.set_creator(filter.creator.as_str().into());
     w.set_observer_mine(filter.observer_mine);
     w.set_observer(filter.observer.as_str().into());
-    w.set_status_index(match filter.status {
-        SearchStatus::Any => 0,
-        SearchStatus::Closed => 1,
-        SearchStatus::Open => 2,
-        SearchStatus::One => f.statuses.as_ref().and_then(|l| l.iter().position(|s| s.id == filter.status_id)).map_or(0, |i| i as i32 + 3),
-    });
+    w.set_status_index(status_index(f, filter));
     w.set_service_index(place(&f.shown_services, filter.service_id));
     w.set_with_children(filter.with_children);
     w.set_type_index(place(list(&f.types), filter.type_id));
@@ -405,6 +440,13 @@ fn apply_form(w: &SearchWindow, filter: &SearchFilter, f: &mut Finder) {
     f.show_services(&w.get_service_search(), filter.service_id);
     show_choices(w, f);
     set_form(w, filter, f);
+    f.wanted = filter.clone();
+}
+
+/// Форма целиком, с «Не больше, заявок» (`FillForm`): запомненные условия при запуске и после быстрого поиска, условия быстрого.
+fn restore_form(w: &SearchWindow, filter: &SearchFilter, f: &mut Finder) {
+    apply_form(w, filter, f);
+    w.set_limit(filter.limit.to_string().into());
 }
 
 /// Списки выбора из справочников (`FillChoices`): непрочитанные — только «любой» / «нет».
@@ -451,23 +493,21 @@ impl App {
     fn show_search_in(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, words: Option<&str>) {
         {
             let mut st = state.borrow_mut();
-            // папка выгрузки — из настроек (`KnowledgePath`); правка в окне живёт до выхода (запоминание папки — раунд А2)
+            // папка выгрузки — из настроек (`KnowledgePath`); правка в окне живёт до выхода, в настройки её кладёт выгрузка
             if s.get_folder().trim().is_empty() {
                 s.set_folder(st.settings.knowledge_path(&st.data_dir).to_string_lossy().as_ref().into());
             }
             match words {
                 Some(words) => {
                     st.finder.quick = true;
-                    apply_form(s, &SearchFilter::quick(words), &mut st.finder);
-                    s.set_limit(search::DEFAULT_LIMIT.into()); // «не больше» — тоже по умолчанию (`new SearchFilter(Words: …)`)
+                    restore_form(s, &SearchFilter::quick(words), &mut st.finder); // «не больше» — тоже по умолчанию
                 }
                 // показанное окно только выходит вперёд; спрятанное человеком после быстрого поиска — с условиями последнего
                 // поиска человека (`OpenAsync(restoreQuick: reopened)`)
                 None if st.finder.quick && !s.window().is_visible() => {
                     st.finder.quick = false;
-                    let last = st.finder.last.clone().unwrap_or_else(SearchFilter::usual);
-                    apply_form(s, &last, &mut st.finder);
-                    s.set_limit(st.finder.last_limit.map_or_else(|| search::DEFAULT_LIMIT.into(), |l| l.to_string()).into());
+                    let last = st.settings.last_search.clone().unwrap_or_else(SearchFilter::usual);
+                    restore_form(s, &last, &mut st.finder);
                     st.finder.start_over();
                 }
                 None => {}
@@ -533,7 +573,7 @@ impl App {
             let st = &mut *guard;
             let f = &mut st.finder;
             f.start_over();
-            f.searched = Some((filter.clone(), by_user, search::limit_of(&s.get_limit())));
+            f.searched = Some((filter.clone(), by_user));
             match st.client.clone() {
                 Ok(client) => {
                     f.busy = true;
@@ -855,6 +895,8 @@ impl App {
             f.export_stop = Arc::new(AtomicBool::new(false));
             next(&mut f.export_generation);
             f.work_message = export::run::STARTING.into();
+            f.export_dir = dir.clone();
+            f.folder_note.clear();
             (
                 client,
                 closed,
@@ -879,6 +921,12 @@ impl App {
             // «Вложения в базу знаний» — из settings.json, как у C# `ContextAsync`
             let context = export::Context { me: Some(me.clone()), closed, attachments: settings.knowledge_attachments };
             let progress = |line: String| send(&inbox, &weak, Found::Exporting { generation, line });
+            // папку запоминает окно, когда выгрузка и правда пошла — не раньше (`started` у `InTurnAsync`)
+            let started = {
+                let (inbox, weak) = (inbox.clone(), weak.clone());
+                export::run::Started::new(move || send(&inbox, &weak, Found::Started { generation }))
+            };
+            let options = export::run::Options { started: Some(started), ..options };
             let url = |id: i32| settings.ticket_url(id);
             let dir = Path::new(&dir);
             let summary = match work {
@@ -912,6 +960,20 @@ impl App {
         App::show_finder_state(s, &state.borrow());
     }
 
+    /// «Выбрать…» (`OnChooseFolder`): окно выбора папки начинает с папки из поля, если она есть, иначе с папки данных; выбрали —
+    /// папка в поле (в настройки её кладёт выгрузка), отмена — всё как было.
+    fn choose_folder(s: &SearchWindow, state: &Rc<RefCell<State>>) {
+        let field = s.get_folder().trim().to_string();
+        let (pick, start) = {
+            let st = state.borrow();
+            (st.folder_picker.clone(), if Path::new(&field).is_dir() { field } else { st.data_dir.display().to_string() })
+        };
+        // окно выбора идёт своим циклом сообщений: состояние за это время свободно
+        if let Some(dir) = pick(&start) {
+            s.set_folder(dir.into());
+        }
+    }
+
     /// «Открыть» (`OpenFolder`): папку — в Проводнике (нет — создать).
     fn open_folder(s: &SearchWindow, state: &Rc<RefCell<State>>) {
         let dir = s.get_folder().trim().to_string();
@@ -940,6 +1002,7 @@ impl App {
         {
             let mut st = state.borrow_mut();
             let f = &mut st.finder;
+            let mut remember = None;
             match m {
                 Found::Page { generation, statuses, resolved, page } => {
                     if generation != f.generation {
@@ -949,11 +1012,12 @@ impl App {
                     // поиском — и в список выбора, и долой из строки о несчитанных (у C# такой поиск идёт через
                     // `LoadReferencesAsync` → `FillReferences`)
                     if let Some(Ok(list)) = statuses.filter(|r| r.as_ref().is_ok_and(|l| !l.is_empty())) {
-                        let wanted = form_of(s, f);
+                        let wanted = wanted_of(s, f);
                         f.statuses = Some(list);
                         f.failed("статусы", None);
                         show_choices(s, f);
                         set_form(s, &wanted, f);
+                        f.wanted = wanted;
                     }
                     f.busy = false;
                     match resolved {
@@ -961,19 +1025,24 @@ impl App {
                         Some(Ok(r)) => {
                             f.notes = r.notes.join("\n");
                             f.resolved = Some(*r);
-                            if let Some((searched, by_user, limit)) = f.searched.take() {
+                            if let Some((searched, by_user)) = f.searched.take() {
                                 // вложенные берутся из списка сервисов: неполный или не загрузился — сказать, что вошли не все
                                 if let Some(note) = search::children_note(&searched, f.services.is_some(), f.services_partial) {
                                     f.notes = if f.notes.is_empty() { note } else { format!("{}\n{note}", f.notes) };
                                 }
                                 // пока искали, условия могли поменять — и вернуть как было: «изменены» — по сравнению
-                                f.stale = form_of(s, f) != searched;
+                                f.stale = SearchFilter { limit: searched.limit, ..form_of(s, f) } != searched;
                                 if by_user {
-                                    f.last = Some(searched);
-                                    // не число — прежнее запомненное (`Remember`)
-                                    if limit >= 0 {
-                                        f.last_limit = Some(limit);
-                                    }
+                                    // номера списков — из `_wanted`, не из видимого выбора (`Remember`)
+                                    let w = wanted_of(s, f);
+                                    remember = Some(SearchFilter {
+                                        status: w.status,
+                                        status_id: w.status_id,
+                                        service_id: w.service_id,
+                                        type_id: w.type_id,
+                                        saved_filter_id: w.saved_filter_id,
+                                        ..searched
+                                    });
                                     f.quick = false;
                                 }
                             }
@@ -995,7 +1064,7 @@ impl App {
                         return;
                     }
                     // выбор в списках — номерами: списки сейчас заменятся, выбранное должно остаться выбранным
-                    let wanted = form_of(s, f);
+                    let wanted = wanted_of(s, f);
                     f.references_reading = false;
                     match statuses {
                         // пока справочник читался, его прочитал поиск («Закрытые») — поздний отказ уже ни о чём
@@ -1041,6 +1110,7 @@ impl App {
                     }
                     // пришедший список применяет текст поля, ничего не выбирая
                     f.show_services(&s.get_service_search(), wanted.service_id);
+                    f.wanted = wanted.clone();
                     let f = &*f;
                     show_choices(s, f);
                     set_form(s, &wanted, f);
@@ -1104,10 +1174,28 @@ impl App {
                         f.me = f.me.take().or(me);
                     }
                     f.exporting = false;
-                    f.work_message = summary;
+                    f.work_message = summary + &std::mem::take(&mut f.folder_note);
                     drop(st);
                     return App::show_finder_state(s, &state.borrow());
                 }
+                Found::Started { generation } => {
+                    // выгрузка пошла — папка в настройки; приписка уйдёт в итог (`noted(RememberFolder(dir))`)
+                    if generation != f.export_generation {
+                        return;
+                    }
+                    let dir = f.export_dir.clone();
+                    let note = remember_folder(&mut st, &dir);
+                    st.finder.folder_note = note;
+                    return;
+                }
+            }
+            if let Some(mut filter) = remember {
+                // «не больше, заявок» не число — прежнее запомненное, а прежнего нет — 500: поиску поле не мешает (`Remember`)
+                if filter.limit < 0 {
+                    filter.limit = st.settings.last_search.as_ref().map_or(SearchFilter::default().limit, |l| l.limit);
+                }
+                st.settings.last_search = Some(filter);
+                autosync::save_settings(&mut st);
             }
         }
         App::show_finder_in(s, &state.borrow());
@@ -1151,6 +1239,33 @@ impl App {
         s.set_ask_text(text.into());
         s.set_work_message(f.work_message.as_str().into());
     }
+}
+
+/// Запомнить папку выгрузки в settings.json (`RememberFolder`): «knowledge» рядом с данными — пустой строкой, как её ни впиши
+/// (переедет вместе с exe). Ответ — что дописать к итогу: автовыгрузка теперь пишет и сюда (папка у них общая) — только когда
+/// она идёт и её отметка у другой папки; не записались настройки — и об этом.
+fn remember_folder(st: &mut State, dir: &str) -> String {
+    let setting = if autoexport::same_folder(dir, "", &st.data_dir) { "" } else { dir };
+    let s = &st.settings;
+    let mut note = String::new();
+    if s.auto_export_closed
+        && s.auto_sync_minutes > 0
+        && !autoexport::same_folder(s.auto_export_dir.as_deref().unwrap_or(&s.knowledge_dir), setting, &st.data_dir)
+    {
+        note.push_str("\nАвтовыгрузка теперь тоже пишет в эту папку (папка у них общая) и начнёт здесь с недели назад.");
+    }
+    st.settings.knowledge_dir = setting.to_string();
+    // ponytail: запись — как `autosync::save_settings` (один писатель, это окно), но с текстом ошибки для итога; общий
+    // `save_settings` отдаёт только «вышло или нет»
+    if st.store.is_some()
+        && let Err(e) = st.settings.save(&st.data_dir)
+    {
+        log(st, &format!("Не удалось сохранить settings.json: {e}"));
+        note.push_str(&format!(
+            "\nНастройки не сохранились ({e}): новая папка пока только в памяти — после перезапуска она останется, только если настройки до того сохранятся."
+        ));
+    }
+    note
 }
 
 fn send(inbox: &Arc<Mutex<Vec<Found>>>, weak: &slint::Weak<SearchWindow>, m: Found) {
@@ -1237,6 +1352,12 @@ impl App {
             }
         });
         let (sw, state) = (self.finder.as_weak(), self.state.clone());
+        self.finder.on_choose_folder(move || {
+            if let Some(s) = sw.upgrade() {
+                App::choose_folder(&s, &state);
+            }
+        });
+        let (sw, state) = (self.finder.as_weak(), self.state.clone());
         self.finder.on_open_folder(move || {
             if let Some(s) = sw.upgrade() {
                 App::open_folder(&s, &state);
@@ -1258,6 +1379,7 @@ impl App {
                 st.finder.show_services("", 0);
                 show_choices(&s, &st.finder);
                 set_form(&s, &SearchFilter::default(), &st.finder);
+                st.finder.wanted = SearchFilter::default();
                 st.finder.stale = true; // условия сброшены, а список на экране — по прежним
                 st.finder.message.clear();
             }
@@ -1277,8 +1399,9 @@ impl App {
             {
                 let mut st = state.borrow_mut();
                 let f = &mut st.finder;
-                let wanted = form_of(&s, f);
+                let wanted = wanted_of(&s, f);
                 f.show_services(&text, wanted.service_id);
+                f.wanted = wanted.clone();
                 show_choices(&s, f);
                 set_form(&s, &wanted, f);
             }
@@ -1316,9 +1439,13 @@ impl App {
                 App::found(&s, &state, m);
             }
         });
-        // окно начинается с «моих закрытых», как у C# без запомненных условий
-        show_choices(&self.finder, &self.state.borrow().finder);
-        set_form(&self.finder, &SearchFilter::usual(), &self.state.borrow().finder);
+        // окно начинается с запомненных условий, а без них — с «моих закрытых» (`ApplyFilter(LastSearch ?? …)` в конструкторе)
+        {
+            let mut st = self.state.borrow_mut();
+            let filter = st.settings.last_search.clone().unwrap_or_else(SearchFilter::usual);
+            restore_form(&self.finder, &filter, &mut st.finder);
+            st.finder.had_client = st.client.is_ok();
+        }
         App::show_finder_in(&self.finder, &self.state.borrow());
     }
 
@@ -1377,6 +1504,7 @@ impl App {
     pub(super) fn forget_found(&self) {
         {
             let mut st = self.state.borrow_mut();
+            let has_client = st.client.is_ok();
             let f = &mut st.finder;
             f.start_over();
             // выгрузка шла со старого сервера — останавливается, итог скажет, что успели (`_work?.Cancel()` у C#)
@@ -1401,14 +1529,14 @@ impl App {
             f.types = None;
             f.filters = None;
             f.failures.clear();
-            // номера прежнего сервера в прежних условиях — у другого сервера под ними другое (`ApplySettings` у C#)
-            if let Some(last) = &mut f.last {
-                last.service_id = 0;
-                last.type_id = 0;
-                last.saved_filter_id = 0;
-                if last.status == SearchStatus::One {
-                    last.status = SearchStatus::Any;
-                    last.status_id = 0;
+            // номера прежнего сервера в запомненных условиях — у другого сервера под ними другое (`ApplySettings` у C#)
+            // ponytail: «другой сервер» — пока заменили работающего клиента; настоящую смену учётной записи по ключу
+            // (`autoexport::account_key`) ведёт карточка А2-2. Клиента не было (запуск без пароля) — запомненные номера целы
+            let replaced = std::mem::replace(&mut f.had_client, has_client);
+            if replaced {
+                search::forget_account_ids(&mut f.wanted);
+                if let Some(last) = &mut st.settings.last_search {
+                    search::forget_account_ids(last);
                 }
             }
         }
@@ -1431,6 +1559,48 @@ fn open_in_explorer(dir: &Path) -> std::io::Result<()> {
     let code = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(dir.as_os_str()), None, None, SW_SHOWNORMAL) };
     // больше 32 — открыто; иначе ответ и есть код ошибки (ShellExecute не ставит last error)
     if code.0 as usize > 32 { Ok(()) } else { Err(std::io::Error::other(format!("ShellExecute: код {}", code.0 as usize))) }
+}
+
+/// Окно выбора папки Windows (`IFileOpenDialog` с `FOS_PICKFOLDERS`, как `OpenFolderDialog` у C#): с папки `start`, заголовок
+/// «Куда выгружать заявки». None — отмена или окно не открылось.
+// ponytail: окно без хозяина — оно не привязано к окну поиска (у C# `ShowDialog(this)`); на Windows не проверено
+#[cfg(windows)]
+pub(super) fn pick_folder(start: &str) -> Option<String> {
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{
+        FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    };
+    use windows::core::{HSTRING, w};
+    // SAFETY: COM-вызовы своего потока; строки живут до конца вызова, строка ответа освобождается один раз
+    unsafe {
+        // уже поднятый COM у потока окна — не ошибка (S_FALSE); разный режим — тоже: работаем в том, что есть
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let path = (|| {
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            dialog.SetOptions(dialog.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+            dialog.SetTitle(w!("Куда выгружать заявки")).ok()?;
+            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start), None) {
+                let _ = dialog.SetFolder(&item);
+            }
+            dialog.Show(None).ok()?; // «Отмена» — ошибка
+            let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let path = name.to_string().ok();
+            CoTaskMemFree(Some(name.0 as _));
+            path
+        })();
+        if initialized {
+            CoUninitialize();
+        }
+        path
+    }
+}
+
+/// Не Windows: прототип там не живёт — выбрать некому.
+#[cfg(not(windows))]
+pub(super) fn pick_folder(_start: &str) -> Option<String> {
+    None
 }
 
 #[cfg(not(windows))]

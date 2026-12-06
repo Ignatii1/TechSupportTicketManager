@@ -1415,7 +1415,7 @@ export component SearchWindow inherits Window {
     // выбор строк: щелчок — одна, Ctrl — добавить или убрать, Shift — подряд от прежней (`SelectedItems` у C#)
     callback pick(int, bool, bool);
     in property <string> copy-label: "Копировать";
-    // выгрузка выбранных файлами в базу знаний (`ExportSelected`): папка — на этот запуск (настройки прототип не пишет)
+    // выгрузка выбранных файлами в базу знаний (`ExportSelected`): папку в settings.json кладёт выгрузка, когда пошла
     in-out property <string> folder;
     in property <string> export-label: "Выгрузить выбранные";
     in property <bool> can-export;
@@ -1423,6 +1423,8 @@ export component SearchWindow inherits Window {
     callback export-selected();
     callback stop();
     callback open-folder();
+    // «Выбрать…» (`OnChooseFolder`): окно выбора папки; выбранная — в поле
+    callback choose-folder();
     // «Выгрузить найденные» (`ExportFound`): «Не больше, заявок» — поле, подпись кнопки следует за найденным и полем
     in-out property <string> limit: "500";
     in property <string> found-label: "Выгрузить найденные";
@@ -1923,6 +1925,10 @@ export component SearchWindow inherits Window {
                     LineEdit {
                         text <=> root.folder;
                         horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "Выбрать…";
+                        clicked => { root.choose-folder(); }
                     }
                     Button {
                         text: "Открыть";

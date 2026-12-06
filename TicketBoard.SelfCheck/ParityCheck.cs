@@ -207,6 +207,11 @@ internal static class ParityCheck
         // адрес и логин было, адрес и логин стало → сменилась ли учётная запись (`AccountKey`)
         ["settings-form-account"] = (4, c => new AppSettings { IntraserviceBaseUrl = c[0], IntraserviceLogin = c[1] }.AccountKey
             != new AppSettings { IntraserviceBaseUrl = c[2], IntraserviceLogin = c[3] }.AccountKey ? "да" : "нет"),
+        // значение `LastSearch` в settings.json (JSON; «null» — не задано) → что прочитано: поля `SearchFilter` через «|» (строки в
+        // «[ ]», null — пусто, как в `FillForm`), у незаданного — «<null>»; файл не читается — «ОШИБКА»
+        ["search-last-read"] = (1, SearchLastRead),
+        // то же значение → как его пишет `AppSettings.Save` (текст значения `LastSearch` одной строкой, без пробелов между знаками)
+        ["search-last-write"] = (1, SearchLastWrite),
         // кто теперь на заявке (`WhoNow`) — исполнители, группа, моё имя (пусто — «кто я» неизвестно)
         ["autosync-who-now"] = (3, c => MainViewModel.WhoNow(new Models.Ticket { Executors = c[0], ExecutorGroup = c[1] },
             c[2] == "" ? null : new IntraserviceUser(7, c[2]))),
@@ -467,6 +472,54 @@ internal static class ParityCheck
             AppSettings.Encrypt = encryptWas;
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    private static AppSettings? LoadLast(string json, string dir, out string problem)
+    {
+        File.WriteAllText(Path.Combine(dir, "settings.json"), $"{{\"LastSearch\": {json}}}", new UTF8Encoding(false));
+        var s = AppSettings.Load(dir, out problem);
+        return problem.Length > 0 ? null : s;
+    }
+
+    private static string SearchLastRead(string[] c)
+    {
+        var dir = Directory.CreateTempSubdirectory("tb-parity-settings-").FullName;
+        try
+        {
+            if (LoadLast(c[0], dir, out _) is not { } s) return "ОШИБКА";
+            if (s.LastSearch is not { } f) return "<null>";
+            string T(string? x) => "[" + (x ?? "") + "]";
+            string B(bool b) => b ? "true" : "false";
+            return string.Join("|", $"Words={T(f.Words)}", $"Mine={B(f.Mine)}", $"Executor={T(f.Executor)}", $"Creator={T(f.Creator)}",
+                $"Status={f.Status}", $"StatusId={f.StatusId}", $"ServiceId={f.ServiceId}", $"WithChildren={B(f.WithChildren)}",
+                $"TypeId={f.TypeId}", $"CreatedFrom={T(f.CreatedFrom)}", $"CreatedTo={T(f.CreatedTo)}", $"ChangedFrom={T(f.ChangedFrom)}",
+                $"ChangedTo={T(f.ChangedTo)}", $"ClosedFrom={T(f.ClosedFrom)}", $"ClosedTo={T(f.ClosedTo)}", $"SavedFilterId={f.SavedFilterId}",
+                $"IncludeArchived={B(f.IncludeArchived)}", $"Limit={f.Limit}", $"ObserverMine={B(f.ObserverMine)}", $"Observer={T(f.Observer)}");
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    private static string SearchLastWrite(string[] c)
+    {
+        var dir = Directory.CreateTempSubdirectory("tb-parity-settings-").FullName;
+        var encryptWas = AppSettings.Encrypt;
+        try
+        {
+            if (LoadLast(c[0], dir, out _) is not { } s) return "ОШИБКА";
+            AppSettings.Encrypt = bytes => bytes;
+            s.Save(dir);
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "settings.json"), Encoding.UTF8));
+            var raw = doc.RootElement.GetProperty("LastSearch").GetRawText();
+            var compact = new StringBuilder();
+            bool inString = false, escaped = false;
+            foreach (var ch in raw)   // пробелы и переводы строк вне строк JSON — прочь; порядок и написание остального — как записано
+            {
+                if (inString) { compact.Append(ch); if (escaped) escaped = false; else if (ch == '\\') escaped = true; else if (ch == '"') inString = false; }
+                else if (!char.IsWhiteSpace(ch)) { compact.Append(ch); if (ch == '"') inString = true; }
+            }
+            return compact.ToString();
+        }
+        finally { AppSettings.Encrypt = encryptWas; Directory.Delete(dir, recursive: true); }
     }
 
     private static string SettingsAutoExport(string[] c)

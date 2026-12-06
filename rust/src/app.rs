@@ -119,6 +119,9 @@ type AppliedSink = Rc<dyn Fn(&Settings)>;
 /// Показать подсказку трея.
 type TraySink = Rc<dyn Fn(&str)>;
 
+/// Выбор папки: с какой начать → выбранная; None — отмена.
+type FolderPicker = Rc<dyn Fn(&str) -> Option<String>>;
+
 struct State {
     /// Папка `errors.log` — только когда доска своя: в режиме чтения прототип ничего не пишет.
     journal: Option<PathBuf>,
@@ -151,6 +154,8 @@ struct State {
     finder: finder::Finder,
     /// Запись в буфер обмена («Копировать»): `clipboard::set_text`; проверки окна подменяют её (`use_clipboard`).
     clipboard: Rc<dyn Fn(&str) -> bool>,
+    /// Выбор папки выгрузки («Выбрать…»): начало — папка из поля; `finder::pick_folder`, проверки окна подменяют (`use_folder_picker`).
+    folder_picker: FolderPicker,
     /// Правки ещё не записаны.
     dirty: bool,
     /// Карточки, которые сейчас читаются из Интрасервиса.
@@ -393,6 +398,7 @@ impl App {
             capture: Capture::default(),
             finder: finder::Finder::default(),
             clipboard: Rc::new(clipboard::set_text),
+            folder_picker: Rc::new(finder::pick_folder),
             dirty: false,
             syncing: HashSet::new(),
             sync_message: Default::default(),
@@ -536,6 +542,12 @@ impl App {
     /// Куда «Копировать» кладёт текст (проверки окна — вместо буфера обмена Windows): true — положено, false — буфер занят.
     pub fn use_clipboard(&self, write: impl Fn(&str) -> bool + 'static) {
         self.state.borrow_mut().clipboard = Rc::new(write);
+    }
+
+    /// Окно выбора папки выгрузки («Выбрать…»): проверки окна подставляют своё; боевое — `finder::pick_folder`. Получает папку,
+    /// с которой начать; None — отмена.
+    pub fn use_folder_picker(&self, pick: impl Fn(&str) -> Option<String> + 'static) {
+        self.state.borrow_mut().folder_picker = Rc::new(pick);
     }
 
     /// Другие настройки выгрузки (проверки окон: без трёх секунд ожидания перед проверкой файлов); боевые — `Options::default()`.
