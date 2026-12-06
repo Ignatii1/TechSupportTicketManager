@@ -1,0 +1,395 @@
+//! `settings.json`, который пишет Rust-версия, как `AppSettings.Save` (карточка А1-1): все 25 полей C# в его порядке, значения
+//! — по образцам C# (`parity/settings-write.tsv`: ответ — то, что C# записал бы), незнакомое и непонятное Rust-версии
+//! сохраняется как прочитано, пароль — тот же base64; чтение — по правилам `AppSettings.Load`. Сравнение — по значениям JSON и
+//! порядку полей верхнего уровня, не по байтам (C# пишет кириллицу как `\uXXXX`, serde — как есть).
+
+mod common;
+
+use serde::Deserialize;
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use ticketboard::settings::*;
+
+/// Поля `AppSettings.Save` в порядке объявления (AppSettings.cs:18-114).
+const CS_ORDER: [&str; 25] = [
+    "Hotkey",
+    "IntraserviceIdPattern",
+    "IntraserviceBaseUrl",
+    "IntraserviceLogin",
+    "IntraservicePasswordProtected",
+    "HideDoneOlderThanDays",
+    "WipLimit",
+    "OverdueDays",
+    "ClosedStatusNames",
+    "AutoSyncMinutes",
+    "AutoSyncSkipIds",
+    "AutoSyncAccount",
+    "AutoExportClosed",
+    "AutoExportReach",
+    "AutoExportSince",
+    "AutoExportSeen",
+    "AutoExportDir",
+    "AutoExportMarkReach",
+    "KnowledgeAttachments",
+    "KnowledgeDir",
+    "LastSearch",
+    "ClaudeRelayEnabled",
+    "AllowIntraserviceWrite",
+    "AllowStatusWrite",
+    "StatusOnMove",
+];
+
+/// То, чего Rust-версия не понимает и хранит, как прочитала (их значения сверяются в круге «образец → чтение → запись»).
+const KEPT: [&str; 5] = ["LastSearch", "ClaudeRelayEnabled", "AllowIntraserviceWrite", "AllowStatusWrite", "StatusOnMove"];
+
+/// Поля верхнего уровня в том порядке, в каком они стоят в тексте.
+struct Ordered(Vec<(String, Value)>);
+
+impl<'de> Deserialize<'de> for Ordered {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Ordered;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("объект")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Ordered, A::Error> {
+                let mut fields = Vec::new();
+                while let Some(entry) = m.next_entry::<String, Value>()? {
+                    fields.push(entry);
+                }
+                Ok(Ordered(fields))
+            }
+        }
+        d.deserialize_map(V)
+    }
+}
+
+fn fields(text: &str) -> Vec<(String, Value)> {
+    serde_json::from_str::<Ordered>(text).unwrap_or_else(|e| panic!("не JSON-объект ({e}):\n{text}")).0
+}
+
+/// Разбор без паники: то, что написал `settings_json`, может оказаться не JSON-ом — это тоже расхождение, а не обрыв проверки.
+fn try_fields(text: &str) -> Result<Vec<(String, Value)>, String> {
+    serde_json::from_str::<Ordered>(text).map(|o| o.0).map_err(|e| format!("не JSON-объект ({e}): {text:?}"))
+}
+
+fn names(fields: &[(String, Value)]) -> Vec<&str> {
+    fields.iter().map(|(k, _)| k.as_str()).collect()
+}
+
+fn get<'a>(fields: &'a [(String, Value)], name: &str) -> &'a Value {
+    &fields.iter().find(|(k, _)| k == name).unwrap_or_else(|| panic!("поля {name} нет")).1
+}
+
+/// Каталог проверки: свой на проверку и процесс, пустой.
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("tb-rs-settings-write-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Образцы C#: (вход-поля, пароль, весь файл, строка таблицы).
+fn golden() -> Vec<(String, String, String, usize)> {
+    common::parity("settings-write").into_iter().map(|(line, c)| (c[0].clone(), c[1].clone(), c[2].clone(), line)).collect()
+}
+
+/// Значения, которые Rust-версия понимает, одной строкой — чтобы сравнить два `Settings` без знания о том, что хранится «как есть».
+fn known(s: &Settings) -> String {
+    format!(
+        "{:?}",
+        (
+            (&s.base_url, &s.login, &s.password_protected, s.hide_done_days, s.wip_limit, s.overdue_days),
+            (&s.closed_status_names, &s.hotkey, &s.id_pattern, &s.knowledge_dir, s.knowledge_attachments),
+            (s.auto_export_closed, s.auto_export_reach, s.auto_sync_minutes, &s.auto_sync_skip_ids, &s.auto_sync_account),
+            (&s.auto_export_since, &s.auto_export_seen, &s.auto_export_dir, s.auto_export_mark_reach),
+        )
+    )
+}
+
+/// Значения из входа таблицы: поля — как их читает Rust, пароль — base64 от UTF-8 (так C# с тождеством вместо DPAPI).
+fn from_input(input: &str, password: &str) -> Settings {
+    let mut s = parse_settings(input).unwrap_or_else(|e| panic!("вход не читается: {e}\n{input}"));
+    s.password_protected = if password.is_empty() { String::new() } else { common::base64_of(password) };
+    s
+}
+
+#[test]
+fn rust_writes_the_same_json_values_and_field_order_as_csharp() {
+    // Значения образца C# → `settings_json` → те же значения по каждому полю и тот же порядок полей. LastSearch, StatusOnMove и
+    // выключатели Rust-версия по входу не знает — их круг проверяет следующая проверка; здесь они сверяются, лишь если вход их не задаёт.
+    let mut bad = Vec::new();
+    for (input, password, expected, line) in golden() {
+        let written = settings_json(&from_input(&input, &password));
+        let got = match try_fields(&written) {
+            Ok(got) => got,
+            Err(e) => {
+                bad.push(format!("строка {line}: {e}"));
+                continue;
+            }
+        };
+        let want = fields(&expected);
+        if names(&got) != CS_ORDER {
+            bad.push(format!("строка {line}: поля и порядок: {:?}", names(&got)));
+            continue;
+        }
+        let given: Vec<String> = fields(&input).into_iter().map(|(k, _)| k).collect();
+        for name in CS_ORDER {
+            if KEPT.contains(&name) && given.iter().any(|g| g == name) {
+                continue;
+            }
+            if get(&got, name) != get(&want, name) {
+                bad.push(format!("строка {line}, {name}: здесь {} — C# {}", get(&got, name), get(&want, name)));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "Rust пишет не то, что C#:\n{}", bad.join("\n"));
+}
+
+#[test]
+fn the_written_file_looks_like_csharp_pretty_json() {
+    // отступ — по 2 пробела, поле на строку, массив — по элементу на строку, null пишется, конец без перевода строки (File.WriteAllText)
+    let text = settings_json(&Settings::default());
+    assert!(text.starts_with("{\n  \"Hotkey\": \"Ctrl+Alt+Space\",\n  \"IntraserviceIdPattern\": "), "{text}");
+    for line in [
+        "  \"AutoSyncSkipIds\": null,",
+        "  \"AutoExportSince\": null,",
+        "  \"LastSearch\": null,",
+        "  \"StatusOnMove\": null",
+        "    \"Закрыта\",",
+    ] {
+        assert!(text.lines().any(|l| l == line), "нет строки «{line}»:\n{text}");
+    }
+    assert!(text.ends_with("\n}"), "{text:?}");
+    let with = Settings { auto_export_seen: Some(vec![5, 2]), ..Settings::default() };
+    assert!(settings_json(&with).contains("  \"AutoExportSeen\": [\n    5,\n    2\n  ],"), "{}", settings_json(&with));
+}
+
+#[test]
+fn reading_each_csharp_file_gives_the_same_values_and_nothing_is_lost_on_writing_it_back() {
+    // чтение образца C# → те же значения, что у входа; запись прочитанного обратно → тот же файл по значениям всех 25 полей и порядку
+    let mut bad = Vec::new();
+    for (input, password, expected, line) in golden() {
+        let read = match parse_settings(&expected) {
+            Ok(s) => s,
+            Err(e) => {
+                bad.push(format!("строка {line}: образец не читается: {e}"));
+                continue;
+            }
+        };
+        let want = from_input(&input, &password);
+        if known(&read) != known(&want) {
+            bad.push(format!("строка {line}: прочитано\n   {}\n   ожидалось\n   {}", known(&read), known(&want)));
+        }
+        let (back, orig) = (try_fields(&settings_json(&read)), fields(&expected));
+        if back.as_ref().map(|b| names(b) != CS_ORDER || *b != orig) != Ok(false) {
+            bad.push(format!("строка {line}: после чтения и записи файл другой:\n   {back:?}\n   {orig:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Образец с полным набором: последняя строка таблицы (все 25 полей заданы, пароль — «токен»).
+fn full_golden() -> String {
+    let (_, password, text, _) = golden().pop().unwrap();
+    assert_eq!(password, "токен");
+    text
+}
+
+/// Файл на месте, загрузка и запись без правок → все поля прежние.
+fn load_and_save(dir: &Path, file: &str) -> String {
+    fs::write(dir.join("settings.json"), file).unwrap();
+    let (mut s, problem) = load_settings(dir);
+    assert_eq!(problem, "", "файл читается");
+    s.save(dir).unwrap();
+    fs::read_to_string(dir.join("settings.json")).unwrap()
+}
+
+#[test]
+fn a_csharp_file_loaded_and_saved_keeps_every_field_and_the_unknown_ones() {
+    let dir = temp("roundtrip");
+    let golden = full_golden();
+    // два незнакомых поля: одно в начале, одно (со вложенным) в конце
+    let file = golden.replacen("{\n", "{\n  \"Early\": 1.5,\n", 1).replacen(
+        "\n}",
+        ",\n  \"FutureThing\": {\"a\": [1, 2, {\"b\": null}], \"я\": \"№\"}\n}",
+        1,
+    );
+    let saved = fields(&load_and_save(&dir, &file));
+    let orig = fields(&golden);
+    // известные — на своих местах и в порядке C#, значения те же; незнакомые — после последнего поля C#
+    assert_eq!(names(&saved)[..25], CS_ORDER, "порядок известных полей: {:?}", names(&saved));
+    for (name, value) in &orig {
+        assert_eq!(get(&saved, name), value, "{name} изменилось при записи без правок");
+    }
+    assert_eq!(saved.len(), 27, "лишних и потерянных полей нет: {:?}", names(&saved));
+    assert_eq!(get(&saved, "Early"), &serde_json::json!(1.5), "незнакомое поле из начала файла потеряно");
+    assert_eq!(get(&saved, "FutureThing"), &serde_json::json!({"a": [1, 2, {"b": null}], "я": "№"}), "незнакомое со вложенным потеряно");
+    assert!(names(&saved)[25..].iter().all(|n| ["Early", "FutureThing"].contains(n)), "незнакомые — после полей C#: {:?}", names(&saved));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_password_blob_is_written_back_exactly_as_read() {
+    // C# перешифровывает при каждой записи и пишет «» вместо нерасшифрованного; Rust — тот же base64 (решение раунда А1)
+    let golden = full_golden();
+    let original = format!("\"IntraservicePasswordProtected\": \"{}\"", common::base64_of("токен"));
+    assert!(golden.contains(&original), "образец: пароль в файле");
+    for (name, blob) in [
+        ("dpapi", "AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAAFFpm3p0+Ok2oqYX1g8sn1gAAAAACAAAAAAAQZgAAAAEAACAAAAA="),
+        ("not-base64", "это не base64 !!"),
+        ("empty", ""),
+    ] {
+        let dir = temp(&format!("password-{name}"));
+        let file = golden.replace(&original, &format!("\"IntraservicePasswordProtected\": {}", serde_json::to_string(blob).unwrap()));
+        let saved = fields(&load_and_save(&dir, &file));
+        assert_eq!(get(&saved, "IntraservicePasswordProtected"), &Value::String(blob.into()), "{name}: пароль изменился при записи");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    // и после правки другого поля — тот же
+    let dir = temp("password-edit");
+    fs::write(dir.join("settings.json"), &golden).unwrap();
+    let (mut s, _) = load_settings(&dir);
+    s.wip_limit = 9;
+    s.save(&dir).unwrap();
+    let saved = fields(&fs::read_to_string(dir.join("settings.json")).unwrap());
+    assert_eq!(get(&saved, "WipLimit"), &serde_json::json!(9));
+    assert_eq!(get(&saved, "IntraservicePasswordProtected"), &Value::String(common::base64_of("токен")));
+    assert_eq!(get(&saved, "LastSearch"), get(&fields(&golden), "LastSearch"), "непонятное Rust-версии при правке своего поля не тронуто");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_missing_file_gives_defaults_and_a_defaults_file() {
+    let dir = temp("missing");
+    assert_eq!(load_settings(&dir), (Settings::default(), String::new()), "нет файла — настройки по умолчанию, без сообщения");
+    let written =
+        fields(&fs::read_to_string(dir.join("settings.json")).expect("C# при отсутствии файла пишет файл с настройками по умолчанию"));
+    let defaults = fields(&golden().into_iter().find(|(i, p, _, _)| i == "{}" && p.is_empty()).unwrap().2);
+    assert_eq!(written, defaults, "файл по умолчанию — как у C#");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_corrupt_file_is_moved_aside_and_defaults_are_written() {
+    let dir = temp("corrupt");
+    let text = "{ \"IntraserviceBaseUrl\": \"https://hd\", ";
+    fs::write(dir.join("settings.json"), text).unwrap();
+    let (s, problem) = load_settings(&dir);
+    assert_eq!(s, Settings::default(), "испорчен — настройки по умолчанию");
+    let aside: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("settings.json.corrupt-"))
+        .collect();
+    assert_eq!(aside.len(), 1, "старый файл отложен в settings.json.corrupt-…: {aside:?}");
+    let stamp = &aside[0]["settings.json.corrupt-".len()..];
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    assert!(stamp.split_once('-').is_some_and(|(d, t)| digits(d, 8) && digits(t, 6)), "время — yyyyMMdd-HHmmss: {stamp}");
+    assert_eq!(fs::read_to_string(dir.join(&aside[0])).unwrap(), text, "отложенный файл — как был");
+    let prefix = format!("settings.json испорчен — настройки сброшены, старый файл: {}. ", aside[0]);
+    assert!(
+        problem.starts_with(&prefix) && problem.len() > prefix.len(),
+        "текст как у C#, и за ним причина разбора:\n{problem}\nждали начало: {prefix}"
+    );
+    assert_eq!(
+        fields(&fs::read_to_string(dir.join("settings.json")).unwrap()),
+        fields(&settings_json(&Settings::default())),
+        "на месте — файл с настройками по умолчанию"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_retried_then_kept_until_the_first_save() {
+    // Файл «занят» на Linux не устроить: вместо него — папка с таким именем (чтение даёт ошибку ввода-вывода, не «нет файла»)
+    let dir = temp("unread");
+    let blocker = dir.join("settings.json");
+    fs::create_dir(&blocker).unwrap();
+    fs::write(blocker.join("inner.txt"), "моё").unwrap();
+    let start = Instant::now();
+    let (s, problem) = load_settings(&dir);
+    // три попытки с двумя паузами по 200 мс: быстрее нельзя (нижняя граница не флакает на медленной машине)
+    assert!(start.elapsed() >= Duration::from_millis(400), "чтение повторяется 3 раза через 200 мс, ушло {:?}", start.elapsed());
+    assert_eq!(s, Settings::default());
+    let prefix = "settings.json не прочитан — перезапустите приложение; пока настройки по умолчанию, файл не затирается. ";
+    assert!(problem.starts_with(prefix) && problem.len() > prefix.len(), "текст как у C#, и за ним причина:\n{problem}");
+    assert!(blocker.is_dir() && blocker.join("inner.txt").exists(), "не прочитан — файл не затирается и не уходит в сторону");
+    // первая запись: старое — в settings.json.unread-…, на его месте — новый файл
+    let mut s = s;
+    s.wip_limit = 8;
+    s.save(&dir).unwrap();
+    let moved: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("settings.json.unread-"))
+        .collect();
+    assert_eq!(moved.len(), 1, "settings.json.unread-…: {moved:?}");
+    assert!(dir.join(&moved[0]).join("inner.txt").exists(), "в сторону ушло то, что было");
+    assert_eq!(get(&fields(&fs::read_to_string(&blocker).unwrap()), "WipLimit"), &serde_json::json!(8), "на месте — новый файл");
+    // вторая запись уже не откладывает
+    s.wip_limit = 9;
+    s.save(&dir).unwrap();
+    assert_eq!(get(&fields(&fs::read_to_string(&blocker).unwrap()), "WipLimit"), &serde_json::json!(9));
+    assert!(dir.join(&moved[0]).join("inner.txt").exists(), "отложенное осталось как было, вторая запись его не трогает");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_read_file_is_saved_without_the_unread_move_and_leaves_no_temp_files() {
+    let dir = temp("plain-save");
+    let mut s = Settings { wip_limit: 7, ..Settings::default() };
+    s.save(&dir).unwrap();
+    s.wip_limit = 6;
+    s.save(&dir).unwrap();
+    let left: Vec<String> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    assert_eq!(left, ["settings.json"], "только файл настроек: ни .unread, ни временных");
+    assert_eq!(get(&fields(&fs::read_to_string(dir.join("settings.json")).unwrap()), "WipLimit"), &serde_json::json!(6));
+    // нечем записать (на месте файла непустая папка) — причина в Err, а не паника
+    let blocked = temp("blocked");
+    fs::create_dir_all(blocked.join("settings.json").join("x")).unwrap();
+    let err = Settings::default().save(&blocked).expect_err("записать не на что — ошибка");
+    assert!(!err.is_empty(), "причина названа");
+    fs::remove_dir_all(&dir).unwrap();
+    fs::remove_dir_all(&blocked).unwrap();
+}
+
+#[test]
+fn a_duplicate_key_takes_the_last_value_and_is_written_once() {
+    // как System.Text.Json: последний побеждает, ошибки нет
+    let dir = temp("duplicate");
+    let saved = load_and_save(
+        &dir,
+        r#"{"WipLimit": 1, "Hotkey": "A", "WipLimit": 9, "Hotkey": "B", "Future": 1, "Future": 2, "LastSearch": null, "LastSearch": {"Words": "x"}}"#,
+    );
+    let f = fields(&saved);
+    assert_eq!(
+        f.iter().filter(|(k, _)| k == "WipLimit" || k == "Hotkey" || k == "Future" || k == "LastSearch").count(),
+        4,
+        "каждое — один раз:\n{saved}"
+    );
+    assert_eq!(get(&f, "WipLimit"), &serde_json::json!(9));
+    assert_eq!(get(&f, "Hotkey"), &serde_json::json!("B"));
+    assert_eq!(get(&f, "Future"), &serde_json::json!(2));
+    assert_eq!(get(&f, "LastSearch"), &serde_json::json!({"Words": "x"}));
+    assert_eq!(parse_settings(r#"{"WipLimit": 1, "WipLimit": 9}"#).map(|s| s.wip_limit), Ok(9), "и при разборе без файла");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_hand_edited_file_with_comments_and_trailing_commas_is_read_and_written_as_plain_json() {
+    let dir = temp("jsonc");
+    let saved = load_and_save(
+        &dir,
+        "{\n  // мой сервер\n  \"IntraserviceBaseUrl\": \"https://hd\", /* блок */\n  \"LastSearch\": {\"Words\": \"x\", // c\n  },\n  \"Future\": [1, 2,],\n}",
+    );
+    let f = fields(&saved);
+    assert_eq!(get(&f, "IntraserviceBaseUrl"), &serde_json::json!("https://hd"));
+    assert_eq!(get(&f, "LastSearch"), &serde_json::json!({"Words": "x"}));
+    assert_eq!(get(&f, "Future"), &serde_json::json!([1, 2]));
+    assert!(!saved.contains("//") && !saved.contains("/*"), "комментариев в записанном нет:\n{saved}");
+    fs::remove_dir_all(&dir).unwrap();
+}

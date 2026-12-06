@@ -185,6 +185,8 @@ internal static class ParityCheck
         }),
         // ключ и значение в settings.json → что прочитано (AutoExportClosed, AutoExportReach, AutoSyncMinutes) или «ОШИБКА»
         ["settings-autoexport"] = (2, SettingsAutoExport),
+        // поля AppSettings (JSON, без пароля) и пароль открытым текстом → весь settings.json, как его пишет `AppSettings.Save` (шифрование — тождество)
+        ["settings-write"] = (2, SettingsWrite),
         // автообновление: текст одной строкой не длиннее max (`OneLine`) — текст и max
         ["autosync-one-line"] = (2, c => MainViewModel.OneLine(c[0], int.Parse(c[1], CultureInfo.InvariantCulture))),
         // ключ и значение в settings.json → «AutoSyncSkipIds|AutoSyncAccount» (null — «<null>») или «ОШИБКА»
@@ -303,6 +305,28 @@ internal static class ParityCheck
                 : $"{(s.AutoSyncSkipIds is { } ids ? string.Join(",", ids) : "<null>")}|{s.AutoSyncAccount ?? "<null>"}";
         }
         finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    /// <summary>Что пишет C# в settings.json: поля берутся из JSON входа, пароль — открытым текстом; DPAPI на Linux нет —
+    /// шов <c>Encrypt</c> подменён тождеством, так что «зашифрованный» пароль — base64 от его UTF-8.</summary>
+    private static string SettingsWrite(string[] c)
+    {
+        var options = new System.Text.Json.JsonSerializerOptions { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
+        var s = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(c[0], options)!;
+        s.IntraservicePassword = c[1];
+        var dir = Directory.CreateTempSubdirectory("tb-parity-settings-").FullName;
+        var encryptWas = AppSettings.Encrypt;
+        try
+        {
+            AppSettings.Encrypt = bytes => bytes;
+            s.Save(dir);
+            return File.ReadAllText(Path.Combine(dir, "settings.json"), Encoding.UTF8);
+        }
+        finally
+        {
+            AppSettings.Encrypt = encryptWas;
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     private static string SettingsAutoExport(string[] c)
