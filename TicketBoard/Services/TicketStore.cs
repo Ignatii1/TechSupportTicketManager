@@ -44,11 +44,15 @@ public sealed class TicketStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw Unreadable(ex); }
     }
 
+    /// <summary>Чтение файла — шов самопроверки: под root на Linux права не запретить, а «нет доступа» (UnauthorizedAccess)
+    /// должно дойти до App.OnStartup тем же IOException, что и «занят».</summary>
+    internal static Func<string, string> ReadFile { get; set; } = File.ReadAllText;
+
     /// <summary>Антивирус или синхронизация держат файл в момент запуска — подождём немного (как AppSettings).</summary>
     private string ReadText()
     {
         for (var attempt = 1; ; attempt++)
-            try { return File.ReadAllText(FilePath); }
+            try { return ReadFile(FilePath); }
             catch (IOException) when (attempt < 3) { Thread.Sleep(200); }
     }
 

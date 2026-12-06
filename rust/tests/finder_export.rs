@@ -431,8 +431,9 @@ fn copy_refuses_more_than_thirty(jobs: &Jobs) {
 /// 3. Выгрузка выбранных: файлы по месяцам, оглавление, итог; повтор — «без изменений» и без чтения.
 fn export_selected_writes_files(jobs: &Jobs) {
     let e = env("export", jobs, 3, true, true);
-    // здесь — пауза в 300 мс, чтобы увидеть строку хода (в остальных сценариях её нет)
-    e.app.use_export_options(Options { vanish_wait: Duration::from_millis(300), ..Options::default() });
+    // здесь — пауза в 2 с, чтобы увидеть строку хода (в остальных сценариях её нет): строка видна, пока пауза идёт, и
+    // поток проверки, снятый с процессора на 300 мс (четыре оконные программы разом), её бы пропустил
+    e.app.use_export_options(Options { vanish_wait: Duration::from_secs(2), ..Options::default() });
     let f = &e.app.finder;
     e.find();
     assert_eq!(f.get_folder().as_str(), e.out.display().to_string(), "папка — KnowledgeDir из настроек");

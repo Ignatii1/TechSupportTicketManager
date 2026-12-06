@@ -39,7 +39,9 @@ CHECKS = {
     "src/autoexport.rs": ["autoexport_app"],
     "src/keys.rs": ["keys", "lib"],
     "src/board.rs": ["board"],
-    "src/app/finder.rs": ["finder", "finder_review", "finder_lists", "finder_copy", "finder_export", "finder_found", "finder_open"],
+    "src/app/finder.rs": ["finder", "finder_review", "finder_lists", "finder_copy", "finder_export", "finder_found", "finder_open", "finder_rows", "lib"],
+    # with_flagged зовут F5 и автообновление — его держат их проверки, не tests/rules.rs
+    "src/rules.rs": ["rules", "lib", "sync", "refresh", "autosync_apply", "autosync_read"],
     "src/intraservice/mod.rs": ["intraservice", "download", "directories", "search", "export_read", "export_found", "autoexport_pass", "lib"],
     "src/settings.rs": ["settings", "download", "autoexport_rules"],
     "src/search.rs": ["search", "finder_found", "lib"],

@@ -134,8 +134,10 @@ internal static class StoreCheck
                 Exception? thrown = null;
                 try { stuck.Load(); } catch (Exception ex) { thrown = ex; }
                 clock.Stop();
-                Check("файл занят всё время — исключение с названием файла, а не пустая доска", thrown is not null && thrown.Message.Contains("tickets.json"),
-                    () => thrown is null ? "не бросило" : thrown.Message);
+                // App.OnStartup ловит IOException: другой тип — снова процесс без окна, держащий мьютекс; текст — наш, с именем файла
+                Check("файл занят всё время — IOException «tickets.json не прочитан», а не пустая доска",
+                    thrown is IOException && thrown.Message.StartsWith("tickets.json не прочитан: ", StringComparison.Ordinal),
+                    () => thrown is null ? "не бросило" : thrown.GetType().Name + ": " + thrown.Message);
                 Check("…сначала подождав повторы (2 паузы по 200 мс), а не сразу", clock.ElapsedMilliseconds >= 380, () => $"{clock.ElapsedMilliseconds} мс");
             }
 
@@ -144,8 +146,21 @@ internal static class StoreCheck
             Directory.CreateDirectory(odd.FilePath);
             Exception? oddThrown = null;
             try { odd.Load(); } catch (Exception ex) { oddThrown = ex; }
-            Check("tickets.json — папка: исключение с названием файла", oddThrown is not null && oddThrown.Message.Contains("tickets.json"),
-                () => oddThrown is null ? "не бросило, доска пустая" : oddThrown.Message);
+            Check("tickets.json — папка: IOException с названием файла", oddThrown is IOException && oddThrown.Message.Contains("tickets.json"),
+                () => oddThrown is null ? "не бросило, доска пустая" : oddThrown.GetType().Name + ": " + oddThrown.Message);
+
+            // 4в. нет доступа (права, ACL): UnauthorizedAccess — тоже IOException с причиной, иначе App его не поймает
+            var denied = new TicketStore(Path.Combine(data.Path, "denied"));
+            denied.Save(new[] { card });
+            var reader = TicketStore.ReadFile;
+            TicketStore.ReadFile = _ => throw new UnauthorizedAccessException("Access to the path is denied.");
+            Exception? deniedThrown = null;
+            try { denied.Load(); } catch (Exception ex) { deniedThrown = ex; }
+            finally { TicketStore.ReadFile = reader; }
+            Check("нет доступа к tickets.json — IOException «tickets.json не прочитан» с причиной",
+                deniedThrown is IOException { InnerException: UnauthorizedAccessException }
+                    && deniedThrown.Message == "tickets.json не прочитан: Access to the path is denied.",
+                () => deniedThrown is null ? "не бросило" : deniedThrown.GetType().Name + ": " + deniedThrown.Message);
 
             // 5. формат: файл в нынешних именах читается целиком, и пишутся ровно эти поля
             var old = new TicketStore(Path.Combine(data.Path, "old"));
