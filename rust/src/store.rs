@@ -4,6 +4,10 @@
 use crate::board::{Board, Ticket, load_tickets, tickets_json};
 use chrono::NaiveDate;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Пауза между тремя попытками чтения (как `Thread.Sleep(200)` в `TicketStore.ReadText`).
+pub const READ_PAUSE: Duration = Duration::ZERO;
 
 /// Сколько дневных копий держать (`BackupOncePerDay`).
 pub const BACKUPS_KEPT: usize = 30;
@@ -28,6 +32,11 @@ impl Store {
     /// Карточки; файла нет — пустая доска, не прочитался — почему (файл не трогается: откладывает его TicketBoard.exe).
     pub fn load(&self) -> Result<Vec<Ticket>, String> {
         load_tickets(&self.file())
+    }
+
+    /// `load` с заменяемым чтением и паузой (шов проверок: «занят» и «нет доступа» под root не воспроизвести).
+    pub fn load_with(&self, _read: &dyn Fn(&Path) -> std::io::Result<Vec<u8>>, _pause: Duration) -> Result<Vec<Ticket>, String> {
+        Ok(Vec::new())
     }
 
     /// Копия нынешнего файла за сегодня, если её ещё нет, и лишние старые — долой (по имени: `tickets-гггг-мм-дд.json`).

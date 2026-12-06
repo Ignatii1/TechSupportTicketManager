@@ -24,6 +24,7 @@ pub mod rules;
 pub mod search;
 pub mod settings;
 pub mod single;
+pub mod startup;
 pub mod store;
 pub mod sync;
 
