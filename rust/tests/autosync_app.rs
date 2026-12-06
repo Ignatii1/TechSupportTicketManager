@@ -1808,7 +1808,8 @@ fn a_mark_is_forgotten_after_the_move_when_the_export_is_off_or_the_account_is_a
     );
     assert_eq!(env.mark_fields(), (None, None, None, None), "выгрузка выключена — перенесённая отметка забыта");
     assert!(!env.dir.join("autoexport-rs.json").exists(), "файл удалён");
-    // в settings.json записана другая учётная запись, а прежняя отметка — этой: перенесли и тут же забыли (смена учётной записи)
+    // в settings.json записана другая учётная запись, а прежняя отметка — этой (файл помечен ею): смена учётной записи забывает
+    // отметку settings.json (она той, другой), а своя отметка этой учётной записи переносится — она не чужая
     let (env, got) = moved_mark(
         "mark-move-other-stamp",
         jobs,
@@ -1816,7 +1817,41 @@ fn a_mark_is_forgotten_after_the_move_when_the_export_is_off_or_the_account_is_a
         "",
         Opts { skip_account: Some(OTHER.into()), ..Opts::default() },
     );
-    assert_eq!(got, (None, None, None, None), "в settings.json — другая учётная запись: отметки нет");
+    assert_eq!(got, (Some(when(FILE_SINCE)), Some(vec![5]), kb_of(&env), Some(ExportReach::Mine)), "своя отметка этой учётной записи");
+    assert_eq!(env.skip_state().1, Some(account_of(&env.url)));
+}
+
+fn a_mark_of_another_account_in_settings_json_never_survives_the_move(jobs: &Jobs) {
+    // в settings.json — отметка другой учётной записи (её `AutoSyncAccount`), позже своей; прежний список пропусков этой
+    // учётной записи ставит в settings.json её отметку учётной записи, и правило `ApplySettings` уже ничего не видит: чужая
+    // отметка должна уйти раньше — иначе выгрузка этой учётной записи пошла бы с чужой отметки и пропустила свои заявки
+    let theirs =
+        r#","AutoExportSince":"2026-11-24T10:00:00+00:00","AutoExportSeen":[9],"AutoExportDir":"{KB}","AutoExportMarkReach":"Mine""#;
+    let (env, got) = moved_mark(
+        "mark-foreign-later",
+        jobs,
+        mark_json("{KB}", "{ACCOUNT}", "Mine", FILE_SINCE, &[5]),
+        theirs,
+        Opts { skip_account: Some(OTHER.into()), legacy_skip: Some(vec![3]), ..Opts::default() },
+    );
+    assert_eq!(
+        got,
+        (Some(when(FILE_SINCE)), Some(vec![5]), kb_of(&env), Some(ExportReach::Mine)),
+        "своя отметка, не чужая, хоть та и позже"
+    );
+    // своей отметки нет — чужая всё равно забыта: выгрузка начнёт с недели назад
+    let env = Env::open(
+        "mark-foreign-only",
+        jobs,
+        Opts {
+            more_settings: theirs.into(),
+            export: true,
+            skip_account: Some(OTHER.into()),
+            legacy_skip: Some(vec![3]),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(env.mark_fields(), (None, None, None, None), "отметка другой учётной записи забыта");
     assert_eq!(env.skip_state().1, Some(account_of(&env.url)));
 }
 
@@ -2141,6 +2176,7 @@ fn the_board_window_with_auto_sync() {
             "А1-2. после переноса — правила ApplySettings",
             a_mark_is_forgotten_after_the_move_when_the_export_is_off_or_the_account_is_another,
         ),
+        ("А1-6. чужая отметка в settings.json не переживает перенос", a_mark_of_another_account_in_settings_json_never_survives_the_move),
         ("А1-2. не записалось — строка C# и верный список", a_failed_save_of_the_list_logs_the_text_of_csharp_and_the_list_stays_right),
         ("А1-2. отметка не записалась — строка C#", a_failed_save_of_the_export_mark_logs_the_text_of_csharp),
         (

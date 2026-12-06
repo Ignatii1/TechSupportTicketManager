@@ -279,9 +279,17 @@ impl App {
         let has_url = !st.settings.base_url.trim().is_empty();
         let mut forget_assigned = false;
         if has_url {
+            // отметка выгрузки в settings.json — учётной записи его `AutoSyncAccount` (как у C#): записана другая — отметка чужая
+            // при любом порядке прежних запусков; забыть до переноса, иначе своя отметка списка пропусков уже не даст
+            // правилу ниже её увидеть
+            let me = autoexport::account_key(&st.settings);
+            if st.settings.auto_sync_account.as_ref().is_some_and(|a| *a != me) {
+                autoexport::forget_mark(&mut st.settings);
+            }
             forget_assigned = skip::move_over(&mut st.settings, skip::read(&st.data_dir).as_ref());
-            autoexport::move_mark(&mut st.settings, autoexport::read_mark(&st.data_dir).as_ref(), &st.data_dir);
             forget_assigned |= skip::apply_account(&mut st.settings);
+            // прежний файл отметки помечен своей учётной записью — переносится после правила: он не чужой
+            autoexport::move_mark(&mut st.settings, autoexport::read_mark(&st.data_dir).as_ref(), &st.data_dir);
         }
         // выключили выгрузку — отметка забыта: включат — неделя назад, а не с отметки, до которой выгрузка давно отстала
         if !st.settings.auto_export_closed && st.settings.auto_export_since.is_some() {
