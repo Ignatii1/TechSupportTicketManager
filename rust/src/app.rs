@@ -479,6 +479,15 @@ impl App {
         self.state.borrow().export_stop.store(true, Ordering::SeqCst);
     }
 
+    /// Выход (после цикла событий): заход бросает работу; что потоки уже прислали окну, разобрано — в том числе отметка
+    /// кончившегося захода автовыгрузки (`settings.json` пишет только окно, а цикла событий, что разобрал бы её, уже нет);
+    /// правки последних 600 мс записаны.
+    pub fn finish(&self) {
+        self.stop_auto_export();
+        self.window.invoke_deliver();
+        self.save_now();
+    }
+
     /// Подсказка трея сейчас: заголовок и итог автовыгрузки.
     pub fn tray_tip(&self) -> String {
         autoexport::tray_tip(&self.state.borrow().export_line)

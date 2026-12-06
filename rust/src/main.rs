@@ -150,8 +150,7 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
 
     app.startup_stage("трей и клавиша", since_start());
     slint::run_event_loop_until_quit()?;
-    app.stop_auto_export(); // заход, что ещё идёт, бросает работу
-    app.save_now(); // правки последних 600 мс
+    app.finish(); // заход бросает работу, пришедшее от потоков разобрано (отметка выгрузки), правки последних 600 мс записаны
     Ok(())
 }
 

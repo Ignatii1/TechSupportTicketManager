@@ -1695,7 +1695,7 @@ type Section = (&'static str, fn(&common::window::Jobs));
 
 /// Разделы окна, что запускают заход по-настоящему: каждый сам по себе, итог — все упавшие разом.
 fn window_sections(jobs: &common::window::Jobs) {
-    let sections: [Section; 7] = [
+    let sections: [Section; 8] = [
         (
             "тик идёт в потоке, итог — в подсказку трея, выключенная и читаемая доски молчат",
             the_tick_runs_a_pass_and_the_line_lands_in_the_tray_tip,
@@ -1706,6 +1706,7 @@ fn window_sections(jobs: &common::window::Jobs) {
         ("settings.json не прочитан — прежние файлы целы", an_unread_settings_file_leaves_the_old_files_alone),
         ("отметка «неделя назад» записана до первого запроса, не по концу захода", the_start_mark_is_in_settings_before_the_pass_ends),
         ("отметка другой папки забыта и новая записана сразу", a_foreign_mark_is_replaced_by_a_week_back_one_at_start),
+        ("выход записывает отметку захода, которую окно ещё не разобрало", the_mark_of_a_finished_pass_is_saved_at_exit),
     ];
     let mut failed = Vec::new();
     for (what, check) in sections {
@@ -1714,6 +1715,25 @@ fn window_sections(jobs: &common::window::Jobs) {
         }
     }
     assert!(failed.is_empty(), "упали разделы окна (причины — выше): {failed:?}");
+}
+
+fn the_mark_of_a_finished_pass_is_saved_at_exit(jobs: &common::window::Jobs) {
+    // заход кончился и отдал отметку окну сообщением, а выход (трей → «Выход») наступил раньше, чем окно его разобрало: прежде
+    // отметку писал сам поток — теперь её пишет окно, и выход (`finish`) разбирает пришедшее, иначе следующий запуск
+    // начал бы с недели назад
+    let fake = recent_ticket_fake();
+    let (app, dir) = window_env("win-exit", true, true, &fake);
+    assert!(app.auto_export_now(), "заход начат");
+    // сообщение захода пришло (поток поставил окну задание), но окно его не выполняло — цикла событий уже нет
+    wait_until("заход кончился и прислал итог", || !jobs.lock().unwrap().is_empty());
+    let seen = |dir: &Tmp| -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap()["AutoExportSeen"]
+            .clone()
+    };
+    assert_eq!(seen(&dir), serde_json::json!([]), "проверка сама: до разбора в settings.json — отметка начала захода");
+    app.finish();
+    assert_eq!(seen(&dir), serde_json::json!([1]), "выход записал отметку конца захода");
+    jobs.lock().unwrap().clear(); // задание окна после выхода никому не нужно
 }
 
 fn recent_ticket_fake() -> Fake {
