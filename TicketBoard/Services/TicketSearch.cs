@@ -106,12 +106,12 @@ public static class TicketSearch
             observers.AddRange(ids);
         }
 
-        var query = new TaskQuery(
-            ExecutorIds: executors.Count > 0 ? executors.Distinct().ToList() : null, StatusIds: statusIds,
-            Search: words.Length > 0 ? words : null, CreatorIds: creators, ServiceIds: serviceIds,
-            TypeIds: f.TypeId > 0 ? new[] { f.TypeId } : null, Created: created, Changed: changed, Closed: closed,
-            FilterId: f.SavedFilterId > 0 ? f.SavedFilterId : null, IncludeArchived: f.IncludeArchived,
-            ObserverIds: observers.Count > 0 ? observers.Distinct().ToList() : null);
+        var query = rest with
+        {
+            ExecutorIds = executors.Count > 0 ? executors.Distinct().ToList() : null,
+            CreatorIds = creators,
+            ObserverIds = observers.Count > 0 ? observers.Distinct().ToList() : null,
+        };
         // у исполнителя «Я» стоит по умолчанию, а условия — по «И»: вместе с наблюдателем это только мои заявки с ним — не все его
         if (f.Mine && f.ObserverMine)
             notes.Add("«Я» и у исполнителя, и у наблюдателя — это заявки, где вы и то и другое; все, где вы наблюдатель, — без «Я» у исполнителя");
