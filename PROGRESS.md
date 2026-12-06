@@ -17,7 +17,11 @@ add a short entry there when you finish; don't read it unless you need the why.
   search, a large attachment without an LFS rule left a 50 MB `.tmp`; Rust — the ⟳ message of one card overwrote
   another's (and came back on a notification click), `Count` −1, a 3xx without `Location`, «ı»/«ſ» in file names.
   Reviews (correctness, tests) and the lead's `/code-review high`: all findings fixed or explained
-  (`docs/HISTORY.md`, 2026-12-05). **Next:** the user's Windows check (0о, 0п below), then Rust layer 6 — the writes.
+  (`docs/HISTORY.md`, 2026-12-05). **Next:** the user's Windows check (0о, 0п below), then stage Р (`docs/ROADMAP.md`):
+  the Rust app reaches C# 0.26.1 without the writes (settings window — it may write settings.json now, autostart,
+  attachments in the panel, «В базу знаний», the card menu, «Спросить базу знаний» to the clipboard, the hidden-window
+  repaint bug) and becomes the product (1.0); C# is deprecated. The writes (layer 6) are not needed for now (the user,
+  2026-12-06).
 - **Search: a service by part of its name, a person without the user directory — `v0.26.0` (released) and `rust-0.14.0`
   (pre-release, exe 13 251 072 bytes, +33 KB)** (the
   user, preparing a workload report: the executor «Максимов Максим Сергеевич» gave «неверный логин или пароль (HTTP
@@ -409,8 +413,8 @@ add a short entry there when you finish; don't read it unless you need the why.
   из (1); что не так в (2)–(4) — строки errors.log.
 - [ ] **Отложено с рефакторинга 0.26.1** (`docs/HISTORY.md`, 2026-12-05): `Breaker` в выгрузке прототипа (счётчики
   сбоев одним значением) и общий `next_page` в `walk_found`; виртуальные часы окна в проверках; слияние 39 тестовых
-  файлов; **первой карточкой слоя 6** — решения записи C# (комментарий, статус) чистыми функциями, чтобы их проверки
-  стали таблицами сверки для порта.
+  файлов. Слой 6 (запись в прототипе) не нужен сейчас (пользователь, 2026-12-06): если вернёмся — первой карточкой
+  решения записи C# чистыми функциями, чтобы их проверки стали таблицами сверки.
 - [ ] **Прототип на Rust** (`rust-0.14.1`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
   справочники, текст заявки для агента, файлы базы знаний, выгрузка найденного и таблица, вложения, автовыгрузка,
   автообновление доски) — на рабочем ПК.
