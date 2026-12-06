@@ -41,7 +41,7 @@ cargo build --release              # exe: target/release/ticketboard-rs(.exe)
   `tests/finder_found.rs`, таблицы сверки `tests/parity/table-*.tsv`, `export-table.tsv`, `export-found-*.tsv`.
 - Скачивание вложений (слой 4, шаг 4): `Client::download_file` в `src/intraservice/mod.rs` (`DownloadFileAsync`; куда
   ведёт переадресация — `src/intraservice/redirect.rs`, по таблице `redirect-path` из ответов настоящего HttpClient),
-  правила и настройка «Вложения в базу знаний» — `src/export.rs`, `src/settings.rs`; в выгрузке — `src/export/files.rs`
+  правила и настройка «Вложения в базу знаний» — `src/export.rs`, `src/settings/mod.rs`; в выгрузке — `src/export/files.rs`
   (`save_files_with`, `move_when_free`, правило Git LFS) и `Job::download` в `src/export/run.rs`. Проверки —
   `tests/download.rs`, `tests/export_attachments.rs`, таблицы сверки `settings-attachments`, `attachment-html`,
   `redirect-path`, `export-files-note`, `export-progress-bytes`.
@@ -59,7 +59,7 @@ cargo build --release              # exe: target/release/ticketboard-rs(.exe)
   `settings.json`, как у C#; прежний `autosync-rs.json` переносится один раз); окно — `src/app/autosync.rs` (один таймер с автовыгрузкой, уведомление и щелчок,
   «прочитано»), уведомление Windows — `src/notify.rs`. Проверки — `tests/autosync_*.rs`, `tests/notify.rs`, таблицы
   сверки `autosync-one-line`, `autosync-who-now`, `settings-autosync`.
-- `src/settings.rs` — `settings.json`, как `AppSettings`: чтение (с комментариями и висячими запятыми; нет файла,
+- `src/settings/mod.rs` — `settings.json`, как `AppSettings`: чтение (с комментариями и висячими запятыми; нет файла,
   испорчен, не прочитан — правила и тексты C#) и с 0.15.0 запись — все поля C# на месте, незнакомые тоже, пароль как
   был. `src/startup.rs` — порядок запуска (мьютекс, проба записи в папку, `tickets.json`), как `App.OnStartup`.
 - `src/dpapi.rs` — пароль: DPAPI CurrentUser, без энтропии, base64.
