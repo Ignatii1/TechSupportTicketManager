@@ -287,7 +287,8 @@ fn opens_filled_from_the_saved_settings(jobs: &Jobs) {
     assert_eq!((w.get_reach_index(), w.get_attachments_index()), (0, 1), "«Какие»: Мои закрытые; вложения: Всех выгружаемых");
     assert_eq!(w.get_password_placeholder(), "сохранён — пусто, чтобы не менять");
     assert_eq!(e.errors(), vec![String::new(); 7], "верные значения — ошибок нет");
-    assert_eq!(w.get_base_url_warning(), "");
+    // адрес поддельного сервера — http: C# показывает предупреждение сразу при открытии (`OnBaseUrlChanged` в конструкторе)
+    assert_eq!(w.get_base_url_warning(), "По http пароль уходит открытым текстом — лучше https");
     assert_eq!((w.get_check_result().to_string(), w.get_checking(), w.get_save_error().to_string()), (String::new(), false, String::new()));
     let folder = e.dir.join("knowledge").display().to_string();
     let note = w.get_auto_export_note().to_string();

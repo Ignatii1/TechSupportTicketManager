@@ -1,5 +1,5 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, drag.png, capture.png и search.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, drag.png, capture.png, search.png, settings-light.png и settings-dark.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -227,5 +227,18 @@ fn main() {
             .into(),
     );
     save(&search, big, &out.join("search.png"));
+
+    // окно «Настройки»: поля из сохранённых настроек; ошибка под полем, пояснение выгрузки и результат проверки — как их ставит app/settings.rs
+    let settings = windows.borrow()[3].clone();
+    let tall = PhysicalSize::new(560 * 2, 720 * 2);
+    settings.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+    settings.set_size(tall);
+    app.show_settings();
+    app.settings.set_wip_limit("0".into());
+    app.settings.invoke_edited();
+    app.settings.set_check_result("Подключение есть".into());
+    save(&settings, tall, &out.join("settings-light.png"));
+    app.settings.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
+    save(&settings, tall, &out.join("settings-dark.png"));
     std::fs::remove_dir_all(&dir).unwrap();
 }

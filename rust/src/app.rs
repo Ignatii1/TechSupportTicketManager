@@ -12,8 +12,8 @@ use crate::refresh::{IMPORT_TITLE, MOVE_TITLE, NOTHING_TO_REFRESH, READ_ONLY, RE
 use crate::settings::{Settings, load_settings, read_settings};
 use crate::store::Store;
 use crate::{
-    CaptureWindow, CardData, ColumnData, MainWindow, NoteData, PanelData, SearchWindow, clipboard, dpapi, intraservice, journal, metrics,
-    sync,
+    CaptureWindow, CardData, ColumnData, MainWindow, NoteData, PanelData, SearchWindow, SettingsWindow, clipboard, dpapi, intraservice,
+    journal, metrics, sync,
 };
 
 mod apply;
@@ -23,6 +23,7 @@ mod dialog;
 mod finder;
 mod panel;
 mod refresh;
+mod settings;
 use chrono::Local;
 use dialog::{Ask, Dialog};
 use panel::open_url;
@@ -110,6 +111,9 @@ fn post(inbox: &Arc<Mutex<Vec<Message>>>, weak: &slint::Weak<MainWindow>, messag
     let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver());
 }
 
+/// Как зашифровать пароль для `settings.json`.
+type Protector = Rc<dyn Fn(&str) -> Result<String, String>>;
+
 /// Как собрать клиента из настроек.
 type ClientMaker = Rc<dyn Fn(&Settings) -> Option<intraservice::Client>>;
 
@@ -195,6 +199,10 @@ struct State {
     client_maker: Option<ClientMaker>,
     /// Кому сказать, что настройки применены (main.rs: таймер, клавиша, предупреждение об http).
     applied: Option<AppliedSink>,
+    /// Чем шифровать набранный в «Настройках» пароль: DPAPI; проверки подменяют (`use_protector`).
+    protector: Protector,
+    /// Какое «открытие» окна «Настройки» и какая проверка в нём идёт: ответ потока чужого поколения не показывается.
+    settings_gen: u64,
 }
 
 /// Карточку начали читать (⟳, тихое чтение): когда и какая отметка была до того — не прочиталась, вернётся прежняя.
@@ -245,6 +253,8 @@ pub struct App {
     pub capture: CaptureWindow,
     /// Окно «Поиск в Интрасервисе» (`app/finder.rs`).
     pub finder: SearchWindow,
+    /// Окно «Настройки» (`app/settings.rs`): одно на программу, создано сразу, как поиск.
+    pub settings: SettingsWindow,
     /// Ответы потоков окна поиска — забирает его `deliver`.
     finder_inbox: Arc<Mutex<Vec<finder::Found>>>,
     state: Rc<RefCell<State>>,
@@ -336,6 +346,7 @@ impl App {
         let window = MainWindow::new()?;
         let capture = CaptureWindow::new()?;
         let finder = SearchWindow::new()?;
+        let settings_window = SettingsWindow::new()?;
         let started = Instant::now();
         let store = Store::new(dir);
         let (board, loaded, unread) = match loaded {
@@ -414,6 +425,8 @@ impl App {
             opener: Rc::new(open_url),
             client_maker: None,
             applied: None,
+            protector: settings::default_protector(),
+            settings_gen: 0,
         };
         // перенос прежних файлов, список «не возвращать на доску», смена учётной записи — только у своей доски с прочитанными
         // настройками: настройки по умолчанию — не «другая учётная запись»; отметку автовыгрузка берёт уже после этого
@@ -429,6 +442,7 @@ impl App {
             window,
             capture,
             finder,
+            settings: settings_window,
             finder_inbox: Arc::default(),
             state: Rc::new(RefCell::new(st)),
             inbox: Arc::default(),
@@ -441,6 +455,7 @@ impl App {
         app.update_metrics();
         app.wire();
         app.wire_finder();
+        app.wire_settings();
         Ok(app)
     }
 

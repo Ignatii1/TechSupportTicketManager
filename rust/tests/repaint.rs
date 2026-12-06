@@ -80,7 +80,8 @@ fn open(windows: &common::window::Windows, url: &str, n: usize) -> (App, Rc<Mini
     std::fs::write(dir.join("tickets.json"), "[]").unwrap();
     let app = App::open(&dir, true).unwrap();
     app.use_client(Some(Client::new(url, "me", "p", Duration::from_secs(10))));
-    let search = windows.borrow()[3 * n + 2].clone();
+    // окна приложения по порядку создания: доска, быстрое добавление, поиск, настройки
+    let search = windows.borrow()[4 * n + 2].clone();
     app.finder.set_folder(r"D:\База".into()); // папка — одна у всех: своя временная разнилась бы в картинке
     (app, search)
 }
