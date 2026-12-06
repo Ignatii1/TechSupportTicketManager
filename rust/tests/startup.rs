@@ -264,11 +264,12 @@ fn the_second_start_exits_quietly_and_touches_nothing() {
 fn the_first_start_is_ours_with_the_board_and_a_corrupt_file_does_not_stop_it() {
     let dir = temp("first");
     let store = saved(&dir);
-    let (owner, tickets) = prepare(&dir, single::take()).ok().expect("свободно — запуск");
-    assert_eq!(tickets.len(), 1);
-    drop(owner);
+    {
+        let (_owner, tickets) = prepare(&dir, single::take()).expect("свободно — запуск");
+        assert_eq!(tickets.len(), 1);
+    } // мьютекс отпущен
     fs::write(store.file(), BROKEN).unwrap();
-    let (_owner, tickets) = prepare(&dir, single::take()).ok().expect("битый файл не мешает запуску");
+    let (_owner, tickets) = prepare(&dir, single::take()).expect("битый файл не мешает запуску");
     assert!(tickets.is_empty() && asides(&dir).len() == 1);
     fs::remove_dir_all(&dir).unwrap();
 }
