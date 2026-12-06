@@ -11,8 +11,8 @@ use common::window::Jobs;
 use common::{Reply, route_parallel};
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 use ticketboard::app::App;
 use ticketboard::autostart;
@@ -29,7 +29,10 @@ fn args(list: &[&str]) -> Vec<String> {
 
 #[test]
 fn the_run_value_is_the_quoted_path_and_minimized() {
-    assert_eq!(autostart::value(Path::new(r"C:\Tools\TicketBoard\TicketBoard.exe")), r#""C:\Tools\TicketBoard\TicketBoard.exe" --minimized"#);
+    assert_eq!(
+        autostart::value(Path::new(r"C:\Tools\TicketBoard\TicketBoard.exe")),
+        r#""C:\Tools\TicketBoard\TicketBoard.exe" --minimized"#
+    );
 }
 
 #[test]
