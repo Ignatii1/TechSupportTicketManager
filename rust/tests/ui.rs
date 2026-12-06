@@ -668,13 +668,13 @@ fn the_board_window() {
     ro.save_now();
     assert_eq!(snapshot(&other), before, "папка чужой доски — байт в байт");
 
-    // настройки не прочитались — доска своя: причина — в шапке и в журнале
+    // настройки испорчены — доска своя: файл отложен в сторону (как C#), причина — в шапке и в журнале
     let bad_settings = dir.join("настройки");
     std::fs::create_dir_all(&bad_settings).unwrap();
     std::fs::write(bad_settings.join("settings.json"), "{ \"WipLimit\": ").unwrap();
     let s = App::open(&bad_settings, true).unwrap();
-    assert!(s.writable() && s.window.get_notice().starts_with("settings.json не прочитан"), "{}", s.window.get_notice());
-    assert!(std::fs::read_to_string(bad_settings.join("errors.log")).unwrap().contains("settings.json не прочитан"));
+    assert!(s.writable() && s.window.get_notice().starts_with("settings.json испорчен"), "{}", s.window.get_notice());
+    assert!(std::fs::read_to_string(bad_settings.join("errors.log")).unwrap().contains("settings.json испорчен"));
     // доска пустая — F5 нечего перечитывать: так и сказано, запросов нет
     s.use_client(Some(Client::new(&url, "me", "p", Duration::from_secs(5))));
     let asked_before = asked("/api/taskstatus");
