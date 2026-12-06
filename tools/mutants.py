@@ -25,7 +25,8 @@ RUST = ROOT / "rust"
 # какие цели cargo test держат файл (без -C каждый мутант собирает все цели проверок: минута вместо восьми секунд);
 # "lib" - модули #[cfg(test)] внутри src (cargo test --lib): без неё их проверки мутантов не видят
 CHECKS = {
-    "src/app.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message"],
+    "src/app.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "shown_again", "startup_once",
+                   "readonly_corrupt", "settings_readonly"],
     "src/app/panel.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message"],
     "src/app/refresh.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message"],
     "src/app/dialog.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message"],
@@ -39,14 +40,15 @@ CHECKS = {
     "src/autoexport.rs": ["autoexport_app", "autosync_app"],
     "src/keys.rs": ["keys", "lib"],
     "src/board.rs": ["board"],
-    "src/store.rs": ["store", "startup", "ui"],
-    "src/startup.rs": ["startup"],
+    "src/store.rs": ["store", "startup", "ui", "readonly_corrupt", "startup_once"],
+    "src/startup.rs": ["startup", "startup_once"],
     "src/single.rs": ["startup", "single"],
     "src/app/finder.rs": ["finder", "finder_review", "finder_lists", "finder_copy", "finder_export", "finder_found", "finder_open", "finder_rows", "lib"],
     # with_flagged зовут F5 и автообновление — его держат их проверки, не tests/rules.rs
     "src/rules.rs": ["rules", "lib", "sync", "refresh", "autosync_apply", "autosync_read"],
     "src/intraservice/mod.rs": ["intraservice", "download", "directories", "search", "export_read", "export_found", "autoexport_pass", "lib"],
-    "src/settings.rs": ["settings", "settings_write", "settings_readonly", "download", "autoexport_rules", "ui"],
+    "src/settings.rs": ["settings", "settings_write", "settings_readonly", "settings_denied", "download", "autoexport_rules",
+                        "ui", "autosync_app"],
     "src/search.rs": ["search", "finder_found", "lib"],
     "src/export.rs": ["export", "download", "export_read", "export_files", "export_rows"],
     "src/export/files.rs": ["export_files", "export_attachments", "export_rows", "export_table", "autoexport_pass", "export_turn", "lib"],
