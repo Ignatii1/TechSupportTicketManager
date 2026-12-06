@@ -59,7 +59,10 @@ fn missing_and_corrupt_files() {
     let (s, problem) = load_settings(&dir);
     assert_eq!(s, Settings::default());
     assert!(problem.contains("settings.json"), "{problem}");
-    assert_eq!(fs::read_to_string(dir.join("settings.json")).unwrap(), "{\"WipLimit\": ", "битый не трогается");
+    // испорченный уходит в сторону, на его месте — файл с настройками по умолчанию (подробно — tests/settings_write.rs)
+    assert!(problem.contains(".corrupt-"), "{problem}");
+    let on_disk = parse_settings(&fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+    assert_eq!((on_disk.wip_limit, on_disk.hotkey), (5, "Ctrl+Alt+Space".to_string()), "на месте — настройки по умолчанию");
     fs::remove_dir_all(&dir).unwrap();
 }
 

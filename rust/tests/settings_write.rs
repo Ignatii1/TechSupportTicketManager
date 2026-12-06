@@ -390,6 +390,9 @@ fn a_hand_edited_file_with_comments_and_trailing_commas_is_read_and_written_as_p
     assert_eq!(get(&f, "IntraserviceBaseUrl"), &serde_json::json!("https://hd"));
     assert_eq!(get(&f, "LastSearch"), &serde_json::json!({"Words": "x"}));
     assert_eq!(get(&f, "Future"), &serde_json::json!([1, 2]));
-    assert!(!saved.contains("//") && !saved.contains("/*"), "комментариев в записанном нет:\n{saved}");
+    assert!(
+        !saved.contains("// мой сервер") && !saved.contains("/* блок */") && !saved.contains("// c"),
+        "комментариев в записанном нет:\n{saved}"
+    );
     fs::remove_dir_all(&dir).unwrap();
 }
