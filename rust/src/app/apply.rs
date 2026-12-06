@@ -80,7 +80,11 @@ impl App {
             App::changed_all(&self.window, &self.state, &self.save_timer, Scope::Nothing, &[""]);
         }
         if account_moved {
-            self.forget_found();
+            self.forget_found(true);
+            let mut st = self.state.borrow_mut();
+            if !st.settings.base_url.trim().is_empty() {
+                save_settings(&mut st); // номера в `LastSearch` забыты — на диск (адреса нет — не затираем непрочитанный файл)
+            }
         }
         // открытая переписка — заново, не дожидаясь паузы (`LoadComments(SelectedTicket)`)
         let selected = self.window.get_selected_key().to_string();

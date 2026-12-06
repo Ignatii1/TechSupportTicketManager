@@ -42,7 +42,7 @@ pub(super) struct Finder {
     export_dir: String,
     folder_note: String,
     /// Был ли клиент Интрасервиса при прошлой смене (`forget_found`): запомненные номера забываются, только если сменили его.
-    had_client: bool,
+    pub(super) had_client: bool,
     /// Номер поиска: новый поиск, «ещё» и смена клиента его меняют — ответы с прежним номером не нужны.
     generation: u64,
     resolved: Option<Resolved>,
@@ -1501,7 +1501,7 @@ impl App {
     }
 
     /// Другой клиент Интрасервиса: идущие поиск и просмотр — уже не про этот сервер, найденное и справочник забываются.
-    pub(super) fn forget_found(&self) {
+    pub(super) fn forget_found(&self, ids_too: bool) {
         {
             let mut st = self.state.borrow_mut();
             let has_client = st.client.is_ok();
@@ -1530,10 +1530,9 @@ impl App {
             f.filters = None;
             f.failures.clear();
             // номера прежнего сервера в запомненных условиях — у другого сервера под ними другое (`ApplySettings` у C#)
-            // ponytail: «другой сервер» — пока заменили работающего клиента; настоящую смену учётной записи по ключу
-            // (`autoexport::account_key`) ведёт карточка А2-2. Клиента не было (запуск без пароля) — запомненные номера целы
-            let replaced = std::mem::replace(&mut f.had_client, has_client);
-            if replaced {
+            // `ids_too`: настройки применены и учётная запись сменилась (`apply_settings`) или шов проверок заменил работающего клиента
+            f.had_client = has_client;
+            if ids_too {
                 search::forget_account_ids(&mut f.wanted);
                 if let Some(last) = &mut st.settings.last_search {
                     search::forget_account_ids(last);

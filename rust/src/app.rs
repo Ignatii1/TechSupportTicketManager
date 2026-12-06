@@ -562,8 +562,11 @@ impl App {
         st.client = client.map(Arc::new).ok_or_else(|| NO_API.to_string());
         st.capture.forget_lookup();
         st.card_read.clear(); // свежесть — у прежнего сервера
+        // клиента не было (запуск без пароля) — запомненные номера целы
+        let has_client = st.client.is_ok();
+        let replaced = std::mem::replace(&mut st.finder.had_client, has_client);
         drop(st);
-        self.forget_found();
+        self.forget_found(replaced);
         self.show_panel(false);
         // открытая карточка — с нового сервера, тихо (`ForgetPanelLookups`)
         let selected = self.window.get_selected_key().to_string();
