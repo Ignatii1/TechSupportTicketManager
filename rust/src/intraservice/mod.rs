@@ -258,15 +258,6 @@ impl Client {
     /// корни сертификатов — Windows (SChannel), переадресация не выполняется: она ведёт на страницу входа, и пароль туда не
     /// идёт.
     pub fn new(base_url: &str, login: &str, password: &str, timeout: Duration) -> Client {
-        let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(timeout))
-            .http_status_as_error(false) // тело ответа с ошибкой — тоже показываем
-            .max_redirects(0)
-            .proxy(None) // напрямую; прокси Windows — только в диагностике (system_proxy)
-            .tls_config(tls)
-            .build()
-            .new_agent();
         let token = base64::engine::general_purpose::STANDARD.encode(format!("{}:{password}", login.trim()));
         Client {
             base: base_url.trim().trim_end_matches('/').to_string(),
@@ -274,7 +265,7 @@ impl Client {
             secrets: [password.to_string(), token],
             timeout,
             file_timeouts: (FILE_HEADERS_TIMEOUT, FILE_IDLE_TIMEOUT),
-            agent,
+            agent: agent(timeout, true),
             log: None,
         }
     }
@@ -337,34 +328,23 @@ impl Client {
         let header = |name: &str| resp.headers().get(name).map(|v| v.as_bytes().to_vec());
         let content_type = header("content-type").map(|v| String::from_utf8_lossy(&v).into_owned());
         let charset = charset_of(content_type.as_deref());
-        // HttpClient идёт за 300, 301, 302, 303, 307, 308 — только с Location; без него это просто код ответа
-        if let (true, Some(at)) = (matches!(code, 300..=303 | 307 | 308), header("location").and_then(|l| redirect_path(&url, &l))) {
+        if let Some(at) = redirected(code, header("location").as_deref(), &url) {
             let at = self.mask(&at);
             return fail(format!(
                 "сервер переадресовал запрос файла на {at} — похоже, на страницу входа: файл по логину и паролю API не отдан"
             ));
         }
         let length = header("content-length").and_then(|v| String::from_utf8_lossy(&v).trim().parse::<u64>().ok());
-        let page =
-            content_type.as_deref().is_some_and(|t| t.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("text/html"));
+        let page = is_page(content_type.as_deref());
         let refused = !(200..300).contains(&code);
         let rx = chunks(resp.into_body());
         if refused {
             let (bytes, cut) = head_within(&rx, idle, stop)?;
-            return fail(self.refusal(code, "файл не найден", &path, CALL, &charset::decode(&bytes, charset.as_deref()), cut));
+            return fail(self.refusal(code, None, "файл не найден", &path, CALL, &charset::decode(&bytes, charset.as_deref()), cut));
         }
         if page && !html_expected {
             let (bytes, cut) = head_within(&rx, idle, stop)?;
-            let text = self.mask(&charset::decode(&bytes, charset.as_deref()));
-            self.log_once(&format!("{CALL} html"), || {
-                let part = if cut { ", только начало" } else { "" };
-                format!(
-                    "{CALL}: страница вместо файла на {path} ({} симв.{part}):\n{}",
-                    text.chars().count(),
-                    errors::head(&text, errors::LOGGED_CHARS)
-                )
-            });
-            return fail(format!("сервер вернул страницу вместо файла:\n{}", evidence(&text)));
+            return fail(self.page(CALL, &path, "файла", &charset::decode(&bytes, charset.as_deref()), cut));
         }
         let mut done = Downloaded { length, ..Downloaded::default() };
         let size = |bytes: u64| export::files::size(bytes);
@@ -399,8 +379,9 @@ impl Client {
 
     /// Карточка заявки (`api/task/{id}?include=status`).
     pub fn get_task(&self, id: i32) -> Result<Task, String> {
-        let json = self.get(&format!("api/task/{id}?include=status"), "заявка не найдена", "get_task")?;
-        parse::task(&json, id).ok_or_else(|| self.unparsed(&json, "get_task"))
+        self.read(&format!("api/task/{id}?include=status"), "заявка не найдена", "get_task", self.timeout, |j| {
+            parse::task(j, id)
+        })
     }
 
     /// Страница истории (с первой), свежие сверху; первая — тем же адресом, что всегда, без `page`.
@@ -409,8 +390,7 @@ impl Client {
         if page > 1 {
             path.push_str(&format!("&page={page}"));
         }
-        let json = self.get(&path, "заявка не найдена", "get_lifetime_page")?;
-        parse::lifetime(&json).ok_or_else(|| self.unparsed(&json, "get_lifetime_page"))
+        self.read(&path, "заявка не найдена", "get_lifetime_page", self.timeout, parse::lifetime)
     }
 
     /// Вся история заявки (`ReadLifetimeAsync`): (записи, урезана ли). Сервер присылает номера страниц — верим им; не
@@ -422,12 +402,12 @@ impl Client {
         for page in 1..=max_pages {
             let got = self.get_lifetime_page(id, page)?;
             let before = all.len();
-            for e in &got.events {
+            let more = if got.paged { got.has_more } else { got.events.len() >= LIFETIME_PAGE_SIZE as usize };
+            for e in got.events {
                 if keys.insert((e.date, e.author.clone(), e.status.clone(), e.comment.clone())) {
-                    all.push(e.clone());
+                    all.push(e);
                 }
             }
-            let more = if got.paged { got.has_more } else { got.events.len() >= LIFETIME_PAGE_SIZE as usize };
             if all.len() == before || !more {
                 break;
             }
@@ -440,19 +420,18 @@ impl Client {
 
     /// Текущий пользователь: номер — импорту («где я исполнитель»), номер и имя — автообновлению (свои комментарии не новые).
     pub fn get_current_user(&self) -> Result<User, String> {
-        let json = self.get("api/user?getcurrentuserinfo=true", "не удалось определить пользователя", "get_current_user")?;
-        parse::current_user(&json).ok_or_else(|| self.unparsed(&json, "get_current_user"))
+        let (path, not_found) = ("api/user?getcurrentuserinfo=true", "не удалось определить пользователя");
+        self.read(path, not_found, "get_current_user", self.timeout, parse::current_user)
     }
 
     /// Все статусы заявок: по признакам и названиям импорт решает, какие открытые.
     pub fn get_statuses(&self) -> Result<Vec<Status>, String> {
-        let json = self.get("api/taskstatus", "по этому адресу нет API", "get_statuses")?;
-        parse::statuses(&json).ok_or_else(|| self.unparsed(&json, "get_statuses"))
+        self.read("api/taskstatus", "по этому адресу нет API", "get_statuses", self.timeout, parse::statuses)
     }
 
     /// Проверка адреса и логина (`CheckAsync`): список статусов маленький; любой json — ответ API.
     pub fn check(&self) -> Result<(), String> {
-        let json = self.get("api/taskstatus", "по этому адресу нет API", "check")?;
+        let json = self.get_within("api/taskstatus", "по этому адресу нет API", "check", self.timeout)?;
         if serde_json::from_str::<serde_json::Value>(&json).is_ok() {
             return Ok(());
         }
@@ -462,7 +441,7 @@ impl Client {
 
     /// Страница списка по отбору (`GetTasksAsync`), свежие по изменению сверху.
     pub fn get_tasks(&self, query: &query::TaskQuery, page: i32, page_size: i32) -> Result<SearchPage, String> {
-        self.tasks(query, page, page_size, "get_tasks")
+        self.tasks(query, page, page_size, "get_tasks", false)
     }
 
     /// Страница заявок, где пользователь — исполнитель, в этих статусах. Пустой список статусов — не «без фильтра» (притащил
@@ -472,7 +451,7 @@ impl Client {
             return Err("не задан список открытых статусов".into());
         }
         let q = query::TaskQuery { executor_ids: vec![executor_id], status_ids: status_ids.to_vec(), ..query::TaskQuery::default() };
-        self.tasks(&q, page, EXECUTOR_PAGE_SIZE, "get_executor_tasks")
+        self.tasks(&q, page, EXECUTOR_PAGE_SIZE, "get_executor_tasks", true)
     }
 
     /// Мои открытые заявки, как их читает импорт (`FetchMyOpenAsync`): кто я, справочник статусов (каждый раз: новый открытый
@@ -510,10 +489,7 @@ impl Client {
             return fail("все статусы считаются закрытыми — проверьте ClosedStatusNames в settings.json".into());
         }
         let open: Vec<i32> = open.iter().map(|s| s.id).collect();
-        let mut names = closed.clone();
-        for s in statuses.iter().filter(|s| s.closed_by(closed)) {
-            names.add(&s.name); // и названия закрытых по признаку — для F5 и отчётов
-        }
+        let names = closed.with_flagged(&statuses); // и названия закрытых по признаку — для F5 и отчётов
         let pages = rules::read_all_pages(
             |page| self.get_executor_tasks(me.id, &open, page),
             EXECUTOR_PAGE_SIZE,
@@ -528,8 +504,8 @@ impl Client {
     /// Сотрудники, чьё имя содержит text, — одна страница, на одного больше max (`FindUsersAsync`); число — всего подошло.
     pub fn find_users(&self, text: &str, max: i32) -> Result<(Vec<Ref>, i32), String> {
         let path = format!("api/user?fields=Id,Name&search={}&pagesize={}&page=1", query::escape_data_string(text.trim()), max + 1);
-        let json = self.get(&path, "по этому адресу нет API", "find_users")?;
-        let refs = parse::refs(&json, "Users", "UserList").ok_or_else(|| self.unparsed(&json, "find_users"))?;
+        let refs = self
+            .read(&path, "по этому адресу нет API", "find_users", self.timeout, |j| parse::refs(j, "Users", "UserList"))?;
         Ok((refs.items, refs.total))
     }
 
@@ -543,11 +519,11 @@ impl Client {
             } else {
                 path.to_string()
             };
-            let json = match self.get(&url, "по этому адресу нет API", call) {
-                Ok(j) => j,
+            let got = self.read(&url, "по этому адресу нет API", call, self.timeout, |j| parse::refs(j, name, wrapper));
+            let r = match got {
+                Ok(r) => r,
                 Err(e) => return (items, e),
             };
-            let Some(r) = parse::refs(&json, name, wrapper) else { return (items, self.unparsed(&json, call)) };
             let empty = r.items.is_empty();
             items.extend(r.items);
             if !paged || !r.has_more || empty {
@@ -606,19 +582,11 @@ impl Client {
     /// страница в `TASK_SERVICE_ROWS`, без счёта (не принят, 400 — со счётом), срок 30 с: сервер сортирует все видимые заявки.
     fn get_task_services(&self) -> (Vec<Ref>, usize, String) {
         let query = query::TaskQuery { include_archived: true, ..query::TaskQuery::default() };
-        let page = |counted: bool| {
-            let path = format!("{}&fields=Id,Name,ServiceId", query.to_url(1, TASK_SERVICE_ROWS, true, counted));
-            self.get_within(&path, "по этому адресу нет API", "get_services", TASK_SERVICES_TIMEOUT)
-        };
-        let mut json = page(false);
-        if matches!(&json, Err(e) if errors::http_code(e) == Some(400)) {
-            json = page(true);
-        }
-        let json = match json {
-            Ok(j) => j,
+        let path_of = |counted: bool| format!("{}&fields=Id,Name,ServiceId", query.to_url(1, TASK_SERVICE_ROWS, true, counted));
+        let r = match self.uncounted_first(path_of, "get_services", parse::task_services) {
+            Ok(r) => r,
             Err(e) => return (Vec::new(), 0, e),
         };
-        let Some(r) = parse::task_services(&json) else { return (Vec::new(), 0, self.unparsed(&json, "get_services")) };
         // по имени: окно показывает неполный список без отступов, и порядок по пути (номерам) выглядел бы случайным
         // ponytail: сравнение строк в нижнем регистре; порядок .NET по культуре (ё, знаки препинания) может отличаться
         let mut ordered: Vec<Ref> = Vec::new();
@@ -637,18 +605,11 @@ impl Client {
     pub fn get_task_people(&self, query: &query::TaskQuery) -> Result<(Vec<Found>, bool), String> {
         let fields =
             if query.filter_id.is_none() { "&fields=Id,Creator,CreatorId,Executors,ExecutorIds,Observers,ObserverIds" } else { "" };
-        let page = |counted: bool| {
-            let path = format!("{}{fields}", query.to_url(1, TASK_SERVICE_ROWS, false, counted));
-            self.get_within(&path, "по этому адресу нет API", "get_task_people", TASK_SERVICES_TIMEOUT)
-        };
-        let mut json = page(false);
-        if matches!(&json, Err(e) if errors::http_code(e) == Some(400)) {
-            json = page(true);
-        }
-        let json = json?;
-        // «ещё есть» — по HasNextPage; без него (ответ со счётом) — общее число больше прочитанного или страница полная
-        let page = parse::search(&json).ok_or_else(|| self.unparsed(&json, "get_task_people"))?;
-        let more = page.has_next.unwrap_or(page.total as usize > page.found.len() || page.found.len() >= TASK_SERVICE_ROWS as usize);
+        let path_of = |counted: bool| format!("{}{fields}", query.to_url(1, TASK_SERVICE_ROWS, false, counted));
+        let page = self.uncounted_first(path_of, "get_task_people", parse::search)?;
+        // «ещё есть» — по HasNextPage; без него (ответ со счётом) — общее число больше прочитанного или страница полная;
+        // Count сервера бывает −1 — со знаком, как `r.Total > r.Found.Count` у C#
+        let more = page.has_next.unwrap_or(page.total as i64 > page.found.len() as i64 || page.found.len() >= TASK_SERVICE_ROWS as usize);
         Ok((page.found, more))
     }
 
@@ -667,37 +628,54 @@ impl Client {
 
     /// Страница списка окна поиска: 50 заявок, с названиями сервисов, со счётом.
     pub fn find_tasks(&self, query: &query::TaskQuery, page: i32) -> Result<SearchPage, String> {
-        let json = self.get(&query.to_url(page, crate::search::PAGE_SIZE, true, true), "ничего не найдено", "find_tasks")?;
-        parse::search(&json).ok_or_else(|| self.unparsed(&json, "find_tasks"))
+        let path = query.to_url(page, crate::search::PAGE_SIZE, true, true);
+        self.read(&path, "ничего не найдено", "find_tasks", self.timeout, parse::search)
     }
 
     /// Страница списка для выгрузки по отбору (`GetTasksAsync` с сроком): `EXECUTOR_PAGE_SIZE` заявок, с названиями сервисов;
     /// counted: false — без счёта (`count=false`), сервер говорит, есть ли следующая страница.
     pub fn get_task_list(&self, query: &query::TaskQuery, page: i32, counted: bool, timeout: Duration) -> Result<SearchPage, String> {
         let path = query.to_url(page, EXECUTOR_PAGE_SIZE, true, counted);
-        let json = self.get_within(&path, "по этому адресу нет API", "get_task_list", timeout)?;
-        parse::search(&json).ok_or_else(|| self.unparsed(&json, "get_task_list"))
+        self.read(&path, "по этому адресу нет API", "get_task_list", timeout, parse::search)
     }
 
     /// Первая страница списка в `page_size` строк за `timeout` (`GetTasksAsync(query, 1, ct, pageSize, timeout:)`): без названий
     /// сервисов, со счётом.
     pub fn get_tasks_page(&self, query: &query::TaskQuery, page_size: i32, timeout: Duration) -> Result<SearchPage, String> {
-        let json = self.get_within(&query.to_url(1, page_size, false, true), "по этому адресу нет API", "get_tasks", timeout)?;
-        parse::search(&json).ok_or_else(|| self.unparsed(&json, "get_tasks"))
+        let path = query.to_url(1, page_size, false, true);
+        self.read(&path, "по этому адресу нет API", "get_tasks", timeout, parse::search)
     }
 
-    fn tasks(&self, query: &query::TaskQuery, page: i32, page_size: i32, call: &str) -> Result<SearchPage, String> {
-        let json = self.get(&query.to_url(page, page_size, false, true), "по этому адресу нет API", call)?;
-        parse::search(&json).ok_or_else(|| self.unparsed(&json, call))
+    /// `cut` — только строки моих открытых: импорт по ним чинит описание, обрезанное старым разбором.
+    fn tasks(&self, query: &query::TaskQuery, page: i32, page_size: i32, call: &str, cut: bool) -> Result<SearchPage, String> {
+        let path = query.to_url(page, page_size, false, true);
+        self.read(&path, "по этому адресу нет API", call, self.timeout, if cut { parse::search_with_cut } else { parse::search })
     }
 
-    /// GET {адрес}/{path} (`GetAsync`): тело успешного ответа — строкой; ошибка — фразой C#: срок, «сервер недоступен»,
-    /// «соединение оборвалось», переадресация, отказ по коду (`refusal`).
-    fn get(&self, path: &str, not_found: &str, call: &str) -> Result<String, String> {
-        self.get_within(path, not_found, call, self.timeout)
+    /// Прочитать и разобрать: ответ, который не разобрался, — `unparsed` (один образец в журнал, фраза в окно).
+    fn read<T>(
+        &self,
+        path: &str,
+        not_found: &str,
+        call: &str,
+        limit: Duration,
+        parse: impl FnOnce(&str) -> Option<T>,
+    ) -> Result<T, String> {
+        let json = self.get_within(path, not_found, call, limit)?;
+        parse(&json).ok_or_else(|| self.unparsed(&json, call))
     }
 
-    /// То же со своим сроком на этот запрос (у `GetAsync` — параметр `timeout`).
+    /// Страница без счёта (`count=false`); сервер, не принявший это (400), — снова, со счётом.
+    fn uncounted_first<T>(&self, path_of: impl Fn(bool) -> String, call: &str, parse: impl Fn(&str) -> Option<T>) -> Result<T, String> {
+        let page = |counted: bool| self.read(&path_of(counted), "по этому адресу нет API", call, TASK_SERVICES_TIMEOUT, &parse);
+        match page(false) {
+            Err(e) if errors::http_code(&e) == Some(400) => page(true),
+            got => got,
+        }
+    }
+
+    /// GET {адрес}/{path} за `limit` (`GetAsync`): тело успешного ответа — строкой; ошибка — фразой C#: срок, «сервер
+    /// недоступен», «соединение оборвалось», переадресация, отказ по коду (`refusal`).
     fn get_within(&self, path: &str, not_found: &str, call: &str, limit: Duration) -> Result<String, String> {
         let url = format!("{}/{path}", self.base);
         let request = self.agent.get(&url).config().timeout_global(Some(limit)).build();
@@ -707,16 +685,17 @@ impl Client {
         };
         let code = resp.status().as_u16();
         let charset = charset_of(resp.headers().get("content-type").and_then(|v| v.to_str().ok()));
-        if (300..400).contains(&code) {
-            let location = resp.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-            return Err(format!("переадресация (HTTP {code}) на {} — похоже на страницу входа, а не на API", self.mask(&location)));
+        let location = resp.headers().get("location").map(|v| v.as_bytes().to_vec());
+        if redirected(code, location.as_deref(), &url).is_some() {
+            let at = String::from_utf8_lossy(location.as_deref().unwrap_or_default());
+            return Err(format!("переадресация (HTTP {code}) на {} — похоже на страницу входа, а не на API", self.mask(&at)));
         }
         if !(200..300).contains(&code) {
             let (bytes, cut) = head_of(resp.body_mut().as_reader());
-            return Err(self.refusal(code, not_found, path, call, &charset::decode(&bytes, charset.as_deref()), cut));
+            return Err(self.refusal(code, None, not_found, path, call, &charset::decode(&bytes, charset.as_deref()), cut));
         }
         match resp.body_mut().with_config().limit(BODY_LIMIT).read_to_vec() {
-            Ok(bytes) => Ok(charset::decode(&bytes, charset.as_deref())),
+            Ok(bytes) => Ok(charset::decode_owned(bytes, charset.as_deref())),
             Err(ureq::Error::BodyExceedsLimit(_)) => Err(format!("ответ сервера больше {} МБ — не читаю", BODY_LIMIT / 1024 / 1024)),
             Err(e) => Err(self.broken(e, limit)),
         }
@@ -744,13 +723,15 @@ impl Client {
     }
 
     /// Ответ с кодом ошибки (`RefusalAsync`): первая строка — фраза по коду, дальше — что сервер ответил; тело — в журнал.
-    fn refusal(&self, code: u16, not_found: &str, path: &str, call: &str, text: &str, cut: bool) -> String {
-        let what = match code {
+    /// `what` — первые слова вызывающего вместо фраз по коду (`RefusalAsync(what:)`).
+    #[allow(clippy::too_many_arguments)]
+    fn refusal(&self, code: u16, what: Option<&str>, not_found: &str, path: &str, call: &str, text: &str, cut: bool) -> String {
+        let what = what.unwrap_or(match code {
             401 => "неверный логин или пароль",
             403 => "нет доступа",
             404 => not_found,
             _ => "ошибка сервера",
-        };
+        });
         let body = self.mask(text);
         if body.trim().is_empty() {
             return format!("{what} (HTTP {code})");
@@ -760,6 +741,20 @@ impl Client {
             format!("{call}: HTTP {code} на {path} ({} симв.{part}):\n{}", body.chars().count(), errors::head(&body, errors::LOGGED_CHARS))
         });
         format!("{what} (HTTP {code}):\n{}", evidence(&body))
+    }
+
+    /// Страница (html) вместо данных: начало — в журнал, в окно — фраза и что пришло. `instead` — вместо чего («файла»).
+    fn page(&self, call: &str, path: &str, instead: &str, text: &str, cut: bool) -> String {
+        let text = self.mask(text);
+        self.log_once(&format!("{call} html"), || {
+            let part = if cut { ", только начало" } else { "" };
+            format!(
+                "{call}: страница вместо {instead} на {path} ({} симв.{part}):\n{}",
+                text.chars().count(),
+                errors::head(&text, errors::LOGGED_CHARS)
+            )
+        });
+        format!("сервер вернул страницу вместо {instead}:\n{}", evidence(&text))
     }
 
     /// Ответ пришёл, но не разобрался (`Unparsed`): его начало — в журнал, в окно — фраза и что пришло.
@@ -780,6 +775,34 @@ impl Client {
     fn mask(&self, text: &str) -> String {
         redact(text, &[&self.secrets[0], &self.secrets[1]])
     }
+}
+
+/// Агент: пароль за переадресацию не уходит (`max_redirects(0)`), тело ответа с ошибкой — тоже читаем. `pooled: false` — для
+/// записи: ureq не повторяет запрос, а запись на протухшем сокете из пула вернулась бы «неизвестно».
+fn agent(timeout: Duration, pooled: bool) -> ureq::Agent {
+    let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .proxy(None) // напрямую; прокси Windows — только в диагностике (system_proxy)
+        .tls_config(tls);
+    let config = if pooled { config } else { config.max_idle_connections(0) };
+    config.build().new_agent()
+}
+
+/// Путь, куда ведёт ответ: HttpClient идёт за 300, 301, 302, 303, 307, 308 — только с Location; без него (и 304, 305 …) это
+/// просто код ответа, отказ.
+fn redirected(code: u16, location: Option<&[u8]>, url: &str) -> Option<String> {
+    if !matches!(code, 300..=303 | 307 | 308) {
+        return None;
+    }
+    redirect_path(url, location?)
+}
+
+/// Тип содержимого — html (страница входа, а не данные).
+fn is_page(content_type: Option<&str>) -> bool {
+    content_type.is_some_and(|t| t.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("text/html"))
 }
 
 /// Начало тела ответа с ошибкой (`HeadAsync`): не больше `ERROR_BODY_BYTES`; cut — конца не видели: за пределом было ещё

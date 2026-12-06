@@ -84,14 +84,11 @@ pub fn to_refresh(board: &Board) -> Vec<(String, i32)> {
 /// Закрытые: названия из настроек и статусы справочника с признаком «выполнена» или «конечный» (`ClosedBy`); справочник не
 /// пришёл — только список.
 pub fn closed_names(settings: &Settings, statuses: &Result<Vec<crate::intraservice::Status>, String>) -> ClosedNames {
-    let mut closed = settings.closed_names();
-    if let Ok(list) = statuses {
-        let flagged: Vec<String> = list.iter().filter(|s| s.closed_by(&closed)).map(|s| s.name.clone()).collect();
-        for name in flagged {
-            closed.add(&name);
-        }
+    let closed = settings.closed_names();
+    match statuses {
+        Ok(list) => closed.with_flagged(list),
+        Err(_) => closed,
     }
-    closed
 }
 
 /// Итог F5: сколько перечитано, первая ошибка с номером, справочник; `show` — ошибка целиком (окно итога) или одной

@@ -33,6 +33,15 @@ pub fn known(charset: Option<&str>) -> bool {
     encoding(charset).is_some()
 }
 
+/// То же для тела, которым владеем: хорошее UTF-8 без BOM становится строкой без копии, битое — как `decode`.
+pub fn decode_owned(bytes: Vec<u8>, charset: Option<&str>) -> String {
+    let plain = !matches!(bytes.first(), Some(0xEF | 0xFF | 0xFE | 0x00)) && matches!(encoding(charset), None | Some(Encoding::Utf8));
+    if !plain {
+        return decode(&bytes, charset);
+    }
+    String::from_utf8(bytes).unwrap_or_else(|e| decode(e.as_bytes(), charset))
+}
+
 /// Тело ответа строкой: BOM, затем `charset` из заголовка, затем UTF-8.
 pub fn decode(bytes: &[u8], charset: Option<&str>) -> String {
     let (encoding, body) = if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
