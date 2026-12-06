@@ -480,13 +480,13 @@ public static partial class KnowledgeExport
                 return job.Client.DownloadFileAsync(file.Id, stream, n => { job.Received(n - seen); seen = n; }, job.Abort.Token, limit, html);
             }, job.Abort.Token);
             if (error.Length > 0) return job.FileFailed(ticket, file, error, HttpIntraserviceClient.Headline(error));
+            tmp = done;   // с этой строки временный наш: любой выход ниже (крупный без LFS, папка не создалась) его убирает
             var large = bytes >= LfsFrom;
             if (large && job.LfsNote.Length > 0)
                 return job.FileFailed(ticket, file, $"крупный файл (от {Attachments.Size(LfsFrom)}) не сохранён: {job.LfsNote}",
                     $"крупный файл (от {Attachments.Size(LfsFrom)}): нет правила Git LFS в .gitattributes");
             var place = large ? Path.Combine(largeDir, name) : target;
             if (large) Directory.CreateDirectory(largeDir);
-            tmp = done;
             await MoveWhenFreeAsync(tmp, place, job.Abort.Token);
             tmp = null;
             job.FileSaved(bytes, large);

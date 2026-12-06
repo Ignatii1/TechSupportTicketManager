@@ -201,6 +201,9 @@ public static partial class KnowledgeExport
                 && blockedMd.Contains("\n- большой.zip · не скачалось: крупный файл (от 1,5 КБ): нет правила Git LFS в .gitattributes\n")
                 && !blockedMd.Contains(noRule) && blocked.Error.Contains("крупные файлы (от 1,5 КБ) не сохраняются, пока в .gitattributes нет строки"),
                 $"{blocked.Error}\n{blockedMd}");
+            // скачанный до порога крупный — не на месте и не временным рядом (иначе «… .tmp» на 50 МБ лежал бы до следующей выгрузки)
+            var leftTemps = Directory.GetFiles(Path.Combine(noRule, FilesFolder), "*.tmp", SearchOption.AllDirectories);
+            Check(leftTemps.Length == 0, "крупный без правила LFS — временный остался: " + string.Join(", ", leftTemps.Select(Path.GetFileName)));
             server.LargeStalls = false;
 
             // запись вложения не удалась: папка заявки не создаётся (на её месте файл) — беда папки, автовыгрузка пережидает;

@@ -633,11 +633,7 @@ impl App {
         let timer = self.save_timer.clone();
         self.window.on_select(move |key| {
             let Some(w) = weak.upgrade() else { return };
-            // выбор другой заявки стирает сообщение под ⟳ (`MainViewModel`: смена выбранной)
-            if w.get_selected_key() != key {
-                state.borrow_mut().sync_message = Default::default();
-            }
-            w.set_selected_key(key.clone());
+            App::select_key(&w, &state, &key);
             w.set_panel_open(true);
             state.borrow_mut().conversations.select(&key);
             App::show_panel_in(&w, &state.borrow(), true);
@@ -891,7 +887,7 @@ impl App {
                 App::allow_on_sync(&mut st, &id.into_iter().collect::<Vec<_>>()); // вернули руками удалённую — снова ведём
                 key
             };
-            w.set_selected_key(key.as_str().into());
+            App::select_key(&w, &state, &key);
             w.set_panel_open(true);
             App::changed(&w, &state, &timer, Scope::Board, &key);
             App::show_panel_in(&w, &state.borrow(), true);
@@ -985,6 +981,16 @@ impl App {
 
     /// Доска изменилась: перерисовать, что задело (`scope`; панель — если задета карточка или доска), записать — через
     /// паузу, одной записью на серию правок.
+    /// Выбрать заявку ("" — никакую) — один путь на все: щелчок по карточке, уведомление, новая из быстрого ввода или
+    /// поиска, удаление. Другая заявка стирает сообщение под ⟳ (`MainViewModel.OnSelectedTicketChanged`), иначе щелчок по
+    /// уведомлению вернул бы у прежней её старый ответ.
+    fn select_key(w: &MainWindow, state: &Rc<RefCell<State>>, key: &str) {
+        if w.get_selected_key() != key {
+            state.borrow_mut().sync_message = Default::default();
+        }
+        w.set_selected_key(key.into());
+    }
+
     fn changed(w: &MainWindow, state: &Rc<RefCell<State>>, timer: &Rc<Timer>, scope: Scope, key: &str) {
         App::changed_all(w, state, timer, scope, &[key]);
     }

@@ -1357,7 +1357,7 @@ impl App {
             App::allow_on_sync(st, &[id]); // вернули руками удалённую — автообновление снова её ведёт
             key
         };
-        w.set_selected_key(key.as_str().into());
+        App::select_key(w, state, &key);
         w.set_panel_open(true);
         App::changed(w, state, timer, Scope::Board, &key);
         App::show_panel_in(w, &state.borrow(), true);

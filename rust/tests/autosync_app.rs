@@ -732,6 +732,30 @@ fn a_click_on_a_new_ticket_selects_it_and_opens_the_panel(jobs: &Jobs) {
     assert_eq!((env.app.window.get_selected_key().as_str(), env.app.window.get_panel_open()), (new.as_str(), true));
 }
 
+fn a_click_that_shows_a_card_again_does_not_bring_back_its_old_sync_answer(jobs: &Jobs) {
+    // C# `OnSelectedTicketChanged` стирает сообщение под ⟳ при любой смене выбранной — не только щелчком по карточке: здесь
+    // выбор уходит к новой из быстрого ввода, а щелчок по уведомлению возвращает прежнюю — её старой ошибки под ⟳ нет
+    let env =
+        Env::open("click-message", jobs, Opts { tickets: vec![card(101, "Старая", "Inbox", "")], skip: Some(vec![]), ..Opts::default() });
+    env.with(|w| w.list = vec![row(101, "Старая", "Открыта", NEW), row(106, "Не работает VPN", "Открыта", NEW)]);
+    env.first_pass();
+    let new = keys(&env.app, 0)[0].clone();
+    env.with(|w| {
+        w.card_fail.insert(106);
+    });
+    env.app.window.invoke_select(new.as_str().into());
+    env.app.window.invoke_sync();
+    until(jobs, "ошибка под ⟳", || !env.app.window.get_syncing() && !env.app.window.get_sync_message().is_empty());
+    let text = "купить картридж";
+    env.app.capture.set_text(text.into());
+    env.app.capture.invoke_edited(text.into());
+    env.app.capture.invoke_accepted();
+    assert_ne!(env.app.window.get_selected_key(), new.as_str(), "выбрана новая из быстрого ввода");
+    env.app.notification_clicked();
+    assert_eq!(env.app.window.get_selected_key(), new.as_str(), "щелчок вернул карточку из уведомления");
+    assert_eq!(env.app.window.get_sync_message(), "", "старый ответ под ⟳ не вернулся");
+}
+
 fn a_click_with_no_notification_does_nothing(jobs: &Jobs) {
     // зелёная и на заготовке — держит «ничего» от неверной реализации: щелчок до первого уведомления не должен ни выбирать,
     // ни спрашивать
@@ -1518,6 +1542,10 @@ fn the_board_window_with_auto_sync() {
         ("24. щелчок, пока идёт F5 — ничего", a_click_while_f5_runs_does_nothing),
         ("25. счётчик после F5 и «Оставить»", the_counter_is_recomputed_after_f5_keeps_a_ticket_open),
         ("24. щелчок по новой заявке — выбрана, панель открыта", a_click_on_a_new_ticket_selects_it_and_opens_the_panel),
+        (
+            "24а. щелчок возвращает карточку — без её старого ответа под ⟳",
+            a_click_that_shows_a_card_again_does_not_bring_back_its_old_sync_answer,
+        ),
         ("24. щелчок без уведомления — ничего", a_click_with_no_notification_does_nothing),
         ("26. история при выборе, пауза, кэш", selecting_a_card_reads_its_history_after_the_pause_and_keeps_it_for_two_minutes),
         ("26. история захода — в память панели", a_pass_that_read_a_history_fills_the_memory_of_the_panel),

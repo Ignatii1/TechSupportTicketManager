@@ -66,7 +66,7 @@ impl App {
                     removed.is_some()
                 };
                 if removed {
-                    w.set_selected_key(SharedString::new());
+                    App::select_key(w, state, "");
                     w.set_panel_open(false);
                     App::changed(w, state, timer, Scope::Board, "");
                 }

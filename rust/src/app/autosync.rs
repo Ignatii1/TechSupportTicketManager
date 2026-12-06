@@ -213,7 +213,7 @@ impl App {
                 if state.borrow().board.find(&key).is_none() {
                     return;
                 }
-                w.set_selected_key(key.as_str().into());
+                App::select_key(w, state, &key);
                 w.set_panel_open(true);
                 // выбрали её — её переписка из памяти (заход её только что прочитал), как при выборе карточки; нет — пусто
                 state.borrow_mut().conversations.select(&key);
