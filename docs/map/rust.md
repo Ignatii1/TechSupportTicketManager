@@ -19,15 +19,27 @@ missing/repeated/non-Guid `Id` or note `Id` gets a new Guid (`new_guid`, from `R
 on; `visible`/`overloaded`/`hint` take it; in memory), `one_line` (titles), `Board` = owned tickets per column —
 move/shift/insert/remove on top like `MoveTicket`/`Insert`, notes, `delete_question`; `load_tickets` decodes like
 `File.ReadAllText` — BOM, U+FFFD), `src/store.rs` (`TicketStore`: `.tmp` + rename, a daily copy of the previous file
-in `backups/`, 30 kept by name; `tickets_json` errs rather than write `[]`), `src/single.rs` (the mutex
-`Local\TicketBoard.SingleInstance`: owner → writes; held by TicketBoard.exe or another prototype → `main.rs` shows
-`BUSY` and doesn't start — one app at a time, 0.9.1; the file unreadable → read-only and the mutex released so
-TicketBoard.exe can start), `src/journal.rs` (`errors.log` like `App.AppendLog`, only when the board is ours — the
+in `backups/`, 30 kept by name; `tickets_json` errs rather than write `[]`; `load_with` = `TicketStore.Load` of C#
+0.26.1 since rust-0.15.0: a directory → «tickets.json — папка, а не файл: …»; 3 reads 200 ms apart (`READ_PAUSE`,
+PermissionDenied not retried); JSON that isn't a board → `tickets.json.corrupt-yyyyMMdd-HHmmss` and an empty board;
+`null` → empty, file kept; else «tickets.json не прочитан: …» — `tests/startup.rs`, `tests/store.rs`), `src/startup.rs`
+(`prepare`: the mutex → the write probe `check_writable` (`.write-test`, C#'s text) → the store; `Stop::Quiet` = a
+second start exits with no box, `Stop::Box(text)` = `fail` + exit before any window — as `App.OnStartup`),
+`src/single.rs` (the mutex `Local\TicketBoard.SingleInstance`, shared with TicketBoard.exe — one app at a time). The
+read-only board (`App::open(dir, false)`) is no longer opened by `main` (only by checks) and writes nothing, `src/journal.rs` (`errors.log` like `App.AppendLog`, only when the board is ours — the
 client's `Log`, save failures, the panic hook), `src/capture.rs` (`QuickCaptureViewModel` state + `AddFromCapture`),
 `src/sync.rs` (`Apply`/`ApplyCard`), `src/refresh.rs` (2.2: `ImportMine`/`NewCard`, `RefreshAll`'s rules — what to
 re-read, `ClosedNames` with the directory's flags, the summary, `ClosedToMove` in board order, the move question,
 «Оставить»/«Перенести»), `src/hotkey.rs` (`HotkeyService.TryParse` names), `src/clipboard.rs` (Win32 text),
-`src/settings.rs` (`settings.json` incl. comments and trailing commas — `strip_jsonc`, one pass), `src/dpapi.rs`
+`src/settings.rs` (`settings.json` as C#'s `AppSettings` since rust-0.15.0: `load_settings` — C#'s `Load` rules and
+texts: missing → defaults + a defaults file, 3 reads 200 ms apart, corrupt → `settings.json.corrupt-<ts>` + defaults
+file, unreadable → defaults and the unread flag: the first `save` moves the old file to `settings.json.unread-<ts>`;
+`read_settings` — the same reading, writes and moves nothing (the read-only board); `settings_json` writes all 25 C#
+fields in `AppSettings`' order, enum names, nulls, STJ dates (`board::date`); `kept` holds what Rust doesn't interpret
+(`LastSearch`, `StatusOnMove`, the write and Claude switches, unknown fields) and writes it back unchanged; the password
+blob is written as read (deliberate: C# re-encrypted it and wiped an undecryptable one); duplicate keys — the last, as
+STJ; comments and trailing commas — `strip_jsonc`; checks `tests/settings_write.rs` + table `settings-write`,
+`tests/settings_readonly.rs`, `tests/settings.rs`), `src/dpapi.rs`
 (CurrentUser, no entropy, base64). Network: `src/intraservice/mod.rs` (`GET api/task/{id}?include=status`, ureq 3 +
 native-tls with the Windows store — `RootCerts::PlatformVerifier`, never the bundled roots; redirects not followed;
 errors in the C# phrases, bodies through `redact` — secrets and any `Basic <token>`; `system_proxy` reads the WinINet
@@ -110,7 +122,8 @@ The window — `SearchWindow` in `ui/board.slint` (form on the left; the list, t
 right) and `src/app/finder.rs` (a child module of `app`: it sees `State`). Opened by the toolbar button «Поиск заявок»
 and the tray item (`open-search`: the window as it was; after a quick search, the conditions from before it — `usual`,
 as `_quickMode`) and by Enter in the board's search box (`server-search`: `SearchFilter::quick`, search at once). It
-starts with `SearchFilter::usual()`; nothing is remembered between runs (the prototype doesn't write `settings.json`).
+starts with `SearchFilter::usual()`; nothing is remembered between runs yet (`LastSearch` is kept in settings.json
+untouched — round А2 restores it).
 Threads post `finder::Found` into the window's own inbox, drained by its `deliver`; an answer whose `generation`
 (`preview_generation`) isn't current is dropped — a new search, «Показать ещё» and `use_client` (`forget_found`) start a
 new one. The directories are read on the window's first show (layer 3.3, below). Preview = description +
@@ -348,12 +361,14 @@ read-only board refuses («Доска только для чтения: …») a
   as path-blocked (`is_path_blocked`); a failed attachment's full error is kept for the Landed text (`file_errors`, also
   «папка вложений не читается: …»); seam `Options.list_files` (an unreadable attachments folder).
 - The app (`src/autoexport.rs` = `MainViewModel.AutoExport.cs`, window-free; checks `tests/autoexport_app.rs`, its one
-  window test runs its sections under `catch_unwind`): **the mark lives in `autoexport-rs.json` next to the exe** (one
-  app at a time — the user, 2026-11-26: settings.json isn't written, C#'s mark isn't read; folder as typed, account key,
-  reach, RFC 3339 time, ids; written atomically on the first pass — a week back, before any request — and when it
-  moved); `AutoExport::new` forgets it for another folder (`same_folder`), account (`account_key`) or a reach it doesn't
-  serve, and removes the file when the setting is off — but not when settings.json wasn't read (app.rs passes no
-  journal then: defaults aren't «switched off»); `can_run` = on, minutes > 0, a client, a writable board;
+  window test runs its sections under `catch_unwind`): **the mark lives in settings.json** since rust-0.15.0 — C#'s
+  `AutoExportSince/Seen/Dir/MarkReach` (null reach = Mine), tied to `AutoSyncAccount` as in C#; the pass runs on a
+  worker thread with a Settings clone and never writes settings.json: `keep_mark` keeps the new mark for
+  `take_unsent()`, the window posts it (`Message::AutoExport { line, mark }`) and the UI thread puts it into
+  `State.settings` and saves (`save_settings` — the one writer); `AutoExport::new` ignores a mark of another folder
+  (`same_folder`) or a reach it doesn't serve. The old `autoexport-rs.json` is read once at start (`read_mark`,
+  `move_mark`: this account, same folder and reach, not over a settings.json mark of the same folder and reach with an
+  equal or later `since`) and deleted; `can_run` = on, minutes > 0, a client, a writable board;
   `pass`/`pass_at(now, lapse)`: folder and `.gitignore` before any request, «who am I» once per run, statuses unless
   All, `run_pass`, the rest/not-mine/failures between passes, the given-up log lines, the state line («база знаний:
   HH:mm, …» — HH:mm at the pass's end, `now + lapse`) and «не удалось» logged once per distinct error. Window
@@ -390,17 +405,18 @@ read-only board refuses («Доска только для чтения: …») a
 - `news.rs` (checks `tests/autosync_news.rs`, parity tables `autosync-one-line`, `autosync-who-now`): one notification per
   pass, sections and texts as `NotifyChanges`; `state_line` = `ShowAutoSyncState`. Deliberate difference: `one_line`
   drops a character that doesn't fit whole (C# cuts a surrogate pair in half).
-- `skip.rs` (checks `tests/autosync_skip.rs`, `tests/settings.rs` + table `settings-autosync`): the «don't bring back»
-  list in the prototype's own `autosync-rs.json` (`{account, skip}`, atomic); at start the **union** of it and
-  settings.json's `AutoSyncSkipIds` (same or unrecorded account) — the apps run in turn, and a card deleted in
-  TicketBoard.exe would otherwise come back here; another account → `AssignedToMe` forgotten, once: not when
-  settings.json's `AutoSyncAccount` is already this one (TicketBoard.exe switched and forgot itself), and `start_skip`
-  rewrites the own file under this account at once (no list yet → the first pass writes it). Not read when settings.json
-  was unreadable (defaults aren't another account).
+- `skip.rs` (checks `tests/autosync_skip.rs`, `tests/autosync_app.rs` — the 18-row table of the old start's decisions,
+  `tests/settings.rs` + table `settings-autosync`): the «don't bring back» list is settings.json's `AutoSyncSkipIds`
+  (sorted; null = auto-sync never ran for this account) since rust-0.15.0. At start (`app/autosync.rs` `start_state`):
+  `move_over` — the old own `autosync-rs.json` of this account is united with settings.json's list (stamp null or this
+  account) and the stamp set; then `apply_account` = C#'s `ApplySettings` rule (another stamp → skip null, mark
+  forgotten, «была моей» cleared, stamp = this account); export off → mark forgotten; one save if anything changed; the
+  own files are deleted only with a URL and a save that worked or wasn't needed (else they stay: the next start
+  retries). Nothing is moved or forgotten with no URL, an unread settings.json or a read-only board.
 - The window (`src/app/autosync.rs`, checks `tests/autosync_app.rs` — one window test, 57 sections under `catch_unwind`;
   its fake server answers in parallel, `common::route_parallel`, so a held history reply doesn't stop the pass):
   `auto_every` (the timer exists when sync or export can run), `auto_tick` (sync, then — after its apply — the export;
-  sync can't run or is busy → the export at once), `auto_sync_now`; the apply writes errors.log and `autosync-rs.json`,
+  sync can't run or is busy → the export at once), `auto_sync_now`; the apply writes errors.log and settings.json (`save_skip`),
   redraws only the changed cards unless something moved, sets the title's `sync-state`; `changed()` recomputes the state
   line after every edit (moves, «Оставить», F5). The notification goes through `State.sync.notify` (main.rs:
   `notify::show`; checks: `use_notify`); its click = the last one's (`Click::MoveClosed` → the F5 question for those still

@@ -46,7 +46,7 @@ cargo build --release              # exe: target/release/ticketboard-rs(.exe)
   `tests/download.rs`, `tests/export_attachments.rs`, таблицы сверки `settings-attachments`, `attachment-html`,
   `redirect-path`, `export-files-note`, `export-progress-bytes`.
 - Автовыгрузка закрытых и зеркало (слой 4, шаг 5): правила — `src/export/closed.rs` (`ClosedExport.cs`), заход —
-  `src/export/pass.rs` (`RunAsync`), между заходами, файл отметки `autoexport-rs.json` рядом с exe и строка трея —
+  `src/export/pass.rs` (`RunAsync`), между заходами, отметка (с 0.15.0 — в `settings.json`, как у C#) и строка трея —
   `src/autoexport.rs` (`MainViewModel.AutoExport.cs`), таймер и подсказка трея — `src/app.rs`, `src/main.rs`; очередь
   записи (одна выгрузка за раз) и учёт по заявкам — `src/export/run.rs`. Проверки — `tests/autoexport_rules.rs`,
   `tests/autoexport_pass.rs`, `tests/autoexport_app.rs`, `tests/export_turn.rs`, таблицы сверки `autoexport-*`,
@@ -55,11 +55,13 @@ cargo build --release              # exe: target/release/ticketboard-rs(.exe)
   (`src/autosync/read.rs`: мои открытые, выпавшие по одной — не больше 20 за заход, переписка, чей `Changed` сдвинулся, —
   не больше 10), одно применение в потоке окна (`src/autosync/apply.rs`: статусы, новые во «Входящие», закрытые, снова
   открытые, переданные, бейдж, ответ инициатора, лог по разу); тексты уведомления и строка заголовка —
-  `src/autosync/news.rs`; список «не возвращать на доску» — `src/autosync/skip.rs` (`autosync-rs.json` рядом с exe +
-  то, что записал TicketBoard.exe); окно — `src/app/autosync.rs` (один таймер с автовыгрузкой, уведомление и щелчок,
+  `src/autosync/news.rs`; список «не возвращать на доску» — `src/autosync/skip.rs` (с 0.15.0 — `AutoSyncSkipIds` в
+  `settings.json`, как у C#; прежний `autosync-rs.json` переносится один раз); окно — `src/app/autosync.rs` (один таймер с автовыгрузкой, уведомление и щелчок,
   «прочитано»), уведомление Windows — `src/notify.rs`. Проверки — `tests/autosync_*.rs`, `tests/notify.rs`, таблицы
   сверки `autosync-one-line`, `autosync-who-now`, `settings-autosync`.
-- `src/settings.rs` — `settings.json` (с комментариями и висячими запятыми, как `AppSettings`).
+- `src/settings.rs` — `settings.json`, как `AppSettings`: чтение (с комментариями и висячими запятыми; нет файла,
+  испорчен, не прочитан — правила и тексты C#) и с 0.15.0 запись — все поля C# на месте, незнакомые тоже, пароль как
+  был. `src/startup.rs` — порядок запуска (мьютекс, проба записи в папку, `tickets.json`), как `App.OnStartup`.
 - `src/dpapi.rs` — пароль: DPAPI CurrentUser, без энтропии, base64.
 - `src/intraservice/` — клиент Интрасервиса (слой 1, перенос `HttpIntraserviceClient`): `mod.rs` — типы и запросы
   (карточка, страница истории, пользователь, статусы, «Проверить», список по отбору, «мои открытые»), журнал `Log`,
