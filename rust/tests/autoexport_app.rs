@@ -21,15 +21,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use ticketboard::autoexport::{
-    AutoExport, FIRST_PASS, MARK_FILE, SavedMark, account_key, next_pass_in, read_mark, same_folder, tray_tip, write_mark,
-};
+use ticketboard::autoexport::{AutoExport, FIRST_PASS, MARK_FILE, SavedMark, account_key, next_pass_in, read_mark, same_folder, tray_tip};
 use ticketboard::export::closed::ExportReach;
 use ticketboard::export::run::{Options, Turn, export_rows};
 use ticketboard::export::{AttachmentScope, Context};
 use ticketboard::intraservice::{Client, Date, Found, User};
 use ticketboard::rules::ClosedNames;
-use ticketboard::settings::Settings;
+use ticketboard::settings::{Settings, read_settings};
 
 // ---------- время и номера ----------
 
@@ -568,8 +566,25 @@ impl Env {
     }
 
     /// Автовыгрузка доски, что пишется: журнал — в папке данных.
+    /// Как запуск: отметку программа берёт из `settings.json`, что лежит в папке (прошлый заход, C# или `put`), остальные
+    /// настройки — те, что у проверки.
     fn export(&self) -> AutoExport {
-        AutoExport::new(&self.settings, self.data.path(), Some(self.data.path().to_path_buf()))
+        let mut settings = self.settings.clone();
+        if self.data.join("settings.json").exists() {
+            let disk = read_settings(self.data.path()).0;
+            settings.auto_export_since = disk.auto_export_since;
+            settings.auto_export_seen = disk.auto_export_seen;
+            settings.auto_export_dir = disk.auto_export_dir;
+            settings.auto_export_mark_reach = disk.auto_export_mark_reach;
+        }
+        AutoExport::new(&settings, self.data.path(), Some(self.data.path().to_path_buf()))
+    }
+
+    /// Отметка, что стояла до запуска: записана в `settings.json` вместе с остальными настройками проверки.
+    fn put(&self, mark: &Mark) {
+        let mut settings = self.settings.clone();
+        put_mark(&mut settings, mark);
+        settings.save(self.data.path()).unwrap();
     }
 
     fn pass(&self, ax: &mut AutoExport, at: Date) -> Option<String> {
@@ -587,8 +602,9 @@ impl Env {
         text.split("\n\n").filter(|b| !b.trim().is_empty()).map(|b| b.split_once("] ").map_or(b, |(_, t)| t).to_string()).collect()
     }
 
-    fn mark(&self) -> Option<SavedMark> {
-        read_mark(self.data.path())
+    /// Отметка в `settings.json` (поля C# `AutoExportSince`, `AutoExportSeen`, `AutoExportDir`, `AutoExportMarkReach`).
+    fn mark(&self) -> Option<Mark> {
+        mark_in(self.data.path())
     }
 
     /// Файл заявки в базе знаний (по умолчанию — `knowledge` рядом с данными).
@@ -620,13 +636,37 @@ impl Env {
     }
 }
 
-fn account_of(settings: &Settings) -> String {
-    account_key(settings)
+/// Отметка автовыгрузки, как её хранит C# в `settings.json`: время, номера минуты, папка как в настройках, охват (null — «мои»).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Mark {
+    folder: String,
+    reach: ExportReach,
+    since: Date,
+    seen: Vec<i32>,
+}
+
+/// Отметка из `settings.json` в папке; нет `AutoExportSince` — отметки нет.
+fn mark_in(dir: &Path) -> Option<Mark> {
+    let s = read_settings(dir).0;
+    Some(Mark {
+        folder: s.auto_export_dir.unwrap_or_default(),
+        reach: s.auto_export_mark_reach.unwrap_or(ExportReach::Mine),
+        since: s.auto_export_since?,
+        seen: s.auto_export_seen.unwrap_or_default(),
+    })
+}
+
+/// Поставить отметку в настройки (как будто её записал C# или прошлый заход).
+fn put_mark(settings: &mut Settings, mark: &Mark) {
+    settings.auto_export_since = Some(mark.since);
+    settings.auto_export_seen = Some(mark.seen.clone());
+    settings.auto_export_dir = Some(mark.folder.clone());
+    settings.auto_export_mark_reach = Some(mark.reach);
 }
 
 /// Отметка на диске, как её пишет заход в папку по умолчанию.
-fn saved(env: &Env, since: Date, seen: &[i32]) -> SavedMark {
-    SavedMark { folder: String::new(), account: account_of(&env.settings), reach: ExportReach::Mine, since, seen: seen.to_vec() }
+fn saved(_env: &Env, since: Date, seen: &[i32]) -> Mark {
+    Mark { folder: String::new(), reach: ExportReach::Mine, since, seen: seen.to_vec() }
 }
 
 /// Итог без «за N с»: сколько длился заход — у каждой машины своё (его вес — `tray_line_says_how_long_a_slow_pass_took`).
@@ -726,28 +766,28 @@ fn the_same_folder_is_compared_by_full_path_without_case_and_trailing_separator(
 // =====================================================================================================================
 
 #[test]
-fn the_mark_file_round_trips_with_rfc3339_time_and_is_written_atomically() {
-    // решение карточки: autoexport-rs.json — папка как в настройках, учётная запись, охват, время (RFC 3339 со смещением), номера
-    let dir = Tmp::new("mark-round");
-    let mark = SavedMark {
-        folder: "D:\\Знания".into(),
-        account: "https://hd|me".into(),
-        reach: ExportReach::All,
-        since: at(2026, 11, 25, 10, 0, 7),
-        seen: vec![3, 5],
-    };
-    assert_eq!(read_mark(dir.path()), None, "файла ещё нет — отметки нет");
-    write_mark(dir.path(), &mark).unwrap();
-    assert_eq!(read_mark(dir.path()), Some(mark.clone()));
-    let text = fs::read_to_string(dir.join(MARK_FILE)).unwrap();
-    let stamp = at(2026, 11, 25, 10, 0, 7).to_rfc3339();
-    assert!(text.contains(&stamp), "время — RFC 3339 со смещением: {text} ({stamp})");
-    let newer = SavedMark { reach: ExportReach::Closed, seen: vec![], since: at(2026, 11, 26, 9, 30, 0), ..mark };
-    write_mark(dir.path(), &newer).unwrap();
-    assert_eq!(read_mark(dir.path()), Some(newer), "вторая запись заменяет первую");
-    let names: Vec<String> = fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    assert_eq!(names, [MARK_FILE], "временных файлов не осталось: запись атомарная");
+fn the_old_mark_file_is_read_as_it_was_written() {
+    // до А1-2 прототип писал `autoexport-rs.json` сам: папка как в настройках, учётная запись, охват, время (RFC 3339 со
+    // смещением), номера; перенос при запуске читает его в прежнем виде
+    let dir = Tmp::new("mark-old");
     assert_eq!(MARK_FILE, "autoexport-rs.json");
+    assert_eq!(read_mark(dir.path()), None, "файла ещё нет — отметки нет");
+    let stamp = at(2026, 11, 25, 10, 0, 7).to_rfc3339();
+    fs::write(
+        dir.join(MARK_FILE),
+        format!(r#"{{"folder": "D:\\Знания", "account": "https://hd|me", "reach": "All", "since": "{stamp}", "seen": [3, 5]}}"#),
+    )
+    .unwrap();
+    assert_eq!(
+        read_mark(dir.path()),
+        Some(SavedMark {
+            folder: "D:\\Знания".into(),
+            account: "https://hd|me".into(),
+            reach: ExportReach::All,
+            since: at(2026, 11, 25, 10, 0, 7),
+            seen: vec![3, 5]
+        })
+    );
 }
 
 #[test]
@@ -807,7 +847,7 @@ fn a_read_only_board_runs_no_export_at_all() {
     let mut ax = AutoExport::new(&env.settings, env.data.path(), None);
     assert_eq!(env.pass(&mut ax, now()), None);
     assert_eq!(env.requests(), 0);
-    assert!(!env.data.join(MARK_FILE).exists() && !env.data.join("knowledge").exists() && env.log().is_empty());
+    assert!(!env.data.join("settings.json").exists() && !env.data.join("knowledge").exists() && env.log().is_empty());
 }
 
 // =====================================================================================================================
@@ -832,19 +872,31 @@ fn the_first_pass_keeps_the_start_mark_before_any_request_and_a_failing_pass_doe
 
 #[test]
 fn a_good_pass_exports_says_so_and_moves_the_mark_in_its_own_file_only() {
-    // C# 3: отметка — изменение последней разобранной и номера её минуты; прототип держит её в autoexport-rs.json, а settings.json
-    // не трогает (решение «одно приложение за раз»); строка итога — «база знаний: 12:00, выгружено 2»
+    // C# 3: отметка — изменение последней разобранной и номера её минуты; с А1-2 она лежит в `settings.json`, как у C# (`KeepMark`:
+    // `AutoExportSince/Seen/Dir/MarkReach`, и только они); своего autoexport-rs.json больше нет; строка итога — «база знаний: 12:00,
+    // выгружено 2»
     let env = Env::new("good-pass", vec![T::mine(1).at(t0()), T::mine(2).at(t0() + min(1))]);
     let mut ax = env.export();
     let line = env.line(&mut ax, now());
     assert_eq!(plain(&line), "база знаний: 12:00, выгружено 2", "время — по часам захода");
     assert!(env.file(1).is_some() && env.file(2).is_some(), "обе выгружены");
     assert_eq!(env.mark(), Some(saved(&env, t0() + min(1), &[2])), "отметка — на последней, с номерами её минуты");
-    assert!(!env.data.join("settings.json").exists(), "settings.json не создан и не правился");
+    let json: serde_json::Value = serde_json::from_str(&fs::read_to_string(env.data.join("settings.json")).unwrap_or_default())
+        .unwrap_or_else(|e| panic!("отметка — в settings.json, его нет или он не разбирается: {e}"));
+    assert_eq!(json["AutoExportSeen"], serde_json::json!([2]), "номера минуты отметки");
+    assert_eq!(json["AutoExportDir"], serde_json::json!(""), "папка по умолчанию — пустая строка, не null");
+    assert_eq!(json["AutoExportMarkReach"], serde_json::json!("Mine"), "охват — именем C#");
+    assert_eq!(
+        chrono::DateTime::parse_from_rfc3339(json["AutoExportSince"].as_str().unwrap_or_default()).ok(),
+        Some(t0() + min(1)),
+        "время отметки — RFC 3339"
+    );
+    assert_eq!(json["AutoSyncAccount"], serde_json::Value::Null, "`KeepMark` учётную запись не записывает — её ставит `ApplySettings`");
+    assert_eq!(json["IntraserviceLogin"], serde_json::json!("me"), "остальные поля настроек записаны как были");
     let mut names: Vec<String> =
         fs::read_dir(env.data.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     names.sort();
-    assert_eq!(names, ["autoexport-rs.json", "knowledge"], "в папке данных — только своя отметка и база знаний");
+    assert_eq!(names, ["knowledge", "settings.json"], "в папке данных — settings.json и база знаний, своего файла отметки нет");
     assert!(env.log().is_empty(), "удачный заход в лог не пишет");
 }
 
@@ -856,9 +908,12 @@ fn a_second_pass_without_news_asks_only_the_list_and_the_statuses_and_says_so() 
     env.line(&mut ax, now());
     let (lists, spent, users, statuses) =
         (env.fake.lists().len(), env.fake.spent(), env.fake.count("/api/user"), env.fake.count("/api/taskstatus"));
+    let settings_before = fs::read(env.data.join("settings.json")).unwrap_or_default();
+    assert!(!settings_before.is_empty(), "отметка первого захода — в settings.json");
     assert_eq!(users, 1);
     let line = env.line(&mut ax, now() + min(5));
     assert_eq!(line, "база знаний: 12:05, новых нет");
+    assert_eq!(fs::read(env.data.join("settings.json")).unwrap(), settings_before, "отметка не сдвинулась — settings.json не переписан");
     assert_eq!(env.fake.spent(), spent, "ни карточек, ни историй, ни файлов");
     assert_eq!(env.fake.lists().len(), lists + 1, "один список");
     assert_eq!(env.fake.count("/api/taskstatus"), statuses + 1, "справочник статусов — каждым заходом");
@@ -883,10 +938,10 @@ fn a_restart_goes_on_from_the_saved_mark_and_only_new_tickets_are_exported() {
 }
 
 /// Отметка, записанная раньше, чужая в одном из трёх: папка, учётная запись, охват; заход с ней.
-fn pass_with_old_mark(tag: &str, mark: impl FnOnce(&Env) -> SavedMark, tune: impl FnOnce(&mut Settings)) -> (Env, String) {
+fn pass_with_old_mark(tag: &str, mark: impl FnOnce(&Env) -> Mark, tune: impl FnOnce(&mut Settings)) -> (Env, String) {
     let mut env = Env::new(tag, vec![]);
     let old = mark(&env);
-    write_mark(env.data.path(), &old).unwrap();
+    env.put(&old);
     tune(&mut env.settings);
     let mut ax = env.export();
     env.line(&mut ax, now());
@@ -894,7 +949,7 @@ fn pass_with_old_mark(tag: &str, mark: impl FnOnce(&Env) -> SavedMark, tune: imp
     (env, since)
 }
 
-fn old_mark(env: &Env) -> SavedMark {
+fn old_mark(env: &Env) -> Mark {
     saved(env, at(2026, 11, 25, 10, 0, 30), &[5])
 }
 
@@ -911,16 +966,9 @@ fn a_mark_of_another_folder_is_forgotten_and_the_new_pass_starts_a_week_back_int
     let folder = other.display().to_string();
     let (env, since) = pass_with_old_mark("mark-folder", old_mark, |s| s.knowledge_dir = folder.clone());
     assert_eq!(since, WEEK_BACK);
-    let kept = env.mark().unwrap();
+    let kept = env.mark().expect("отметка записана в settings.json");
     assert_eq!((kept.folder.as_str(), kept.since, kept.seen.clone()), (folder.as_str(), at(2026, 11, 19, 12, 0, 0), vec![]));
     let _ = fs::remove_dir_all(other);
-}
-
-#[test]
-fn a_mark_of_another_account_is_forgotten() {
-    let (env, since) = pass_with_old_mark("mark-account", old_mark, |s| s.login = "other".into());
-    assert_eq!(since, WEEK_BACK);
-    assert_eq!(env.mark().unwrap().account, account_key(&env.settings), "в файле — новая учётная запись");
 }
 
 #[test]
@@ -928,13 +976,17 @@ fn a_mark_of_a_narrower_reach_is_forgotten_and_a_wider_one_is_kept() {
     // C# `MarkServes` (MirrorCheck 5, 6, 8): шире отметки — заново с недели назад; уже — отметка та же
     let (_env, since) = pass_with_old_mark("mark-wider-reach", old_mark, |s| s.auto_export_reach = ExportReach::Closed);
     assert_eq!(since, WEEK_BACK, "отметка «моих» не годится для «всех закрытых»");
-    let closed = |env: &Env| SavedMark { reach: ExportReach::Closed, ..old_mark(env) };
+    let closed = |env: &Env| Mark { reach: ExportReach::Closed, ..old_mark(env) };
     let (env, since) = pass_with_old_mark("mark-narrower-reach", closed, |_| {});
     assert_eq!(since, MARK_KEPT, "отметка «всех закрытых» годится для «моих»");
-    assert_eq!(env.mark().unwrap().reach, ExportReach::Closed, "ничего не сдвинулось — файл не переписан");
+    assert_eq!(
+        env.mark().expect("отметка записана в settings.json").reach,
+        ExportReach::Closed,
+        "ничего не сдвинулось — файл не переписан"
+    );
     let (_env, since) = pass_with_old_mark(
         "mark-all-reach",
-        |env| SavedMark { reach: ExportReach::All, ..old_mark(env) },
+        |env| Mark { reach: ExportReach::All, ..old_mark(env) },
         |s| s.auto_export_reach = ExportReach::Closed,
     );
     assert_eq!(since, MARK_KEPT, "«все заявки» годится для «всех закрытых»");
@@ -948,16 +1000,19 @@ fn the_default_folder_travels_with_the_exe_and_a_full_path_with_a_slash_is_the_s
     // той же папки, с косой на конце, — та же папка
     let env = Env::new("moved", vec![T::mine(1).at(t0())]);
     env.line(&mut env.export(), now());
-    assert_eq!(env.mark().unwrap().folder, "", "папка по умолчанию — пустая строка, как в настройках");
+    assert_eq!(env.mark().expect("отметка записана в settings.json").folder, "", "папка по умолчанию — пустая строка, как в настройках");
     let moved = Tmp::new("moved-exe");
-    fs::copy(env.data.join(MARK_FILE), moved.join(MARK_FILE)).unwrap();
-    let mut ax = AutoExport::new(&env.settings, moved.path(), Some(moved.path().to_path_buf()));
+    assert!(env.data.join("settings.json").exists(), "отметка записана в settings.json");
+    fs::copy(env.data.join("settings.json"), moved.join("settings.json")).unwrap();
+    let moved_settings = read_settings(moved.path()).0;
+    let mut ax = AutoExport::new(&moved_settings, moved.path(), Some(moved.path().to_path_buf()));
     let line = env.line(&mut ax, now() + min(5));
     assert_eq!(env.since(), MARK_KEPT, "перенесли — отметка не сброшена");
     assert_eq!(line, "база знаний: 12:05, новых нет");
     // полным путём с косой на конце — тоже
     let mut env = Env::new("full-path", vec![]);
-    write_mark(env.data.path(), &old_mark(&env)).unwrap();
+    let old = old_mark(&env);
+    env.put(&old);
     env.settings.knowledge_dir = format!("{}/", env.data.join("knowledge").display());
     env.line(&mut env.export(), now());
     assert_eq!(env.since(), MARK_KEPT, "полный путь той же папки — отметка не сброшена");
@@ -970,20 +1025,20 @@ fn the_folder_is_kept_in_the_mark_as_typed_without_the_edge_spaces() {
     let typed = format!("{}/моя база", env.data.path().display());
     env.settings.knowledge_dir = format!("  {typed}  ");
     env.line(&mut env.export(), now());
-    assert_eq!(env.mark().unwrap().folder, typed);
+    assert_eq!(env.mark().expect("отметка записана в settings.json").folder, typed);
     assert!(env.file_in(Path::new(&typed), 1).is_some(), "выгружено в эту папку");
 }
 
 #[test]
 fn a_mark_that_cannot_be_saved_is_logged_and_the_mark_in_memory_stays_right() {
-    // решение карточки: write не вышел — «Не удалось сохранить autoexport-rs.json: …» в лог; в памяти верно — до следующего раза
+    // C# `KeepMark`: `LogSaveError` — «Не удалось сохранить settings.json: …» в лог; в памяти верно — до следующего раза
     let env = Env::new("mark-unsaved", vec![T::mine(1).at(t0())]);
-    fs::create_dir(env.data.join(MARK_FILE)).unwrap(); // на месте файла папка: подмена не выйдет
+    fs::create_dir(env.data.join("settings.json")).unwrap(); // на месте файла папка: подмена не выйдет
     let mut ax = env.export();
     let line = env.line(&mut ax, now());
     assert_eq!(plain(&line), "база знаний: 12:00, выгружено 1", "заход прошёл, сколько бы ни не писалась отметка");
     let log = env.log();
-    assert!(!log.is_empty() && log.iter().all(|l| l.starts_with("Не удалось сохранить autoexport-rs.json: ")), "в логе: {log:?}");
+    assert!(!log.is_empty() && log.iter().all(|l| l.starts_with("Не удалось сохранить settings.json: ")), "в логе: {log:?}");
     env.fake.put(T::mine(2).at(t0() + min(1)));
     let line = env.line(&mut ax, now() + min(5));
     assert_eq!(env.since(), MARK_KEPT, "отметка в памяти — за первой заявкой, не с недели назад");
@@ -1414,30 +1469,8 @@ fn a_restart_forgets_the_rest_of_the_mirror() {
 // Раунд 4.5, карточка 4.5-4: что нашли четыре разбора (P1, P2, P5, T2, T3, T4)
 // =====================================================================================================================
 
-#[test]
-fn a_start_with_the_export_switched_off_forgets_the_mark_and_a_later_start_begins_a_week_back() {
-    // C# `MainViewModel.cs` 124–129: `if (!AutoExportClosed && AutoExportSince is not null) { ForgetExport(); Save }` — выключили, а
-    // потом включили: неделя назад, а не с прежней отметки, до которой выгрузка давно отстала
-    let env = Env::new("forget-off", vec![T::mine(1).at(t0())]);
-    write_mark(env.data.path(), &old_mark(&env)).unwrap();
-    assert!(env.mark().is_some(), "отметка до запуска есть");
-    let off = Settings { auto_export_closed: false, ..env.settings.clone() };
-    let _off = AutoExport::new(&off, env.data.path(), Some(env.data.path().to_path_buf()));
-    assert_eq!(env.mark(), None, "запуск с выключенной автовыгрузкой отметку забыл: файла нет или в нём нет отметки");
-    let mut on = env.export();
-    env.line(&mut on, now());
-    assert_eq!(env.since(), WEEK_BACK, "включили — заход начинается неделей назад");
-}
-
-#[test]
-fn a_read_only_board_with_the_export_switched_off_leaves_the_mark_file_alone() {
-    // «прототип нигде ничего не пишет, пока доска только для чтения»: забыть отметку — значит стереть файл, а этого он не делает
-    let env = Env::new("forget-off-ro", vec![]);
-    write_mark(env.data.path(), &old_mark(&env)).unwrap();
-    let off = Settings { auto_export_closed: false, ..env.settings.clone() };
-    let _ax = AutoExport::new(&off, env.data.path(), None);
-    assert_eq!(env.mark(), Some(old_mark(&env)), "файл отметки не тронут");
-}
+// С А1-2 «выключили выгрузку — отметка забыта» делает запуск окна (`ApplySettings`), а не `AutoExport::new`: проверки — в
+// `autosync_app.rs` («выгрузка выключена — отметка забыта и записана», «только чтение — ничего не пишется»).
 
 #[test]
 fn the_time_in_the_state_line_is_the_end_of_the_pass_and_the_failed_one_too() {
@@ -1486,15 +1519,13 @@ fn a_pass_of_mine_that_moved_the_mark_writes_its_own_reach_over_a_wider_one() {
     // C# MirrorCheck 5 («отметка — с охватом …»): отметка зеркала, а настройка — «мои»: заход годен (охват отметки шире), но сдвинул
     // её только по моим — в файле теперь охват «мои» и новое время; зеркало записывает свой охват так же
     let mut env = Env::new("mark-reach-mine", vec![T::mine(3).at(t0() + min(2))]);
-    let closed = SavedMark { reach: ExportReach::Closed, ..old_mark(&env) };
-    write_mark(env.data.path(), &closed).unwrap();
+    env.put(&Mark { reach: ExportReach::Closed, ..old_mark(&env) });
     env.line(&mut env.export(), now());
     assert_eq!(env.mark(), Some(saved(&env, t0() + min(2), &[3])), "охват — «мои», время и номера — нового захода");
     env.settings.auto_export_reach = ExportReach::Closed;
-    let old = SavedMark { reach: ExportReach::Mine, ..old_mark(&env) };
-    write_mark(env.data.path(), &old).unwrap(); // для «зеркала» отметка «мои» не годится — заново, и охват — «зеркало»
+    env.put(&Mark { reach: ExportReach::Mine, ..old_mark(&env) }); // для «зеркала» отметка «мои» не годится — заново, и охват — «зеркало»
     env.line(&mut env.export(), now());
-    let kept = env.mark().unwrap();
+    let kept = env.mark().expect("отметка записана в settings.json");
     assert_eq!((kept.reach, kept.since, kept.seen), (ExportReach::Closed, t0() + min(2), vec![3]), "охват зеркала — в файле");
 }
 
@@ -1617,7 +1648,12 @@ fn the_tick_runs_a_pass_and_the_line_lands_in_the_tray_tip(jobs: &common::window
     // хозяин: заход держит карточку, пока тик не повторят
     let (app, dir) = window_env("win-owner", true, true, &fake);
     assert_eq!(app.tray_tip(), HEAD, "до захода в подсказке — только заголовок");
-    let (board, settings) = (fs::read(dir.join("tickets.json")).unwrap(), fs::read(dir.join("settings.json")).unwrap());
+    let account = account_key(&Settings { base_url: fake.url.clone(), login: "me".into(), ..Settings::default() });
+    let json = |dir: &Tmp| -> serde_json::Value { serde_json::from_str(&fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap() };
+    let (board, settings) = (fs::read(dir.join("tickets.json")).unwrap(), json(&dir));
+    // запуск записал учётную запись (C# `ApplySettings`: адрес задан), отметки ещё нет
+    assert_eq!(settings["AutoSyncAccount"], serde_json::json!(account), "запуск записал учётную запись в settings.json");
+    assert_eq!(settings["AutoExportSince"], serde_json::Value::Null, "отметки до захода нет");
     fake.switch(|sw| sw.hold_card = 1);
     assert!(app.auto_export_now(), "первый тик начал заход");
     wait_until("заход дошёл до карточки", || fake.cards(1) > 0);
@@ -1629,15 +1665,27 @@ fn the_tick_runs_a_pass_and_the_line_lands_in_the_tray_tip(jobs: &common::window
     let tip = app.tray_tip();
     let line = tip.strip_prefix(&format!("{HEAD}\nбаза знаний: ")).unwrap_or_else(|| panic!("подсказка: {tip}"));
     assert!(plain(line).ends_with(", выгружено 1"), "{tip}");
-    assert!(dir.join("kb").exists() && dir.join(MARK_FILE).exists(), "база знаний и своя отметка");
+    assert!(dir.join("kb").exists() && !dir.join(MARK_FILE).exists(), "база знаний есть, своего файла отметки нет");
     assert_eq!(fake.lists().len(), 1, "один заход: тик во время захода, выключенная и только читаемая доски — ничего не спрашивали");
     assert_eq!(fs::read(dir.join("tickets.json")).unwrap(), board, "доска не тронута");
-    assert_eq!(fs::read(dir.join("settings.json")).unwrap(), settings, "settings.json не тронут");
+    let after = json(&dir);
+    assert!(after["AutoExportSince"].is_string(), "отметка — в settings.json: {after}");
+    for (name, value) in settings.as_object().unwrap() {
+        if !name.starts_with("AutoExport") || name == "AutoExportClosed" || name == "AutoExportReach" {
+            assert_eq!(&after[name], value, "поле {name} не тронуто");
+        }
+    }
     assert!(!app.dirty());
     for (what, app, dir) in [("выключена", &off, &off_dir), ("только чтение", &read_only, &ro_dir)] {
         assert_eq!(app.tray_tip(), HEAD, "{what}: подсказка прежняя");
         assert!(!dir.join(MARK_FILE).exists() && !dir.join("kb").exists(), "{what}: ничего не записано");
+        assert_eq!(json(dir)["AutoExportSince"], serde_json::Value::Null, "{what}: отметки в settings.json нет");
     }
+    assert_eq!(json(&off_dir)["AutoSyncAccount"], serde_json::json!(account), "выключена, но запись своя: учётная запись записана");
+    assert!(
+        !fs::read_to_string(ro_dir.join("settings.json")).unwrap().contains("AutoSyncAccount"),
+        "доска только для чтения: settings.json не переписан"
+    );
 }
 
 type Section = (&'static str, fn(&common::window::Jobs));
@@ -1652,7 +1700,7 @@ fn window_sections(jobs: &common::window::Jobs) {
         ("итог захода доходит до подсказки трея", tray_sink_gets_the_tip),
         ("период таймера автовыгрузки", timer_period_follows_the_settings),
         ("«Остановить» останавливает идущий заход", stop_ends_a_running_pass),
-        ("settings.json не прочитан — отметка цела", an_unread_settings_file_keeps_the_mark),
+        ("settings.json не прочитан — прежние файлы целы", an_unread_settings_file_leaves_the_old_files_alone),
     ];
     let mut failed = Vec::new();
     for (what, check) in sections {
@@ -1716,27 +1764,33 @@ fn stop_ends_a_running_pass(jobs: &common::window::Jobs) {
     assert_eq!(app.tray_tip(), HEAD, "остановленный заход итога не пишет");
     let written = markdown_files(&dir.join("kb/tickets"));
     assert!(written.is_empty(), "ни одного файла заявки: {written:?}");
-    let mark = read_mark(dir.path()).expect("отметка начала записана до запросов");
+    let mark = mark_in(dir.path()).expect("отметка начала записана до запросов — в settings.json");
     assert_eq!(mark.since.date_naive(), (chrono::Local::now() - chrono::Duration::days(7)).date_naive(), "отметка не сдвинулась");
 }
 
-fn an_unread_settings_file_keeps_the_mark(_jobs: &common::window::Jobs) {
-    // settings.json не прочитался (занят, значение, которого прототип не понимает) — настройки по умолчанию, автовыгрузка
-    // выключена, но это не «выключили»: у C# отметка лежит в том же settings.json и остаётся в нём (проверка ведущего 4.5)
-    let dir = Tmp::new("win-unread");
-    fs::write(dir.join("tickets.json"), "[]").unwrap();
-    fs::write(dir.join("settings.json"), r#"{"AutoExportClosed": true, "AutoExportReach": "Everything"}"#).unwrap();
-    let mark = SavedMark {
-        folder: String::new(),
-        account: "https://hd.example.ru|me".into(),
-        reach: ExportReach::Mine,
-        since: chrono::Local::now().fixed_offset() - chrono::Duration::days(10),
-        seen: vec![5],
-    };
-    write_mark(dir.path(), &mark).unwrap();
-    let app = ticketboard::app::App::open(dir.path(), true).unwrap();
-    assert_eq!(app.auto_export_every(), None, "по умолчанию — выключена");
-    assert_eq!(read_mark(dir.path()), Some(mark), "отметка не тронута");
+fn an_unread_settings_file_leaves_the_old_files_alone(_jobs: &common::window::Jobs) {
+    // settings.json не прочитался (занят — на его месте папка; значение, которого прототип не понимает, — испорчен и отложен) —
+    // настройки по умолчанию, автовыгрузка выключена, но это не «выключили»; перенос прежних файлов не делается и ничего не
+    // удаляется: у C# отметка лежит в том же settings.json и остаётся в нём (проверка ведущего 4.5, А1-2)
+    let mark =
+        r#"{"folder": "", "account": "https://hd.example.ru|me", "reach": "Mine", "since": "2026-11-20T10:00:00+00:00", "seen": [5]}"#;
+    let skip = r#"{"account": "https://hd.example.ru|me", "skip": [1, 2]}"#;
+    for (what, unread) in [("испорчен", false), ("не прочитан", true)] {
+        let dir = Tmp::new(&format!("win-unread-{unread}"));
+        fs::write(dir.join("tickets.json"), "[]").unwrap();
+        if unread {
+            fs::create_dir(dir.join("settings.json")).unwrap();
+        } else {
+            fs::write(dir.join("settings.json"), r#"{"AutoExportClosed": true, "AutoExportReach": "Everything"}"#).unwrap();
+        }
+        fs::write(dir.join(MARK_FILE), mark).unwrap();
+        fs::write(dir.join("autosync-rs.json"), skip).unwrap();
+        let app = ticketboard::app::App::open(dir.path(), true).unwrap();
+        assert_eq!(app.auto_export_every(), None, "{what}: по умолчанию — выключена");
+        assert_eq!(fs::read_to_string(dir.join(MARK_FILE)).unwrap(), mark, "{what}: прежняя отметка не тронута и не перенесена");
+        assert_eq!(fs::read_to_string(dir.join("autosync-rs.json")).unwrap(), skip, "{what}: прежние пропуски не тронуты");
+        assert_eq!(mark_in(dir.path()), None, "{what}: в настройки ничего не перенесено");
+    }
 }
 
 /// Все `.md` под папкой, любой глубины (нет папки — нет и файлов).
