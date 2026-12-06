@@ -78,6 +78,27 @@ one `read<T>` behind every «get → parse → unparsed»; the building blocks o
 agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 with a Location; any other 3xx → «ошибка
 сервера (HTTP N)»), `is_page`, `page`, `refusal(…, what)`; `uncounted_first` (count=false, on 400 again counted).
 
+## Stage Р: the Rust app becomes the product (rounds А1 `rust-0.15.0`, А2 `rust-0.16.0`)
+
+- А1 — its own files: `settings.json` read and written as C# (`settings/mod.rs`), the old `*-rs.json` state moved into
+  it, `tickets.json` recovery and the startup order (`startup.rs`, `store.rs`) — see the paragraphs above.
+- А2 — settings at run time. `settings/form.rs` — the form's rules (`Form`, `check`, `http_warning`,
+  `connection_input`, `apply`, `account_changed`; tables `settings-form-*`). `app/settings.rs` + `SettingsWindow` in
+  `ui/board.slint` — the window (C#'s labels and notes without «Запись в Интрасервис» and «Claude»; one instance,
+  `App::show_settings` — toolbar «Настройки» and the tray; Esc/«Отмена» write nothing; «Сохранить»: errors → «Исправьте
+  поля с ошибками», else `form::apply` → `Settings::save` → Err → «Не удалось сохранить: …» and nothing applied, Ok →
+  `apply_settings` and close; «Проверить подключение» on a thread through the client maker, a stale answer — after
+  an edit, a close or a new click (`settings_gen`) — is dropped; seam `use_protector` (DPAPI); `tests/settings_window.rs`).
+  `app/apply.rs` — `App::apply_settings` in `App.ApplySettings`' order (client once — seam `use_client_maker`; «кто я»
+  again; the parser; the account rule — «была моей», skip list, export mark, the search's lists and `LastSearch` ids;
+  hints, ages, filters; the conversation re-read; the export state rebuilt; host callback `on_settings_applied` →
+  main.rs re-arms the timer (15 s), re-registers the hotkey, the http warning); a pass in flight is dropped when its
+  account/sync/export/folder no longer hold (`StillCurrent`/`StillExporting`); `tests/settings_apply.rs`.
+  `tray.rs` — C#'s tray menu model (11 rows; import/F5 greyed only while each runs), the notifications' texts;
+  `autostart.rs` — `HKCU\…\Run` value `TicketBoard` = `"<exe>" --minimized` (Windows registry; the value name is C#'s:
+  one app at a time); `startup::minimized`; main.rs rebuilds the Slint tray menu every 500 ms (Slint 1.18 has no «menu
+  opened»); `tests/tray.rs`. Windows-only, unverified here: the registry, the tray's native menu, the balloons, DPAPI.
+
 ## Notes and gotchas
 
 - **Keys under the Russian layout** (0.9.1, `src/keys.rs`, `tests/keys.rs`): Slint matches Ctrl+V/C/X/A/Z/Y by the key's
@@ -126,8 +147,14 @@ The window — `SearchWindow` in `ui/board.slint` (form on the left; the list, t
 right) and `src/app/finder.rs` (a child module of `app`: it sees `State`). Opened by the toolbar button «Поиск заявок»
 and the tray item (`open-search`: the window as it was; after a quick search, the conditions from before it — `usual`,
 as `_quickMode`) and by Enter in the board's search box (`server-search`: `SearchFilter::quick`, search at once). It
-starts with `SearchFilter::usual()`; nothing is remembered between runs yet (`LastSearch` is kept in settings.json
-untouched — round А2 restores it).
+starts from settings.json's `LastSearch` (since rust-0.16.0, C#'s `SearchFilter` shape — `search.rs` serde: member
+order, `Status` written as a name, read as a name or a number in C#'s order Any 0, Closed 1, Open 2, One 3; nothing
+stored → mine + Closed + 500; tables `search-last-read`, `search-last-write`, `tests/finder_memory.rs`): restored at
+start and on the quick-search reopening, saved after a user search whose resolve succeeded (not the board's Enter;
+«Сбросить» doesn't save); `Finder.wanted` keeps stored ids while the lists aren't loaded; an account change zeroes
+the ids (`search::forget_account_ids`, from `apply_settings`). The export folder (`KnowledgeDir`) is remembered when
+an export gets its writer turn (`export::run::Options.started`), with C#'s notes; «Выбрать…» — `IFileOpenDialog`
+(`FOS_PICKFOLDERS`, Windows), seam `App::use_folder_picker`.
 Threads post `finder::Found` into the window's own inbox, drained by its `deliver`; an answer whose `generation`
 (`preview_generation`) isn't current is dropped — a new search, «Показать ещё» and `use_client` (`forget_found`) start a
 new one. The directories are read on the window's first show (layer 3.3, below). Preview = description +
