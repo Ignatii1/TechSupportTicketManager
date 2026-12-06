@@ -27,18 +27,33 @@ public sealed class TicketStore
 
     public List<Ticket> Load()
     {
+        // вместо файла папка: «файла нет» это не значит — иначе пустая доска затёрла бы дело при первой записи
+        if (Directory.Exists(FilePath)) throw new IOException("tickets.json — папка, а не файл: " + FilePath);
         if (!File.Exists(FilePath)) return new();
         try
         {
-            return JsonSerializer.Deserialize<List<Ticket>>(File.ReadAllText(FilePath), Json) ?? new();
+            return JsonSerializer.Deserialize<List<Ticket>>(ReadText(), Json) ?? new();
         }
         catch (JsonException)
         {
             // Битый файл откладываем в сторону, не затираем — чтобы можно было восстановить руками.
-            File.Move(FilePath, FilePath + $".corrupt-{DateTime.Now:yyyyMMdd-HHmmss}", overwrite: true);
+            try { File.Move(FilePath, FilePath + $".corrupt-{DateTime.Now:yyyyMMdd-HHmmss}", overwrite: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw Unreadable(ex); }
             return new();
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw Unreadable(ex); }
     }
+
+    /// <summary>Антивирус или синхронизация держат файл в момент запуска — подождём немного (как AppSettings).</summary>
+    private string ReadText()
+    {
+        for (var attempt = 1; ; attempt++)
+            try { return File.ReadAllText(FilePath); }
+            catch (IOException) when (attempt < 3) { Thread.Sleep(200); }
+    }
+
+    // причина с именем файла: App.OnStartup покажет её и закроется, а не оставит процесс без окна
+    private IOException Unreadable(Exception ex) => new($"tickets.json не прочитан: {ex.Message}", ex);
 
     public void Save(IReadOnlyCollection<Ticket> tickets)
     {

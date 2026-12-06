@@ -13,7 +13,8 @@ public sealed record CommentDraft(string Text, bool Internal, string Result)
 }
 
 /// <summary>Запись в Интрасервис (этап 8): комментарий из панели — только когда запись разрешена в настройках, после сверки
-/// переписки и предпросмотра. Больше в Интрасервис ничто не пишет: ни автообновление, ни F5, ни выгрузка, ни Claude.</summary>
+/// переписки и предпросмотра; и статус при ручном переносе карточки (0.25.0, тоже по настройке). Больше в Интрасервис ничто
+/// не пишет: ни автообновление, ни F5, ни выгрузка, ни Claude.</summary>
 public sealed partial class MainViewModel
 {
     private readonly Dictionary<int, CommentDraft> _drafts = new();

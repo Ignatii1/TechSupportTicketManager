@@ -11,7 +11,7 @@ MUTANTS = [
      'if (turn.Task.IsCompleted) noted(RememberFolder(dir));',
      'noted(RememberFolder(dir));'),
     ('unsaved folder told as remembered', SEARCHVIEWMODEL,
-     '            note += $"\\nНастройки не сохранились ({ex.Message}): новая папка пока только в памяти — после перезапуска она останется, только если настройки до того сохранятся.";\n',
+     '        if (error.Length > 0)\n            note += $"\\nНастройки не сохранились ({error}): новая папка пока только в памяти — после перезапуска она останется, только если настройки до того сохранятся.";\n',
      ''),
     ('an unchanged file does not count as landed', KNOWLEDGEEXPORT,
      '                Interlocked.Increment(ref job.Unchanged);\n                job.Ready(f.Id);\n',

@@ -209,23 +209,20 @@ public sealed partial class MainViewModel
     /// диска — исключением.</summary>
     private static async Task<string> DownloadToAsync(HttpIntraserviceClient client, AttachmentItem a, string target)
     {
-        string? tmp = null;
+        string? tmp = null;   // скачанный временный: убрать, если дальше что-то не вышло
         try
         {
             // Progress — в поток окна; поздний ход после конца не затирает итог: пишем, только пока занято
             var progress = new Progress<long>(n => { if (a.IsBusy) a.Status = a.Length is long l && l > 0 ? $"скачиваю {n * 100 / l}%" : $"скачиваю {Attachments.Size(n)}"; });
-            var (bytes, _, error) = await KnowledgeExport.Retrying(async () =>
-            {
-                if (tmp is not null) KnowledgeExport.TryDelete(tmp);   // от прошлой попытки
-                tmp = $"{target}.{Random.Shared.Next(0x10000):x4}.tmp";
-                await using var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                return await client.DownloadFileAsync(a.File.Id, stream, ((IProgress<long>)progress).Report, CancellationToken.None,
-                    htmlExpected: Attachments.IsHtml(a.Name));
-            }, r => r.Error, retry: true, CancellationToken.None, e => a.Status = $"повторяю: {HttpIntraserviceClient.Brief(e)}");
+            var (done, bytes, error) = await Attachments.DownloadToTempAsync(target, stream =>
+                client.DownloadFileAsync(a.File.Id, stream, ((IProgress<long>)progress).Report, CancellationToken.None,
+                    htmlExpected: Attachments.IsHtml(a.Name)),
+                CancellationToken.None, e => a.Status = $"повторяю: {HttpIntraserviceClient.Brief(e)}");
             if (error.Length > 0) return error;
+            tmp = done;
             (a.Length, a.Size) = (bytes, Attachments.Size(bytes));   // сервер без Content-Length — размер узнан только теперь
-            Attachments.MarkFromInternet(tmp!, a.TicketUrl, client.FileUrl(a.File.Id));
-            await KnowledgeExport.MoveWhenFreeAsync(tmp!, target, CancellationToken.None);
+            Attachments.MarkFromInternet(tmp, a.TicketUrl, client.FileUrl(a.File.Id));
+            await KnowledgeExport.MoveWhenFreeAsync(tmp, target, CancellationToken.None);
             tmp = null;
             return "";
         }

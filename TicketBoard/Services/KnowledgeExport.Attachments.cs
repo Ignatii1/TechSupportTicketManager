@@ -135,9 +135,32 @@ public static class Attachments
         return Path.Combine(folder, fit.Length == 0 ? id : id + Separator + fit);
     }
 
-    /// <summary>Путь вложения в папке: имя базы (DiskName), укороченное по MAX_PATH этой папки.</summary>
-    public static string DiskPath(string folder, int fileId, string? name) =>
-        Path.Combine(folder, DiskName(fileId, name, KnowledgeExport.MaxPathLength - folder.Length - 1));
+    /// <summary>Скачать во временный файл рядом с target (обрыв не оставит половины файла под настоящим именем); сбой сети и 5xx —
+    /// повтор с начала (KnowledgeExport.Retrying). Скачано — путь временного файла: убрать или переложить должен вызывающий;
+    /// нет — пустой путь и ошибка, временного уже нет. Ошибка диска — исключением, и тоже без временного файла.</summary>
+    internal static async Task<(string Tmp, long Bytes, string Error)> DownloadToTempAsync(string target,
+        Func<Stream, Task<(long Bytes, long? Length, string Error)>> download, CancellationToken ct, Action<string>? onRetry = null)
+    {
+        string? tmp = null;
+        try
+        {
+            var (bytes, _, error) = await KnowledgeExport.Retrying(async () =>
+            {
+                if (tmp is not null) KnowledgeExport.TryDelete(tmp);   // от прошлой попытки
+                tmp = $"{target}.{Random.Shared.Next(0x10000):x4}.tmp";
+                await using var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                return await download(stream);
+            }, r => r.Error, retry: true, ct, onRetry);
+            if (error.Length > 0) return ("", 0, error);
+            var done = tmp!;
+            tmp = null;
+            return (done, bytes, "");
+        }
+        finally
+        {
+            if (tmp is not null) KnowledgeExport.TryDelete(tmp);
+        }
+    }
 
     /// <summary>Окончания, которые Windows запускает, а не показывает: программы, сценарии, ярлыки, установщики, справка и
     /// надстройки с кодом, базы Access, сертификаты (окно «Установить сертификат»), образы дисков (подключённый образ открывает
@@ -442,7 +465,7 @@ public static partial class KnowledgeExport
     private static async Task<Attachment> DownloadAsync(Job job, int ticket, IntraserviceFile file, string plainDir, string largeDir, string name)
     {
         var target = Path.Combine(plainDir, name);
-        string? tmp = null;
+        string? tmp = null;   // скачанный временный: убрать, если дальше что-то не вышло
         // правила LFS нет — крупный не положить: дальше порога его и не качаем
         var limit = job.LfsNote.Length > 0 ? LfsFrom : long.MaxValue;
         // html ждём только у html-вложения: у безымянного страницу входа не отличить от файла, а сочтённая файлом, она осталась
@@ -451,14 +474,11 @@ public static partial class KnowledgeExport
         try
         {
             Directory.CreateDirectory(plainDir);
-            var (bytes, _, error) = await Retrying(async () =>
+            var (done, bytes, error) = await Attachments.DownloadToTempAsync(target, stream =>
             {
-                if (tmp is not null) TryDelete(tmp);
-                tmp = $"{target}.{Random.Shared.Next(0x10000):x4}.tmp";
                 long seen = 0;
-                await using var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                return await job.Client.DownloadFileAsync(file.Id, stream, n => { job.Received(n - seen); seen = n; }, job.Abort.Token, limit, html);
-            }, r => r.Error, retry: true, job.Abort.Token);
+                return job.Client.DownloadFileAsync(file.Id, stream, n => { job.Received(n - seen); seen = n; }, job.Abort.Token, limit, html);
+            }, job.Abort.Token);
             if (error.Length > 0) return job.FileFailed(ticket, file, error, HttpIntraserviceClient.Headline(error));
             var large = bytes >= LfsFrom;
             if (large && job.LfsNote.Length > 0)
@@ -466,7 +486,8 @@ public static partial class KnowledgeExport
                     $"крупный файл (от {Attachments.Size(LfsFrom)}): нет правила Git LFS в .gitattributes");
             var place = large ? Path.Combine(largeDir, name) : target;
             if (large) Directory.CreateDirectory(largeDir);
-            await MoveWhenFreeAsync(tmp!, place, job.Abort.Token);
+            tmp = done;
+            await MoveWhenFreeAsync(tmp, place, job.Abort.Token);
             tmp = null;
             job.FileSaved(bytes, large);
             job.Written.Enqueue((ticket, place, job.Now));   // на месте ли (антивирус удаляет через миг) — проверит CheckWritten

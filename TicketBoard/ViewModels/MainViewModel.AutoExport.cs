@@ -128,8 +128,7 @@ public sealed partial class MainViewModel
     {
         (_settings.AutoExportSince, _settings.AutoExportSeen, _settings.AutoExportDir, _settings.AutoExportMarkReach) =
             (mark.Since, mark.Seen.ToArray(), folder, reach);
-        try { _settings.Save(App.DataDir); }
-        catch (Exception ex) { Log?.Invoke($"Не удалось сохранить settings.json: {ex}"); }   // в памяти верно — до следующего раза
+        LogSaveError(_settings.TrySave(App.DataDir));   // в памяти верно — до следующего раза
         return mark;
     }
 

@@ -437,7 +437,6 @@ public sealed partial class MainViewModel
     private void SaveSkip(HashSet<int> skip)
     {
         _settings.AutoSyncSkipIds = skip.Order().ToArray();
-        try { _settings.Save(App.DataDir); }
-        catch (Exception ex) { Log?.Invoke($"Не удалось сохранить settings.json: {ex}"); }   // в памяти список верный — до следующего раза
+        LogSaveError(_settings.TrySave(App.DataDir));   // в памяти список верный — до следующего раза
     }
 }

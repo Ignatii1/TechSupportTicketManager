@@ -164,8 +164,12 @@ public sealed class AppSettings
     private static string Protect(string plain) => plain.Length == 0 ? ""
         : Convert.ToBase64String(Encrypt(Encoding.UTF8.GetBytes(plain)));
 
-    // ЗАГЛУШКА (R-6, п. 2): тестер; builder пишет настоящую — Save с перехватом всего, что бросает запись (в т. ч. DPAPI)
-    public string TrySave(string dir) => "";
+    /// <summary>Save, который не бросает: "" — записано, иначе причина. Ловит и сбой DPAPI, не только диск.</summary>
+    public string TrySave(string dir)
+    {
+        try { Save(dir); return ""; }
+        catch (Exception ex) { return ex.Message; }   // не только диск: пароль при записи шифруется (DPAPI)
+    }
 
     private static string Unprotect(string? stored)
     {

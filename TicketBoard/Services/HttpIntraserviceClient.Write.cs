@@ -16,7 +16,7 @@ public enum WriteOutcome { Done, Refused, Unknown }
 /// прочитали (Changed в запросе старше).</summary>
 public sealed record IntraserviceWrite(WriteOutcome Outcome, string Error, bool Conflict = false);
 
-/// <summary>Запись в Интрасервис (этап 8): пока — комментарий. Запись не повторяется ни после сбоя, ни после 5xx: повтор
+/// <summary>Запись в Интрасервис (этап 8): комментарий и статус (ChangeStatusAsync). Запись не повторяется ни после сбоя, ни после 5xx: повтор
 /// чтения безвреден, повтор записи — два одинаковых комментария.</summary>
 public sealed partial class HttpIntraserviceClient
 {

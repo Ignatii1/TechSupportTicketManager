@@ -84,6 +84,13 @@ public sealed partial class MainViewModel : ObservableObject
         _ageTimer.Tick += (_, _) => { foreach (var t in AllTickets) t.RefreshAge(); RefreshFilters(); };
         _ageTimer.Start();
 
+        // фильтр читает живое состояние (поиск, приоритет, «скрыть готовые»), поэтому ставится один раз; присваивание само
+        // обновляет вид, так что до _loaded (заявки ещё грузятся) его не ставим
+        foreach (var col in Columns)
+        {
+            var column = col;
+            column.View.Filter = o => o is Ticket t && Matches(t, column);
+        }
         _loaded = true;
         ApplySettings(intraservice);
     }
@@ -107,8 +114,7 @@ public sealed partial class MainViewModel : ObservableObject
             // сразу на диск: иначе смену логина руками между запусками не с чем сравнить. Только для настроенного адреса —
             // не прочитанный при запуске settings.json (в памяти дефолты, адреса нет) так не затрём
             if (_settings.IntraserviceBaseUrl.Trim().Length > 0)
-                try { _settings.Save(App.DataDir); }
-                catch { /* в памяти верно — запишется со следующей записью настроек */ }
+                _settings.TrySave(App.DataDir);   // не вышло — в памяти верно, запишется со следующей записью настроек
         }
         TicketRules.OverdueDays = _settings.OverdueDays;
         TicketRules.OverloadLimit = _settings.WipLimit;
@@ -124,8 +130,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!_settings.AutoExportClosed && _settings.AutoExportSince is not null)
         {
             ForgetExport();
-            try { _settings.Save(App.DataDir); }
-            catch (Exception ex) { Log?.Invoke($"Не удалось сохранить settings.json: {ex}"); }   // в памяти верно — до следующей записи
+            LogSaveError(_settings.TrySave(App.DataDir));   // в памяти верно — до следующей записи
         }
         // выгрузка не идёт (выключена, автообновление 0 минут, нет адреса) — заход, что ещё ждёт очереди, бросает, и в подсказке
         // трея её нет
@@ -312,6 +317,11 @@ public sealed partial class MainViewModel : ObservableObject
         ScheduleSave();
     }
 
+    private void LogSaveError(string error)
+    {
+        if (error.Length > 0) Log?.Invoke($"Не удалось сохранить settings.json: {error}");
+    }
+
     [RelayCommand]
     private void OpenLink() => OpenTicketLink(SelectedTicket);
 
@@ -319,8 +329,7 @@ public sealed partial class MainViewModel : ObservableObject
     private void OpenTicketLink(Ticket? t)
     {
         if (string.IsNullOrWhiteSpace(t?.Url)) return;
-        try { Process.Start(new ProcessStartInfo(t.Url) { UseShellExecute = true }); }
-        catch { /* кривая ссылка — молча */ }
+        FileShell.OpenLink(t.Url);   // кривая ссылка — молча
     }
 
     [RelayCommand]
@@ -347,11 +356,7 @@ public sealed partial class MainViewModel : ObservableObject
     private void RefreshFilters()
     {
         if (!_loaded) return;
-        foreach (var col in Columns)
-        {
-            col.View.Filter = o => o is Ticket t && Matches(t, col);
-            col.View.Refresh();
-        }
+        foreach (var col in Columns) col.View.Refresh();
         ColumnFor(TicketStatus.Done).Hint = HideOldDone ? $"скрыты старше {_settings.HideDoneOlderThanDays} д" : "";
         Recount();
     }
