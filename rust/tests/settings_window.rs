@@ -1,0 +1,684 @@
+//! Окно «Настройки» (карточка А2-3): как `SettingsWindow` и `SettingsViewModel` у C# (`Views/SettingsWindow.xaml(.cs)`,
+//! `ViewModels/SettingsViewModel.cs`, `App.xaml.cs` ~321-331). Тексты, поля и порядок действий — оттуда; окно без экрана
+//! (`common::window`), платформа Slint ставится раз на процесс — проверка одна, её разделы идут под `catch_unwind`, упавшие
+//! называются все разом.
+//!
+//! Что окну даёт сборка: компонент `SettingsWindow` (`App::settings`), шестерёнка доски (`MainWindow::invoke_open_settings`),
+//! `App::show_settings` (трей, карточка А2-4), шов `App::use_protector` (DPAPI на Linux нет: проверка шифрует «PROT:<пароль>») и
+//! шов `App::use_client_maker` карточки А2-2. «Набрать в поле» = записать свойство и позвать `invoke_edited` (в окне это делает
+//! `edited` каждого поля).
+//!
+//! «Ничего не случилось» проверяется состоянием: байтами папки с данными, счётчиком `on_settings_applied`, подписью «лимит N»
+//! на доске, запросами к поддельному серверу. Ответ потока проверки приходит через очередь событий окна (`upgrade_in_event_loop`,
+//! `Jobs`): проверка ждёт его в очереди, выполняет и только потом смотрит на окно.
+
+mod common;
+
+use common::window::{Jobs, install, wait_for};
+use common::{Reply, base64_of, route_parallel};
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, Model};
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use ticketboard::app::App;
+use ticketboard::intraservice::Client;
+use ticketboard::settings::{Settings, read_settings};
+
+// ---------- поддельный сервер ----------
+
+/// Придержанный ответ: сервер взял запрос (`arrived`) и ждёт, пока проверка скажет `release`.
+#[derive(Default)]
+struct Gate {
+    arrived: AtomicBool,
+    release: AtomicBool,
+}
+
+impl Gate {
+    fn held(&self) {
+        self.arrived.store(true, SeqCst);
+        let asked = Instant::now();
+        while !self.release.load(SeqCst) && asked.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// Что отвечает сервер на `GET api/taskstatus` («Проверить подключение»).
+#[derive(Clone)]
+enum Mode {
+    Fine,
+    Denied,
+    /// Придержать ответ; потом — `true`: отказ 401, `false`: успех.
+    Hold(Arc<Gate>, bool),
+}
+
+const STATUSES: &str = r#"[{"Id":31,"Name":"Открыта"},{"Id":28,"Name":"Закрыта","IsFinal":true}]"#;
+const DENIED: &str = "Не удалось: неверный логин или пароль (HTTP 401)";
+
+type Seen = Arc<Mutex<Vec<String>>>;
+
+fn requests(seen: &Seen) -> usize {
+    seen.lock().unwrap().iter().filter(|h| h.starts_with("GET /api/taskstatus")).count()
+}
+
+// ---------- доска с окном ----------
+
+struct Opts {
+    /// В `settings.json` пароль сохранён.
+    stored_password: bool,
+    /// Доска пишущая (`App::open(dir, true)`) или только для чтения.
+    writable: bool,
+    /// `AutoExportReach` числом без имени (у списка окна такого значения нет).
+    nameless_reach: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Opts {
+        Opts { stored_password: true, writable: true, nameless_reach: false }
+    }
+}
+
+struct Env {
+    app: App,
+    dir: PathBuf,
+    url: String,
+    seen: Seen,
+    mode: Arc<Mutex<Mode>>,
+    jobs: Jobs,
+    /// Сколько раз приложение применило настройки (`on_settings_applied`).
+    applied: Rc<Cell<usize>>,
+    /// Что спросила сборка клиента: (адрес, логин, пароль как в настройках).
+    made: Rc<RefCell<Vec<(String, String, String)>>>,
+}
+
+impl Env {
+    fn open(tag: &str, jobs: &Jobs, o: Opts) -> Env {
+        let mode = Arc::new(Mutex::new(Mode::Fine));
+        let m = mode.clone();
+        let (url, seen) = route_parallel(move |path| {
+            if path != "/api/taskstatus" {
+                return Reply::new(404, "text/plain", "мимо");
+            }
+            let mode = m.lock().unwrap().clone();
+            match mode {
+                Mode::Fine => Reply::json(STATUSES),
+                Mode::Denied => Reply::new(401, "text/plain", ""),
+                Mode::Hold(gate, denied) => {
+                    gate.held();
+                    if denied { Reply::new(401, "text/plain", "") } else { Reply::json(STATUSES) }
+                }
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("tb-rs-settings-window-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("tickets.json"), r#"[{"Id":"00000000-0000-4000-8000-00000000000a","Title":"Первая","Status":"InProgress"}]"#)
+            .unwrap();
+        let settings = serde_json::json!({
+            "Hotkey": "Ctrl+Alt+T",
+            "IntraserviceIdPattern": r"Task/(\d+)",
+            "IntraserviceBaseUrl": url,
+            "IntraserviceLogin": "me",
+            "IntraservicePasswordProtected": if o.stored_password { "AQAA" } else { "" },
+            "HideDoneOlderThanDays": 3,
+            "WipLimit": 5,
+            "OverdueDays": 4,
+            "AutoSyncMinutes": 15,
+            "AutoExportClosed": false,
+            "AutoExportReach": if o.nameless_reach { serde_json::json!(7) } else { serde_json::json!("Mine") },
+            "KnowledgeAttachments": "All",
+            "ClaudeRelayEnabled": true,
+            "FieldOfTheFuture": 42
+        });
+        fs::write(dir.join("settings.json"), serde_json::to_string(&settings).unwrap()).unwrap();
+        let app = App::open(&dir, o.writable).unwrap();
+        let applied = Rc::new(Cell::new(0));
+        let count = applied.clone();
+        app.on_settings_applied(move |_| count.set(count.get() + 1));
+        let made = Rc::new(RefCell::new(Vec::new()));
+        let sink = made.clone();
+        app.use_client_maker(move |s: &Settings| {
+            sink.borrow_mut().push((s.base_url.clone(), s.login.clone(), s.password_protected.clone()));
+            // пароль клиента — тот, что в настройках формы: набранный («PROT:<пароль>») или сохранённый как есть
+            let password = s.password_protected.strip_prefix("PROT:").unwrap_or(&s.password_protected).to_string();
+            (!s.base_url.trim().is_empty()).then(|| Client::new(&s.base_url, &s.login, &password, Duration::from_secs(10)))
+        });
+        app.use_protector(|plain: &str| Ok(format!("PROT:{plain}")));
+        Env { app, dir, url, seen, mode, jobs: jobs.clone(), applied, made }
+    }
+
+    fn gear(&self) {
+        self.app.window.invoke_open_settings();
+    }
+
+    fn settings_file(&self) -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(self.dir.join("settings.json")).unwrap()).unwrap()
+    }
+
+    /// Папка целиком: имена и байты — «ничего не записано» = то же до и после.
+    fn listing(&self) -> Vec<(String, Vec<u8>)> {
+        let mut all: Vec<_> = fs::read_dir(&self.dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), fs::read(&p).unwrap_or_default()))
+            .collect();
+        all.sort();
+        all
+    }
+
+    fn hints(&self) -> Vec<String> {
+        self.app.window.get_columns().iter().map(|c| c.hint.to_string()).collect()
+    }
+
+    fn visible(&self) -> bool {
+        self.app.settings.window().is_visible()
+    }
+
+    fn texts(&self) -> Vec<String> {
+        let w = &self.app.settings;
+        [
+            w.get_hotkey(),
+            w.get_id_pattern(),
+            w.get_hide_done_days(),
+            w.get_wip_limit(),
+            w.get_overdue_days(),
+            w.get_base_url(),
+            w.get_login(),
+            w.get_password(),
+            w.get_auto_sync_minutes(),
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    }
+
+    /// Ошибки под полями в порядке окна: хоткей, регулярка, «скрывать», лимит, «просрочена», адрес, автообновление.
+    fn errors(&self) -> Vec<String> {
+        let w = &self.app.settings;
+        [
+            w.get_hotkey_error(),
+            w.get_id_pattern_error(),
+            w.get_hide_done_days_error(),
+            w.get_wip_limit_error(),
+            w.get_overdue_days_error(),
+            w.get_base_url_error(),
+            w.get_auto_sync_minutes_error(),
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    }
+
+    /// Человек набрал в поле: значение — в свойство, потом `edited`.
+    fn typed(&self, set: impl FnOnce(&ticketboard::SettingsWindow)) {
+        set(&self.app.settings);
+        self.app.settings.invoke_edited();
+    }
+
+    fn check_text(&self) -> String {
+        self.app.settings.get_check_result().to_string()
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn esc(window: &slint::Window) {
+    let text: slint::SharedString = Key::Escape.into();
+    window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    window.dispatch_event(WindowEvent::KeyReleased { text });
+    slint::platform::update_timers_and_animations();
+}
+
+/// Ответ потока проверки уже в очереди окна (не выполняя его): окно ещё «не знает» ответа.
+#[track_caller]
+fn wait_for_the_answer_in_the_queue(jobs: &Jobs) {
+    let limit = Instant::now() + Duration::from_secs(6);
+    while jobs.lock().unwrap().is_empty() {
+        assert!(Instant::now() < limit, "ответ потока проверки не пришёл в очередь окна");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Выполнить, что потоки успели прислать в окно.
+fn run_jobs(jobs: &Jobs) {
+    wait_for(jobs, "очередь выполнена", Duration::from_secs(2), || true);
+}
+
+#[track_caller]
+fn until(env: &Env, what: &str, done: impl Fn() -> bool) {
+    wait_for(&env.jobs, what, Duration::from_secs(8), done);
+}
+
+#[track_caller]
+fn held_request(env: &Env, denied: bool) -> Arc<Gate> {
+    let gate = Arc::new(Gate::default());
+    *env.mode.lock().unwrap() = Mode::Hold(gate.clone(), denied);
+    env.app.settings.invoke_check_connection();
+    let g = gate.clone();
+    until(env, "сервер взял запрос проверки", move || g.arrived.load(SeqCst));
+    gate
+}
+
+const WINDOW_NOT_OPEN: &str = "окно открыто";
+const FIX_FIELDS: &str = "Исправьте поля с ошибками";
+const NOT_SAVED: &str = "Не удалось сохранить: ";
+
+// ---------- разделы ----------
+
+/// Открытие: поля — из сохранённых настроек, пароль пуст, подпись пароля — по «сохранён», пояснение выгрузки — C#.
+fn opens_filled_from_the_saved_settings(jobs: &Jobs) {
+    let e = Env::open("fill", jobs, Opts::default());
+    assert!(!e.visible(), "пока шестерёнку не нажали, окна нет");
+    e.gear();
+    assert!(e.visible(), "шестерёнка на доске открывает окно «Настройки»");
+    assert_eq!(e.texts(), ["Ctrl+Alt+T", r"Task/(\d+)", "3", "5", "4", &e.url, "me", "", "15"]);
+    let w = &e.app.settings;
+    assert!(!w.get_auto_export_closed(), "«Выгружать заявки в базу знаний» — как сохранено");
+    assert_eq!((w.get_reach_index(), w.get_attachments_index()), (0, 1), "«Какие»: Мои закрытые; вложения: Всех выгружаемых");
+    assert_eq!(w.get_password_placeholder(), "сохранён — пусто, чтобы не менять");
+    assert_eq!(e.errors(), vec![String::new(); 7], "верные значения — ошибок нет");
+    assert_eq!(w.get_base_url_warning(), "");
+    assert_eq!((w.get_check_result().to_string(), w.get_checking(), w.get_save_error().to_string()), (String::new(), false, String::new()));
+    let folder = e.dir.join("knowledge").display().to_string();
+    let note = w.get_auto_export_note().to_string();
+    assert!(
+        note.starts_with("При каждом автообновлении закрытые заявки, где вы исполнитель, инициатор, наблюдатель или участник"),
+        "{note}"
+    );
+    assert!(note.contains(&format!("уходят в папку выгрузки: {folder} (её меняют в окне «Поиск заявок»)")), "{note}");
+    assert!(note.ends_with("С автообновлением 0 минут не выгружает."), "{note}");
+
+    // пояснение — по выбору «Какие» (C# `AutoExportNote`): зеркало называет бюджет захода и нужный статус полной выгрузки
+    e.typed(|w| w.set_reach_index(1));
+    let note = w.get_auto_export_note().to_string();
+    assert!(note.starts_with("Зеркало: в базу — все закрытые заявки, что вам видны, а не только ваши."), "{note}");
+    assert!(note.contains("статус «Закрытые»") && note.contains("по 30 заявок за заход"), "{note}");
+    assert!(note.contains(&format!("Папка выгрузки: {folder} (её меняют в окне «Поиск заявок»)")), "{note}");
+    e.typed(|w| w.set_reach_index(2));
+    let note = w.get_auto_export_note().to_string();
+    assert!(
+        note.starts_with("Зеркало: в базу — все заявки, что вам видны, и открытые (изменилась — файл обновится), а не только ваши."),
+        "{note}"
+    );
+    assert!(note.contains("статус «Любой»"), "{note}");
+
+    // без сохранённого пароля — «Пароль»; значение охвата без строки в списке — первая строка
+    let e = Env::open("fill-bare", jobs, Opts { stored_password: false, nameless_reach: true, ..Opts::default() });
+    e.gear();
+    assert_eq!(e.app.settings.get_password_placeholder(), "Пароль");
+    assert_eq!(e.app.settings.get_reach_index(), 0, "охват без названия — первая строка списка");
+}
+
+/// Ошибки под полями по мере набора — тексты C#; предупреждение про http; «Сохранить» с ошибкой не пишет и не закрывает.
+fn typing_shows_the_errors_and_save_refuses(jobs: &Jobs) {
+    let e = Env::open("errors", jobs, Opts::default());
+    e.gear();
+    let before = e.listing();
+    e.typed(|w| {
+        w.set_hotkey("bad".into());
+        w.set_id_pattern("abc".into());
+        w.set_hide_done_days("366".into());
+        w.set_wip_limit("0".into());
+        w.set_overdue_days("x".into());
+        w.set_base_url("helpdesk".into());
+        w.set_auto_sync_minutes("121".into());
+    });
+    assert_eq!(
+        e.errors(),
+        [
+            "Не понял хоткей. Пример: Ctrl+Alt+Space, Ctrl+Alt+T",
+            r"Нужна группа 1 с номером, например (\d{4,8})",
+            "Целое число от 0 до 365",
+            "Целое число от 1 до 50",
+            "Целое число от 1 до 90",
+            "Нужен полный адрес: https://helpdesk.company.ru",
+            "Целое число от 0 до 120",
+        ]
+    );
+    e.typed(|w| w.set_id_pattern("(".into()));
+    assert!(e.app.settings.get_id_pattern_error().starts_with("Не понял регулярку: "), "{}", e.app.settings.get_id_pattern_error());
+
+    e.app.settings.invoke_save();
+    assert_eq!(e.app.settings.get_save_error(), FIX_FIELDS, "с ошибками — не сохраняет, говорит почему");
+    assert!(e.visible(), "окно остаётся открытым");
+    assert_eq!(e.listing(), before, "ничего не записано");
+    assert_eq!(e.applied.get(), 0, "ничего не применено");
+
+    // исправили всё, кроме одного поля, — всё ещё отказ; ошибка исчезает, как только значение верно
+    e.typed(|w| {
+        w.set_hotkey("Ctrl+Alt+Space".into());
+        w.set_id_pattern(r"(\d{4,8})".into());
+        w.set_hide_done_days("0".into());
+        w.set_wip_limit("50".into());
+        w.set_overdue_days("90".into());
+        w.set_auto_sync_minutes("0".into());
+    });
+    assert_eq!(e.errors(), ["", "", "", "", "", "Нужен полный адрес: https://helpdesk.company.ru", ""], "границы 0, 50, 90 верны");
+    e.app.settings.invoke_save();
+    assert_eq!((e.app.settings.get_save_error().to_string(), e.visible(), e.listing()), (FIX_FIELDS.to_string(), true, before));
+
+    // http — не ошибка, а предупреждение; пустой адрес — «API выключен», ошибки нет
+    e.typed(|w| w.set_base_url("http://hd.example.ru".into()));
+    assert_eq!(e.app.settings.get_base_url_error(), "");
+    assert_eq!(e.app.settings.get_base_url_warning(), "По http пароль уходит открытым текстом — лучше https");
+    e.typed(|w| w.set_base_url("https://hd.example.ru".into()));
+    assert_eq!(e.app.settings.get_base_url_warning(), "");
+    e.typed(|w| w.set_base_url(String::new().into()));
+    assert_eq!(
+        (e.app.settings.get_base_url_error().to_string(), e.app.settings.get_base_url_warning().to_string()),
+        (String::new(), String::new())
+    );
+    e.app.settings.invoke_save();
+    assert!(!e.visible(), "без ошибок сохранилось и закрылось");
+}
+
+/// Удачное сохранение: файл — как у C# `Save`, настройки применены сразу (подпись «лимит N»), окно закрыто.
+fn a_valid_save_writes_applies_and_closes(jobs: &Jobs) {
+    let e = Env::open("save", jobs, Opts::default());
+    e.gear();
+    assert!(e.hints().contains(&"лимит 5".to_string()), "до сохранения лимит 5: {:?}", e.hints());
+    let new_url = format!("  {}  ", e.url);
+    e.typed(|w| {
+        w.set_hotkey("Ctrl+Alt+Space".into());
+        w.set_id_pattern(r"Task/View/(\d{4,8}) ".into());
+        w.set_hide_done_days(" 10 ".into());
+        w.set_wip_limit("7".into());
+        w.set_overdue_days("2".into());
+        w.set_base_url(new_url.as_str().into());
+        w.set_login(" boss ".into());
+        w.set_password("secret".into());
+        w.set_auto_sync_minutes("30".into());
+        w.set_auto_export_closed(true);
+        w.set_reach_index(1);
+        w.set_attachments_index(2);
+    });
+    e.app.settings.invoke_save();
+    assert!(!e.visible(), "сохранили — окно закрыто");
+
+    let v = e.settings_file();
+    assert_eq!(v["Hotkey"], "Ctrl+Alt+Space", "новый хоткей записан");
+    assert_eq!(v["IntraserviceIdPattern"], r"Task/View/(\d{4,8}) ", "регулярка — как набрана, не обрезана");
+    assert_eq!(
+        (v["HideDoneOlderThanDays"].clone(), v["WipLimit"].clone(), v["OverdueDays"].clone(), v["AutoSyncMinutes"].clone()),
+        (10.into(), 7.into(), 2.into(), 30.into())
+    );
+    assert_eq!(v["IntraserviceBaseUrl"], e.url.as_str(), "адрес и логин — без пробелов");
+    assert_eq!(v["IntraserviceLogin"], "boss");
+    assert_eq!(v["IntraservicePasswordProtected"], "PROT:secret", "введённый пароль — через шифрование");
+    assert_eq!(
+        (v["AutoExportClosed"].clone(), v["AutoExportReach"].clone(), v["KnowledgeAttachments"].clone()),
+        (true.into(), "Closed".into(), "None".into())
+    );
+    assert_eq!((v["ClaudeRelayEnabled"].clone(), v["FieldOfTheFuture"].clone()), (true.into(), 42.into()), "чужие поля файла целы");
+    // применено без перезапуска: доска, хоткей, клиент
+    assert_eq!(e.applied.get(), 1, "приложение применило настройки один раз");
+    assert!(e.hints().contains(&"лимит 7".to_string()), "доска уже с лимитом 7: {:?}", e.hints());
+    assert_eq!(e.app.hotkey(), "Ctrl+Alt+Space");
+    assert_eq!(
+        e.made.borrow().last().cloned(),
+        Some((e.url.clone(), "boss".to_string(), "PROT:secret".to_string())),
+        "клиент собран из новых настроек"
+    );
+    let saved = read_settings(&e.dir).0;
+    assert_eq!((saved.wip_limit, saved.hotkey.as_str()), (7, "Ctrl+Alt+Space"));
+
+    // следующее открытие — свежая форма из сохранённого; пароль пуст
+    e.gear();
+    assert_eq!(e.texts()[3], "7");
+    assert_eq!(e.app.settings.get_password().to_string(), "", "пароль в форме не показывается");
+    assert_eq!(e.app.settings.get_password_placeholder(), "сохранён — пусто, чтобы не менять");
+    e.app.settings.invoke_cancel();
+
+    // пароль не набран — сохранённый остаётся тем же
+    let e = Env::open("save-keep", jobs, Opts::default());
+    e.gear();
+    e.typed(|w| w.set_wip_limit("6".into()));
+    e.app.settings.invoke_save();
+    let v = e.settings_file();
+    assert_eq!((v["WipLimit"].clone(), v["IntraservicePasswordProtected"].clone()), (6.into(), "AQAA".into()), "пусто — пароль прежний");
+    assert!(!e.made.borrow().iter().any(|m| m.2.starts_with("PROT:")), "пароль не шифровался заново");
+}
+
+/// Запись не удалась (`settings.json` — папка): «Не удалось сохранить: …», окно открыто, ничего не применено.
+fn a_failed_write_says_why_and_applies_nothing(jobs: &Jobs) {
+    let e = Env::open("failed", jobs, Opts::default());
+    fs::remove_file(e.dir.join("settings.json")).unwrap();
+    fs::create_dir(e.dir.join("settings.json")).unwrap();
+    e.gear();
+    e.typed(|w| {
+        w.set_wip_limit("9".into());
+        w.set_hotkey("Ctrl+Alt+Space".into());
+    });
+    e.app.settings.invoke_save();
+    let error = e.app.settings.get_save_error().to_string();
+    assert!(error.starts_with(NOT_SAVED) && error.len() > NOT_SAVED.len(), "причина после двоеточия: «{error}»");
+    assert!(e.visible(), "окно остаётся открытым");
+    assert_eq!(e.applied.get(), 0, "ничего не применено");
+    assert!(e.hints().contains(&"лимит 5".to_string()), "лимит на доске прежний: {:?}", e.hints());
+    assert_eq!(e.app.hotkey(), "Ctrl+Alt+T", "настройки в памяти не тронуты");
+    assert!(e.dir.join("settings.json").is_dir());
+}
+
+/// «Отмена» и Esc ничего не пишут и закрывают; следующее открытие — свежая форма.
+fn cancel_and_escape_write_nothing(jobs: &Jobs) {
+    for how in ["cancel", "esc"] {
+        let e = Env::open(&format!("cancel-{how}"), jobs, Opts::default());
+        e.gear();
+        let before = e.listing();
+        e.typed(|w| {
+            w.set_wip_limit("9".into());
+            w.set_hotkey("bad".into());
+            w.set_password("typed".into());
+        });
+        if how == "cancel" {
+            e.app.settings.invoke_cancel();
+        } else {
+            esc(e.app.settings.window());
+        }
+        assert!(!e.visible(), "{how}: окно закрыто");
+        assert_eq!(e.listing(), before, "{how}: ничего не записано");
+        assert_eq!(e.applied.get(), 0, "{how}: ничего не применено");
+        assert!(e.hints().contains(&"лимит 5".to_string()), "{how}: лимит прежний");
+        e.gear();
+        assert_eq!(e.texts()[3], "5", "{how}: правки забыты — форма свежая");
+        assert_eq!(e.texts()[0], "Ctrl+Alt+T");
+        assert_eq!(e.texts()[7], "", "{how}: набранный пароль забыт");
+        assert_eq!((e.errors(), e.app.settings.get_save_error().to_string()), (vec![String::new(); 7], String::new()), "{how}: ошибок нет");
+    }
+}
+
+/// Одно окно: второе открытие — то же (правки на месте), после закрытия — свежая форма.
+fn a_second_open_is_the_same_window(jobs: &Jobs, windows: &common::window::Windows) {
+    let e = Env::open("twice", jobs, Opts::default());
+    e.gear();
+    let created = windows.borrow().len();
+    e.typed(|w| w.set_wip_limit("9".into()));
+    e.gear();
+    assert!(e.visible());
+    assert_eq!(e.texts()[3], "9", "шестерёнка при открытом окне не сбрасывает правки");
+    e.app.show_settings();
+    assert_eq!(e.texts()[3], "9", "пункт трея — то же окно");
+    assert_eq!(windows.borrow().len(), created, "второго окна не создано");
+    assert_eq!(e.applied.get(), 0);
+    e.app.settings.invoke_cancel();
+    e.app.show_settings();
+    assert!(e.visible());
+    assert_eq!(e.texts()[3], "5", "после закрытия — свежая форма из сохранённого");
+}
+
+/// «Проверить подключение» до запроса: тексты C#, запроса нет.
+fn the_connection_check_refuses_before_asking(jobs: &Jobs) {
+    let e = Env::open("check-pre", jobs, Opts { stored_password: false, ..Opts::default() });
+    e.gear();
+    let click = |expected: &str| {
+        e.app.settings.invoke_check_connection();
+        assert_eq!(e.check_text(), expected);
+        assert!(!e.app.settings.get_checking(), "до запроса кнопка не занята");
+    };
+    e.typed(|w| w.set_base_url(String::new().into()));
+    click("Укажите адрес Интрасервиса");
+    e.typed(|w| w.set_base_url("helpdesk".into()));
+    click("Укажите адрес Интрасервиса");
+    e.typed(|w| {
+        w.set_base_url(e.url.as_str().into());
+        w.set_login("  ".into());
+        w.set_password("pw".into());
+    });
+    click("Нужны логин и пароль");
+    e.typed(|w| {
+        w.set_login("me".into());
+        w.set_password(String::new().into());
+    });
+    click("Нужны логин и пароль"); // пароля нет ни набранного, ни сохранённого
+    assert_eq!(requests(&e.seen), 0, "ни одного запроса к серверу");
+    assert_eq!(e.made.borrow().len(), 0, "клиент не собирался");
+}
+
+/// Успех и отказ: «Проверяю…» сразу, потом текст C#; запрос — по форме (адрес, логин, набранный или сохранённый пароль);
+/// ничего не сохранено и не применено.
+fn the_connection_check_asks_with_the_form_values(jobs: &Jobs) {
+    let e = Env::open("check-ok", jobs, Opts::default());
+    // в файле — другой адрес (мёртвый): проверка идёт по форме, не по сохранённому
+    let mut saved = e.settings_file();
+    saved["IntraserviceBaseUrl"] = "http://127.0.0.1:9/".into();
+    fs::write(e.dir.join("settings.json"), serde_json::to_string(&saved).unwrap()).unwrap();
+    let before = e.listing();
+    e.gear();
+    e.typed(|w| {
+        w.set_base_url(e.url.as_str().into());
+        w.set_login(" formlogin ".into());
+        w.set_password("typed".into());
+    });
+    e.app.settings.invoke_check_connection();
+    assert_eq!(e.check_text(), "Проверяю…", "сразу после нажатия");
+    assert!(e.app.settings.get_checking(), "пока идёт запрос, кнопка занята");
+    until(&e, "«Подключение есть»", || e.check_text() == "Подключение есть");
+    assert!(!e.app.settings.get_checking(), "ответ пришёл — кнопка свободна");
+    let header = |seen: &Seen, n: usize| seen.lock().unwrap()[n].to_lowercase();
+    assert!(header(&e.seen, 0).starts_with("get /api/taskstatus "), "{}", header(&e.seen, 0));
+    assert!(
+        header(&e.seen, 0).contains(&format!("authorization: basic {}", base64_of("formlogin:typed").to_lowercase())),
+        "логин и пароль формы"
+    );
+
+    // пароль не набран — сохранённый
+    e.typed(|w| w.set_password(String::new().into()));
+    e.app.settings.invoke_check_connection();
+    assert_eq!(e.check_text(), "Проверяю…", "старый результат сброшен");
+    until(&e, "второй «Подключение есть»", || requests(&e.seen) == 2 && e.check_text() == "Подключение есть");
+    assert!(
+        header(&e.seen, 1).contains(&format!("authorization: basic {}", base64_of("formlogin:AQAA").to_lowercase())),
+        "сохранённый пароль"
+    );
+
+    // отказ сервера
+    *e.mode.lock().unwrap() = Mode::Denied;
+    e.app.settings.invoke_check_connection();
+    assert_eq!(e.check_text(), "Проверяю…");
+    until(&e, "«Не удалось: …»", || e.check_text() != "Проверяю…");
+    assert_eq!(e.check_text(), DENIED);
+    assert!(!e.app.settings.get_checking());
+
+    assert_eq!(e.listing(), before, "проверка ничего не сохраняет");
+    assert_eq!(e.applied.get(), 0, "и ничего не применяет");
+    assert!(e.made.borrow().iter().all(|m| m.0 == e.url && m.1 == "formlogin"), "клиент — из значений формы: {:?}", e.made.borrow());
+}
+
+/// Ответ, запоздавший после правки, не показывается — ни успех, ни отказ.
+fn a_stale_answer_after_an_edit_is_dropped(jobs: &Jobs) {
+    for denied in [false, true] {
+        let e = Env::open(&format!("stale-edit-{denied}"), jobs, Opts::default());
+        e.gear();
+        let gate = held_request(&e, denied);
+        assert_eq!(e.check_text(), "Проверяю…");
+        assert!(e.app.settings.get_checking());
+        e.typed(|w| w.set_login("other".into()));
+        gate.release.store(true, SeqCst);
+        wait_for_the_answer_in_the_queue(&e.jobs);
+        run_jobs(&e.jobs);
+        let shown = e.check_text();
+        assert!(shown != "Подключение есть" && !shown.starts_with("Не удалось"), "denied={denied}: устаревший ответ показан: «{shown}»");
+        assert!(
+            shown != "Проверяю…" || e.app.settings.get_checking(),
+            "denied={denied}: «Проверяю…» без запроса — кнопка свободна, а текст врёт"
+        );
+        assert!(!e.app.settings.get_checking(), "denied={denied}: ответ отброшен — кнопка снова свободна");
+        // после правки проверка идёт заново и показывает свой ответ
+        *e.mode.lock().unwrap() = if denied { Mode::Denied } else { Mode::Fine };
+        e.app.settings.invoke_check_connection();
+        until(&e, "новый ответ", || e.check_text() == if denied { DENIED } else { "Подключение есть" });
+    }
+}
+
+/// Окно закрыли (и открыли снова) до ответа — ответ не показывается в новой форме.
+fn an_answer_after_the_window_was_closed_is_dropped(jobs: &Jobs) {
+    let e = Env::open("stale-closed", jobs, Opts::default());
+    e.gear();
+    let gate = held_request(&e, false);
+    e.app.settings.invoke_cancel();
+    assert!(!e.visible());
+    e.gear();
+    assert_eq!((e.check_text(), e.app.settings.get_checking()), (String::new(), false), "свежая форма: без результата, кнопка свободна");
+    gate.release.store(true, SeqCst);
+    wait_for_the_answer_in_the_queue(&e.jobs);
+    run_jobs(&e.jobs);
+    assert_eq!((e.check_text(), e.app.settings.get_checking()), (String::new(), false), "ответ прежнего окна в новом не показан");
+    assert_eq!(e.applied.get(), 0);
+}
+
+/// Доска только для чтения: шестерёнка есть, «Сохранить» говорит, почему не пишет, и не пишет.
+fn the_read_only_board_refuses_to_save(jobs: &Jobs) {
+    let e = Env::open("readonly", jobs, Opts { writable: false, ..Opts::default() });
+    let before = e.listing();
+    e.gear();
+    assert!(e.visible(), "шестерёнка и на доске только для чтения");
+    assert_eq!(e.texts()[3], "5");
+    e.typed(|w| w.set_wip_limit("9".into()));
+    e.app.settings.invoke_save();
+    let error = e.app.settings.get_save_error().to_string();
+    assert!(error.starts_with(NOT_SAVED) && error.len() > NOT_SAVED.len(), "причина после двоеточия: «{error}»");
+    assert!(e.visible(), "{WINDOW_NOT_OPEN}");
+    assert_eq!(e.listing(), before, "доска для чтения не пишет");
+    assert_eq!(e.applied.get(), 0);
+    assert!(e.hints().contains(&"лимит 5".to_string()));
+}
+
+#[test]
+fn the_settings_window() {
+    let (windows, jobs) = install();
+    let mut failed: Vec<String> = Vec::new();
+    let mut section = |name: &str, run: &dyn Fn()| {
+        if let Err(e) = catch_unwind(AssertUnwindSafe(run)) {
+            let text = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+            failed.push(format!("--- {name}\n{text}"));
+        }
+    };
+    section("поля из сохранённых настроек", &|| opens_filled_from_the_saved_settings(&jobs));
+    section("ошибки при наборе, «Сохранить» с ошибкой", &|| {
+        typing_shows_the_errors_and_save_refuses(&jobs)
+    });
+    section("удачное сохранение", &|| a_valid_save_writes_applies_and_closes(&jobs));
+    section("сбой записи", &|| a_failed_write_says_why_and_applies_nothing(&jobs));
+    section("«Отмена» и Esc", &|| cancel_and_escape_write_nothing(&jobs));
+    section("второе открытие", &|| a_second_open_is_the_same_window(&jobs, &windows));
+    section("проверка подключения: до запроса", &|| the_connection_check_refuses_before_asking(&jobs));
+    section("проверка подключения: ответы", &|| the_connection_check_asks_with_the_form_values(&jobs));
+    section("проверка подключения: ответ после правки", &|| {
+        a_stale_answer_after_an_edit_is_dropped(&jobs)
+    });
+    section("проверка подключения: ответ после закрытия", &|| {
+        an_answer_after_the_window_was_closed_is_dropped(&jobs)
+    });
+    section("доска только для чтения", &|| the_read_only_board_refuses_to_save(&jobs));
+    assert!(failed.is_empty(), "не прошли разделы:\n{}", failed.join("\n"));
+}
