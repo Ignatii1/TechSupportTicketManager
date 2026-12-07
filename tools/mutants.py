@@ -53,7 +53,7 @@ CHECKS = {
                             "autoexport_rules", "ui", "autosync_app", "settings_form", "autoexport_app"],
     "src/settings/form.rs": ["settings_form", "settings_window"],
     "src/hotkey.rs": ["hotkey", "hotkey_route"],
-    "src/app/apply.rs": ["settings_apply", "settings_window", "tray", "panel_files_save"],
+    "src/app/apply.rs": ["settings_apply", "settings_window", "tray", "panel_files", "panel_files_save"],
     "src/app/settings.rs": ["settings_window"],
     "src/tray.rs": ["tray"],
     "src/autostart.rs": ["tray"],
