@@ -81,6 +81,12 @@ fn save(window: &MinimalSoftwareWindow, size: PhysicalSize, path: &Path) {
     println!("{}", path.display());
 }
 
+/// После смены темы: кнопки Fluent перекрашиваются анимацией (150 мс) — снимок сразу застал бы светлый фон на тёмном окне.
+fn settle() {
+    std::thread::sleep(Duration::from_millis(200));
+    slint::platform::update_timers_and_animations();
+}
+
 fn mouse(window: &slint::Window, x: f32, y: f32, press: Option<bool>) {
     let position = LogicalPosition::new(x, y);
     window.dispatch_event(WindowEvent::PointerMoved { position });
@@ -141,6 +147,7 @@ fn main() {
     );
     save(&window, size, &out.join("board-light.png"));
     app.window.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
+    settle();
     save(&window, size, &out.join("board-dark.png"));
     app.window.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Light);
 
@@ -239,6 +246,7 @@ fn main() {
     app.settings.set_check_result("Подключение есть".into());
     save(&settings, tall, &out.join("settings-light.png"));
     app.settings.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
+    settle();
     save(&settings, tall, &out.join("settings-dark.png"));
     std::fs::remove_dir_all(&dir).unwrap();
 }

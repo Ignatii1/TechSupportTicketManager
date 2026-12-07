@@ -671,6 +671,67 @@ fn the_read_only_board_refuses_to_save(jobs: &Jobs) {
     assert!(e.hints().contains(&"лимит 5".to_string()));
 }
 
+/// Клавиша в окне настроек (с Ctrl, если `ctrl`): нажать и отпустить.
+fn press(window: &slint::Window, text: &str, ctrl: bool) {
+    if ctrl {
+        window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+    }
+    window.dispatch_event(WindowEvent::KeyPressed { text: text.into() });
+    window.dispatch_event(WindowEvent::KeyReleased { text: text.into() });
+    if ctrl {
+        window.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+    }
+    slint::platform::update_timers_and_animations();
+}
+
+/// Фокус с первого поля (хоткей) на `n` полей дальше по Tab.
+fn tab_to(w: &ticketboard::SettingsWindow, n: usize) {
+    w.invoke_focus_first();
+    for _ in 0..n {
+        press(w.window(), &slint::SharedString::from(Key::Tab), false);
+    }
+}
+
+/// Набранный пароль не уходит в буфер: ни Ctrl+C, ни Ctrl+X (и на русской раскладке — Ctrl+С, Ctrl+Ч), ни меню правой
+/// кнопки (у `LineEdit` в нём «Копировать»): буфер попадает в историю Windows (Win+V) и в облако. C# — WPF-UI PasswordBox.
+/// Вставить в поле пароля можно. Буфер проверяется вставкой: логин скопирован, после попыток с паролем в логин
+/// вставляется он же, а в поле пароля — логин.
+fn the_password_is_not_copied(jobs: &Jobs) {
+    let e = Env::open("password-copy", jobs, Opts::default());
+    e.gear();
+    let w = &e.app.settings;
+    let win = w.window();
+    // у окна без размера фокус по Tab никуда не идёт (Slint обходит только видимое)
+    win.set_size(slint::PhysicalSize::new(560, 2000));
+    tab_to(w, 6); // хоткей, регулярка, «скрывать», лимит, «просрочена», адрес → логин
+    press(win, "a", true);
+    press(win, "c", true);
+    tab_to(w, 7);
+    for c in "секрет1".chars() {
+        press(win, &c.to_string(), false);
+    }
+    assert_eq!(w.get_password(), "секрет1", "фокус в поле пароля (7 полей после хоткея)");
+    for key in ["c", "x", "с", "ч", "С", "Ч"] {
+        press(win, "a", true);
+        press(win, key, true);
+        assert_eq!(w.get_password(), "секрет1", "Ctrl+{key}: пароль в поле остался");
+    }
+    tab_to(w, 6);
+    press(win, "a", true);
+    press(win, "v", true);
+    assert_eq!(w.get_login(), "me", "в буфере по-прежнему логин — пароль туда не попал");
+    tab_to(w, 7);
+    press(win, "a", true);
+    press(win, "v", true);
+    assert_eq!(w.get_password(), "me", "вставить в поле пароля можно (и буфер в проверке настоящий)");
+    // меню правой кнопки: у `LineEdit` оно всегда есть и копирует выделенное — поле пароля не `LineEdit`
+    let markup = include_str!("../ui/board.slint");
+    let at = markup.find("text <=> root.password;").expect("поле пароля в разметке");
+    let opener = markup[..at].rfind('{').map(|i| markup[..i].trim_end()).unwrap_or("");
+    let element = opener.rsplit(|c: char| c.is_whitespace()).next().unwrap_or("");
+    assert_ne!(element, "LineEdit", "поле пароля — без меню «Копировать»");
+}
+
 #[test]
 fn the_settings_window() {
     let (windows, jobs) = install();
@@ -701,5 +762,6 @@ fn the_settings_window() {
         an_answer_after_the_window_was_closed_is_dropped(&jobs)
     });
     section("доска только для чтения", &|| the_read_only_board_refuses_to_save(&jobs));
+    section("пароль не копируется", &|| the_password_is_not_copied(&jobs));
     assert!(failed.is_empty(), "не прошли разделы:\n{}", failed.join("\n"));
 }
