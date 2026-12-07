@@ -184,6 +184,32 @@ pub(super) fn scan_names(tickets_dir: &Path, wanted: &HashSet<i32>, shards: &[St
     map
 }
 
+/// То же, но по всем папкам tickets, вглубь: у карточки нет даты создания — месяц неизвестен (`ScanNames` без списка месяцев,
+/// `EnumerateFiles(…, AllDirectories)`). Путь — от tickets через «/».
+pub(super) fn scan_names_all(tickets_dir: &Path, wanted: &HashSet<i32>) -> HashMap<i32, Known> {
+    fn walk(folder: &Path, prefix: &str, wanted: &HashSet<i32>, map: &mut HashMap<i32, Known>) {
+        let Ok(entries) = fs::read_dir(folder) else { return };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                walk(&entry.path(), &format!("{prefix}{name}/"), wanted, map);
+            } else if let Some(id) = kind.is_file().then(|| id_in_name(&name)).flatten().filter(|id| wanted.contains(id)) {
+                let known = map.entry(id).or_default();
+                let rel = format!("{prefix}{name}");
+                if known.rel.is_none() {
+                    known.rel = Some(rel);
+                } else {
+                    known.others.push(rel);
+                }
+            }
+        }
+    }
+    let mut map = HashMap::new();
+    walk(tickets_dir, "", wanted, &mut map);
+    map
+}
+
 pub(super) fn same_path(a: &str, b: &str) -> bool {
     fold(&a.replace('\\', "/")) == fold(&b.replace('\\', "/"))
 }
