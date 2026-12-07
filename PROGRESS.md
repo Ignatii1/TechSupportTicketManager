@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-07)
 
-- **Stage Р, round А2 — settings at run time, the tray, autostart: `rust-0.16.0`** (pre-release, exe SIZE bytes). The
+- **Stage Р, round А2 — settings at run time, the tray, autostart: `rust-0.16.0`** (pre-release, exe 13 814 272 bytes, +497 KB). The
   settings window (C#'s fields, notes and texts without «Запись в Интрасервис» and «Claude»; errors under the fields;
   «Проверить подключение» with the form's values; the password field doesn't copy); settings applied live in
   `App.ApplySettings`' order (an account change forgets the old account's traces; a pass in flight is dropped as C#'s
