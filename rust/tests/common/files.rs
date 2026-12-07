@@ -420,6 +420,9 @@ pub struct Rec {
     pub mark_sets_marked: Cell<bool>,
     /// Сколько пометок уже было в тот миг, когда оболочке сказали «открыть» (по разу на открытие).
     pub marks_at_open: RefCell<Vec<usize>>,
+    /// Что делает человек, пока открыто окно «Сохранить» (окно без хозяина: доска принимает щелчки).
+    #[allow(clippy::type_complexity)]
+    pub while_asked: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 /// Подмена временного на место: первые `BUSY_MOVES` раз — «файл занят» (код 32), как держит антивирус.
@@ -643,6 +646,7 @@ impl Env {
             marked: Cell::new(true),
             mark_sets_marked: Cell::new(false),
             marks_at_open: RefCell::default(),
+            while_asked: RefCell::default(),
         });
         let shell = Shell {
             open: {
@@ -665,6 +669,9 @@ impl Env {
                 let r = rec.clone();
                 Rc::new(move |name| {
                     r.asked.borrow_mut().push(name.to_string());
+                    if let Some(meanwhile) = r.while_asked.borrow().as_ref() {
+                        meanwhile();
+                    }
                     r.save_dir.borrow().as_ref().map(|d| d.join(name))
                 })
             },

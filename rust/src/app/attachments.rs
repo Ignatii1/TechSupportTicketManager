@@ -106,6 +106,12 @@ fn cached_path(st: &State, key: &RowKey) -> PathBuf {
     cache_path(&files_folder(&st.attachments.shell.cache_root, &st.settings.base_url, key.0), key.1, &key.2)
 }
 
+/// Ссылка заявки, к которой относится строка (`TicketUrl` строки у C#), — не выбранной сейчас: за окном «Сохранить» выбор
+/// мог смениться.
+fn ticket_url_of(st: &State, ticket: i32) -> String {
+    st.board.all().find(|t| t.intraservice_id == Some(ticket)).map(|t| t.url.clone()).unwrap_or_default()
+}
+
 fn file_url(st: &State, id: i32) -> String {
     format!("{}/api/taskfile/{id}", st.settings.base_url.trim().trim_end_matches('/'))
 }
@@ -232,7 +238,7 @@ impl App {
         let Some((key, _client)) = App::begin(w, state, index) else { return };
         let path = cached_path(&state.borrow(), &key);
         if path.exists() {
-            App::mark_cached(w, state, &key, &path);
+            App::mark_cached(state, &key, &path);
             state.borrow_mut().attachments.row(&key).status.clear();
             App::redraw_attachments(w, &state.borrow());
             App::open_file(w, state, &key, &path);
@@ -259,8 +265,13 @@ impl App {
     /// Строка занята, поток качает или копирует; итог — `Message::Fetched`.
     fn start(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, key: RowKey, kind: Kind) {
         let mut st = state.borrow_mut();
-        let Ok(client) = st.client.clone() else { return };
-        let ticket_url = st.board.find(&w.get_selected_key()).map(|t| t.url.clone()).unwrap_or_default();
+        // сервер убрали, пока было открыто окно «Сохранить», — сказать, а не молчать
+        let Ok(client) = st.client.clone() else {
+            st.attachments.row(&key).status = NO_API_HERE.into();
+            App::redraw_attachments(w, &st);
+            return;
+        };
+        let ticket_url = ticket_url_of(&st, key.0);
         let (length, shell_delays, move_file) =
             (st.attachments.row(&key).length, st.attachments.shell.retry_delays.clone(), st.attachments.shell.move_file);
         let row = st.attachments.row(&key);
@@ -337,13 +348,13 @@ impl App {
     /// Лежащий в папке файл без пометки «из интернета» (прежний запуск кончился между подменой и пометкой): пометить до
     /// открытия. ponytail: пометка — на потоке окна и на готовом файле (C# — на временном до подмены): между подменой и
     /// пометкой файл стоит под настоящим именем без неё; следующее «Открыть» это чинит.
-    fn mark_cached(w: &MainWindow, state: &Rc<RefCell<State>>, key: &RowKey, path: &Path) {
+    fn mark_cached(state: &Rc<RefCell<State>>, key: &RowKey, path: &Path) {
         let st = state.borrow();
         let sh = &st.attachments.shell;
         if !sh.marks_matter || (sh.is_marked)(path) {
             return;
         }
-        let ticket_url = st.board.find(&w.get_selected_key()).map(|t| t.url.clone()).unwrap_or_default();
+        let ticket_url = ticket_url_of(&st, key.0);
         let _ = set_readonly(path, false);
         (sh.mark)(path, &ticket_url, &file_url(&st, key.1));
         let _ = set_readonly(path, true);

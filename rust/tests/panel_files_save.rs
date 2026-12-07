@@ -189,6 +189,23 @@ fn a_saved_file_is_marked_with_the_ticket_and_file_addresses(jobs: &Jobs) {
     assert!(marks.iter().all(|(_, t, f)| (t.clone(), f.clone()) == want), "адреса у всех пометок те же: {marks:?}");
 }
 
+fn a_save_marks_the_files_own_ticket_when_the_selection_moved_behind_the_dialog(jobs: &Jobs) {
+    // C# хранит `TicketUrl` в строке при её создании: пока открыто окно «Сохранить» (у Rust оно без хозяина — доска
+    // принимает щелчки), выбрали другую заявку, — пометка всё равно с адресом заявки файла
+    let env = marks_board("save-moved", jobs, true);
+    env.select(7101);
+    let window = slint::ComponentHandle::as_weak(&env.app.window);
+    *env.rec.while_asked.borrow_mut() = Some(Box::new(move || {
+        if let Some(w) = window.upgrade() {
+            w.invoke_select(key(7102).into());
+        }
+    }));
+    env.save_file("смета.xlsx");
+    env.until("итог «Сохранить…»", || env.rec.marks.borrow().len() == 1);
+    let marks = env.rec.marks.borrow();
+    assert_eq!(marks[0].1, "https://hd/Task/View/7101", "адрес заявки файла, не выбранной: {marks:?}");
+}
+
 fn a_copy_is_marked_too(jobs: &Jobs) {
     // PC 184: «копия скачанного — тоже»
     let env = marks_board("save-copy-marked", jobs, true);
@@ -410,6 +427,19 @@ fn a_sync_pass_that_sees_the_open_card_change_brings_its_new_attachment(jobs: &J
     the_new_file_is_asked_at_once(&env, 1);
 }
 
+fn a_sync_pass_that_only_changes_the_open_cards_files_asks_the_new_size_at_once(jobs: &Jobs) {
+    // C# `OnTicketChanged` → изменились `Files` выбранной → `LookupPanel(t, pause: false)`: и без нового комментария
+    // (новый снимок карточки без нового комментария) заход, давший карточке новое вложение, спрашивает его размер сразу
+    let stamp = r#","CommentsCheckedFor":"2026-10-01T10:00:00+00:00","CommentsSeenAt":"2026-10-01T10:00:00+00:00""#;
+    let mut c = card(7101, two_files());
+    c.extra = stamp.into();
+    let env = with_a_new_file_on_the_server("pass-files", jobs, Opts { cards: vec![c], sync_account: true, ..Opts::default() });
+    env.server.with(|w| w.list = vec![(7101, "Заявка 7101".into(), NEW.into())]);
+    env.sync_pass();
+    env.until("новое вложение в панели", || env.names().contains(&"второй.png".to_string()));
+    the_new_file_is_asked_at_once(&env, 1);
+}
+
 fn a_sync_pass_that_changes_nothing_of_the_open_card_leaves_its_rows(jobs: &Jobs) {
     // PC 352-353: заход без новостей у открытой карточки её строки не стирает и ничего не спрашивает заново
     let mut c = card(7101, two_files());
@@ -533,6 +563,10 @@ fn the_panel_saves_attachments_and_follows_the_card_like_the_csharp_app() {
             the_save_dialog_is_not_asked_while_the_row_is_busy_and_open_is_ignored_too,
         ),
         ("пометка: адреса заявки и файла", a_saved_file_is_marked_with_the_ticket_and_file_addresses),
+        (
+            "Б1 итог. пометка — с адресом заявки файла, хоть выбор и сменился за окном",
+            a_save_marks_the_files_own_ticket_when_the_selection_moved_behind_the_dialog,
+        ),
         ("пометка: копия тоже", a_copy_is_marked_too),
         ("пометка (Windows): не легла — сказано", on_windows_a_save_that_could_not_be_marked_says_so),
         ("пометка (не Windows): не легла — молча", off_windows_a_save_that_could_not_be_marked_says_nothing),
@@ -544,6 +578,10 @@ fn the_panel_saves_attachments_and_follows_the_card_like_the_csharp_app() {
         ("12. ⟳: новое вложение и размер сразу", the_sync_button_brings_a_new_attachment_and_its_size_at_once),
         ("13. F5: новое вложение, карточка один раз", f5_brings_a_new_attachment_and_reads_the_card_once),
         ("13. заход автообновления: новое вложение", a_sync_pass_that_sees_the_open_card_change_brings_its_new_attachment),
+        (
+            "13. заход сменил только вложения открытой — размер сразу",
+            a_sync_pass_that_only_changes_the_open_cards_files_asks_the_new_size_at_once,
+        ),
         ("13. заход без новостей — строки целы", a_sync_pass_that_changes_nothing_of_the_open_card_leaves_its_rows),
         ("Б1-7 (1). второй ⟳ при «обновляю…» ничего не читает", a_second_sync_while_the_first_runs_reads_nothing),
         ("Б1-7 (6а). копирование не стирает прежнюю строку", a_copy_from_the_cache_keeps_the_previous_status_until_its_result),

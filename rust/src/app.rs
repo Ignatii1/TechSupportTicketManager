@@ -819,8 +819,7 @@ impl App {
         let timer = self.save_timer.clone();
         self.window.on_select(move |key| {
             let Some(w) = weak.upgrade() else { return };
-            let changed = w.get_selected_key() != key.as_str();
-            App::select_key(&w, &state, &key);
+            let changed = App::select_key(&w, &state, &key);
             w.set_panel_open(true);
             state.borrow_mut().conversations.select(&key);
             App::show_panel_in(&w, &state.borrow(), true);
@@ -1140,10 +1139,10 @@ impl App {
             }
             _ => false,
         };
-        // F5 — только если у открытой карточки поменялись вложения (`Files` изменились → `LookupPanel` без паузы); иначе
-        // размеры спросит обычный путь выбора — после паузы панели
+        // любой ответ (F5, заход автообновления…), поменявший вложения открытой карточки, — размеры сразу (`OnTicketChanged`:
+        // `Files` изменились → `LookupPanel` без паузы); иначе их спросит обычный путь выбора — после паузы панели
         let files_of = |st: &State| st.board.find(&w.get_selected_key()).and_then(|t| t.files.clone());
-        let files_before = matches!(m, Message::Refreshed(_)).then(|| files_of(&state.borrow()));
+        let files_before = files_of(&state.borrow());
         match m {
             Message::Title { generation, result } => {
                 state.borrow_mut().capture.answer(generation, result);
@@ -1204,7 +1203,7 @@ impl App {
             Message::AttachmentStatus { row, text } => App::attachment_status(w, state, row, text),
             Message::Fetched { job, result } => App::fetched(w, state, job, result),
         }
-        if probe || files_before.is_some_and(|before| before != files_of(&state.borrow())) {
+        if probe || files_before != files_of(&state.borrow()) {
             App::probe_next(w, state, inbox);
         }
     }
@@ -1238,14 +1237,11 @@ impl App {
         }
     }
 
-    /// Доска изменилась: перерисовать, что задело (`scope`; панель — если задета карточка или доска), записать — через
-    /// паузу, одной записью на серию правок.
     /// Выбрать заявку ("" — никакую) — один путь на все: щелчок по карточке, уведомление, новая из быстрого ввода или
     /// поиска, удаление. Другая заявка стирает сообщение под ⟳ (`MainViewModel.OnSelectedTicketChanged`), иначе щелчок по
-    /// уведомлению вернул бы у прежней её старый ответ.
-    /// Сменился ли выбор: только тогда прежняя проба размеров не нужна (`LookupPanel` отменяет прежнее чтение), а выбор той же
-    /// карточки ничего не меняет (`IsSelected = true` на выбранной).
-    fn select_key(w: &MainWindow, state: &Rc<RefCell<State>>, key: &str) {
+    /// уведомлению вернул бы у прежней её старый ответ, и останавливает прежнюю пробу размеров (`LookupPanel` отменяет
+    /// прежнее чтение); выбор той же карточки ничего не меняет (`IsSelected = true` на выбранной). true — выбор сменился.
+    fn select_key(w: &MainWindow, state: &Rc<RefCell<State>>, key: &str) -> bool {
         let changed = w.get_selected_key() != key;
         if changed {
             let mut st = state.borrow_mut();
@@ -1253,8 +1249,11 @@ impl App {
             st.attachments.restart();
         }
         w.set_selected_key(key.into());
+        changed
     }
 
+    /// Доска изменилась: перерисовать, что задело (`scope`; панель — если задета карточка или доска), записать — через
+    /// паузу, одной записью на серию правок.
     fn changed(w: &MainWindow, state: &Rc<RefCell<State>>, timer: &Rc<Timer>, scope: Scope, key: &str) {
         App::changed_all(w, state, timer, scope, &[key]);
     }
