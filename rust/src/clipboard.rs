@@ -84,3 +84,15 @@ fn set_once(text: &str) -> bool {
 pub fn set_text(_text: &str) -> bool {
     false
 }
+
+/// Счётчик буфера обмена (`ClipboardWatcher.SequenceNumber`): растёт при каждой смене содержимого; не Windows — 0.
+#[cfg(windows)]
+pub fn sequence() -> u32 {
+    // SAFETY: вызов без аргументов и без указателей
+    unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+}
+
+#[cfg(not(windows))]
+pub fn sequence() -> u32 {
+    0
+}

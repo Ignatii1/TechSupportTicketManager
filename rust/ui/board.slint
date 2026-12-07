@@ -769,11 +769,28 @@ component Panel inherits Rectangle {
 
                         HorizontalLayout {
                             alignment: start;
+                            spacing: 6px;
                             Button {
                                 text: root.syncing ? "Обновляю…" : "⟳ Обновить";
                                 enabled: root.can-sync && !root.syncing;
                                 clicked => {
                                     root.sync();
+                                }
+                            }
+
+                            if root.panel.has-number: Button {
+                                text: "В базу знаний";
+                                enabled: !root.exporting-to-base;
+                                clicked => {
+                                    root.export-to-base();
+                                }
+                            }
+
+                            if root.panel.has-number: Button {
+                                text: "Спросить базу знаний";
+                                enabled: !root.asking-base;
+                                clicked => {
+                                    root.ask-base();
                                 }
                             }
                         }

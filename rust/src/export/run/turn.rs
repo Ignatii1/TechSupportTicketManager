@@ -43,9 +43,8 @@ impl Turn {
     }
 
     /// Очередь занята сейчас (`Writer.CurrentCount == 0`) — проверка до чтения карточки.
-    // заглушка карточки Б2-3
     pub fn busy(&self) -> bool {
-        false
+        *locked(&self.0.busy)
     }
 
     /// Занять очередь, если она свободна (`Writer.Wait(0)`).

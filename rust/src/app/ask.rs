@@ -1,0 +1,217 @@
+//! База знаний из панели (`MainViewModel.Ask.cs`): «Спросить базу знаний» (запрос агенту — в буфер обмена) и «В базу знаний»
+//! (заявка — в базу сейчас, не вставая в очередь). Сеть и диск — в потоке; буфер обмена и сообщение — в потоке окна.
+
+use super::*;
+use crate::export::{self, ask::request, run::BUSY};
+
+const NO_API: &str = "API не настроен: трей → Настройки…";
+const NO_NUMBER: &str = "у заявки нет номера";
+const COPIED_MEANWHILE: &str = "пока готовил запрос, в буфер скопировали другое — нажмите ещё раз";
+const CLIPBOARD_BUSY: &str = "буфер обмена занят другой программой — нажмите ещё раз";
+
+/// Какая из двух команд.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Command {
+    Ask,
+    Export,
+}
+
+/// Что принёс поток: готовое сообщение или запрос, который окно ещё положит в буфер.
+pub(super) enum Answer {
+    Text(String),
+    Request(String),
+}
+
+/// Ответ потока команды (`Message::Base`).
+pub(super) struct Done {
+    command: Command,
+    key: String,
+    /// Счётчик буфера в миг нажатия: сменился — кто-то скопировал своё.
+    clipboard: u32,
+    /// Сколько раз применяли настройки, когда началось: «кто я» с прежним сервером не запоминается.
+    generation: u64,
+    me: Option<intraservice::User>,
+    answer: Answer,
+}
+
+/// Всё, что потоку нужно от состояния, снятое в миг нажатия.
+struct Job {
+    client: Arc<intraservice::Client>,
+    n: i32,
+    url: String,
+    dir: PathBuf,
+    settings: Settings,
+    me: Option<intraservice::User>,
+    options: export::run::Options,
+}
+
+impl Job {
+    /// «Кто я»: запомненный или запросом; не узнали — причина.
+    fn me(&self) -> Result<intraservice::User, String> {
+        self.me.clone().map_or_else(|| self.client.get_current_user(), Ok)
+    }
+
+    fn context(&self, me: Option<intraservice::User>, attachments: export::AttachmentScope) -> export::Context {
+        export::Context { me, closed: self.settings.closed_names(), attachments }
+    }
+
+    /// Запрос агенту (`AskKnowledge`): карточка, «кто я» (нет — запрос без роли), история, где файл в базе.
+    fn ask(&self) -> (Option<intraservice::User>, Answer) {
+        let task = match self.client.get_task(self.n) {
+            Ok(task) => task,
+            Err(e) => return (None, Answer::Text(e)),
+        };
+        let me = self.me();
+        let row = export::row_of(&task);
+        let context = self.context(me.clone().ok(), export::AttachmentScope::None);
+        let text = match export::build_with(&self.client, &row, &task, &self.url, &context, &now()) {
+            Ok(text) => text,
+            Err(e) => return (me.ok(), Answer::Text(e)),
+        };
+        let (file, place) = export::ask::file_in_base(&self.dir, &row);
+        (me.ok(), Answer::Request(request(self.n, &row.name, &self.url, &file, place, &text)))
+    }
+
+    /// Одна заявка — в базу (`ExportOneAsync`): занято — сразу; карточка и «кто я» (не узнали — не выгружаем: файл без роли
+    /// считался бы верным); движок без очереди и без хода.
+    fn export(&self) -> (Option<intraservice::User>, String) {
+        if self.options.turn.busy() {
+            return (None, BUSY.to_string());
+        }
+        let task = match self.client.get_task(self.n) {
+            Ok(task) => task,
+            Err(e) => return (None, e),
+        };
+        let me = match self.me() {
+            Ok(me) => me,
+            Err(e) => return (None, e),
+        };
+        let row = export::row_of(&task);
+        let context = self.context(Some(me.clone()), self.settings.knowledge_attachments);
+        // ponytail: карточку движок читает ещё раз — он берёт строку списка; одна лишняя карточка на нажатие
+        let options = export::run::Options { queue: false, listens: false, started: None, ..self.options.clone() };
+        let url = |id: i32| self.settings.ticket_url(id);
+        let r = export::run::export_rows(
+            &self.client,
+            std::slice::from_ref(&row),
+            &self.dir,
+            &url,
+            &context,
+            &|_| {},
+            &AtomicBool::new(false),
+            &options,
+        );
+        let me = Some(me);
+        if r.busy {
+            return (me, BUSY.to_string());
+        }
+        // что ещё сказала выгрузка (вложения, .gitignore, правило LFS) — строками ниже, и при неудаче
+        let notes = if r.error.is_empty() { String::new() } else { format!("\n{}", r.error) };
+        if !r.current.contains(&self.n) {
+            let why = match r.errors.get(&self.n) {
+                Some(error) => format!("{error}{notes}"),
+                // до заявки не дошли (папку базы не создать): причина — в итоге выгрузки
+                None if !r.error.is_empty() => format!("не выгружена: {}", r.error),
+                None => "не выгружена".to_string(),
+            };
+            return (me, why);
+        }
+        let (shard, name) = export::files::place_of(&self.dir.join(export::files::TICKETS_FOLDER), &row);
+        let file = format!("{}/{shard}/{name}", export::files::TICKETS_FOLDER);
+        let said = if r.unchanged > 0 {
+            format!("в базе знаний уже свежая: {file}")
+        } else {
+            format!("в базе знаний: {file}")
+        };
+        (me, said + &notes)
+    }
+}
+
+impl App {
+    /// Нажали «Спросить базу знаний» или «В базу знаний» на выбранной карточке: отказ — строкой под ⟳, иначе поток.
+    pub(super) fn base_command(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, command: Command) {
+        let key = w.get_selected_key().to_string();
+        let mut guard = state.borrow_mut();
+        let st = &mut *guard;
+        let running = if command == Command::Ask { w.get_asking_base() } else { w.get_exporting_to_base() };
+        let Some(t) = st.board.find(&key).filter(|_| !running) else { return };
+        let refusal = match (t.intraservice_id, st.client.clone()) {
+            (None, _) => Some(NO_NUMBER.to_string()),
+            // «В базу знаний» пишет файлы, а доска только для чтения ничего не пишет; «Спросить» — только в буфер
+            (_, _) if command == Command::Export && st.store.is_none() => Some(finder::EXPORT_READ_ONLY.to_string()),
+            (_, Err(_)) => Some(NO_API.to_string()),
+            _ => None,
+        };
+        let (Some(n), Ok(client), None) = (t.intraservice_id, st.client.clone(), &refusal) else {
+            st.sync_message = (key, refusal.unwrap_or_default());
+            drop(guard);
+            return App::show_panel_in(w, &state.borrow(), false);
+        };
+        let url = if t.url.trim().is_empty() { st.settings.ticket_url(n) } else { t.url.clone() };
+        let job = Job {
+            client,
+            n,
+            url,
+            dir: st.settings.knowledge_path(&st.data_dir), // папка — как в миг нажатия
+            settings: st.settings.clone(),
+            me: st.me.clone(),
+            options: st.export_options.clone(),
+        };
+        let (clipboard, generation) = ((st.clipboard_sequence)(), st.sync.generation);
+        match command {
+            Command::Ask => w.set_asking_base(true),
+            Command::Export => w.set_exporting_to_base(true),
+        }
+        st.sync_message = (
+            key.clone(),
+            if command == Command::Ask {
+                "готовлю запрос агенту…"
+            } else {
+                "выгружаю в базу знаний…"
+            }
+            .into(),
+        );
+        drop(guard);
+        App::show_panel_in(w, &state.borrow(), false);
+        let (weak, inbox) = (w.as_weak(), inbox.clone());
+        std::thread::spawn(move || {
+            let (me, answer) = match command {
+                Command::Ask => job.ask(),
+                Command::Export => {
+                    let (me, text) = job.export();
+                    (me, Answer::Text(text))
+                }
+            };
+            post(&inbox, &weak, Message::Base(Done { command, key, clipboard, generation, me, answer }));
+        });
+    }
+
+    /// Ответ потока: «кто я» — в память доски; запрос — в буфер, если там не появилось чужое; сообщение — карточке, если она
+    /// всё ещё выбрана.
+    pub(super) fn base_done(w: &MainWindow, state: &Rc<RefCell<State>>, done: Done) {
+        let message = {
+            let mut st = state.borrow_mut();
+            // настройки сохранили, пока шёл запрос, — «кто я» мог быть с прежнего сервера
+            if st.me.is_none() && st.sync.generation == done.generation {
+                st.me = done.me;
+            }
+            match done.answer {
+                Answer::Text(text) => text,
+                Answer::Request(_) if (st.clipboard_sequence)() != done.clipboard => COPIED_MEANWHILE.to_string(),
+                Answer::Request(text) if (st.clipboard)(&text) => {
+                    let length = i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX);
+                    format!("запрос агенту в буфере ({} знаков) — вставьте в сессию с базой знаний", crate::search::thousands(length))
+                }
+                Answer::Request(_) => CLIPBOARD_BUSY.to_string(),
+            }
+        };
+        match done.command {
+            Command::Ask => w.set_asking_base(false),
+            Command::Export => w.set_exporting_to_base(false),
+        }
+        if w.get_selected_key() == done.key.as_str() {
+            state.borrow_mut().sync_message = (done.key, message);
+            App::show_panel_in(w, &state.borrow(), false);
+        }
+    }
+}

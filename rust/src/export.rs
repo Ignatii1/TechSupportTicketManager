@@ -792,8 +792,13 @@ fn attachment_line(a: &Attachment) -> String {
 /// заявки хуже, чем никакой. Без повторов.
 pub fn build(client: &Client, row: &Found, url: &str, context: &Context, exported: &Date) -> Result<String, String> {
     let task = client.get_task(row.id)?;
+    build_with(client, row, &task, url, context, exported)
+}
+
+/// То же, когда карточка уже прочитана (`BuildAsync(client, row, task, …)`): читается только история — «Спросить базу знаний».
+pub fn build_with(client: &Client, row: &Found, task: &Task, url: &str, context: &Context, exported: &Date) -> Result<String, String> {
     let (events, truncated) = client.read_lifetime(row.id, MAX_LIFETIME_PAGES)?;
-    Ok(format(&with_details(row, &task), &events, url, exported, truncated, context))
+    Ok(format(&with_details(row, task), &events, url, exported, truncated, context))
 }
 
 /// Что с вложением после выгрузки (`AttachmentState`): только известно, лежит в базе (путь от корня через «/» и размер),

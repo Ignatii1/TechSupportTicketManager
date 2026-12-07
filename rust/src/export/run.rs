@@ -154,8 +154,7 @@ pub struct ExportResult {
 }
 
 /// Что сказать, когда пишет другая выгрузка, а эта в очередь не встаёт (`KnowledgeExport.Busy`).
-// заглушка карточки Б2-3: настоящий текст — у builder-а
-pub const BUSY: &str = "";
+pub const BUSY: &str = "сейчас пишет другая выгрузка (окно «Поиск заявок» или автовыгрузка) — нажмите, когда она закончится";
 
 /// Ход выгрузки, пока она ждёт очереди писать (`Waiting`).
 pub const WAITING: &str = "Жду: сейчас пишет другая выгрузка…";
@@ -1031,7 +1030,7 @@ impl<'a> Job<'a> {
 
 /// Выгрузка `run` в свою очередь писать, с уборкой оборванных записей (`Job.Begin`): ждёт — так и говорит, а не молчит на
 /// «Начинаю…»; остановили до начала, пока ждала, в миг, когда очередь дали, или пока убирала, — дальше не идёт и ничего не пишет.
-/// Очередь отдаётся, чем бы всё ни кончилось (`InTurnAsync`; без `queue: false`; `started` — у `Options`).
+/// Очередь отдаётся, чем бы всё ни кончилось (`InTurnAsync`; `queue: false` — занято, сразу `busy`; `started` — у `Options`).
 #[allow(clippy::too_many_arguments)]
 fn in_turn(
     client: &Client,
@@ -1051,6 +1050,7 @@ fn in_turn(
     let clock = Instant::now();
     let (held, waited) = match options.turn.try_take() {
         Some(held) => (held, false),
+        None if !options.queue => return ExportResult { busy: true, error: BUSY.into(), ..ExportResult::default() },
         None => {
             progress(WAITING.to_string());
             match options.turn.wait(stop) {

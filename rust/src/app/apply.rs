@@ -37,6 +37,7 @@ impl App {
                 None => client_for(st.journal.as_deref(), &st.settings),
             };
             self.window.set_can_check(st.settings.has_api());
+            st.me = None;
             st.sync.generation += 1; // «кто я» — заново, и у захода, что идёт сейчас
             if let Some(memory) = &mut st.sync.memory {
                 memory.me = None;

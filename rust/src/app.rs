@@ -17,6 +17,7 @@ use crate::{
 };
 
 mod apply;
+mod ask;
 mod attachments;
 mod autosync;
 mod conversations;
@@ -76,6 +77,8 @@ enum Message {
         /// Состояние, на котором заход шёл: после сохранения настроек оно уже не `st.export` — отметку надо отдать новому.
         ran: Arc<Mutex<AutoExport>>,
     },
+    /// Итог «Спросить базу знаний» или «В базу знаний» (`app/ask.rs`).
+    Base(ask::Done),
     Imported(Box<intraservice::MyOpen>),
     Refreshed(Box<Refreshed>),
     /// Тихое чтение открытой карточки; `mark` — её отметка свежести (не прочиталась — прежняя обратно); `client` — кто
@@ -197,6 +200,10 @@ struct State {
     finder: finder::Finder,
     /// Запись в буфер обмена («Копировать»): `clipboard::set_text`; проверки окна подменяют её (`use_clipboard`).
     clipboard: Rc<dyn Fn(&str) -> bool>,
+    /// Счётчик буфера обмена: `clipboard::sequence`; проверки окна подменяют (`use_clipboard_sequence`).
+    clipboard_sequence: Rc<dyn Fn() -> u32>,
+    /// Кто я на сервере — раз за запуск, пока не применили настройки; для «Спросить базу знаний» и «В базу знаний» (`_me`).
+    me: Option<intraservice::User>,
     /// Выбор папки выгрузки («Выбрать…»): начало — папка из поля; `finder::pick_folder`, проверки окна подменяют (`use_folder_picker`).
     folder_picker: FolderPicker,
     /// Правки ещё не записаны.
@@ -460,6 +467,8 @@ impl App {
             capture: Capture::default(),
             finder: finder::Finder::default(),
             clipboard: Rc::new(clipboard::set_text),
+            clipboard_sequence: Rc::new(clipboard::sequence),
+            me: None,
             folder_picker: Rc::new(finder::pick_folder),
             dirty: false,
             syncing: HashSet::new(),
@@ -637,8 +646,9 @@ impl App {
 
     /// Счётчик буфера обмена (`GetClipboardSequenceNumber`): сменился, пока готовился запрос, — кто-то скопировал своё; проверки
     /// окна подставляют свой счётчик.
-    // заглушка карточки Б2-3: ничего не хранит
-    pub fn use_clipboard_sequence(&self, _sequence: impl Fn() -> u32 + 'static) {}
+    pub fn use_clipboard_sequence(&self, sequence: impl Fn() -> u32 + 'static) {
+        self.state.borrow_mut().clipboard_sequence = Rc::new(sequence);
+    }
 
     /// Вызовы Windows для вложений панели (открыть, показать в папке, окно «Сохранить», пометка): проверки подставляют свои;
     /// боевые — `Shell::default()`.
@@ -1012,6 +1022,18 @@ impl App {
                 App::refresh_comments(&w, &state, &inbox);
             }
         });
+        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
+        self.window.on_export_to_base(move || {
+            if let Some(w) = weak.upgrade() {
+                App::base_command(&w, &state, &inbox, ask::Command::Export);
+            }
+        });
+        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
+        self.window.on_ask_base(move || {
+            if let Some(w) = weak.upgrade() {
+                App::base_command(&w, &state, &inbox, ask::Command::Ask);
+            }
+        });
         let (weak, state) = (self.window.as_weak(), self.state.clone());
         self.window.on_toggle_all_events(move || {
             if let Some(w) = weak.upgrade() {
@@ -1218,6 +1240,7 @@ impl App {
                 }
                 App::tell(w, &mut state.borrow_mut(), IMPORT_TITLE, &r.text);
             }
+            Message::Base(done) => App::base_done(w, state, done),
             Message::Refreshed(r) => App::refreshed(w, state, timer, *r),
             Message::QuietRead { key, card, mark, life, client, by_person, asked, .. } => {
                 App::quiet_read_answered(w, state, timer, key, card, mark, life, client, by_person, asked)

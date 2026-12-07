@@ -85,7 +85,9 @@ fn an_attachment_of_my_ticket_is_downloaded_and_the_notes_come_below(jobs: &Jobs
     let e = open("export-files", jobs, true, true);
     e.world.files.lock().unwrap().push((9711, "скрин.png".into(), vec![7, 1], false));
     e.open_card(70114);
-    assert_eq!(e.export(), OK);
+    // C# CardCheck ~547: с вложением строка — путь и ниже «Вложения: скачано 1…» (`StartsWith`), не ровно путь
+    let first = e.export();
+    assert!(first.starts_with(&format!("{OK}\n")), "строка — путь, заметки ниже: {first}");
     e.fresh(70114);
     // у заявки на сервере новое вложение — и заявка изменилась (`Changed` растёт), иначе движок сочтёт файл верным
     e.world.files.lock().unwrap().push((9712, "лог.txt".into(), vec![1], true));
