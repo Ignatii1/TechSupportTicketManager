@@ -253,6 +253,14 @@ pub struct Client {
     log: Option<Arc<Log>>,
 }
 
+/// Что пришло до тела файла (`Client::open_file`).
+struct Opened {
+    code: u16,
+    length: Option<u64>,
+    content_range: Option<String>,
+    rx: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+}
+
 impl Client {
     /// Адрес — как в настройках (пробелы и «/» на конце — неважно), пароль — уже расшифрованный. Соединение — напрямую,
     /// корни сертификатов — Windows (SChannel), переадресация не выполняется: она ведёт на страницу входа, и пароль туда не
@@ -291,61 +299,10 @@ impl Client {
         stop_at: u64,
         html_expected: bool,
     ) -> std::io::Result<Downloaded> {
-        const CALL: &str = "download_file";
-        let (headers, idle) = self.file_timeouts;
-        let path = format!("api/taskfile/{file_id}");
-        let stopped = || std::io::Error::from(std::io::ErrorKind::Interrupted);
-        if stop() {
-            return Err(stopped());
-        }
-        let url = format!("{}/{path}", self.base);
-        // сроки ureq — лишь потолки для потока ниже, позже нашего срока (срок отмеряет он); общего срока у файла нет
-        let (request, ceiling) = (self.agent.get(&url).config().timeout_global(None), Some(headers + Duration::from_secs(2)));
-        let request = request.timeout_resolve(ceiling).timeout_connect(ceiling).timeout_recv_response(ceiling);
-        // per_read у ureq — каждое чтение сокета, и заголовков тоже: срок куска считает читающий поток ниже, а это — потолок
-        let request = request.timeout_per_read(Some(headers.max(idle))).build().header("Authorization", &self.auth);
-        // заголовков ждёт свой поток, а здесь — «Остановить» (у C# `ct` связан с `SendAsync`) и один срок до заголовков на всё:
-        // имя, соединение, ответ (у C# — один `CancelAfter`)
-        let (tx, answer) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(request.call());
-        });
-        let deadline = std::time::Instant::now() + headers;
-        let resp = loop {
-            if stop() {
-                return Err(stopped());
-            }
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            match answer.recv_timeout(left.min(Duration::from_millis(100))) {
-                Ok(Ok(r)) => break r,
-                Ok(Err(e)) => return Ok(Downloaded { error: self.failure(e, headers), ..Downloaded::default() }),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !left.is_zero() => {}
-                Err(_) => return Ok(Downloaded { error: no_answer(headers), ..Downloaded::default() }),
-            }
+        let (idle, rx, length) = match self.open_file(file_id, None, stop, html_expected)? {
+            Ok(opened) => (self.file_timeouts.1, opened.rx, opened.length),
+            Err(error) => return Ok(Downloaded { error, ..Downloaded::default() }),
         };
-        let fail = |error: String| Ok(Downloaded { error, ..Downloaded::default() });
-        let code = resp.status().as_u16();
-        let header = |name: &str| resp.headers().get(name).map(|v| v.as_bytes().to_vec());
-        let content_type = header("content-type").map(|v| String::from_utf8_lossy(&v).into_owned());
-        let charset = charset_of(content_type.as_deref());
-        if let Some(at) = redirected(code, header("location").as_deref(), &url) {
-            let at = self.mask(&at);
-            return fail(format!(
-                "сервер переадресовал запрос файла на {at} — похоже, на страницу входа: файл по логину и паролю API не отдан"
-            ));
-        }
-        let length = header("content-length").and_then(|v| String::from_utf8_lossy(&v).trim().parse::<u64>().ok());
-        let page = is_page(content_type.as_deref());
-        let refused = !(200..300).contains(&code);
-        let rx = chunks(resp.into_body());
-        if refused {
-            let (bytes, cut) = head_within(&rx, idle, stop)?;
-            return fail(self.refusal(code, None, "файл не найден", &path, CALL, &charset::decode(&bytes, charset.as_deref()), cut));
-        }
-        if page && !html_expected {
-            let (bytes, cut) = head_within(&rx, idle, stop)?;
-            return fail(self.page(CALL, &path, "файла", &charset::decode(&bytes, charset.as_deref()), cut));
-        }
         let mut done = Downloaded { length, ..Downloaded::default() };
         let size = |bytes: u64| export::files::size(bytes);
         loop {
@@ -371,9 +328,92 @@ impl Client {
         }
     }
 
-    /// ЗАГЛУШКА (карточка Б1-1, тестер): размер вложения без чтения тела — `Range: bytes=0-0`.
-    pub fn file_size(&self, _file_id: i32, _html_expected: bool) -> Result<Option<u64>, String> {
-        Err("заглушка".to_string())
+    /// Запрос файла и разбор того, что пришло до тела (общий для `download_file` и `file_size`): отказ, переадресация, страница
+    /// входа и срок на заголовки — `Err` с фразой; иначе заголовки и поток тела. `range_to` — `Range: bytes=0-{n}`; тогда 416
+    /// не отказ (у пустого файла диапазона нет), его разбирает вызывающий.
+    fn open_file(
+        &self,
+        file_id: i32,
+        range_to: Option<u64>,
+        stop: &dyn Fn() -> bool,
+        html_expected: bool,
+    ) -> std::io::Result<Result<Opened, String>> {
+        const CALL: &str = "download_file";
+        let (headers, idle) = self.file_timeouts;
+        let path = format!("api/taskfile/{file_id}");
+        let stopped = || std::io::Error::from(std::io::ErrorKind::Interrupted);
+        if stop() {
+            return Err(stopped());
+        }
+        let url = format!("{}/{path}", self.base);
+        // сроки ureq — лишь потолки для потока ниже, позже нашего срока (срок отмеряет он); общего срока у файла нет
+        let (request, ceiling) = (self.agent.get(&url).config().timeout_global(None), Some(headers + Duration::from_secs(2)));
+        let request = request.timeout_resolve(ceiling).timeout_connect(ceiling).timeout_recv_response(ceiling);
+        // per_read у ureq — каждое чтение сокета, и заголовков тоже: срок куска считает читающий поток ниже, а это — потолок
+        let request = request.timeout_per_read(Some(headers.max(idle))).build().header("Authorization", &self.auth);
+        let request = match range_to {
+            Some(n) => request.header("Range", &format!("bytes=0-{n}")),
+            None => request,
+        };
+        // заголовков ждёт свой поток, а здесь — «Остановить» (у C# `ct` связан с `SendAsync`) и один срок до заголовков на всё:
+        // имя, соединение, ответ (у C# — один `CancelAfter`)
+        let (tx, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(request.call());
+        });
+        let deadline = std::time::Instant::now() + headers;
+        let resp = loop {
+            if stop() {
+                return Err(stopped());
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match answer.recv_timeout(left.min(Duration::from_millis(100))) {
+                Ok(Ok(r)) => break r,
+                Ok(Err(e)) => return Ok(Err(self.failure(e, headers))),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !left.is_zero() => {}
+                Err(_) => return Ok(Err(no_answer(headers))),
+            }
+        };
+        let fail = |error: String| Ok(Err(error));
+        let code = resp.status().as_u16();
+        let header = |name: &str| resp.headers().get(name).map(|v| v.as_bytes().to_vec());
+        let content_type = header("content-type").map(|v| String::from_utf8_lossy(&v).into_owned());
+        let charset = charset_of(content_type.as_deref());
+        if let Some(at) = redirected(code, header("location").as_deref(), &url) {
+            let at = self.mask(&at);
+            return fail(format!(
+                "сервер переадресовал запрос файла на {at} — похоже, на страницу входа: файл по логину и паролю API не отдан"
+            ));
+        }
+        let length = header("content-length").and_then(|v| String::from_utf8_lossy(&v).trim().parse::<u64>().ok());
+        let page = is_page(content_type.as_deref());
+        let content_range = header("content-range").map(|v| String::from_utf8_lossy(&v).trim().to_string());
+        let refused = !(200..300).contains(&code) && !(range_to.is_some() && code == 416);
+        let rx = chunks(resp.into_body());
+        if refused {
+            let (bytes, cut) = head_within(&rx, idle, stop)?;
+            return fail(self.refusal(code, None, "файл не найден", &path, CALL, &charset::decode(&bytes, charset.as_deref()), cut));
+        }
+        if page && !html_expected && code != 416 {
+            let (bytes, cut) = head_within(&rx, idle, stop)?;
+            return fail(self.page(CALL, &path, "файла", &charset::decode(&bytes, charset.as_deref()), cut));
+        }
+        Ok(Ok(Opened { code, length, content_range, rx }))
+    }
+
+    /// Размер вложения без скачивания: `Range: bytes=0-0`, тело не читается (`DownloadFileAsync(stopAt: 1, rangeTo: 0)`).
+    /// 206 — общая длина из `Content-Range`; 416 — у пустого файла диапазона нет, длина там же (`bytes */0` — пустой, не отказ);
+    /// 200 — сервер Range не знает, длина из `Content-Length`; нет длины — `None`. Отказ и сбой — теми же фразами, что у
+    /// `download_file`; повторов нет.
+    pub fn file_size(&self, file_id: i32, html_expected: bool) -> Result<Option<u64>, String> {
+        let never = || false;
+        let opened = self.open_file(file_id, Some(0), &never, html_expected).map_err(|e| e.to_string())??;
+        // общая длина — после «/» в «bytes 0-0/N» и «bytes */N»; «*» — не известна
+        let total = || opened.content_range.as_deref().and_then(|r| r.rsplit('/').next()).and_then(|n| n.trim().parse::<u64>().ok());
+        Ok(match opened.code {
+            206 | 416 => total(),
+            _ => opened.length,
+        })
     }
 
     /// Ответы, которые не разобрались, и тела ошибок — в этот журнал (один образец на метод и код за запуск).

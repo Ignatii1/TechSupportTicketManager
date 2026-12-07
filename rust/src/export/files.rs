@@ -347,7 +347,7 @@ pub fn unquote(s: &str) -> String {
 
 // ---------- вложения ----------
 
-const SHELL_READS: [&str; 10] =
+pub(crate) const SHELL_READS: [&str; 10] =
     [".lnk", ".url", ".website", ".scf", ".library-ms", ".searchconnector-ms", ".search-ms", ".theme", ".themepack", ".deskthemepack"];
 /// Окончания, после которых имени вложения дописывается «_»: .tmp (его прячет *.tmp из .gitignore), заметки Obsidian (она
 /// выполнила бы команды плагинов из текста вложения) и то, что читает Проводник, — `Neutralized`.
@@ -355,7 +355,7 @@ const NEUTRALIZED: [&str; 5] = [".tmp", ".md", ".markdown", ".canvas", ".base"];
 
 /// Имя не длиннее `budget` знаков: укорачивается основа, расширение (до 10 знаков, без пробелов) цело; не влезает и
 /// расширение — пусто (`Fit`).
-fn fit(name: &str, budget: i64) -> String {
+pub(crate) fn fit(name: &str, budget: i64) -> String {
     if (u16len(name) as i64) <= budget {
         return name.to_string();
     }
