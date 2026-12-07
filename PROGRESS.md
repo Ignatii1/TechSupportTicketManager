@@ -5,6 +5,13 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-07)
 
+- **Stage Р, round Б2 — the conversation as rows, «В базу знаний», «Спросить базу знаний»: `rust-0.18.0`** (pre-release,
+  exe SIZE bytes). The panel's conversation as C#'s rows (the eye for status-only records, «⟳ Обновить переписку», C#'s
+  messages), notes as C#; «В базу знаний» — this ticket now with the search window's engine, no queue (C#'s busy text);
+  «Спросить базу знаний» — the agent's request on the clipboard (C#'s text, where the file is in the base, the clipboard
+  sequence check). Rules by C# parity tables; window checks from CardCheck. Reviews and the lead's `/code-review high`
+  (`docs/HISTORY.md`, 2026-12-07 Б2). **Next:** the user's Windows check (0у below), then round В (board polish, the
+  tray icon with the count, search window gaps), then 1.0.
 - **Stage Р, round Б1 — attachments in the panel and the card menu: `rust-0.17.0`** (pre-release, exe 13 981 696 bytes, +164 KB).
   The panel's «Вложения»: rows from the card, sizes by `Range: bytes=0-0` one at a time, «Открыть» (a per-server cache
   in `%TEMP%`, files Windows would run only shown in Explorer, «из интернета» mark), «Сохранить…» (the Windows save
@@ -460,9 +467,17 @@ add a short entry there when you finish; don't read it unless you need the why.
   сбоев одним значением) и общий `next_page` в `walk_found`; виртуальные часы окна в проверках; слияние 39 тестовых
   файлов. Слой 6 (запись в прототипе) не нужен сейчас (пользователь, 2026-12-06): если вернёмся — первой карточкой
   решения записи C# чистыми функциями, чтобы их проверки стали таблицами сверки.
-- [ ] **Прототип на Rust** (`rust-0.17.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
+- [ ] **Прототип на Rust** (`rust-0.18.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
   справочники, текст заявки для агента, файлы базы знаний, выгрузка найденного и таблица, вложения, автовыгрузка,
   автообновление доски) — на рабочем ПК.
+  0у. 0.18.0 (переписка, база знаний). (1) Заявка с комментариями: «Переписка» строками — время, автор, «внутр.» у
+     внутренних, чип статуса там, где он сменился; «Показать все события (N)» показывает смены статуса без текста и
+     остаётся включённым на другой карточке; «⟳ Обновить переписку» — новый комментарий из Интрасервиса появился сразу.
+     (2) «В базу знаний» — строка «в базе знаний: tickets/…»; файл в папке базы; второй раз — «уже свежая»; пока окно
+     поиска выгружает — «сейчас пишет другая выгрузка…». (3) «Спросить базу знаний» — «запрос агенту в буфере (N знаков)»;
+     вставить в Блокнот: ссылка, где файл в базе, текст заявки между <ticket> и </ticket>; пароль в названии скрыт;
+     скопировать что-то во время подготовки (большая заявка) — «скопировали другое — нажмите ещё раз». (4) Заметки: число,
+     приписка, поле внизу панели. **Прислать:** что не так; строки errors.log, если есть.
   0т. 0.17.0 (вложения, меню карточки). (1) Открыть заявку с вложениями: раздел «Вложения» с числом, у файлов через
      секунду — размеры. (2) «Открыть» у .pdf или .png — открылся своей программой; второй раз — сразу; у .exe/.bat/.html
      — Проводник с выделенным файлом, в строке «такие файлы Windows запускает…». (3) «Сохранить…» — окно «Сохранить

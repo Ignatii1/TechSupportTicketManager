@@ -78,7 +78,7 @@ one `read<T>` behind every «get → parse → unparsed»; the building blocks o
 agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 with a Location; any other 3xx → «ошибка
 сервера (HTTP N)»), `is_page`, `page`, `refusal(…, what)`; `uncounted_first` (count=false, on 400 again counted).
 
-## Stage Р: the Rust app becomes the product (rounds А1 `rust-0.15.0`, А2 `rust-0.16.0`, Б1 `rust-0.17.0`)
+## Stage Р: the Rust app becomes the product (rounds А1 `rust-0.15.0`, А2 `rust-0.16.0`, Б1 `rust-0.17.0`, Б2 `rust-0.18.0`)
 
 - А1 — its own files: `settings.json` read and written as C# (`settings/mod.rs`), the old `*-rs.json` state moved into
   it, `tickets.json` recovery and the startup order (`startup.rs`, `store.rs`) — see the paragraphs above.
@@ -128,6 +128,18 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   reaches the menu itself). «Копировать ссылку» — the raw `url`, nothing when blank. Tests: `attachments.rs`,
   `download.rs` (probe), `panel_files.rs`, `panel_files_save.rs` (harness `tests/common/files.rs`), `card_menu.rs`.
   Windows-only, unverified here: the shell calls, the dialog, the mark, the menu's look and a real right click.
+- Б2 — the panel's conversation and the knowledge base. `conversation.rs` — `to_rows` (C#'s `ToRows`: newest first,
+  stable, undated last; the status chip only where it changed; table `conversation-rows`); the panel shows rows
+  (`CommentData`), hides status-only ones behind the eye (state for the run, `State.show_all_events`), «⟳ Обновить
+  переписку» reads the lifetime page now, bypassing the memory; C#'s messages. `export/ask.rs` — `request`/`cut`/`whole`
+  (tables `ask-*`; `</ticket` neutralised ASCII-case-insensitively, as .NET OrdinalIgnoreCase), `file_in_base`
+  (present / stale by `changed` to the second / missing / unknown when the base can't be listed; no `Created` → the
+  whole `tickets/` tree). `app/ask.rs` — «В базу знаний» (pre-check `Turn::busy`, then `export_rows` with
+  `queue: false, listens: false` → C#'s `BUSY` text at once; the folder at the click; the answer only to the selected
+  card) and «Спросить базу знаний» (the card and the lifetime read once; the clipboard's sequence number taken at the
+  click — moved → «скопировали другое»; works on a read-only board); the board's «кто я» cache (`State.me`), reset by
+  `apply_settings`. Tests: `conversation.rs`, `ask.rs`, `panel_conversation.rs`, `panel_ask.rs`, `panel_export.rs`
+  (harness `tests/common/base.rs`). Windows-only, unverified here: the real clipboard sequence number.
 
 ## Notes and gotchas
 

@@ -76,6 +76,12 @@ cargo build --release              # exe: target/release/ticketboard-rs(.exe)
   `AssocIsDangerous`, окно «Сохранить», поток `Zone.Identifier`; проверки подменяют его — `App::use_shell`). Меню
   карточки по правой кнопке — `ContextMenuArea` в `ui/board.slint`. Проверки — `tests/attachments.rs`,
   `tests/panel_files*.rs` (сценарии `PanelCheck` C#), `tests/card_menu.rs`.
+- С 0.18.0: `src/conversation.rs` — история → строки «Переписки» (`ToRows` C#, таблица `conversation-rows`);
+  `src/export/ask.rs` — текст «Спросить базу знаний» (`request`, `cut`, `whole` — таблицы `ask-*`) и где файл заявки в
+  базе (`file_in_base`: есть / устарел / нет / не проверить); `src/app/ask.rs` — кнопки «В базу знаний» (движок выгрузки
+  без очереди: `Options.queue = false`, `Turn::busy`) и «Спросить базу знаний» (номер последовательности буфера — шов
+  `App::use_clipboard_sequence`). Проверки — `tests/conversation.rs`, `tests/ask.rs`, `tests/panel_conversation.rs`,
+  `tests/panel_ask.rs`, `tests/panel_export.rs`.
 - `src/dpapi.rs` — пароль: DPAPI CurrentUser, без энтропии, base64.
 - `src/intraservice/` — клиент Интрасервиса (слой 1, перенос `HttpIntraserviceClient`): `mod.rs` — типы и запросы
   (карточка, страница истории, пользователь, статусы, «Проверить», список по отбору, «мои открытые»), журнал `Log`,
