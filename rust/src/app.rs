@@ -9,7 +9,7 @@ use crate::capture::{self, Capture};
 use crate::keys;
 use crate::link::LinkParser;
 use crate::refresh::{IMPORT_TITLE, MOVE_TITLE, NOTHING_TO_REFRESH, READ_ONLY, REFRESH_TITLE};
-use crate::settings::{Settings, load_settings, read_settings};
+use crate::settings::{Settings, account_key, load_settings, read_settings};
 use crate::store::Store;
 use crate::{
     CaptureWindow, CardData, ColumnData, MainWindow, NoteData, PanelData, SearchWindow, SettingsWindow, clipboard, dpapi, intraservice,
@@ -503,7 +503,7 @@ impl App {
         };
         let began = {
             let st = state.borrow();
-            ExportStart { account: autoexport::account_key(&st.settings), folder: st.settings.knowledge_dir.trim().to_string() }
+            ExportStart { account: account_key(&st.settings), folder: st.settings.knowledge_dir.trim().to_string() }
         };
         // начало «неделя назад» — в settings.json до захода: пишет окно, заход ничего не пишет. Замок занят — заход идёт, а
         // значит, отметка у него уже есть
@@ -535,10 +535,10 @@ impl App {
             let line = export.pass(&client, now(), &stop, &options);
             let mark = export.take_unsent();
             drop(export);
-            drop(busy); // итог придёт окну позже, а новый заход можно начинать уже
             if line.is_some() || mark.is_some() {
                 post(&inbox, &weak, Message::AutoExport { line, mark, started: began, stop });
             }
+            drop(busy); // заход идёт, пока его итог не отправлен окну: иначе второй обгонит отметку первого
         });
         answer.recv().unwrap_or(false)
     }
@@ -1272,7 +1272,7 @@ const NO_API: &str = "API не настроен: адрес, логин и па�
 /// Итог захода автовыгрузки ещё нужен: выгрузка может идти, учётная запись и папка те же (`StillExporting`).
 fn still_exporting(st: &State, started: &ExportStart) -> bool {
     export_can_run(st)
-        && autoexport::account_key(&st.settings) == started.account
+        && account_key(&st.settings) == started.account
         && autoexport::same_folder(st.settings.knowledge_dir.trim(), &started.folder, &st.data_dir)
 }
 

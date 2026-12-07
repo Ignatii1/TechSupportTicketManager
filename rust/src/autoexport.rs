@@ -9,6 +9,7 @@ use crate::export::run::Options;
 use crate::intraservice::{Client, Date, User};
 use crate::journal;
 use crate::settings::Settings;
+pub use crate::settings::account_key; // одна функция на всех (`settings/mod.rs`); путь `autoexport::` остаётся для вызывающих
 use chrono::DateTime;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -38,11 +39,6 @@ pub fn tray_tip(state: &str) -> String {
     }
     // знак, что не влезает в 126 единиц целиком, не режем пополам
     format!("{}…", files::cut(&tip, 126))
-}
-
-/// Учётная запись (`AccountKey`): адрес без «/» на конце и логин, без учёта регистра.
-pub fn account_key(settings: &Settings) -> String {
-    format!("{}|{}", settings.base_url.trim().trim_end_matches('/'), settings.login.trim()).to_lowercase()
 }
 
 /// Та же папка выгрузки (`SameFolder`): пусто — «knowledge» рядом с данными; по полному пути, без учёта регистра и косой на конце.

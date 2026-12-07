@@ -177,6 +177,26 @@ impl Settings {
     }
 }
 
+/// Нижний регистр по одному символу, как .NET `ToLowerInvariant`: `str::to_lowercase` склеивает конечную сигму (ΑΣ → ας) и
+/// раскладывает İ, .NET — нет.
+pub fn lower_invariant(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            let mut lower = c.to_lowercase();
+            match (lower.next(), lower.next()) {
+                (Some(l), None) => l,
+                _ => c,
+            }
+        })
+        .collect()
+}
+
+/// Учётная запись (`AppSettings.AccountKey`): адрес без «/» на конце и логин, без учёта регистра. Одна на всех: её значение
+/// пишется на диск (список пропусков, отметка выгрузки).
+pub fn account_key(s: &Settings) -> String {
+    lower_invariant(&format!("{}|{}", s.base_url.trim().trim_end_matches('/'), s.login.trim()))
+}
+
 fn stamp() -> String {
     chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
 }

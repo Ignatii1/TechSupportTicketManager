@@ -146,7 +146,9 @@ fn status<'de, D: Deserializer<'de>>(d: D) -> Result<SearchStatus, D::Error> {
     use serde::de::Error;
     let raw = Box::<serde_json::value::RawValue>::deserialize(d)?;
     let by_number = |n: &str| {
-        n.strip_prefix('-').unwrap_or(n).bytes().all(|b| b.is_ascii_digit()).then(|| match n.parse::<i32>() {
+        // `Enum.TryParse` берёт один знак «+» или «-» перед цифрами; один знак без цифр — не число
+        let digits = n.strip_prefix(['+', '-']).unwrap_or(n);
+        (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then(|| match n.parse::<i32>() {
             Ok(1) => SearchStatus::Closed,
             Ok(2) => SearchStatus::Open,
             Ok(3) => SearchStatus::One,

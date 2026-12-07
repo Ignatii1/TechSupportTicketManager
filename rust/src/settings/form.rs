@@ -2,7 +2,7 @@
 //! http, проверка перед «Проверить подключение», запись формы в копию `Settings` и «сменилась ли учётная запись». Окна
 //! здесь нет: оно только показывает `Errors` и зовёт `apply`.
 
-use super::Settings;
+use super::{Settings, account_key};
 use crate::export::AttachmentScope;
 use crate::export::closed::ExportReach;
 
@@ -182,21 +182,6 @@ pub fn apply(s: &Settings, form: &Form, protect: &dyn Fn(&str) -> Result<String,
         n.password_protected = protect(&form.password)?;
     }
     Ok(n)
-}
-
-/// `AppSettings.AccountKey`: адрес без «/» на конце и логин, без учёта регистра. Нижний регистр — по одному символу, как
-/// `ToLowerInvariant`: `str::to_lowercase` склеивает конечную сигму (ΑΣ → ας) и раскладывает İ, .NET — нет.
-fn account_key(s: &Settings) -> String {
-    format!("{}|{}", s.base_url.trim().trim_end_matches('/'), s.login.trim())
-        .chars()
-        .map(|c| {
-            let mut lower = c.to_lowercase();
-            match (lower.next(), lower.next()) {
-                (Some(l), None) => l,
-                _ => c,
-            }
-        })
-        .collect()
 }
 
 /// Сменилась ли учётная запись: всё, что автообновление помнило о «моих» заявках, относится к прежней.

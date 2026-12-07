@@ -120,7 +120,7 @@ impl App {
             let Ok(client) = st.client.clone() else { return false };
             let Some(memory) = st.sync.memory.take() else { return false };
             st.sync.export_after = then_export;
-            let started = Started { account: autoexport::account_key(&st.settings), generation: st.sync.generation };
+            let started = Started { account: crate::settings::account_key(&st.settings), generation: st.sync.generation };
             (client, Snapshot::of(&st.board, &w.get_selected_key()), st.settings.closed_names(), memory, started)
         };
         let (weak, inbox) = (w.as_weak(), inbox.clone());
@@ -146,7 +146,7 @@ impl App {
             if started.generation != st.sync.generation {
                 memory.me = None;
             }
-            if !(can_sync(&st) && autoexport::account_key(&st.settings) == started.account) {
+            if !(can_sync(&st) && crate::settings::account_key(&st.settings) == started.account) {
                 st.sync.memory = Some(memory);
                 let export = std::mem::take(&mut st.sync.export_after);
                 drop(st);
@@ -310,7 +310,7 @@ impl App {
             // отметка выгрузки в settings.json — учётной записи его `AutoSyncAccount` (как у C#): записана другая — отметка чужая
             // при любом порядке прежних запусков; забыть до переноса, иначе своя отметка списка пропусков уже не даст
             // правилу ниже её увидеть
-            let me = autoexport::account_key(&st.settings);
+            let me = crate::settings::account_key(&st.settings);
             if st.settings.auto_sync_account.as_ref().is_some_and(|a| *a != me) {
                 autoexport::forget_mark(&mut st.settings);
             }

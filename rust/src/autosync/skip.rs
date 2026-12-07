@@ -2,14 +2,14 @@
 //! `ApplySettings`). С А1-2 он лежит в `settings.json`, как у TicketBoard.exe; здесь — правила списка и однократный перенос
 //! прежнего файла `autosync-rs.json` (его писала версия до А1-2) при запуске.
 
-use crate::autoexport::{account_key, forget_mark};
-use crate::settings::Settings;
+use crate::autoexport::forget_mark;
+use crate::settings::{Settings, account_key};
 use std::path::Path;
 
 /// Файл рядом с exe.
 pub const FILE: &str = "autosync-rs.json";
 
-/// Что на диске: учётная запись (`autoexport::account_key`) и номера, которые автообновление не добавляет (по возрастанию).
+/// Что на диске: учётная запись (`settings::account_key`) и номера, которые автообновление не добавляет (по возрастанию).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {
     pub account: String,
