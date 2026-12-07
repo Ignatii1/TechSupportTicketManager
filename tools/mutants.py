@@ -29,7 +29,7 @@ CHECKS = {
                    "readonly_corrupt", "settings_readonly", "settings_apply", "settings_window", "tray", "finder_memory"],
     "src/app/panel.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message"],
     "src/app/refresh.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message"],
-    "src/app/dialog.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message"],
+    "src/app/dialog.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "tray"],
     "src/app/conversations.rs": ["ui", "autosync_app", "sync_message"],
     "src/app/autosync.rs": ["autosync_app", "autoexport_app", "settings_apply"],
     "src/autosync.rs": ["autosync_read", "autosync_apply", "autosync_app"],
