@@ -1725,7 +1725,8 @@ fn the_mark_of_a_finished_pass_is_saved_at_exit(jobs: &common::window::Jobs) {
     let (app, dir) = window_env("win-exit", true, true, &fake);
     assert!(app.auto_export_now(), "заход начат");
     // сообщение захода пришло (поток поставил окну задание), но окно его не выполняло — цикла событий уже нет
-    wait_until("заход кончился и прислал итог", || !jobs.lock().unwrap().is_empty());
+    wait_until("заход кончился и прислал итог", || !app.auto_export_running());
+    assert!(!jobs.lock().unwrap().is_empty(), "итог захода в очереди окна");
     let seen = |dir: &Tmp| -> serde_json::Value {
         serde_json::from_str::<serde_json::Value>(&fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap()["AutoExportSeen"]
             .clone()

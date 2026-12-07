@@ -974,6 +974,7 @@ fn an_export_pass_is_dropped_when_the_export_was_switched_off_and_on_again(jobs:
     let env = Env::open("drop-export-off-on", jobs, Opts { export: true, ..Opts::default() });
     assert!(env.app.auto_export_now(), "заход автовыгрузки начат");
     wait_for_the_export_answer_in_the_queue(&env.app); // итог захода уже у окна, но разобран будет позже
+    assert!(!jobs.lock().unwrap().is_empty(), "заход прислал итог — иначе проверке нечего отбрасывать");
     env.apply(|s| s.auto_export_closed = false);
     env.apply(|s| s.auto_export_closed = true);
     until(jobs, "итог захода разобран окном", || true);
