@@ -1,6 +1,7 @@
-//! Панель выбранной карточки (`TicketPanel`): рисование, тихое чтение, ⟳, переписка текстом, ссылка в браузер.
+//! Панель выбранной карточки (`TicketPanel`): рисование, тихое чтение, ⟳, переписка строками, ссылка в браузер.
 
 use super::*;
+use crate::conversation;
 
 /// Дата для человека, по часам этого компьютера: «12.10.2026 09:42».
 pub(super) fn shown(d: &Date) -> String {
@@ -28,32 +29,15 @@ pub(super) fn panel_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settin
     }
 }
 
-/// Переписка из Интрасервиса текстом (страница истории, свежие сверху): комментарии, внутренние — помечены, смены статуса —
-/// числом.
-pub(super) fn conversation_text(life: &Result<intraservice::LifetimePage, String>) -> String {
-    let page = match life {
-        Ok(page) => page,
-        Err(e) => return format!("Переписка не прочиталась: {}", intraservice::brief(e)),
-    };
-    let comments: Vec<&intraservice::Event> = page.events.iter().filter(|e| e.comment.is_some()).collect();
-    let (n, changes) = (comments.len() as i64, (page.events.len() - comments.len()) as i64);
-    let mut lines = vec![format!(
-        "Свежие сверху: {n} {}, {changes} {}{}",
-        plural(n, "комментарий", "комментария", "комментариев"),
-        plural(changes, "смена статуса", "смены статуса", "смен статуса"),
-        if page.has_more { " (есть ещё страницы)" } else { "" }
-    )];
-    for e in comments {
-        lines.push(String::new());
-        let mut head: Vec<String> = e.date.as_ref().map(shown).into_iter().collect();
-        head.push(if e.author.is_empty() { "—".into() } else { e.author.clone() });
-        if e.is_public == Some(false) {
-            head.push("внутренний".into());
-        }
-        lines.push(head.join(" · "));
-        lines.push(e.comment.clone().unwrap_or_default());
+/// Строка переписки для окна (`CommentItem`): время «дд.мм чч:мм» по часам компьютера или «—», автор, текст, «внутр.», статус.
+fn comment_data(r: &conversation::Row) -> CommentData {
+    CommentData {
+        when: r.date.map_or("—".to_string(), |d| d.with_timezone(&Local).format("%d.%m %H:%M").to_string()).into(),
+        author: r.author.as_str().into(),
+        text: r.text.clone().unwrap_or_default().into(),
+        internal: r.internal,
+        status: r.status.clone().unwrap_or_default().into(),
     }
-    lines.join("\n")
 }
 
 /// Ссылку — в браузер; только http(s): ссылку правят руками, а оболочка открыла бы и файл, и программу.
@@ -87,6 +71,7 @@ impl App {
         let key = w.get_selected_key().to_string();
         let Some(t) = st.board.find(&key) else {
             st.notes.set_vec(Vec::new());
+            st.comments.set_vec(Vec::new());
             App::show_attachments(st, None);
             return;
         };
@@ -113,8 +98,68 @@ impl App {
         w.set_can_sync(t.intraservice_id.is_some() && st.client.is_ok());
         let message = if st.sync_message.0 == key { st.sync_message.1.as_str() } else { "" };
         w.set_sync_message(message.into());
-        w.set_conversation(st.conversations.text_of(&key).into());
+        App::show_conversation(w, st, t);
         App::show_attachments(st, Some(t));
+    }
+
+    /// Переписка карточки в окне (`ShowComments`): строки по глазу, сколько записей без комментария скрыто, строка под
+    /// заголовком — что с перепиской, «показаны последние 50 записей».
+    fn show_conversation(w: &MainWindow, st: &State, t: &Ticket) {
+        let (mut rows, mut hidden, mut truncated) = (Vec::new(), 0, false);
+        let message = if t.intraservice_id.is_none() {
+            "у заявки нет номера".to_string()
+        } else if st.client.is_err() {
+            "API не настроен".to_string()
+        } else {
+            match st.conversations.life_of(&t.id) {
+                None => "загружаю…".to_string(),
+                Some(Err(e)) => e.clone(),
+                Some(Ok(page)) => {
+                    let all = conversation::to_rows(&page.events);
+                    hidden = all.iter().filter(|r| r.text.is_none()).count();
+                    truncated = page.has_more;
+                    rows = all.iter().filter(|r| st.show_all_events || r.text.is_some()).map(comment_data).collect();
+                    match (all.len(), hidden) {
+                        (0, _) => "переписки нет",
+                        (n, h) if n == h => "только смены статуса",
+                        _ => "",
+                    }
+                    .to_string()
+                }
+            }
+        };
+        st.comments.set_vec(rows);
+        w.set_hidden_events(hidden as i32);
+        w.set_show_all_events(st.show_all_events);
+        w.set_comments_message(message.into());
+        w.set_comments_truncated(truncated);
+    }
+
+    /// ⟳ «Обновить переписку» (`RefreshComments`): строки уходят, «загружаю…»; читается только история, сразу, мимо памяти.
+    pub(super) fn refresh_comments(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
+        let key = w.get_selected_key().to_string();
+        {
+            let mut st = state.borrow_mut();
+            let Some(n) = st.board.find(&key).and_then(|t| t.intraservice_id) else { return };
+            let Ok(client) = st.client.clone() else { return };
+            st.conversations.forget_shown();
+            let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.clone(), Instant::now());
+            let generation = st.attachments.generation();
+            std::thread::spawn(move || {
+                let life = Some(client.get_lifetime_page(n, 1));
+                post(&inbox, &weak, Message::QuietRead { key, card: None, mark: None, life, client, by_person: true, asked, generation });
+            });
+        }
+        App::show_panel_in(w, &state.borrow(), false);
+    }
+
+    /// Глаз: записи без комментария показать или скрыть; состояние живёт, пока идёт запуск (`ShowAllEvents`).
+    pub(super) fn toggle_all_events(w: &MainWindow, state: &Rc<RefCell<State>>) {
+        {
+            let mut st = state.borrow_mut();
+            st.show_all_events = !st.show_all_events;
+        }
+        App::show_panel_in(w, &state.borrow(), false);
     }
 
     /// Тихое чтение открытой карточки (`LookupPanel`): через паузу — каждый выбор начинает её заново (таймер один, как
@@ -311,34 +356,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intraservice::parse;
-
-    const LIFE: &str = r#"[{"Comments":"Добрый день!\r\nда, свяжусь.","IsPublic":true,"Date":"2026-10-02T14:07:07","Editor":"Сидорова М. И."},{"Comments":"Свяжитесь с поставщиком","IsPublic":false,"Date":"2026-10-02T14:02:22","Editor":"Иванов И. И.","StatusId":46},{"Date":"2026-10-02T14:00:48","Editor":"Иванов И. И.","StatusId":31}]"#;
-
-    #[test]
-    fn the_conversation_as_read() {
-        let life = parse::lifetime(LIFE).unwrap();
-        assert_eq!(
-            conversation_text(&Ok(life)),
-            "Свежие сверху: 2 комментария, 1 смена статуса
-
-02.10.2026 14:07 · Сидорова М. И.
-Добрый день!
-да, свяжусь.
-
-02.10.2026 14:02 · Иванов И. И. · внутренний
-Свяжитесь с поставщиком"
-        );
-        // не прочиталась — одной строкой; есть ещё страницы — сказано
-        assert_eq!(conversation_text(&Err("сервер не ответил за 10 с".into())), "Переписка не прочиталась: сервер не ответил за 10 с");
-        let more = parse::lifetime(
-            r#"{"TaskLifetimes":[{"Date":"2026-10-02T14:00:48","Editor":"И","StatusId":31}],"Paginator":{"Page":1,"PageCount":2}}"#,
-        )
-        .unwrap();
-        assert_eq!(conversation_text(&Ok(more)), "Свежие сверху: 0 комментариев, 1 смена статуса (есть ещё страницы)");
-        let anonymous = parse::lifetime(r#"[{"Comments":"без автора и даты","IsPublic":true}]"#).unwrap();
-        assert_eq!(conversation_text(&Ok(anonymous)), "Свежие сверху: 1 комментарий, 0 смен статуса\n\n—\nбез автора и даты");
-    }
 
     #[test]
     fn links_open_only_on_the_web() {

@@ -140,11 +140,22 @@ fn main() {
     // выбранная карточка — панель справа; переписка — как её собирает app.rs (люди и номера выдуманы)
     mouse(w, 100.0, 110.0, Some(true));
     mouse(w, 100.0, 110.0, Some(false));
-    app.window.set_conversation(
-        "Свежие сверху: 2 комментария, 1 смена статуса\n\n06.11.2026 09:40 · Петрова А.\nПерезагрузили, не помогло.\n\n\
-         06.11.2026 09:12 · Иванов И. И. · внутренний\nПроверить драйвер"
-            .into(),
+    let comment = |when: &str, author: &str, text: &str, internal: bool, status: &str| ticketboard::CommentData {
+        when: when.into(),
+        author: author.into(),
+        text: text.into(),
+        internal,
+        status: status.into(),
+    };
+    app.window.set_comments(
+        Rc::new(slint::VecModel::from(vec![
+            comment("06.11 09:40", "Петрова А.", "Перезагрузили, не помогло.", false, ""),
+            comment("06.11 09:12", "Иванов И. И.", "Проверить драйвер", true, "В работе"),
+        ]))
+        .into(),
     );
+    app.window.set_hidden_events(1);
+    app.window.set_comments_message("".into()); // строки подставлены сами — «загружаю…» ни к чему
     // вложения в разных состояниях: размер узнан, качается, запускаемый показан в папке (имена выдуманы)
     let row = |name: &str, size: &str, status: &str, busy: bool| ticketboard::AttachmentData {
         name: name.into(),

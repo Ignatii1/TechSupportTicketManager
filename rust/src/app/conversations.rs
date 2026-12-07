@@ -2,18 +2,18 @@
 //! и что сейчас показано в панели. Правило свежести и «в память и, если выбрана, в панель» — здесь, в одном месте.
 
 use super::autosync::COMMENT_CACHE;
-use super::panel::conversation_text;
 use crate::autosync::apply;
 use crate::board::Date;
 use crate::intraservice::LifetimePage;
 use std::collections::HashMap;
 use std::time::Instant;
 
-/// Что показано в панели: чья переписка и её текст; `newest` — самый новый комментарий для «прочитано», только если
-/// переписка прочиталась (ошибка — `None`: «прочитано» не ставится).
+/// Что показано в панели: чья переписка и что прочиталось (строки выводятся из страницы при каждом показе — глаз их
+/// меняет); `newest` — самый новый комментарий для «прочитано», только если переписка прочиталась (ошибка — `None`:
+/// «прочитано» не ставится).
 struct Shown {
     key: String,
-    text: String,
+    life: Result<LifetimePage, String>,
     newest: Option<Option<Date>>,
 }
 
@@ -53,7 +53,7 @@ impl Conversations {
     /// В панель: чья переписка и что (`ShowComments`).
     pub fn show(&mut self, key: &str, life: &Result<LifetimePage, String>) {
         let newest = life.as_ref().ok().map(apply::newest_comment);
-        self.shown = Some(Shown { key: key.to_string(), text: conversation_text(life), newest });
+        self.shown = Some(Shown { key: key.to_string(), life: life.clone(), newest });
     }
 
     /// Чужая и устаревшая переписка с экрана уходит, пока не придёт новая (`LoadComments`).
@@ -69,9 +69,9 @@ impl Conversations {
         }
     }
 
-    /// Текст в панели у этой карточки; у другой — пусто.
-    pub fn text_of(&self, key: &str) -> &str {
-        self.shown.as_ref().filter(|s| s.key == key).map_or("", |s| s.text.as_str())
+    /// Что прочиталось и показано у этой карточки; `None` — переписка ещё грузится (или показана другая).
+    pub fn life_of(&self, key: &str) -> Option<&Result<LifetimePage, String>> {
+        self.shown.as_ref().filter(|s| s.key == key).map(|s| &s.life)
     }
 
     /// Её переписка сейчас на экране — F5 перечитает её заодно.

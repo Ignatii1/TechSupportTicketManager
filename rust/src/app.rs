@@ -12,8 +12,8 @@ use crate::refresh::{IMPORT_TITLE, MOVE_TITLE, NOTHING_TO_REFRESH, READ_ONLY, RE
 use crate::settings::{Settings, account_key, load_settings, read_settings};
 use crate::store::Store;
 use crate::{
-    AttachmentData, CaptureWindow, CardData, ColumnData, MainWindow, NoteData, PanelData, SearchWindow, SettingsWindow, clipboard, dpapi,
-    intraservice, journal, metrics, sync,
+    AttachmentData, CaptureWindow, CardData, ColumnData, CommentData, MainWindow, NoteData, PanelData, SearchWindow, SettingsWindow,
+    clipboard, dpapi, intraservice, journal, metrics, sync,
 };
 
 mod apply;
@@ -187,6 +187,9 @@ struct State {
     cards: [Rc<VecModel<CardData>>; 4],
     columns: Rc<VecModel<ColumnData>>,
     notes: Rc<VecModel<NoteData>>,
+    /// Строки переписки панели и глаз: записи без комментария видны, пока он открыт; живёт запуск (`ShowAllEvents`).
+    comments: Rc<VecModel<CommentData>>,
+    show_all_events: bool,
     /// Вложения панели: строки за запуск, пробы размеров, оболочка Windows (`app/attachments.rs`).
     attachments: attachments::Attachments,
     capture: Capture,
@@ -409,8 +412,10 @@ impl App {
         let cards: [Rc<VecModel<CardData>>; 4] = Default::default();
         let columns = Rc::new(VecModel::<ColumnData>::default());
         let notes = Rc::new(VecModel::<NoteData>::default());
+        let comments = Rc::new(VecModel::<CommentData>::default());
         window.set_columns(ModelRc::from(columns.clone()));
         window.set_notes(ModelRc::from(notes.clone()));
+        window.set_comments(ModelRc::from(comments.clone()));
         let attachments = attachments::Attachments::default();
         window.set_attachments(ModelRc::from(attachments.model.clone()));
         // акцент — как Accent в Tokens.Light/Dark.xaml
@@ -449,6 +454,8 @@ impl App {
             cards,
             columns,
             notes,
+            comments,
+            show_all_events: false,
             attachments,
             capture: Capture::default(),
             finder: finder::Finder::default(),
@@ -992,6 +999,19 @@ impl App {
             let Some(w) = weak.upgrade() else { return };
             let key = w.get_selected_key().to_string();
             App::sync_card(&w, &state, &inbox, &key);
+        });
+
+        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
+        self.window.on_refresh_comments(move || {
+            if let Some(w) = weak.upgrade() {
+                App::refresh_comments(&w, &state, &inbox);
+            }
+        });
+        let (weak, state) = (self.window.as_weak(), self.state.clone());
+        self.window.on_toggle_all_events(move || {
+            if let Some(w) = weak.upgrade() {
+                App::toggle_all_events(&w, &state);
+            }
         });
 
         let (weak, state) = (self.window.as_weak(), self.state.clone());
