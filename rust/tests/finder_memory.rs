@@ -69,7 +69,15 @@ fn last_search_is_read_as_csharp_reads_it() {
     // (Any 0, Closed 1, Open 2, One 3), пропущенное — по умолчанию, null у строки — пусто, не тот тип — ошибка
     let wrong = common::parity_mismatches("search-last-read", |c| match parse_settings(&format!("{{\"LastSearch\": {}}}", c[0])) {
         Err(_) => "ОШИБКА".into(),
-        Ok(s) => s.last_search.as_ref().map_or("<null>".to_string(), line_of),
+        Ok(s) => s.last_search.as_ref().map_or("<null>".to_string(), |f| {
+            // сознательное отличие (ponytail в `search::status`): число вне 0–3 у C# осталось бы значением вне перечисления
+            // (`Status=-1`, `Status=4`), у Rust это «любой» — в таблице C# пишет число как есть, здесь оно подставляется
+            let line = line_of(f);
+            match serde_json::from_str::<serde_json::Value>(&c[0]).ok().and_then(|v| v.get("Status")?.as_i64()) {
+                Some(n) if !(0..=3).contains(&n) => line.replace("Status=Any|", &format!("Status={n}|")),
+                _ => line,
+            }
+        }),
     });
     assert!(wrong.is_empty(), "расходятся с C#:\n{}", wrong.join("\n"));
 }

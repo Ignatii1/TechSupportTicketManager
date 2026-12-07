@@ -503,14 +503,31 @@ fn a_changed_account_forgets_what_belonged_to_the_old_one(jobs: &Jobs) {
 }
 
 fn a_save_of_the_same_account_forgets_nothing(jobs: &Jobs) {
-    // тот же адрес и логин (меняется, например, лимит «В работе») — ничего из учётной записи не забывается
+    // тот же адрес и логин (меняется, например, лимит «В работе») — ничего из учётной записи не забывается. Смотрим на память, а не
+    // на settings.json: файл перед применением пишет сама проверка (как окно) — он ничего не доказал бы. Память видна по
+    // следующим заходам: пропуски — какую заявку заход добавил, «была моей» — уведомление о переданной, отметка — с какого дня
+    // выгрузка спрашивает.
     let env = marked_board("account-same", jobs);
+    env.with(|w| w.list = vec![(7, "Седьмая".into()), (8, "Восьмая".into())]);
     env.apply(|s| s.wip_limit = 9);
-    assert_eq!(env.file()[0].assigned_to_me, Some(true), "«была моей» на месте");
-    let on_disk = env.on_disk();
-    assert_eq!(on_disk.auto_sync_skip_ids, Some(vec![7]), "пропуски на месте");
-    assert!(env.marked(), "отметка выгрузки на месте");
-    assert_eq!(on_disk.auto_sync_account, Some(account_of(&env.url, "me")), "учётная запись прежняя");
+    env.pass();
+    let ids: Vec<Option<i32>> = env.file().iter().map(|t| t.intraservice_id).collect();
+    assert!(ids.contains(&Some(8)) && !ids.contains(&Some(7)), "пропуски в памяти целы: 7 не вернули, 8 добавили — {ids:?}");
+    assert!(env.notes.borrow().iter().any(|n| n.text.contains("#101")), "«была моей» в памяти цела: о переданной 101 сказано");
+    env.export_pass();
+    let asked = env.seen.lock().unwrap().iter().find(|h| h.contains("ChangedMoreThan=")).cloned().unwrap_or_default();
+    assert!(asked.contains("ChangedMoreThan=2026-11-2"), "отметка в памяти цела: выгрузка спросила с неё, а не с недели назад: {asked}");
+    assert_eq!(env.on_disk().auto_sync_account, Some(account_of(&env.url, "me")), "учётная запись прежняя");
+}
+
+fn an_account_change_restarts_the_export_from_a_week_ago(jobs: &Jobs) {
+    // порядок `ApplySettings`: отметка забыта (`ForgetExport`) раньше, чем состояние выгрузки строится заново — иначе оно
+    // подхватило бы отметку прежней учётной записи и первый заход пошёл бы с неё, а не с недели назад
+    let env = marked_board("account-mark-order", jobs);
+    env.apply(|s| s.login = "другой".into());
+    env.export_pass();
+    let since = env.on_disk().auto_export_since.expect("заход поставил отметку");
+    assert!(since >= chrono::Utc::now() - chrono::Duration::days(8), "отметка новая (неделя назад или позже), не старая: {since}");
 }
 
 fn the_stamp_is_not_saved_while_the_address_is_empty(jobs: &Jobs) {
@@ -593,7 +610,9 @@ fn a_save_with_the_export_on_keeps_its_mark(jobs: &Jobs) {
     // обратная сторона: выгрузка осталась включена — отметка та же
     let env = marked_board("export-on", jobs);
     env.apply(|s| s.auto_export_reach = ticketboard::export::closed::ExportReach::Mine);
-    assert!(env.marked(), "выгрузка включена — отметка на месте");
+    env.export_pass(); // отметка в памяти — по тому, с какого дня заход спрашивает
+    let asked = env.seen.lock().unwrap().iter().find(|h| h.contains("ChangedMoreThan=")).cloned().unwrap_or_default();
+    assert!(asked.contains("ChangedMoreThan=2026-11-2"), "выгрузка включена — отметка на месте: {asked}");
 }
 
 fn an_export_that_cannot_run_clears_the_tray_line(jobs: &Jobs) {
@@ -737,6 +756,7 @@ fn the_last_search_loses_the_ids_of_the_old_account(jobs: &Jobs) {
     assert_eq!((before.service_id, before.type_id, before.saved_filter_id, before.status_id), (5, 6, 7, 31), "исходные номера");
     assert_eq!(before.status, SearchStatus::One);
     env.apply(|s| s.login = "другой".into());
+    env.pass(); // заход пишет настройки из памяти: файл — то, что в памяти, а не то, что записал сам `apply`
     let f = env.on_disk().last_search.expect("LastSearch на месте");
     assert_eq!((f.service_id, f.type_id, f.saved_filter_id, f.status_id), (0, 0, 0, 0), "номера прежнего сервера забыты и записаны");
     assert_eq!(f.status, SearchStatus::Any, "«один статус» стал «любым»");
@@ -747,6 +767,7 @@ fn the_last_search_is_kept_when_only_other_settings_change(jobs: &Jobs) {
     let env = Env::open("last-search-same", jobs, Opts { last_search: true, ..Opts::default() });
     let before = env.on_disk().last_search;
     env.apply(|s| s.wip_limit = 9);
+    env.pass(); // заход пишет настройки из памяти: файл — то, что в памяти
     assert_eq!(env.on_disk().last_search, before, "учётная запись та же — условия поиска не тронуты");
 }
 
@@ -767,30 +788,43 @@ fn sync_pass_in_flight(tag: &str, jobs: &Jobs) -> (Env, Arc<Gate>) {
     (env, gate)
 }
 
-/// Ответ отпущен, окно применило (или отбросило) его.
+/// Ответ отпущен, окно применило (или отбросило) его: ждём, пока в очереди окна станет больше, чем было до отпускания (что
+/// накопилось раньше — от `apply` — не ответ захода), и выполняем очередь.
 #[track_caller]
 fn release_and_deliver(env: &Env, gate: &Gate) {
+    let before = env.jobs.lock().unwrap().len();
     gate.release.store(true, SeqCst);
-    wait_for_the_answer_in_the_queue(&env.jobs);
+    let limit = Instant::now() + Duration::from_secs(6);
+    while env.jobs.lock().unwrap().len() <= before {
+        assert!(Instant::now() < limit, "ответ потока не пришёл в очередь окна");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     until(&env.jobs, "ответ захода разобран окном", || true);
 }
 
 fn a_sync_pass_is_dropped_when_the_account_changed(jobs: &Jobs) {
     // `StillCurrent`: учётная запись другая — итог захода не применяется (данные не той учётной записи)
     let (env, gate) = sync_pass_in_flight("drop-sync-account", jobs);
+    assert_eq!(whoami(&env.seen), 1, "заход спросил «кто я»");
     env.apply(|s| s.login = "другой".into());
     env.app.window.set_sync_state("".into());
     // ответ разобран окном, когда память захода вернулась и следующий заход можно начать (любая другая работа окна этого не
-    // делает); сам этот вызов и начинает следующий заход
+    // делает); следующий заход держим на списке, чтобы до его итога посмотреть, что оставил отброшенный
+    let next = Arc::new(Gate::default());
+    env.with(|w| w.hold_list = Some(next.clone()));
     gate.release.store(true, SeqCst);
     until(jobs, "заход отброшен, память вернулась: следующий начат", || env.app.auto_sync_now());
     assert!(keys(&env.app, 0).is_empty() && env.file().is_empty(), "заявка 101 с ответа прежней учётной записи на доске не появилась");
+    assert_eq!(env.state(), "", "итог прежнего захода в заголовок не попал");
+    assert_eq!(env.on_disk().auto_sync_skip_ids, None, "прежний заход список пропусков не писал: учётная запись другая");
     assert!(env.notes.borrow().is_empty(), "уведомления нет");
     // список пропусков забыт (учётная запись другая) — это первый заход (`AutoSyncRules.Skip` без списка): открытая заявка вне
     // доски уходит в пропуски, а не на доску
+    next.release.store(true, SeqCst);
     until(jobs, "заход новой учётной записи применён", || !env.state().is_empty());
     assert!(env.file().is_empty(), "первый заход не добавляет заявку на доску");
     assert_eq!(env.on_disk().auto_sync_skip_ids, Some(vec![101]), "заявка 101 — в списке пропусков");
+    assert_eq!(whoami(&env.seen), 2, "«кто я» у нового захода спрошен заново (`_me = null`), а не взят из отброшенного");
 }
 
 fn a_sync_pass_is_dropped_when_the_sync_was_switched_off(jobs: &Jobs) {
@@ -813,6 +847,9 @@ fn a_sync_pass_survives_a_save_that_changes_nothing_of_its_own(jobs: &Jobs) {
     release_and_deliver(&env, &gate);
     until(jobs, "итог захода в заголовке", || !env.state().is_empty());
     assert!(env.file().iter().any(|t| t.intraservice_id == Some(101)), "заход применён: заявка 101 на доске");
+    assert_eq!(whoami(&env.seen), 1);
+    env.pass();
+    assert_eq!(whoami(&env.seen), 2, "сохранение посреди захода сбросило «кто я»: следующий заход спросил заново");
 }
 
 /// Заход автовыгрузки начат и ждёт справочника статусов.
@@ -825,22 +862,48 @@ fn export_pass_in_flight(tag: &str, jobs: &Jobs) -> (Env, Arc<Gate>) {
     (env, gate)
 }
 
+/// Новый заход, что начался, пока прежний держал сервер: держим его на справочнике статусов, чтобы он ничего не написал.
+struct Parked(Arc<Gate>);
+
+impl Drop for Parked {
+    fn drop(&mut self) {
+        self.0.release.store(true, SeqCst);
+    }
+}
+
+/// Прежний заход автовыгрузки отпущен и кончил — об этом говорит одно: новый заход начался (`auto_export_now`: пока прежний идёт,
+/// новый не начинается). Часов нет. `restore` возвращает то, что `apply` выключил, иначе новому нечему начаться. Потом окно
+/// разбирает, что успели прислать.
+#[track_caller]
+fn let_the_old_export_pass_end(env: &Env, gate: &Gate, restore: impl FnOnce(&Env)) -> Parked {
+    gate.release.store(true, SeqCst);
+    restore(env);
+    let next = Arc::new(Gate::default());
+    env.with(|w| w.hold_status = Some(next.clone()));
+    let parked = Parked(next.clone());
+    until(&env.jobs, "прежний заход кончил — новый начат", || env.app.auto_export_now());
+    until(&env.jobs, "новый заход дошёл до справочника статусов", || next.arrived.load(SeqCst));
+    until(&env.jobs, "что прислал прежний заход, разобрано", || true);
+    parked
+}
+
 fn an_export_pass_is_dropped_when_the_export_was_switched_off(jobs: &Jobs) {
     // `StillExporting` → `ExportCanRun`: выгрузку выключили
     let (env, gate) = export_pass_in_flight("drop-export-off", jobs);
     env.apply(|s| s.auto_export_closed = false);
-    gate.release.store(true, SeqCst);
-    env.let_the_export_thread_end();
+    let _next = let_the_old_export_pass_end(&env, &gate, |e| {
+        e.apply(|s| s.auto_export_closed = true);
+    });
     assert_eq!(env.app.tray_tip(), tray_tip(""), "итог выключенной выгрузки в подсказку не попал");
-    assert!(!env.marked(), "отметка не поставлена: забыта при выключении и не записана заходом");
 }
 
 fn an_export_pass_is_dropped_when_the_sync_went_to_zero(jobs: &Jobs) {
     // `ExportCanRun`: автообновление 0 минут — выгрузка идёт после его захода и без него не идёт
     let (env, gate) = export_pass_in_flight("drop-export-zero", jobs);
     env.apply(|s| s.auto_sync_minutes = 0);
-    gate.release.store(true, SeqCst);
-    env.let_the_export_thread_end();
+    let _next = let_the_old_export_pass_end(&env, &gate, |e| {
+        e.apply(|s| s.auto_sync_minutes = 5);
+    });
     assert_eq!(env.app.tray_tip(), tray_tip(""), "итог выгрузки при нуле минут в подсказку не попал");
 }
 
@@ -848,10 +911,8 @@ fn an_export_pass_is_dropped_when_the_account_changed(jobs: &Jobs) {
     // `_settings.AccountKey == account`
     let (env, gate) = export_pass_in_flight("drop-export-account", jobs);
     env.apply(|s| s.login = "другой".into());
-    gate.release.store(true, SeqCst);
-    env.let_the_export_thread_end();
+    let _next = let_the_old_export_pass_end(&env, &gate, |_| {});
     assert_eq!(env.app.tray_tip(), tray_tip(""), "итог выгрузки прежней учётной записи в подсказку не попал");
-    assert!(!env.marked(), "отметка прежней учётной записи не записана");
 }
 
 fn an_export_pass_is_dropped_when_the_folder_changed(jobs: &Jobs) {
@@ -859,8 +920,7 @@ fn an_export_pass_is_dropped_when_the_folder_changed(jobs: &Jobs) {
     let (env, gate) = export_pass_in_flight("drop-export-folder", jobs);
     let elsewhere = env.dir.join("kb-elsewhere").display().to_string();
     env.apply(|s| s.knowledge_dir = elsewhere.clone());
-    gate.release.store(true, SeqCst);
-    env.let_the_export_thread_end();
+    let _next = let_the_old_export_pass_end(&env, &gate, |_| {});
     assert_eq!(env.app.tray_tip(), tray_tip(""), "итог выгрузки в прежнюю папку в подсказку не попал");
 }
 
@@ -942,6 +1002,7 @@ fn settings_are_applied_live_in_the_order_and_under_the_conditions_of_csharp() {
         ("1. «кто я» заново: автовыгрузка", who_am_i_is_asked_again_by_the_export_after_every_save),
         ("2. смена учётной записи забывает прежнее", a_changed_account_forgets_what_belonged_to_the_old_one),
         ("2. та же учётная запись — ничего не забыто", a_save_of_the_same_account_forgets_nothing),
+        ("2. смена учётной записи — выгрузка с недели назад", an_account_change_restarts_the_export_from_a_week_ago),
         ("2. без адреса учётная запись на диск не пишется", the_stamp_is_not_saved_while_the_address_is_empty),
         ("3. лимит «В работе»", the_wip_limit_hint_follows_the_setting),
         ("3. просрочка — цвет карточек", the_overdue_days_recolour_the_cards),

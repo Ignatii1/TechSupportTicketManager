@@ -567,6 +567,18 @@ fn account_changed_matches_csharp() {
 }
 
 #[test]
+fn the_stamp_account_key_matches_csharp_on_the_same_rows() {
+    // «учётная запись» в штампе `AutoSyncAccount` и в заходах — `autoexport::account_key`: нижний регистр по одному знаку, как
+    // `ToLowerInvariant` (ΑΣ ≠ ας, İ не раскладывается), а не `str::to_lowercase` по всей строке
+    assert_no_mismatches(common::parity_mismatches("settings-form-account", |c| {
+        let key = |url: &str, login: &str| {
+            ticketboard::autoexport::account_key(&Settings { base_url: url.into(), login: login.into(), ..Settings::default() })
+        };
+        (if key(&c[0], &c[1]) != key(&c[2], &c[3]) { "да" } else { "нет" }).into()
+    }));
+}
+
+#[test]
 fn account_changed_looks_only_at_address_and_login() {
     let a = Settings { base_url: "https://hd.example.ru".into(), login: "me".into(), ..Settings::default() };
     let b = Settings { wip_limit: 9, hotkey: "Win+Q".into(), password_protected: "AAA".into(), auto_sync_minutes: 0, ..a.clone() };

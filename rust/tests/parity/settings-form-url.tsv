@@ -48,3 +48,8 @@ https://host/ http://x	||https://host/ http://x
 http://http://x	|По http пароль уходит открытым текстом — лучше https|http://http://x
 hTtP://x	|По http пароль уходит открытым текстом — лучше https|hTtP://x
 http://x	|По http пароль уходит открытым текстом — лучше https|http://x
+https://host./	||https://host./
+https://host:	||https://host:
+https://[::1	Нужен полный адрес: https://helpdesk.company.ru||https://[::1
+https://host:65535	||https://host:65535
+https://host:65536	Нужен полный адрес: https://helpdesk.company.ru||https://host:65536

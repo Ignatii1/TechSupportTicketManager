@@ -326,3 +326,62 @@ fn the_tray_menu_follows_the_state_of_the_app() {
     }
     assert!(failed.is_empty(), "упали разделы окна ({} из {}; причины — выше): {failed:#?}", failed.len(), sections.len());
 }
+
+/// Меню значка, как оно нарисовано в `ui/board.slint` (компонент `Tray`): по порядку — текст пункта (`None` — разделитель),
+/// `checkable`, и привязан ли `enabled` к свойству. Читается из текста файла: значок на Linux не создать, а ручная правка
+/// разметки не должна разойтись с моделью `tray::menu`, по которой её проверяют.
+fn slint_tray_menu() -> Vec<(Option<String>, bool, bool)> {
+    let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
+    let tray = &source[source.find("export component Tray").expect("в board.slint есть Tray")..];
+    // подпись быстрого добавления — свойство с умолчанием: в меню оно «подпись\tклавиша», подставляет main.rs
+    let capture_default = tray
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("in property <string> capture-title:"))
+        .and_then(|v| v.trim().trim_end_matches(';').trim().strip_prefix('"')?.strip_suffix('"').map(str::to_string))
+        .expect("у Tray есть capture-title с умолчанием");
+    let text_of = |raw: &str| -> String {
+        let quoted = raw.trim().trim_end_matches(';').trim();
+        if quoted == "root.capture-title" {
+            return capture_default.clone();
+        }
+        quoted.strip_prefix('"').and_then(|q| q.strip_suffix('"')).expect("заголовок — строка в кавычках").replace("\\u{9}", "\t")
+    };
+    let mut items: Vec<(Option<String>, bool, bool)> = Vec::new();
+    for line in tray.lines().map(str::trim) {
+        if line.starts_with("MenuSeparator") {
+            items.push((None, false, false));
+        } else if line.starts_with("MenuItem") {
+            items.push((Some(String::new()), false, false));
+        } else if let (Some(raw), Some(last)) = (line.strip_prefix("title:"), items.last_mut())
+            && last.0.as_deref() == Some("")
+        {
+            last.0 = Some(text_of(raw));
+        } else if line.starts_with("checkable: true") {
+            items.last_mut().unwrap().1 = true;
+        } else if line.starts_with("enabled:") {
+            items.last_mut().unwrap().2 = true;
+        }
+    }
+    items
+}
+
+#[test]
+fn the_tray_markup_lists_the_items_of_the_model_in_order() {
+    use ticketboard::tray::menu;
+    let model = menu("Ctrl+Alt+Space", false, false, false);
+    let drawn = slint_tray_menu();
+    // текст «Быстрое добавление» в модели — с клавишей через табуляцию; в разметке — его начало
+    let model_texts: Vec<Option<String>> = model.iter().map(|i| i.action.map(|_| i.text.split('\t').next().unwrap().to_string())).collect();
+    let drawn_texts: Vec<Option<String>> = drawn.iter().map(|d| d.0.as_ref().map(|t| t.split('\t').next().unwrap().to_string())).collect();
+    assert_eq!(drawn_texts, model_texts, "пункты и разделители значка в board.slint — как в tray::menu, по порядку");
+    // табуляция и клавиша в подписи «Обновить статусы»: целиком, а не до табуляции
+    let full: Vec<String> = drawn.iter().filter_map(|d| d.0.clone()).filter(|t| t.contains('\t') && t.starts_with("Обновить")).collect();
+    assert_eq!(full, vec!["Обновить статусы\tF5".to_string()], "клавиша F5 у «Обновить статусы»");
+    // галочка — только у «Запускать вместе с Windows»; серыми бывают только импорт и «Обновить статусы»
+    let checkable: Vec<bool> = drawn.iter().map(|d| d.1).collect();
+    let want_checkable: Vec<bool> = model.iter().map(|i| i.checked.is_some()).collect();
+    assert_eq!(checkable, want_checkable, "галочка — у пунктов, у которых её даёт модель");
+    let greyable: Vec<bool> = drawn.iter().map(|d| d.2).collect();
+    let want_greyable: Vec<bool> = model.iter().zip(menu("x", true, true, false)).map(|(a, b)| a.enabled != b.enabled).collect();
+    assert_eq!(greyable, want_greyable, "серыми разметка делает те же пункты, что модель");
+}
