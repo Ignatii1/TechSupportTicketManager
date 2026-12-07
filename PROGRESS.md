@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-07)
 
-- **Stage Р, round Б1 — attachments in the panel and the card menu: `rust-0.17.0`** (pre-release, exe SIZE bytes).
+- **Stage Р, round Б1 — attachments in the panel and the card menu: `rust-0.17.0`** (pre-release, exe 13 981 696 bytes, +164 KB).
   The panel's «Вложения»: rows from the card, sizes by `Range: bytes=0-0` one at a time, «Открыть» (a per-server cache
   in `%TEMP%`, files Windows would run only shown in Explorer, «из интернета» mark), «Сохранить…» (the Windows save
   dialog), retries and progress as C#; the card's right-click menu with C#'s items and «Копировать ссылку». Name rules —
