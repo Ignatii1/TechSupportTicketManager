@@ -17,7 +17,7 @@
 
 mod common;
 
-use common::window::Jobs;
+use common::window::{Jobs, conversation_text};
 use common::{Reply, route_parallel};
 use slint::{ComponentHandle, Model};
 use std::cell::RefCell;
@@ -624,12 +624,12 @@ fn the_open_conversation_is_read_again_after_a_save(jobs: &Jobs) {
         w.lives.insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Первый ответ")]));
     });
     env.app.window.invoke_select(key(101).into());
-    until(jobs, "переписка в панели", || env.app.window.get_conversation().contains("Первый ответ"));
+    until(jobs, "переписка в панели", || conversation_text(&env.app.window).contains("Первый ответ"));
     env.with(|w| {
         w.lives.insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Второй ответ")]));
     });
     env.apply(|s| s.wip_limit = 9);
-    until(jobs, "новая переписка в панели", || env.app.window.get_conversation().contains("Второй ответ"));
+    until(jobs, "новая переписка в панели", || conversation_text(&env.app.window).contains("Второй ответ"));
 }
 
 fn switching_the_export_off_forgets_the_mark_and_saves(jobs: &Jobs) {

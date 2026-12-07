@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::window::{pump_until, wait};
+use common::window::{conversation_text, conversation_texts, pump_until, wait};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, SharedString};
 use std::collections::BTreeMap;
@@ -269,7 +269,7 @@ fn the_board_window() {
     let panel = app.window.get_panel();
     assert_eq!((panel.external_status.as_str(), panel.creator.as_str()), ("В работе", "Петрова А."));
     assert!(panel.synced.starts_with("обновлено"));
-    assert!(app.window.get_conversation().contains("Сидорова Мария Ивановна"), "{}", app.window.get_conversation());
+    assert!(conversation_text(&app.window).contains("Сидорова Мария Ивановна"), "{}", conversation_text(&app.window));
     assert_eq!(app.window.get_title_text(), "Принтер в 305 — замятие", "своё название остаётся");
     // нет такой на сервере — сказано под ⟳
     app.window.invoke_select(id('d').into());
@@ -398,7 +398,7 @@ fn the_board_window() {
     // F5: с номером и не из «Готово» — по четыре разом, справочник — параллельно, у открытой (её переписка в панели) —
     // переписка заново; закрытая по признаку справочника — вопрос со списком, итог — одной строкой
     app.window.invoke_select(fresh.clone().into());
-    assert!(!app.window.get_conversation().is_empty(), "переписка 70112 — с её ⟳");
+    assert!(!conversation_texts(&app.window).is_empty(), "переписка 70112 — с её ⟳");
     let (directory, done_card, lives) = (asked("/api/taskstatus"), asked("/api/task/702181?"), asked("/api/tasklifetime?taskid=70112&"));
     app.window.invoke_refresh_all();
     assert!(app.window.get_refreshing(), "идёт — кнопка недоступна, в шапке «обновляю статусы…»");

@@ -117,6 +117,8 @@ pub struct World {
     pub card_holds: HashMap<i32, Arc<Gate>>,
     /// Ответ про историю `/api/tasklifetime?taskid={номер}` ждёт, пока его отпустят (ближайший один).
     pub life_holds: HashMap<i32, Arc<Gate>>,
+    /// История по номеру отвечает этим кодом без тела (403 — «нет доступа»).
+    pub life_errors: HashMap<i32, u16>,
     /// Что находит поиск по словам (`search=`): (номер, название); пусто — ничего.
     pub found: Vec<(i32, String)>,
 }
@@ -332,8 +334,14 @@ fn handle(mut s: TcpStream, server: &Server) {
             if let Some(gate) = hold {
                 gate.held();
             }
-            let body = world.lock().unwrap().lives.get(&id_after(p, "taskid=")).cloned().unwrap_or_else(|| NO_LIFE.to_string());
-            json(&mut s, &body)
+            let failure = world.lock().unwrap().life_errors.get(&id_after(p, "taskid=")).copied();
+            match failure {
+                Some(code) => send(&mut s, code, &[], Some(0), b""),
+                None => {
+                    let body = world.lock().unwrap().lives.get(&id_after(p, "taskid=")).cloned().unwrap_or_else(|| NO_LIFE.to_string());
+                    json(&mut s, &body)
+                }
+            }
         }
         p if p.starts_with("/api/task/") => {
             let id = id_after(p, "/api/task/");

@@ -12,7 +12,7 @@
 
 mod common;
 
-use common::window::Jobs;
+use common::window::{Jobs, conversation_text};
 use common::{Reply, route_parallel};
 use slint::{ComponentHandle, Model};
 use std::cell::RefCell;
@@ -491,7 +491,7 @@ fn panel_creator(app: &App) -> String {
 }
 
 fn conversation(app: &App) -> String {
-    app.window.get_conversation().to_string()
+    conversation_text(&app.window)
 }
 
 /// Подождать, пока ответ потока захода уйдёт в очередь окна (не выполняя его): окно ещё «не знает» ответа.
@@ -885,8 +885,8 @@ fn selecting_a_card_reads_its_history_after_the_pause_and_keeps_it_for_two_minut
     });
     let picked = Instant::now();
     env.select(101);
-    assert_eq!(env.app.window.get_conversation(), "", "до паузы переписки нет");
-    until(jobs, "переписка первой в панели", || env.app.window.get_conversation().contains("Ответ по первой"));
+    assert_eq!(conversation_text(&env.app.window), "", "до паузы переписки нет");
+    until(jobs, "переписка первой в панели", || conversation_text(&env.app.window).contains("Ответ по первой"));
     assert!(picked.elapsed() >= PANEL_PAUSE, "прочитана после паузы, а не сразу");
     assert_eq!(lives(&env.seen, 101), 1, "первая страница истории запрошена один раз: {:?}", env.seen.lock().unwrap());
     assert!(
@@ -899,12 +899,12 @@ fn selecting_a_card_reads_its_history_after_the_pause_and_keeps_it_for_two_minut
         env.seen.lock().unwrap()
     );
     env.select(102);
-    until(jobs, "переписка второй в панели", || env.app.window.get_conversation().contains("Ответ по второй"));
+    until(jobs, "переписка второй в панели", || conversation_text(&env.app.window).contains("Ответ по второй"));
     // вернулись меньше чем через две минуты: переписка — из памяти, запроса нет. Признак — переписка первой в панели;
     // «запроса нет» без другого признака — по счёту запросов после паузы с запасом
     env.select(101);
     settle(jobs, pause());
-    assert!(env.app.window.get_conversation().contains("Ответ по первой"), "переписка первой — на месте");
+    assert!(conversation_text(&env.app.window).contains("Ответ по первой"), "переписка первой — на месте");
     assert_eq!(lives(&env.seen, 101), 1, "из памяти, без нового запроса");
 }
 
@@ -913,7 +913,7 @@ fn a_pass_that_read_a_history_fills_the_memory_of_the_panel(jobs: &Jobs) {
     env.first_pass();
     assert_eq!(lives(&env.seen, 101), 1, "заход прочитал историю");
     env.select(101);
-    until(jobs, "переписка в панели", || env.app.window.get_conversation().contains("Новый вопрос"));
+    until(jobs, "переписка в панели", || conversation_text(&env.app.window).contains("Новый вопрос"));
     settle(jobs, pause());
     assert_eq!(lives(&env.seen, 101), 1, "панель взяла историю захода из памяти, а не спросила снова");
 }
@@ -939,7 +939,7 @@ fn comment_arrives_into_the_open_panel(tag: &str, jobs: &Jobs) -> Env {
         w.lives.insert(101, life(&[("2026-09-30T09:30:00", "Сидоров С.", 9, "Старый вопрос")]));
     });
     env.select(101);
-    until(jobs, "старая переписка в панели", || env.app.window.get_conversation().contains("Старый вопрос"));
+    until(jobs, "старая переписка в панели", || conversation_text(&env.app.window).contains("Старый вопрос"));
     assert_eq!(unread(&env.app, 101), 0, "старый комментарий — не новость");
     let before = count(&env.seen, "/api/task/101");
     env.with(|w| {
@@ -948,7 +948,7 @@ fn comment_arrives_into_the_open_panel(tag: &str, jobs: &Jobs) -> Env {
             .insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Новый вопрос"), ("2026-09-30T09:30:00", "Сидоров С.", 9, "Старый вопрос")]));
     });
     env.first_pass();
-    until(jobs, "новая переписка в панели", || env.app.window.get_conversation().contains("Новый вопрос"));
+    until(jobs, "новая переписка в панели", || conversation_text(&env.app.window).contains("Новый вопрос"));
     // заход принёс комментарий выбранной карточке при открытой панели — карточку перечитывают (с комментарием часто приходит снимок);
     // ждём, пока это чтение дойдёт до окна: бейдж гасит только действие человека, а не чтение
     until(jobs, "перечитанная карточка в панели (после захода)", || {
@@ -997,14 +997,14 @@ fn a_slow_read_started_by_a_person_does_not_replace_the_newer_history_of_a_pass(
             .insert(101, life(&[(COMMENT_AT, "Сидоров С.", 9, "Новый вопрос"), ("2026-09-30T09:30:00", "Сидоров С.", 9, "Старый вопрос")]));
     });
     env.first_pass();
-    until(jobs, "переписка захода в панели", || env.app.window.get_conversation().contains("Новый вопрос"));
+    until(jobs, "переписка захода в панели", || conversation_text(&env.app.window).contains("Новый вопрос"));
     until(jobs, "перечитанная после захода карточка в панели", || {
         panel_creator(&env.app) == "Перечитана после захода"
     });
     assert_eq!(unread(&env.app, 101), 1, "заход принёс чужой комментарий — бейдж");
     release.store(true, SeqCst);
     until(jobs, "придержанное чтение дошло до окна", || panel_creator(&env.app) == "Прочитана при выборе");
-    assert!(env.app.window.get_conversation().contains("Новый вопрос"), "старая страница не заменила новую: {:?}", conversation(&env.app));
+    assert!(conversation_text(&env.app.window).contains("Новый вопрос"), "старая страница не заменила новую: {:?}", conversation(&env.app));
     assert_eq!(unread(&env.app, 101), 1, "бейдж горит: человек ничего не сделал после нового комментария");
     assert_eq!(env.ticket(101).unread_comments, 1, "и в файле");
 }
@@ -1030,9 +1030,11 @@ fn a_failed_history_read_is_never_seen(jobs: &Jobs) {
     env.with(|w| w.life_code = 500);
     let seen_before = env.ticket(101).comments_seen_at;
     env.select(101);
-    until(jobs, "в панели сказано, что переписка не прочиталась", || {
-        conversation(&env.app).contains("Переписка не прочиталась")
-    });
+    until(
+        jobs,
+        "в панели сказано (под «Перепиской»), что переписка не прочиталась: ответ сервера",
+        || env.app.window.get_comments_message().contains("HTTP 500"),
+    );
     env.app.window.invoke_acted();
     assert_eq!(unread(&env.app, 101), 2, "история не прочиталась — бейдж не гаснет");
     let t = env.ticket(101);

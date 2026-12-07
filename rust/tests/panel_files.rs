@@ -9,7 +9,7 @@
 mod common;
 
 use common::files::*;
-use common::window::Jobs;
+use common::window::{Jobs, conversation_text};
 use slint::Model;
 use std::fs;
 use std::time::{Duration, Instant};
@@ -814,7 +814,7 @@ fn an_apply_while_the_panel_reads_does_not_start_the_probe(jobs: &Jobs) {
     assert_eq!(env.server.all_file_requests(), 0, "пока чтение панели не ответило, размеры не спрашиваются: {}", env.dump());
     life.open();
     env.until("переписка, прочитанная применением, в панели", || {
-        env.app.window.get_conversation().contains("Вопрос про применение")
+        conversation_text(&env.app.window).contains("Вопрос про применение")
     });
     gate.open();
     env.until("размер a.bin в панели", || env.size_of("a.bin") == "100 Б");

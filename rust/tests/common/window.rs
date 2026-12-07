@@ -116,3 +116,15 @@ pub fn install() -> (Rc<RefCell<Vec<Rc<MinimalSoftwareWindow>>>>, Jobs) {
     slint::platform::set_platform(Box::new(Headless { windows: windows.clone(), start: Instant::now(), jobs: jobs.clone() })).unwrap();
     (windows, jobs)
 }
+
+/// Переписка в панели строками (`comments`): у каждой — автор и текст («Сидоров С. Проверил, бумага есть»; у голой смены статуса
+/// — один автор). Окна читают её вместо прежнего одного текста `conversation`.
+pub fn conversation_texts(w: &ticketboard::MainWindow) -> Vec<String> {
+    use slint::Model;
+    w.get_comments().iter().map(|r| format!("{} {}", r.author, r.text).trim_end().to_string()).collect()
+}
+
+/// Те же строки одним текстом, по строке на запись: «содержит ли переписка …».
+pub fn conversation_text(w: &ticketboard::MainWindow) -> String {
+    conversation_texts(w).join("\n")
+}

@@ -49,6 +49,15 @@ export struct PanelData {
     assets: string,
 }
 
+// строка переписки в панели: время («дд.мм чч:мм» или «—»), автор, текст (пусто у голой смены статуса), «внутр.», новый статус
+export struct CommentData {
+    when: string,
+    author: string,
+    text: string,
+    internal: bool,
+    status: string,
+}
+
 // строка вложения в панели: размер и итог («скачиваю 40%», «сохранено: …») — строкой под именем; busy — идёт скачивание
 export struct AttachmentData {
     name: string,
@@ -558,6 +567,15 @@ component Panel inherits Rectangle {
     in property <bool> syncing;
     in property <string> sync-message;
     in property <string> conversation;
+    // переписка: только строки к показу (глаз — Rust), сколько записей без комментария скрыто, глаз, строка под заголовком,
+    // «показаны последние 50 записей»
+    in property <[CommentData]> comments;
+    in property <int> hidden-events;
+    in property <bool> show-all-events;
+    in property <string> comments-message;
+    in property <bool> comments-truncated;
+    callback refresh-comments();
+    callback toggle-all-events();
     in property <[NoteData]> notes;
     in property <[AttachmentData]> attachments;
     in-out property <string> title-text;
@@ -981,6 +999,13 @@ export component MainWindow inherits Window {
     in property <bool> syncing;
     in property <string> sync-message;
     in property <string> conversation;
+    in property <[CommentData]> comments;
+    in property <int> hidden-events;
+    in property <bool> show-all-events;
+    in property <string> comments-message;
+    in property <bool> comments-truncated;
+    callback refresh-comments();
+    callback toggle-all-events();
     // API настроен — «Проверить подключение»
     in property <bool> can-check;
     in property <bool> reading;
@@ -1281,6 +1306,17 @@ export component MainWindow inherits Window {
                         syncing: root.syncing;
                         sync-message: root.sync-message;
                         conversation: root.conversation;
+                        comments: root.comments;
+                        hidden-events: root.hidden-events;
+                        show-all-events: root.show-all-events;
+                        comments-message: root.comments-message;
+                        comments-truncated: root.comments-truncated;
+                        refresh-comments => {
+                            root.refresh-comments();
+                        }
+                        toggle-all-events => {
+                            root.toggle-all-events();
+                        }
                         notes: root.notes;
                         attachments: root.attachments;
                         title-text <=> root.title-text;
