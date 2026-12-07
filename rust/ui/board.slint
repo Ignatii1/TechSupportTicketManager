@@ -785,8 +785,12 @@ component Panel inherits Rectangle {
                                     root.export-to-base();
                                 }
                             }
+                        }
 
-                            if root.panel.has-number: Button {
+                        // три кнопки в одну строку в панель не входят (переносящей раскладки у Slint 1.18 нет) — «Спросить» ниже
+                        if root.panel.has-number: HorizontalLayout {
+                            alignment: start;
+                            Button {
                                 text: "Спросить базу знаний";
                                 enabled: !root.asking-base;
                                 clicked => {
