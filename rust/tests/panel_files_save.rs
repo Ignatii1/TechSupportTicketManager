@@ -412,6 +412,79 @@ fn a_sync_pass_that_changes_nothing_of_the_open_card_leaves_its_rows(jobs: &Jobs
 }
 
 // =====================================================================================================================
+// Карточка Б1-7: ⟳ не запускается, пока идёт; строка при копировании и скачивании (ревью раунда Б1)
+// =====================================================================================================================
+
+fn a_second_sync_while_the_first_runs_reads_nothing(jobs: &Jobs) {
+    // C#: `RefreshFromIntraservice` — AsyncRelayCommand (MainViewModel.Intraservice.cs ~19-20), пока идёт, не запускается снова:
+    // второй ⟳ при «обновляю…» читает карточку и историю не второй раз, а ⟳ панели остаётся занятым до ответа первого
+    let env = Env::open("sync-twice", jobs, Opts { cards: vec![card(7101, two_files())], ..Opts::default() });
+    env.select(7101);
+    sized(&env, "экран.png");
+    let gate = Gate::new();
+    let _release = Release(gate.clone());
+    env.server.with(|w| {
+        w.card_holds.insert(7101, gate.clone());
+    });
+    let (cards, lives) = (env.server.count("/api/task/7101"), env.server.count("/api/tasklifetime"));
+    env.app.window.invoke_sync();
+    env.until("чтение карточки ⟳ дошло до сервера и ждёт", || gate.arrived());
+    assert!(env.app.window.get_syncing(), "«обновляю…» идёт");
+    env.app.window.invoke_sync();
+    gate.open();
+    env.until("ответ ⟳ в панели: «обновляю…» кончилось", || {
+        !env.app.window.get_syncing() && env.server.finished("/api/")
+    });
+    assert_eq!(env.server.count("/api/task/7101"), cards + 1, "второй ⟳ карточку не читал: {}", env.dump());
+    assert_eq!(env.server.count("/api/tasklifetime"), lives + 1, "и историю не читал: {}", env.dump());
+}
+
+fn a_copy_from_the_cache_keeps_the_previous_status_until_its_result(jobs: &Jobs) {
+    // C# MainViewModel.Attachments.cs ~155, ~192: «Сохранить…» только ставит IsBusy; прежняя строка стоит до итога
+    let env = Env::open(
+        "copy-status",
+        jobs,
+        Opts { cards: vec![card(7101, images()), card(7102, vec![])], marks_matter: true, ..Opts::default() },
+    );
+    env.rec.marked.set(false);
+    env.rec.mark_result.set(false);
+    env.select(7101);
+    env.open_file("экран.png");
+    opened(&env, 1, "экран.png");
+    let before = env.status_of("экран.png");
+    assert_eq!(before, format!("открыт {UNMARKED}"), "условие проверки: в строке прежняя запись: {}", env.dump());
+    env.save_file("экран.png");
+    assert!(env.busy_of("экран.png"), "копирование идёт: {}", env.dump());
+    assert_eq!(env.status_of("экран.png"), before, "прежняя строка стоит, пока копия не дала итога: {}", env.dump());
+    saved(&env, "экран.png");
+    assert!(env.status_of("экран.png").starts_with("сохранено: "), "итог заменил её: {}", env.dump());
+}
+
+fn a_download_keeps_the_previous_status_until_its_progress_or_result(jobs: &Jobs) {
+    // там же: прежнее «не скачалось: …» стоит до первого хода или итога скачивания
+    let env = board("download-status", jobs, images());
+    lost(&env, &[900103]);
+    env.select(7101);
+    env.open_file("акт.pdf");
+    env.until("строка «не скачалось»", || {
+        env.status_of("акт.pdf").starts_with("не скачалось: ") && !env.busy_of("акт.pdf")
+    });
+    let before = env.status_of("акт.pdf");
+    let gate = Gate::new();
+    let _release = Release(gate.clone());
+    env.server.with(|w| {
+        let f = w.files.get_mut(&900103).unwrap();
+        (f.missing, f.body_hold, f.hold_after) = (false, Some(gate.clone()), 40);
+    });
+    env.open_file("акт.pdf");
+    assert!(env.busy_of("акт.pdf"), "скачивание идёт: {}", env.dump());
+    assert_eq!(env.status_of("акт.pdf"), before, "прежняя строка стоит, пока нет хода и итога: {}", env.dump());
+    gate.open();
+    opened(&env, 1, "акт.pdf");
+    assert_eq!(env.status_of("акт.pdf"), "", "итог заменил её: {}", env.dump());
+}
+
+// =====================================================================================================================
 
 #[test]
 fn the_panel_saves_attachments_and_follows_the_card_like_the_csharp_app() {
@@ -442,6 +515,9 @@ fn the_panel_saves_attachments_and_follows_the_card_like_the_csharp_app() {
         ("13. F5: новое вложение, карточка один раз", f5_brings_a_new_attachment_and_reads_the_card_once),
         ("13. заход автообновления: новое вложение", a_sync_pass_that_sees_the_open_card_change_brings_its_new_attachment),
         ("13. заход без новостей — строки целы", a_sync_pass_that_changes_nothing_of_the_open_card_leaves_its_rows),
+        ("Б1-7 (1). второй ⟳ при «обновляю…» ничего не читает", a_second_sync_while_the_first_runs_reads_nothing),
+        ("Б1-7 (6а). копирование не стирает прежнюю строку", a_copy_from_the_cache_keeps_the_previous_status_until_its_result),
+        ("Б1-7 (6а). скачивание не стирает прежнюю строку", a_download_keeps_the_previous_status_until_its_progress_or_result),
     ];
     let mut failed = Vec::new();
     for (what, check) in sections {

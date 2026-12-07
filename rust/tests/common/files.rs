@@ -43,6 +43,15 @@ pub struct Gate {
     release: AtomicBool,
 }
 
+/// Отпускает придержанный ответ, когда проверка кончилась (и упавшая тоже): сервер не ждёт зря до своего срока.
+pub struct Release(pub Arc<Gate>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
 impl Gate {
     pub fn new() -> Arc<Gate> {
         Arc::new(Gate::default())
@@ -84,6 +93,8 @@ pub struct FileSpec {
     /// Ближайшее «скачать» отдаёт `hold_after` байт тела и ждёт, пока его отпустят.
     pub body_hold: Option<Arc<Gate>>,
     pub hold_after: usize,
+    /// Ответ — `text/html` (html-вложение: у него это файл, а не страница входа вместо файла).
+    pub html: bool,
 }
 
 /// Карточка на сервере: вложения — (номер, имя); `changed` — её `Changed` (пусто — поля нет).
@@ -102,6 +113,10 @@ pub struct World {
     pub lives: HashMap<i32, String>,
     /// Мои открытые: (номер, название, Changed).
     pub list: Vec<(i32, String, String)>,
+    /// Чтение карточки `/api/task/{номер}` отвечает, когда его отпустят (ближайшее одно).
+    pub card_holds: HashMap<i32, Arc<Gate>>,
+    /// Что находит поиск по словам (`search=`): (номер, название); пусто — ничего.
+    pub found: Vec<(i32, String)>,
 }
 
 pub struct Req {
@@ -213,11 +228,21 @@ fn answer_file(s: &mut TcpStream, world: &Mutex<World>, id: i32, range: bool) {
         delay: Duration,
         hold: Option<Arc<Gate>>,
         hold_after: usize,
+        html: bool,
     }
     let plan = {
         let mut w = world.lock().unwrap();
         match w.files.get_mut(&id) {
-            None => Plan { body: vec![], missing: true, fail: None, no_length: false, delay: Duration::ZERO, hold: None, hold_after: 0 },
+            None => Plan {
+                body: vec![],
+                missing: true,
+                fail: None,
+                no_length: false,
+                delay: Duration::ZERO,
+                hold: None,
+                hold_after: 0,
+                html: false,
+            },
             Some(f) => Plan {
                 body: f.body.clone(),
                 missing: f.missing,
@@ -229,11 +254,12 @@ fn answer_file(s: &mut TcpStream, world: &Mutex<World>, id: i32, range: bool) {
                 delay: f.delay,
                 hold: if range { f.probe_hold.take() } else { f.body_hold.take() },
                 hold_after: f.hold_after,
+                html: f.html,
             },
         }
     };
     thread::sleep(plan.delay);
-    let octet = ("Content-Type", "application/octet-stream".to_string());
+    let octet = ("Content-Type", if plan.html { "text/html; charset=utf-8" } else { "application/octet-stream" }.to_string());
     if range && let Some(gate) = &plan.hold {
         gate.held();
     }
@@ -293,11 +319,23 @@ fn handle(mut s: TcpStream, server: &Server) {
         }
         p if p.starts_with("/api/task/") => {
             let id = id_after(p, "/api/task/");
+            let hold = world.lock().unwrap().card_holds.remove(&id);
+            if let Some(gate) = hold {
+                gate.held();
+            }
             let card = world.lock().unwrap().cards.get(&id).cloned();
             match card {
                 Some(c) => json(&mut s, &card_json(id, &c)),
                 None => send(&mut s, 404, &[], Some(0), b""),
             }
+        }
+        p if p.starts_with("/api/task?") && p.contains("search=") && !world.lock().unwrap().found.is_empty() => {
+            let items: Vec<String> =
+                world.lock().unwrap().found.iter().map(|(id, name)| format!(r#"{{"Id":{id},"Name":"{name}","StatusId":28}}"#)).collect();
+            json(
+                &mut s,
+                &format!(r#"{{"Tasks":[{}],"Paginator":{{"Count":{n},"Page":1,"PageCount":1}}}}"#, items.join(","), n = items.len()),
+            )
         }
         p if p.starts_with("/api/task?") && (p.contains("changedmorethan") || p.contains("search=")) => json(&mut s, EMPTY_LIST),
         p if p.starts_with("/api/task?") => {
@@ -360,15 +398,24 @@ pub struct Rec {
     pub marks: RefCell<Vec<(PathBuf, String, String)>>,
     pub mark_result: Cell<bool>,
     pub marked: Cell<bool>,
+    /// Удавшаяся пометка делает файл помеченным (`is_marked` — true), как на диске NTFS.
+    pub mark_sets_marked: Cell<bool>,
+    /// Сколько пометок уже было в тот миг, когда оболочке сказали «открыть» (по разу на открытие).
+    pub marks_at_open: RefCell<Vec<usize>>,
 }
 
 /// Подмена временного на место: первые `BUSY_MOVES` раз — «файл занят» (код 32), как держит антивирус.
 pub static BUSY_MOVES: AtomicUsize = AtomicUsize::new(0);
 /// Сколько раз подмену пробовали.
 pub static MOVES: AtomicUsize = AtomicUsize::new(0);
+/// Подмена отказывает не «занято», а иначе (диск полон): повтора нет, ошибка — сразу.
+pub static REFUSE_MOVES: AtomicBool = AtomicBool::new(false);
 
 pub fn flaky_move(from: &Path, to: &Path) -> io::Result<()> {
     MOVES.fetch_add(1, SeqCst);
+    if REFUSE_MOVES.load(SeqCst) {
+        return Err(io::Error::other("диск полон"));
+    }
     if BUSY_MOVES.load(SeqCst) > 0 {
         BUSY_MOVES.fetch_sub(1, SeqCst);
         return Err(io::Error::from_raw_os_error(32));
@@ -492,6 +539,7 @@ impl Env {
     pub fn open(tag: &str, jobs: &Jobs, mut o: Opts) -> Env {
         BUSY_MOVES.store(0, SeqCst);
         MOVES.store(0, SeqCst);
+        REFUSE_MOVES.store(false, SeqCst);
         let server = serve();
         let dir = Tmp::new(tag);
         let cache_root = if o.cache_blocked { dir.join("занято").join("files") } else { dir.join("temp-files") };
@@ -575,11 +623,14 @@ impl Env {
             marks: RefCell::default(),
             mark_result: Cell::new(true),
             marked: Cell::new(true),
+            mark_sets_marked: Cell::new(false),
+            marks_at_open: RefCell::default(),
         });
         let shell = Shell {
             open: {
                 let r = rec.clone();
                 Rc::new(move |p| {
+                    r.marks_at_open.borrow_mut().push(r.marks.borrow().len());
                     r.opened.borrow_mut().push(p.to_path_buf());
                     r.open_error.borrow().clone().map_or(Ok(()), Err)
                 })
@@ -603,6 +654,9 @@ impl Env {
                 let r = rec.clone();
                 Rc::new(move |p, ticket, file| {
                     r.marks.borrow_mut().push((p.to_path_buf(), ticket.to_string(), file.to_string()));
+                    if r.mark_result.get() && r.mark_sets_marked.get() {
+                        r.marked.set(true);
+                    }
                     r.mark_result.get()
                 })
             },

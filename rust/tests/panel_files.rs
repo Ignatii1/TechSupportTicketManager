@@ -10,9 +10,12 @@ mod common;
 
 use common::files::*;
 use common::window::Jobs;
+use slint::Model;
 use std::fs;
 use std::time::{Duration, Instant};
 use ticketboard::app::PANEL_PAUSE;
+
+const UNMARKED: &str = "без пометки «из интернета»: этот диск её не хранит";
 
 // =====================================================================================================================
 // Строки (PanelCheck 5, «без имён и без вложений»)
@@ -627,6 +630,263 @@ fn a_download_that_cannot_be_written_says_so(jobs: &Jobs) {
 }
 
 // =====================================================================================================================
+// Карточка Б1-7: ревью раунда Б1 (паритет и безопасность)
+// =====================================================================================================================
+
+/// Заявка, которой на доске нет (её приносят быстрый ввод, поиск или уведомление); у неё на сервере файл b.bin.
+const NEW_TICKET: i32 = 710301;
+
+/// На доске 7101 с файлом a.bin; её проба размера дошла до сервера и ждёт (`Release` отпустит её в конце проверки).
+fn held_probe_of_a(tag: &str, jobs: &Jobs, account: bool) -> (Env, Release) {
+    let o = Opts { cards: vec![card(7101, vec![file(900201, "a.bin", bytes(100, 1))])], sync_account: account, ..Opts::default() };
+    let env = Env::open(tag, jobs, o);
+    let gate = Gate::new();
+    env.server.with(|w| {
+        w.files.get_mut(&900201).unwrap().probe_hold = Some(gate.clone());
+        let card =
+            CardSpec { title: format!("Заявка {NEW_TICKET}"), files: vec![(900301, Some("b.bin".into()))], changed: String::new() };
+        w.cards.insert(NEW_TICKET, card);
+        w.files.insert(900301, FileSpec { body: bytes(60, 3), fail_code: 503, ..FileSpec::default() });
+    });
+    env.select(7101);
+    env.until("проба размера a.bin дошла до сервера и ждёт", || gate.arrived());
+    (env, Release(gate))
+}
+
+/// Размер файла новой заявки спрошен и пришёл, хотя ответ на пробу прежней карточки всё ещё держится.
+#[track_caller]
+fn new_ticket_is_sized_while_a_is_held(env: &Env) {
+    env.until("размер b.bin спрошен, хотя ответ на a.bin ещё держится", || {
+        env.server.file_requests(900301, true) == 1
+    });
+    env.until("размер b.bin в панели", || env.size_of("b.bin") == "60 Б");
+}
+
+fn a_quick_capture_selection_stops_the_probe_of_the_card_left(jobs: &Jobs) {
+    // C#: любой выбор — `SelectedTicket` → `LookupPanel` → `_panelLookup?.Cancel()`; быстрый ввод выбирает новую карточку
+    let (env, _release) = held_probe_of_a("probe-capture", jobs, false);
+    env.app.show_capture();
+    let text = NEW_TICKET.to_string();
+    env.app.capture.set_text(text.as_str().into());
+    env.app.capture.invoke_edited(text.as_str().into());
+    env.app.capture.invoke_accepted();
+    assert_ne!(env.app.window.get_selected_key().as_str(), key(7101), "новая карточка выбрана: {}", env.dump());
+    new_ticket_is_sized_while_a_is_held(&env);
+}
+
+fn a_search_window_add_stops_the_probe_of_the_card_left(jobs: &Jobs) {
+    // то же для «+ На доску» окна поиска
+    let (env, _release) = held_probe_of_a("probe-finder", jobs, false);
+    env.server.with(|w| w.found = vec![(NEW_TICKET, format!("Заявка {NEW_TICKET}"))]);
+    env.app.window.invoke_server_search("слово".into());
+    env.until("найденная заявка в окне поиска", || env.app.finder.get_rows().row_count() == 1);
+    env.app.finder.invoke_add(0);
+    assert_ne!(env.app.window.get_selected_key().as_str(), key(7101), "новая карточка выбрана: {}", env.dump());
+    new_ticket_is_sized_while_a_is_held(&env);
+}
+
+fn a_notification_click_stops_the_probe_of_the_card_left(jobs: &Jobs) {
+    // то же для щелчка по уведомлению: показанная им карточка выбрана, проба прежней не нужна
+    let (env, _release) = held_probe_of_a("probe-click", jobs, true);
+    env.server.with(|w| {
+        w.list = vec![(7101, "Заявка 7101".into(), NEW.into()), (NEW_TICKET, format!("Заявка {NEW_TICKET}"), NEW.into())];
+    });
+    env.sync_pass();
+    env.app.notification_clicked();
+    assert_ne!(env.app.window.get_selected_key().as_str(), key(7101), "щелчок выбрал карточку из уведомления: {}", env.dump());
+    new_ticket_is_sized_while_a_is_held(&env);
+}
+
+fn selecting_the_selected_card_again_keeps_the_answer_in_flight(jobs: &Jobs) {
+    // C# MainWindow.xaml.cs ~81-85: `IsSelected = true` у выбранной ничего не меняет, `LookupPanel` не зовётся — ответ на запрос
+    // размера, что идёт, не отбрасывается, и файл не спрашивается второй раз
+    let (env, release) = held_probe_of_a("reselect", jobs, false);
+    env.select(7101);
+    release.0.open();
+    env.until("размер a.bin в панели", || env.size_of("a.bin") == "100 Б");
+    env.settle(PANEL_PAUSE * 2);
+    assert_eq!(env.server.file_requests(900201, true), 1, "файл спрошен один раз: {}", env.dump());
+    assert_eq!(env.size_of("a.bin"), "100 Б", "{}", env.dump());
+}
+
+/// Две карточки: 7101 (файл a.bin) и 7102 (файл b.bin); чтение 7101 держится на сервере и дошло до него.
+fn held_read_of_a(tag: &str, jobs: &Jobs) -> (Env, std::sync::Arc<Gate>, Release) {
+    let env = Env::open(
+        tag,
+        jobs,
+        Opts {
+            cards: vec![card(7101, vec![file(900201, "a.bin", bytes(100, 1))]), card(7102, vec![file(900202, "b.bin", bytes(60, 2))])],
+            ..Opts::default()
+        },
+    );
+    let gate = Gate::new();
+    env.server.with(|w| {
+        w.card_holds.insert(7101, gate.clone());
+    });
+    (env, gate.clone(), Release(gate))
+}
+
+/// Первый запрос размера файла пришёл не раньше паузы панели после `since` (бег стрелками по карточкам запросов не шлёт).
+#[track_caller]
+fn first_range_waits_for_the_pause(env: &Env, file_id: i32, since: Instant) {
+    let path = format!("/api/taskfile/{file_id}");
+    let first = env.server.arrival(&path, 0).expect("запрос размера был");
+    assert!(
+        first.duration_since(since) >= PANEL_PAUSE - Duration::from_millis(50),
+        "размер файла {file_id} спрошен через {:?} после выбора, а до паузы панели ({PANEL_PAUSE:?}) запросов нет: {}",
+        first.duration_since(since),
+        env.dump()
+    );
+}
+
+fn the_quiet_read_of_a_card_left_does_not_start_the_probe_of_the_selected_one(jobs: &Jobs) {
+    // C# MainViewModel.Attachments.cs ~79-82: проба — после паузы и своего тихого чтения карточки (`cts.IsCancellationRequested` —
+    // выход); ответ чтения другой карточки пробу выбранной не начинает
+    let (env, gate, _release) = held_read_of_a("answer-left", jobs);
+    env.select(7101);
+    env.until("чтение карточки 7101 дошло до сервера и ждёт", || gate.arrived());
+    let at = Instant::now();
+    env.select(7102);
+    gate.open();
+    env.until("размер b.bin в панели", || env.size_of("b.bin") == "60 Б");
+    first_range_waits_for_the_pause(&env, 900202, at);
+}
+
+fn the_sync_answer_of_a_card_left_does_not_start_the_probe_of_the_selected_one(jobs: &Jobs) {
+    // то же для ответа ⟳
+    let (env, gate, _release) = held_read_of_a("sync-left", jobs);
+    gate.open(); // тихое чтение при выборе не держим: держится только ⟳
+    env.select(7101);
+    sized(&env, "a.bin");
+    let held = Gate::new();
+    let _release = Release(held.clone());
+    env.server.with(|w| {
+        w.card_holds.insert(7101, held.clone());
+    });
+    env.app.window.invoke_sync();
+    env.until("чтение карточки ⟳ дошло до сервера и ждёт", || held.arrived());
+    let at = Instant::now();
+    env.select(7102);
+    held.open();
+    env.until("размер b.bin в панели", || env.size_of("b.bin") == "60 Б");
+    first_range_waits_for_the_pause(&env, 900202, at);
+}
+
+fn a_read_that_began_before_the_selection_changed_back_does_not_start_the_probe(jobs: &Jobs) {
+    // C#: выбор сменился — `_panelLookup` отменён, продолжение чтения ничего не начинает; вернулись к той же карточке — пауза
+    // отсчитывается от возвращения
+    let (env, gate, _release) = held_read_of_a("changed-back", jobs);
+    env.select(7101);
+    env.until("чтение карточки 7101 дошло до сервера и ждёт", || gate.arrived());
+    env.select(7102);
+    env.select(7101);
+    let at = Instant::now();
+    gate.open();
+    env.until("размер a.bin в панели", || env.size_of("a.bin") == "100 Б");
+    first_range_waits_for_the_pause(&env, 900201, at);
+}
+
+fn an_apply_while_the_panel_reads_does_not_start_the_probe(jobs: &Jobs) {
+    // C# `LookupPanel`: проба идёт после своего чтения. Сохранили настройки, пока тихое чтение панели ещё идёт, — размеры до
+    // его ответа не спрашиваются (мутант `delete !` в apply.rs:106 жил: проверки этого не было). На нынешнем коде проверка
+    // зелёная — она держит мутанта, не ошибку
+    let (env, gate, _release) = held_read_of_a("apply-reads", jobs);
+    env.select(7101);
+    env.until("чтение карточки 7101 дошло до сервера и ждёт", || gate.arrived());
+    env.apply(|s| s.wip_limit = 9);
+    env.until("настройки применены: история прочитана заново, своим чтением", || {
+        env.server.count("/api/tasklifetime") >= 1
+    });
+    assert_eq!(env.server.all_file_requests(), 0, "пока чтение панели не ответило, размеры не спрашиваются: {}", env.dump());
+    gate.open();
+    env.until("размер a.bin в панели", || env.size_of("a.bin") == "100 Б");
+}
+
+fn an_html_file_is_html_by_its_visible_name_when_sized(jobs: &Jobs) {
+    // C# MainViewModel.Attachments.cs ~23, 120, 219: `Attachments.IsHtml(a.Name)`, а `Name` — без знаков Cf. «отчёт.html» + LRM
+    // с сервера, отданный как text/html, — файл, а не страница входа: размер есть
+    let raw = format!("отчёт.html{}", char::from_u32(0x200E).unwrap());
+    let env = board("html-size", jobs, vec![file(900160, &raw, bytes(300, 19))]);
+    env.server.with(|w| w.files.get_mut(&900160).unwrap().html = true);
+    env.select(7101);
+    assert_eq!(env.names(), ["отчёт.html"], "имя без знака направления: {}", env.dump());
+    env.until("размер html-файла в панели", || env.size_of("отчёт.html") == "300 Б");
+}
+
+fn an_html_file_is_html_by_its_visible_name_when_opened(jobs: &Jobs) {
+    // там же: «Открыть» качает его как html (не «сервер вернул страницу…»); .html Windows запускает — показан в папке, не открыт
+    let raw = format!("отчёт.html{}", char::from_u32(0x200E).unwrap());
+    let env = board("html-open", jobs, vec![file(900160, &raw, bytes(300, 19))]);
+    env.server.with(|w| w.files.get_mut(&900160).unwrap().html = true);
+    env.select(7101);
+    env.open_file("отчёт.html");
+    opened(&env, 1, "отчёт.html");
+    let path = env.cached(7101, 900160, &raw);
+    assert!(!env.status_of("отчёт.html").contains("страницу"), "не «страница вместо файла»: {}", env.dump());
+    assert_eq!(fs::read(&path).unwrap_or_default(), bytes(300, 19), "скачан целиком: {}", env.dump());
+    assert_eq!(*env.rec.shown.borrow(), [path], "показан в папке: {}", env.dump());
+    assert!(env.rec.opened.borrow().is_empty(), "не запущен: {}", env.dump());
+}
+
+fn a_download_whose_move_fails_still_shows_the_downloaded_size(jobs: &Jobs) {
+    // C# MainViewModel.Attachments.cs ~223 до ~225: `(Length, Size)` ставятся до `MoveWhenFreeAsync`; подмена не удалась — размер
+    // скачанного рядом с «не записалось: …». Сервер без длины: проба размера не дала, он узнан только по скачанному
+    let env = board("move-fails", jobs, vec![file(900152, "без длины.bin", bytes(2048, 13))]);
+    env.server.with(|w| w.files.get_mut(&900152).unwrap().no_length = true);
+    env.select(7101);
+    REFUSE_MOVES.store(true, std::sync::atomic::Ordering::SeqCst);
+    env.open_file("без длины.bin");
+    env.until("итог «не записалось»", || {
+        env.status_of("без длины.bin").starts_with("не записалось: ") && !env.busy_of("без длины.bin")
+    });
+    assert_eq!(env.status_of("без длины.bin"), "не записалось: диск полон", "{}", env.dump());
+    assert_eq!(env.size_of("без длины.bin"), "2 КБ", "размер скачанного показан: {}", env.dump());
+    assert!(env.rec.opened.borrow().is_empty(), "не открыт: {}", env.dump());
+}
+
+/// Лежит с прошлого запуска, только для чтения, без пометки; пометка, когда её ставят, ложится (`is_marked` — true).
+fn left_unmarked_from_the_previous_run(tag: &str, jobs: &Jobs) -> (Env, std::path::PathBuf) {
+    let o = Opts { cards: vec![card(7101, images()), card(7102, vec![])], marks_matter: true, ..Opts::default() };
+    let env = Env::open(tag, jobs, o);
+    env.rec.marked.set(false);
+    env.rec.mark_sets_marked.set(true);
+    let earlier = env.cached(7101, 900104, "отчёт.docx");
+    fs::create_dir_all(earlier.parent().unwrap()).unwrap();
+    fs::write(&earlier, bytes(7000, 4)).unwrap();
+    let mut perms = fs::metadata(&earlier).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&earlier, perms).unwrap();
+    env.select(7101);
+    (env, earlier)
+}
+
+fn a_cached_file_without_the_mark_is_marked_before_it_opens(jobs: &Jobs) {
+    // C# DownloadToAsync ~222-225 метит временный до подмены: файла без пометки под настоящим именем не бывает. У Rust пометка
+    // ложится позже, и оборванный запуск оставляет непомеченный — «Открыть» его метит сам, до открытия
+    let (env, earlier) = left_unmarked_from_the_previous_run("cached-unmarked", jobs);
+    env.open_file("отчёт.docx");
+    opened(&env, 1, "отчёт.docx");
+    let want = ("https://hd/Task/View/7101".to_string(), format!("{}/api/taskfile/900104", env.server.url));
+    assert_eq!(*env.rec.marks.borrow(), [(earlier.clone(), want.0, want.1)], "помечен: путь, адрес заявки, адрес файла: {}", env.dump());
+    assert_eq!(*env.rec.marks_at_open.borrow(), [1], "пометка легла до открытия: {}", env.dump());
+    assert_eq!(env.rec.opened.borrow().as_slice(), std::slice::from_ref(&earlier), "{}", env.dump());
+    assert_eq!(env.status_of("отчёт.docx"), "", "«без пометки» не сказано: {}", env.dump());
+    assert!(Env::read_only(&earlier), "и снова только для чтения");
+    assert_eq!(env.server.file_requests(900104, false), 0, "запроса файла нет: {}", env.dump());
+}
+
+fn a_cached_file_that_cannot_be_marked_opens_with_the_note(jobs: &Jobs) {
+    // правило строки после пометки прежнее: не легла — открыт, и «без пометки» сказано; но пометку попробовали
+    let (env, earlier) = left_unmarked_from_the_previous_run("cached-unmarkable", jobs);
+    env.rec.mark_result.set(false);
+    env.open_file("отчёт.docx");
+    opened(&env, 1, "отчёт.docx");
+    assert_eq!(env.rec.marks.borrow().len(), 1, "пометку попробовали: {}", env.dump());
+    assert_eq!(*env.rec.opened.borrow(), [earlier], "{}", env.dump());
+    assert_eq!(env.status_of("отчёт.docx"), format!("открыт {UNMARKED}"), "{}", env.dump());
+}
+
+// =====================================================================================================================
 
 #[test]
 fn the_panel_shows_attachments_and_opens_them_like_the_csharp_app() {
@@ -679,6 +939,19 @@ fn the_panel_shows_attachments_and_opens_them_like_the_csharp_app() {
         ("5б. укороченное до .exe", a_name_cut_to_exe_by_the_path_length_is_not_run_either),
         ("5б. «пароль: схема.png»", a_name_with_a_colon_is_kept_in_the_temp_folder_with_its_ending),
         ("5б. диск не записал — «не записалось»", a_download_that_cannot_be_written_says_so),
+        ("Б1-7 (2). быстрый ввод останавливает пробу", a_quick_capture_selection_stops_the_probe_of_the_card_left),
+        ("Б1-7 (2). «+ На доску» поиска останавливает пробу", a_search_window_add_stops_the_probe_of_the_card_left),
+        ("Б1-7 (2). щелчок по уведомлению останавливает пробу", a_notification_click_stops_the_probe_of_the_card_left),
+        ("Б1-7 (3). тот же выбор не отбрасывает ответ", selecting_the_selected_card_again_keeps_the_answer_in_flight),
+        ("Б1-7 (4). тихое чтение ушедшей карточки", the_quiet_read_of_a_card_left_does_not_start_the_probe_of_the_selected_one),
+        ("Б1-7 (4). ⟳ ушедшей карточки", the_sync_answer_of_a_card_left_does_not_start_the_probe_of_the_selected_one),
+        ("Б1-7 (4). вернулись к карточке — пауза заново", a_read_that_began_before_the_selection_changed_back_does_not_start_the_probe),
+        ("Б1-7 (4). применили настройки при чтении панели", an_apply_while_the_panel_reads_does_not_start_the_probe),
+        ("Б1-7 (5). html по видимому имени: размер", an_html_file_is_html_by_its_visible_name_when_sized),
+        ("Б1-7 (5). html по видимому имени: «Открыть»", an_html_file_is_html_by_its_visible_name_when_opened),
+        ("Б1-7 (6б). подмена не удалась — размер показан", a_download_whose_move_fails_still_shows_the_downloaded_size),
+        ("Б1-7 (7). лежащий без пометки метится до открытия", a_cached_file_without_the_mark_is_marked_before_it_opens),
+        ("Б1-7 (7). не легла пометка — открыт с оговоркой", a_cached_file_that_cannot_be_marked_opens_with_the_note),
     ];
     let mut failed = Vec::new();
     for (what, check) in sections {
