@@ -371,6 +371,11 @@ impl Client {
         }
     }
 
+    /// ЗАГЛУШКА (карточка Б1-1, тестер): размер вложения без чтения тела — `Range: bytes=0-0`.
+    pub fn file_size(&self, _file_id: i32, _html_expected: bool) -> Result<Option<u64>, String> {
+        Err("заглушка".to_string())
+    }
+
     /// Ответы, которые не разобрались, и тела ошибок — в этот журнал (один образец на метод и код за запуск).
     pub fn with_log(mut self, log: Arc<Log>) -> Client {
         self.log = Some(log);

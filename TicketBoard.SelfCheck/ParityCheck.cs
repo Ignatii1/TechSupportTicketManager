@@ -77,6 +77,12 @@ internal static class ParityCheck
         // номер файла, имя, сколько знаков можно → имя вложения на диске (`Attachments.DiskName`)
         ["export-disk-names"] = (3, c => Attachments.DiskName(int.Parse(c[0], CultureInfo.InvariantCulture), c[1],
             int.Parse(c[2], CultureInfo.InvariantCulture))),
+        // номер файла, имя → имя для окна «Сохранить» (`Attachments.SaveName`)
+        ["attach-save-name"] = (2, c => Attachments.SaveName(int.Parse(c[0], CultureInfo.InvariantCulture), c[1])),
+        // папка, номер файла, имя → путь вложения в папке временных панели (`Attachments.CachePath`; папки — с «/»)
+        ["attach-cache-path"] = (3, c => Attachments.CachePath(c[0], int.Parse(c[1], CultureInfo.InvariantCulture), c[2])),
+        // имя → запустит ли такое вложение Windows (`Attachments.Runs`): да/нет
+        ["attach-runs"] = (1, c => Attachments.Runs(c[0]) ? "да" : "нет"),
         // байты → размер для человека (`Attachments.Size`)
         ["export-size"] = (1, c => Attachments.Size(long.Parse(c[0], CultureInfo.InvariantCulture))),
         // как export-text, но шестая ячейка — что с вложениями карточки, по порядку, через «|»: «saved=путь=байты»

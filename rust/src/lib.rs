@@ -4,6 +4,7 @@
 //! `settings.json` и Интрасервис — только читаются.
 
 pub mod app;
+pub mod attachments;
 pub mod autoexport;
 pub mod autostart;
 pub mod autosync;

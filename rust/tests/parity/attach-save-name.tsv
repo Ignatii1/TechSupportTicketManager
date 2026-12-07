@@ -1,0 +1,126 @@
+# номер файла, имя → имя для окна «Сохранить» (Attachments.SaveName); ответ пишет C#
+7	Акт: сверка/2026?.pdf	Акт сверка 2026 .pdf
+7	№5 [черновик] #2.docx	№5 [черновик] #2.docx
+7	счёт.exe.\u0020	счёт.exe
+7	???	файл №7
+7	a\tb\u0001.txt	a b .txt
+7	путь\\имя.txt	путь имя.txt
+7	счёт\u202Efdp.exe	счётfdp.exe
+7	отчёт.url	отчёт.url_
+7	x.LNK	x.LNK_
+7	a.library-ms	a.library-ms_
+7	s.searchConnector-ms	s.searchConnector-ms_
+7	t.theme	t.theme_
+7	w.website	w.website_
+7	f.scf.\u0020	f.scf_
+7	обычный.urlx	обычный.urlx
+7		файл №7
+7	\u0020	файл №7
+7	\u0020 \u0020	файл №7
+7	.	файл №7
+7	..	файл №7
+7	\u0020. .\u0020	файл №7
+7	a.b.	a.b
+7	a  b   c.txt	a b c.txt
+7	a \t \n b.txt	a b.txt
+7	\u0020 лидирующие пробелы.txt	лидирующие пробелы.txt
+7	a\\b/c:d*e?f"g<h>i|j.txt	a b c d e f g h i j.txt
+7	\u0000\u0001\u001F.txt	.txt
+7	a\u007Fb.txt	a\u007Fb.txt
+7	x#y[z]^w.png	x#y[z]^w.png
+7	\u0023[]^	\u0023[]^
+7	100%% готово.txt	100%% готово.txt
+7	`кавычки`.txt	`кавычки`.txt
+7	пароль: 123.txt	пароль 123.txt
+7	схема сети (v2).vsdx	схема сети (v2).vsdx
+7	Отчёт за июнь.XLSX	Отчёт за июнь.XLSX
+7	ярлык.lnk	ярлык.lnk_
+7	ярлык.LnK.	ярлык.LnK_
+7	readme.URL	readme.URL_
+7	x.url_	x.url_
+7	x.url.txt	x.url.txt
+7	a.website	a.website_
+7	b.scf	b.scf_
+7	c.library-ms	c.library-ms_
+7	d.search-ms	d.search-ms_
+7	e.searchconnector-ms	e.searchconnector-ms_
+7	f.theme	f.theme_
+7	g.themepack	g.themepack_
+7	h.deskthemepack	h.deskthemepack_
+7	i.THEMEPACK\u0020	i.THEMEPACK_
+7	j.lnk\u200B	j.lnk_
+7	k\u200B.lnk	k.lnk_
+7	invisible\u200Bname.txt	invisiblename.txt
+7	\u202E	файл №7
+7	\u200B\u200B	файл №7
+7	rlo\u202Etxt.exe	rlotxt.exe
+7	tab\u2066lri.png	tablri.png
+7	bom\uFEFFname.doc	bomname.doc
+7	дефис\u00ADпереноса.txt	дефиспереноса.txt
+7	nbsp\u00A0name.txt	nbsp name.txt
+7	em\u2003space.txt	em space.txt
+7	ideo\u3000space.txt	ideo space.txt
+7	nel\u0085x.txt	nel x.txt
+7	ls\u2028ps\u2029.txt	ls ps .txt
+7	file.md	file.md
+7	note.MD	note.MD
+7	board.canvas	board.canvas
+7	dump.tmp	dump.tmp
+7	x.base	x.base
+7	no extension	no extension
+7	Makefile	Makefile
+7	.gitignore	.gitignore
+7	.lnk	.lnk_
+7	.url	.url_
+7	a.	a
+7	a.\u0020	a
+7	a .	a
+7	archive.tar.gz	archive.tar.gz
+7	\uD83D\uDE00.png	\uD83D\uDE00.png
+7	я\uD83D\uDE00хвост.png	я\uD83D\uDE00хвост.png
+7	a\uD83D\uDE00	a\uD83D\uDE00
+7	\uD83D\uDE42\uD83D\uDE42\uD83D\uDE42.url	\uD83D\uDE42\uD83D\uDE42\uD83D\uDE42.url_
+7	CON	CON
+7	con.txt	con.txt
+7	NUL	NUL
+7	aux.	aux
+7	COM1.exe	COM1.exe
+7	очень длинное расширение.abcdefghijk	очень длинное расширение.abcdefghijk
+7	ext with space.a b	ext with space.a b
+7	name.ext with space	name.ext with space
+7	x.1234567890	x.1234567890
+7	x.12345678901	x.12345678901
+7	Ёё Ъъ.ЖЖЖ	Ёё Ъъ.ЖЖЖ
+7	файл без точки	файл без точки
+7	двойное..расширение	двойное..расширение
+7	тире — внутри.txt	тире — внутри.txt
+7	и-краткое.й	и-краткое.й
+7	UPPER.PNG	UPPER.PNG
+7	MiXeD.JpG	MiXeD.JpG
+7	a.exe	a.exe
+7	a.html	a.html
+7	a.tmp	a.tmp
+7	a.one	a.one
+7	a.xml	a.xml
+7	a.svg	a.svg
+7	a.pdf.exe	a.pdf.exe
+7	a.exe.pdf	a.exe.pdf
+7	a.exe\u0020	a.exe
+7	a.exe.	a.exe
+7	a.exe .\u0020	a.exe
+7	a.exe:stream	a.exe stream
+7	dir.exe/file.txt	dir.exe file.txt
+7	dir/file.exe	dir file.exe
+7	dir\\file.exe	dir file.exe
+7	x.pdf .exe	x.pdf .exe
+7	x.EXE	x.EXE
+7	x.Exe\u200B	x.Exe
+7	x\u202Eexe.pdf	xexe.pdf
+0	a.txt	a.txt
+-3		файл №-3
+2147483647	a.url	a.url_
+-2147483648	???	файл №-2147483648
+12345	отчёт.docx	отчёт.docx
+1	\u0020	файл №1
+9	ярлык.lnk	ярлык.lnk_
+100	\u202E	файл №100

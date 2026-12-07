@@ -1005,3 +1005,141 @@ fn a_break_in_the_middle_of_a_file_says_where_it_broke() {
         error.strip_prefix("соединение оборвалось:\n").unwrap_or_else(|| panic!("ждали «соединение оборвалось:\\n…», вышло: {error}"));
     assert!(!reason.trim().is_empty() && start.written.is_empty(), "{error}");
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Размер вложения без скачивания (карточка Б1-1): `Client::file_size` — `DownloadFileAsync(stopAt: 1, rangeTo: 0)`
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// Был ли в запросе заголовок «Range: bytes=0-0» (имя заголовка — без учёта регистра).
+fn asked_for_first_byte(head: &str) -> bool {
+    head.to_lowercase().lines().any(|l| l.trim() == "range: bytes=0-0")
+}
+
+#[test]
+fn the_size_probe_asks_for_one_byte_and_reads_the_total_from_content_range() {
+    // 206: общая длина — в Content-Range, а Content-Length (1) — длина куска
+    let server = fake(vec![(9969, reply(206, &[("Content-Type", "application/octet-stream"), ("Content-Range", "bytes 0-0/5000")], &[0]))]);
+    let got = client(&server.url).file_size(9969, false);
+    assert_eq!(got, Ok(Some(5000)), "длина — из Content-Range, не длина куска");
+    assert_eq!(server.requests(), 1, "один запрос, без повторов");
+    let head = server.seen.lock().unwrap()[0].clone();
+    assert!(head.starts_with("GET /api/taskfile/9969 "), "путь: {head}");
+    assert!(asked_for_first_byte(&head), "в запросе нет «Range: bytes=0-0»:\n{head}");
+    assert!(head.to_lowercase().contains("authorization: basic "), "вход тот же, что у скачивания:\n{head}");
+}
+
+#[test]
+fn a_partial_answer_with_an_unknown_total_is_no_length() {
+    // C# 9971: «bytes 0-0/*» — длины нет, а не длина куска (1 байт)
+    let server = fake(vec![(9971, reply(206, &[("Content-Range", "bytes 0-0/*")], &[0]))]);
+    assert_eq!(client(&server.url).file_size(9971, false), Ok(None));
+}
+
+#[test]
+fn a_partial_answer_without_content_range_is_no_length() {
+    let server = fake(vec![(9971, reply(206, &[], &[0]))]);
+    assert_eq!(client(&server.url).file_size(9971, false), Ok(None), "Content-Length куска (1) за размер не принимается");
+}
+
+#[test]
+fn an_empty_file_answers_416_and_that_is_size_zero_not_a_refusal() {
+    // C# 9972: у пустого файла диапазона bytes=0-0 нет — 416 с «bytes */0»
+    let server = fake(vec![(9972, reply(416, &[("Content-Range", "bytes */0")], b""))]);
+    let got = client(&server.url).file_size(9972, false);
+    assert_eq!(got, Ok(Some(0)), "пустой файл — размер 0");
+    assert!(asked_for_first_byte(&server.seen.lock().unwrap()[0]));
+}
+
+#[test]
+fn a_416_names_the_total_in_its_content_range_and_without_it_there_is_no_length() {
+    let server = fake(vec![
+        (1, reply(416, &[("Content-Range", "bytes */4096")], b"")),
+        (2, reply(416, &[], b"")),
+        (3, reply(416, &[("Content-Range", "bytes */*")], b"")),
+    ]);
+    let c = client(&server.url);
+    assert_eq!(c.file_size(1, false), Ok(Some(4096)), "416 с общей длиной");
+    assert_eq!(c.file_size(2, false), Ok(None), "416 без Content-Range — длины нет, но и отказа нет");
+    assert_eq!(c.file_size(3, false), Ok(None), "416 с «*» — длины нет");
+}
+
+#[test]
+fn a_server_that_ignores_range_answers_200_and_its_length_is_the_size_without_reading_the_body() {
+    // C# 9968: сервер без Range отдаёт файл целиком — длина из Content-Length; тела проба не читает: сервер обещает 200000
+    // байт, шлёт 10 и молчит, — прочти проба тело, вышла бы ошибка «файл перестал приходить»
+    let server = fake(vec![(9968, partial(200, "application/octet-stream", 200_000, &bytes_of(10), Some(Step::Hold)))]);
+    let got = quiet(&server.url).file_size(9968, false);
+    assert_eq!(got, Ok(Some(200_000)), "длина — из Content-Length, тело не прочитано");
+    assert_eq!(server.requests(), 1);
+}
+
+#[test]
+fn a_200_without_content_length_has_no_size() {
+    // C# 9970: конец тела — закрытие соединения, длины нет
+    let server = fake(vec![(9970, vec![status(200, &[("Content-Type", "application/octet-stream")]), Step::Send(bytes_of(3000))])]);
+    assert_eq!(client(&server.url).file_size(9970, false), Ok(None));
+}
+
+#[test]
+fn a_refusal_of_the_probe_has_the_words_download_gives_for_it() {
+    // тот же разбор отказа, что у `download_file`: 401 / 403 / 404 / 5xx и текст, который сервер сказал
+    let json = r#"{"Message":"Доступ закрыт"}"#.as_bytes();
+    let cases = [(401, &b""[..]), (403, &b""[..]), (404, &b""[..]), (500, &b""[..]), (503, &b""[..]), (403, json)];
+    let server = fake(
+        cases.iter().enumerate().map(|(i, (code, body))| (i as i32, reply(*code, &[("Content-Type", "application/json")], body))).collect(),
+    );
+    let c = client(&server.url);
+    let wrong: Vec<String> = cases
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (code, _))| {
+            let want = fetch(&c, i as i32).error();
+            let got = c.file_size(i as i32, false);
+            (want.is_empty() || got != Err(want.clone())).then(|| format!("{code} (№{i}): ждали Err(«{want}»), вышло {got:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // и словами из карточки: 404 — «файл не найден (HTTP 404)»
+    let plain = fake(vec![(5, reply(404, &[], b""))]);
+    assert_eq!(client(&plain.url).file_size(5, false), Err("файл не найден (HTTP 404)".to_string()));
+    assert_eq!(plain.requests(), 1, "отказ — одним запросом, повтор решает вызывающий");
+}
+
+#[test]
+fn a_login_page_instead_of_a_file_is_an_error_unless_html_is_expected() {
+    let page = "<html><body>Вход</body></html>".as_bytes();
+    let server = fake(vec![(1, reply(200, &[("Content-Type", "text/html; charset=utf-8")], page))]);
+    let c = client(&server.url);
+    let want = fetch(&c, 1).error();
+    assert!(want.starts_with("сервер вернул страницу вместо файла:"), "образец ошибки у download_file: {want}");
+    assert_eq!(c.file_size(1, false), Err(want), "страница вместо не-html вложения — та же ошибка");
+    assert_eq!(c.file_size(1, true), Ok(Some(page.len() as u64)), "у html-вложения text/html — сам файл");
+}
+
+#[test]
+fn a_redirect_to_the_login_page_is_the_download_error_and_is_not_followed() {
+    let server = fake(vec![(9803, reply(302, &[("Location", "/login")], b""))]);
+    let c = client(&server.url);
+    let want = fetch(&c, 9803).error();
+    assert!(want.starts_with("сервер переадресовал запрос файла на /login"), "образец: {want}");
+    assert_eq!(c.file_size(9803, false), Err(want));
+    assert!(server.paths().iter().all(|p| p.starts_with("/api/taskfile/")), "за переадресацией не ходили: {:?}", server.paths());
+}
+
+#[test]
+fn the_probe_to_an_unreachable_server_is_a_network_error_in_words() {
+    let url = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}/", listener.local_addr().unwrap())
+    };
+    let error = client(&url).file_size(9005, false).unwrap_err();
+    assert!(error.starts_with("сервер недоступен:\n") && error.len() > "сервер недоступен:\n".len(), "причина — второй строкой: {error}");
+}
+
+#[test]
+fn a_probe_whose_headers_do_not_come_in_time_names_the_headers_limit() {
+    let server = fake(vec![(9967, vec![Step::Hold])]);
+    let c = limited(&server.url, Duration::from_millis(200), Duration::from_secs(5));
+    assert_eq!(c.file_size(9967, false), Err("сервер не ответил за 0,2 с".to_string()));
+    assert_eq!(server.requests(), 1, "спрошено по разу, без повторов");
+}

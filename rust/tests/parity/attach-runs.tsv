@@ -1,0 +1,201 @@
+# имя → запускает ли такое вложение Windows (Attachments.Runs: да/нет); ответ пишет C#
+Акт: сверка/2026?.pdf	нет
+№5 [черновик] #2.docx	нет
+счёт.exe.\u0020	да
+???	нет
+a\tb\u0001.txt	нет
+путь\\имя.txt	нет
+счёт\u202Efdp.exe	да
+отчёт.url	да
+x.LNK	да
+a.library-ms	да
+s.searchConnector-ms	да
+t.theme	да
+w.website	да
+f.scf.\u0020	да
+обычный.urlx	нет
+\u0020	нет
+\u0020 \u0020	нет
+.	нет
+..	нет
+\u0020. .\u0020	нет
+a.b.	нет
+a  b   c.txt	нет
+a \t \n b.txt	нет
+\u0020 лидирующие пробелы.txt	нет
+a\\b/c:d*e?f"g<h>i|j.txt	нет
+\u0000\u0001\u001F.txt	нет
+a\u007Fb.txt	нет
+x#y[z]^w.png	нет
+\u0023[]^	нет
+100%% готово.txt	нет
+`кавычки`.txt	нет
+пароль: 123.txt	нет
+схема сети (v2).vsdx	нет
+Отчёт за июнь.XLSX	нет
+ярлык.lnk	да
+ярлык.LnK.	да
+readme.URL	да
+x.url_	нет
+x.url.txt	нет
+a.website	да
+b.scf	да
+c.library-ms	да
+d.search-ms	да
+e.searchconnector-ms	да
+f.theme	да
+g.themepack	да
+h.deskthemepack	да
+i.THEMEPACK\u0020	да
+j.lnk\u200B	да
+k\u200B.lnk	да
+invisible\u200Bname.txt	нет
+\u202E	нет
+\u200B\u200B	нет
+rlo\u202Etxt.exe	да
+tab\u2066lri.png	нет
+bom\uFEFFname.doc	нет
+дефис\u00ADпереноса.txt	нет
+nbsp\u00A0name.txt	нет
+em\u2003space.txt	нет
+ideo\u3000space.txt	нет
+nel\u0085x.txt	нет
+ls\u2028ps\u2029.txt	нет
+file.md	нет
+note.MD	нет
+board.canvas	нет
+dump.tmp	да
+x.base	нет
+no extension	нет
+Makefile	нет
+.gitignore	нет
+.lnk	да
+.url	да
+a.	нет
+a.\u0020	нет
+a .	нет
+archive.tar.gz	нет
+\uD83D\uDE00.png	нет
+я\uD83D\uDE00хвост.png	нет
+a\uD83D\uDE00	нет
+\uD83D\uDE42\uD83D\uDE42\uD83D\uDE42.url	да
+CON	нет
+con.txt	нет
+NUL	нет
+aux.	нет
+COM1.exe	да
+очень длинное расширение.abcdefghijk	нет
+ext with space.a b	нет
+name.ext with space	нет
+x.1234567890	нет
+x.12345678901	нет
+Ёё Ъъ.ЖЖЖ	нет
+файл без точки	нет
+двойное..расширение	нет
+тире — внутри.txt	нет
+и-краткое.й	нет
+UPPER.PNG	нет
+MiXeD.JpG	нет
+a.exe	да
+a.html	да
+a.tmp	да
+a.one	да
+a.xml	да
+a.svg	да
+a.pdf.exe	да
+a.exe.pdf	нет
+a.exe\u0020	да
+a.exe.	да
+a.exe .\u0020	да
+a.exe:stream	нет
+dir.exe/file.txt	нет
+dir/file.exe	да
+dir\\file.exe	да
+x.pdf .exe	да
+x.EXE	да
+x.Exe\u200B	да
+x\u202Eexe.pdf	нет
+a.EXE	да
+photo.jpg	нет
+x.a.b.c.exe	да
+x.ps1	да
+x.PS1.	да
+x.vbs	да
+x.js	да
+x.msi	да
+x.cab	да
+x.iso	да
+x.lnk	да
+x.url	да
+x.url_	нет
+x.one	да
+x.onetoc2	нет
+x.xml	да
+x.xsl	да
+x.xlam	да
+x.docm	нет
+x.xlsm	нет
+x.rdp	да
+x.svgz	да
+x.mhtml	да
+x.shtml	да
+x.hta	да
+x.reg	да
+x.py	да
+x.pyc	да
+x.pyw	да
+x.jar	да
+x.tmp	да
+x.TMP	да
+x.html	да
+x.HTM	да
+x.htm	да
+x.xhtml	да
+x.txt	нет
+x.json	нет
+x.csv	нет
+x.zip	нет
+x.7z	нет
+x.pdf	нет
+x.eml	нет
+x.msg	нет
+x.png	нет
+x.appx	да
+x.msix	да
+x.psm1	да
+x.ps1xml	да
+x.accdb	да
+x.mdb	да
+x.pst	да
+x.vhdx	да
+x.wsf	да
+x.sct	да
+x.chm	да
+x.cpl	да
+x.inf	да
+x.scr	да
+x.pif	да
+x.theme	да
+x.themepack	да
+x.website	да
+x.scf	да
+x.search-ms	да
+x.library-ms	да
+x.exe\u200B	да
+x.e\u200Bxe	да
+x.exe\u00A0	да
+x.exe\u3000	да
+x. exe	нет
+x.exe.exe	да
+x.pdf.	нет
+x..exe	да
+..exe	да
+.exe	да
+.bat	да
+.txt	нет
+exe	нет
+\u0020	нет
+?.exe	да
+a:b.exe	да
+a/b.exe	да
+a\u0000.exe	да
