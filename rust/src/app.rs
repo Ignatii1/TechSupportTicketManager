@@ -819,12 +819,16 @@ impl App {
         let timer = self.save_timer.clone();
         self.window.on_select(move |key| {
             let Some(w) = weak.upgrade() else { return };
+            let changed = w.get_selected_key() != key.as_str();
             App::select_key(&w, &state, &key);
             w.set_panel_open(true);
             state.borrow_mut().conversations.select(&key);
             App::show_panel_in(&w, &state.borrow(), true);
             App::mark_seen(&w, &state, &timer); // выбрали — значит, смотрят: переписка, если уже на экране, прочитана
-            App::look_up(&w, &state, &inbox, &lookup, &key);
+            // щелчок по уже выбранной карточке ничего не начинает (`IsSelected = true` у выбранной — ни события, ни `LookupPanel`)
+            if changed {
+                App::look_up(&w, &state, &inbox, &lookup, &key);
+            }
         });
 
         // любая клавиша на доске — «прочитано» открытой переписки; щелчок по уведомлению; двойной щелчок по карточке
@@ -1134,9 +1138,12 @@ impl App {
             Message::Synced { key, generation, .. } | Message::QuietRead { key, generation, .. } => {
                 w.get_selected_key() == key.as_str() && state.borrow().attachments.generation() == *generation
             }
-            Message::Refreshed(_) => true,
             _ => false,
         };
+        // F5 — только если у открытой карточки поменялись вложения (`Files` изменились → `LookupPanel` без паузы); иначе
+        // размеры спросит обычный путь выбора — после паузы панели
+        let files_of = |st: &State| st.board.find(&w.get_selected_key()).and_then(|t| t.files.clone());
+        let files_before = matches!(m, Message::Refreshed(_)).then(|| files_of(&state.borrow()));
         match m {
             Message::Title { generation, result } => {
                 state.borrow_mut().capture.answer(generation, result);
@@ -1197,7 +1204,7 @@ impl App {
             Message::AttachmentStatus { row, text } => App::attachment_status(w, state, row, text),
             Message::Fetched { job, result } => App::fetched(w, state, job, result),
         }
-        if probe {
+        if probe || files_before.is_some_and(|before| before != files_of(&state.borrow())) {
             App::probe_next(w, state, inbox);
         }
     }
