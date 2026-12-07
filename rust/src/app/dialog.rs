@@ -36,6 +36,11 @@ impl App {
     }
 
     pub(super) fn show_dialog(w: &MainWindow, st: &mut State, d: Dialog) {
+        // доска спрятана (трей, `--minimized`) — окно поверх неё иначе не увидеть, а очередь встала бы за ним (у C# своё окно)
+        let window = w.window();
+        if !window.is_visible() || window.is_minimized() {
+            show_board(w, true);
+        }
         st.asking = d.asked;
         w.set_dialog_heading(d.heading.into());
         w.set_dialog_text(d.text.into());

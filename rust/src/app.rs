@@ -70,6 +70,8 @@ enum Message {
         stop: Arc<AtomicBool>,
         /// Под чем заход начат: итог другой учётной записи или папки уже ни к чему (`StillExporting`).
         started: ExportStart,
+        /// Состояние, на котором заход шёл: после сохранения настроек оно уже не `st.export` — отметку надо отдать новому.
+        ran: Arc<Mutex<AutoExport>>,
     },
     Imported(Box<intraservice::MyOpen>),
     Refreshed(Box<Refreshed>),
@@ -521,6 +523,7 @@ impl App {
         // замок берёт поток (его хранитель не переходит между потоками), а окну он сообщает, взял ли: ответ — не от времени
         let (started, answer) = std::sync::mpsc::channel();
         busy.store(true, Ordering::SeqCst); // снимает поток, когда заход кончил (в том числе паникой — по `Drop`)
+        let ran = export.clone();
         std::thread::spawn(move || {
             let busy = BusyGuard(busy);
             let mut export = match export.try_lock() {
@@ -536,7 +539,7 @@ impl App {
             let mark = export.take_unsent();
             drop(export);
             if line.is_some() || mark.is_some() {
-                post(&inbox, &weak, Message::AutoExport { line, mark, started: began, stop });
+                post(&inbox, &weak, Message::AutoExport { line, mark, started: began, ran, stop });
             }
             drop(busy); // заход идёт, пока его итог не отправлен окну: иначе второй обгонит отметку первого
         });
@@ -811,6 +814,16 @@ impl App {
         let (inbox, lookup) = (self.inbox.clone(), self.lookup_timer.clone());
         self.window.on_panel_opened(move || {
             let Some(w) = weak.upgrade() else { return };
+            // доску показало окно итога (`show_dialog`), пока состояние занято, — дочитать, как только оно освободится
+            if state.try_borrow_mut().is_err() {
+                let (state, timer, inbox, lookup) = (state.clone(), timer.clone(), inbox.clone(), lookup.clone());
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    App::mark_seen(&w, &state, &timer);
+                    let key = w.get_selected_key();
+                    App::look_up(&w, &state, &inbox, &lookup, &key);
+                });
+                return;
+            }
             App::mark_seen(&w, &state, &timer);
             let key = w.get_selected_key();
             App::look_up(&w, &state, &inbox, &lookup, &key);
@@ -1063,7 +1076,7 @@ impl App {
                 state.borrow_mut().capture.answer(generation, result);
                 App::show_capture_in_window(c, &state.borrow());
             }
-            Message::AutoExport { line, mark, started, stop } => {
+            Message::AutoExport { line, mark, started, ran, stop } => {
                 let sink = {
                     let mut st = state.borrow_mut();
                     // выгрузку выключили, учётная запись или папка другие — итог захода уже ни к чему (`StillExporting`)
@@ -1074,6 +1087,11 @@ impl App {
                     if let Some(mark) = mark {
                         mark.put_into(&mut st.settings);
                         autosync::save_settings(&mut st);
+                        // сохранение настроек за время захода пересоздало состояние — читает отметку из настроек уже оно
+                        if !Arc::ptr_eq(&ran, &st.export) {
+                            let journal = if st.settings_problem.is_empty() { st.journal.clone() } else { None };
+                            st.export = Arc::new(Mutex::new(AutoExport::new(&st.settings, &st.data_dir, journal)));
+                        }
                     }
                     if let Some(line) = line {
                         st.export_line = line;

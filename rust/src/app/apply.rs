@@ -41,6 +41,13 @@ impl App {
             if let Some(memory) = &mut st.sync.memory {
                 memory.me = None;
             }
+            // настройки прочитаны хорошие — «settings.json не прочитан…» в шапке больше не нужно
+            if !st.settings_problem.is_empty() {
+                let head = format!("{}. ", st.settings_problem);
+                st.notice = st.notice.strip_prefix(&head).unwrap_or(&st.notice).to_string();
+                st.settings_problem.clear();
+                App::show_notice(&self.window, st);
+            }
             st.parser = LinkParser::new(&st.settings.id_pattern);
             st.capture.forget_lookup();
             // сменили адрес или логин — переписка и свежесть карточек прежнего сервера не годятся
@@ -62,7 +69,8 @@ impl App {
                 st.export_stop = Arc::default();
             }
             // ponytail: состояние выгрузки (кто я, «не мои», сбои, отдых зеркала) начинается заново — у C# оно живёт дольше; цена —
-            // один лишний круг после сохранения настроек
+            // один лишний круг после сохранения настроек. Заход, что шёл на прежнем состоянии, отдаёт свою отметку уже новому
+            // (`Message::AutoExport`), так что отметка не откатывается
             st.export = Arc::new(Mutex::new(AutoExport::new(&st.settings, &st.data_dir, st.journal.clone())));
             if !export_can_run(st) {
                 st.export_line.clear();

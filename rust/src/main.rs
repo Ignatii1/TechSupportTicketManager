@@ -89,7 +89,7 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     });
     let shown = app.clone();
     tray.on_capture(move || shown.show_capture());
-    // импорт и F5 из трея — без доски на экране, как у C#: итог показывает своё окно
+    // импорт и F5 из трея — без доски на экране, как у C#: итог показывает окно поверх доски, и доска выходит сама (`show_dialog`)
     let weak = app.window.as_weak();
     tray.on_import_mine(move || {
         if let Some(w) = weak.upgrade() {

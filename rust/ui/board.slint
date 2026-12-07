@@ -2455,8 +2455,8 @@ export component Tray inherits SystemTrayIcon {
     in property <string> capture-title: "Быстрое добавление";
     in property <bool> import-enabled: true;
     in property <bool> refresh-enabled: true;
-    // запись автозапуска в реестре; щелчок по пункту переключает галочку сам, дальше пункт живёт своей
-    in property <bool> autostart: false;
+    // запись автозапуска в реестре; щелчок по пункту переключает галочку сам, поэтому связь двусторонняя: одностороннюю он бы снял, и реестр больше не доходил бы до пункта
+    in-out property <bool> autostart: false;
     tooltip: root.tip;
     callback open();
     callback capture();
@@ -2514,7 +2514,7 @@ export component Tray inherits SystemTrayIcon {
         MenuItem {
             title: "Запускать вместе с Windows";
             checkable: true;
-            checked: root.autostart;
+            checked <=> root.autostart;
             activated => {
                 root.toggle-autostart(self.checked);
             }

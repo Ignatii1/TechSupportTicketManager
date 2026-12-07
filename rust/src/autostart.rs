@@ -14,7 +14,9 @@ pub fn value(exe: &Path) -> String {
 /// Запись есть (путь не сверяется, как у C#: `GetValue is string`).
 #[cfg(windows)]
 pub fn is_enabled() -> bool {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, KEY_READ, REG_SZ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW};
+    use windows::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_READ, REG_EXPAND_SZ, REG_SZ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    };
     use windows::core::HSTRING;
     let mut key = Default::default();
     // SAFETY: строки живут до конца вызова, ключ закрывается ниже
@@ -25,7 +27,7 @@ pub fn is_enabled() -> bool {
         let mut kind = Default::default();
         let found = RegQueryValueExW(key, &HSTRING::from(VALUE_NAME), None, Some(&mut kind), None, None);
         let _ = RegCloseKey(key);
-        found.is_ok() && kind == REG_SZ
+        found.is_ok() && (kind == REG_SZ || kind == REG_EXPAND_SZ) // как `is string` у C#: и REG_EXPAND_SZ
     }
 }
 
