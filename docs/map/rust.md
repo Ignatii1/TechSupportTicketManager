@@ -109,7 +109,8 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   pass checks it right after the status list (C#'s `StillExporting` after `GetStatusesAsync`); the answer is also
   dropped by `still_exporting`; a pass that ran on a state an apply replaced hands its mark to the new one (`ran`).
   The export pass counts as running until its answer is posted (`BusyGuard` after the post). Checks that wait for a
-  pass wait for its effect (`auto_sync_running`, a new pass starting), never for «the window's queue grew».
+  pass wait for its effect (`auto_sync_running`, `auto_export_running`, a new pass starting), never for «the window's
+  queue grew» — another job there lets the check run before the answer (it hid a mutant in round А2).
 
 ## Notes and gotchas
 
