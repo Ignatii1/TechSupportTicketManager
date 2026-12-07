@@ -98,6 +98,18 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   `autostart.rs` — `HKCU\…\Run` value `TicketBoard` = `"<exe>" --minimized` (Windows registry; the value name is C#'s:
   one app at a time); `startup::minimized`; main.rs rebuilds the Slint tray menu every 500 ms (Slint 1.18 has no «menu
   opened»); `tests/tray.rs`. Windows-only, unverified here: the registry, the tray's native menu, the balloons, DPAPI.
+  Rules learned in А2 (each pinned by a check): **the global hotkey's handler is set once** — global-hotkey 0.9 keeps it
+  in a `OnceCell`, a second `set_event_handler` is silently ignored; `hotkey::Route` holds the current id. **The tray's
+  checkable item binds `checked <=> root.autostart`** — Slint's menu sets `checked` itself on a click, which removes a
+  one-way binding. **The password field is `PasswordBox`** (a `TextInput` without the context menu; the window swallows
+  Ctrl+C/Ctrl+X and Russian С/Ч there) — Slint's `LineEdit` copies a password in clear text. **One `account_key`**
+  (`settings/mod.rs`, char-by-char lowercase as .NET `ToLowerInvariant`; written to disk — skip list, export mark).
+  **A result dialog shows the hidden board** (`show_dialog` → `show_board`; tray import/F5 don't show it themselves).
+  **Every settings change that moves the export (account, folder, export off, sync 0) raises its stop flag**, and the
+  pass checks it right after the status list (C#'s `StillExporting` after `GetStatusesAsync`); the answer is also
+  dropped by `still_exporting`; a pass that ran on a state an apply replaced hands its mark to the new one (`ran`).
+  The export pass counts as running until its answer is posted (`BusyGuard` after the post). Checks that wait for a
+  pass wait for its effect (`auto_sync_running`, a new pass starting), never for «the window's queue grew».
 
 ## Notes and gotchas
 

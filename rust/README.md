@@ -62,6 +62,12 @@ cargo build --release              # exe: target/release/ticketboard-rs(.exe)
 - `src/settings/mod.rs` — `settings.json`, как `AppSettings`: чтение (с комментариями и висячими запятыми; нет файла,
   испорчен, не прочитан — правила и тексты C#) и с 0.15.0 запись — все поля C# на месте, незнакомые тоже, пароль как
   был. `src/startup.rs` — порядок запуска (мьютекс, проба записи в папку, `tickets.json`), как `App.OnStartup`.
+- С 0.16.0 настройки меняются на ходу, как у TicketBoard.exe: `src/settings/form.rs` — правила формы (числа, адрес,
+  клавиша, шаблон; таблицы `settings-form-*`), `src/app/settings.rs` — окно «Настройки» (`SettingsWindow`, поле пароля —
+  `PasswordBox` без копирования), `src/app/apply.rs` — применение в порядке `App.ApplySettings` (смена учётной записи
+  забывает её следы, заход во время сохранения отбрасывается); `src/tray.rs` — пункты меню трея и тексты уведомлений,
+  `src/autostart.rs` — автозапуск (`HKCU\…\Run`, значение `TicketBoard`, `--minimized` — старт в трее). Проверки —
+  `tests/settings_form.rs`, `tests/settings_window.rs`, `tests/settings_apply.rs`, `tests/tray.rs`, `tests/hotkey_route.rs`.
 - `src/dpapi.rs` — пароль: DPAPI CurrentUser, без энтропии, base64.
 - `src/intraservice/` — клиент Интрасервиса (слой 1, перенос `HttpIntraserviceClient`): `mod.rs` — типы и запросы
   (карточка, страница истории, пользователь, статусы, «Проверить», список по отбору, «мои открытые»), журнал `Log`,
