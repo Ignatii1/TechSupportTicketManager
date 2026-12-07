@@ -307,6 +307,63 @@ fn a_broken_settings_file_gives_the_problem_text_for_the_notification(_: &Jobs) 
     assert_eq!(ok.settings_problem(), "", "целый файл — проблемы нет, уведомления нет");
 }
 
+/// Тот же сервер без придержки: все ответы сразу; заявка 101 на сервере — «Закрыта» (F5 спросит «перенести закрытые?»).
+fn quick_server() -> String {
+    let (url, _seen) = route_parallel(move |path| match path {
+        "/api/user?getcurrentuserinfo=true" => Reply::json(USER),
+        "/api/taskstatus" => Reply::json(STATUSES),
+        p if p.starts_with("/api/task/") => Reply::json(r#"{"Task":{"Id":101,"Name":"Заявка","StatusName":"Закрыта"}}"#),
+        _ => Reply::json(EMPTY_LIST),
+    });
+    url
+}
+
+fn board_is_shown(app: &App) -> bool {
+    use slint::ComponentHandle;
+    app.window.window().is_visible()
+}
+
+fn a_tray_import_with_the_board_hidden_shows_the_board_and_its_report(jobs: &Jobs) {
+    use slint::ComponentHandle;
+    let (app, _d) = open("import-hidden", "{}", "[]");
+    app.use_client(Some(Client::new(&quick_server(), "me", "p", Duration::from_secs(10))));
+    app.window.show().unwrap();
+    app.window.hide().unwrap();
+    assert!(!board_is_shown(&app), "исходное состояние: доска скрыта (в трее)");
+    app.window.invoke_import_mine(); // то, что зовёт пункт трея «Импорт…»
+    common::window::wait_for(jobs, "конец импорта", Duration::from_secs(10), || !app.window.get_importing());
+    assert!(app.window.get_dialog_open(), "итог импорта — окно поверх доски открыто");
+    assert!(!app.window.get_dialog_text().is_empty(), "в окне итог импорта, а не пусто");
+    assert!(board_is_shown(&app), "доска была скрыта — окно итога показывает доску, иначе итога никто не увидит (у C# своё окно)");
+}
+
+fn a_tray_refresh_with_the_board_hidden_shows_the_board_and_its_question(jobs: &Jobs) {
+    use slint::ComponentHandle;
+    let card = r#"[{"Id":"00000000-0000-4000-8000-000000000101","Title":"Заявка","Status":"Inbox","IntraserviceId":101}]"#;
+    let (app, _d) = open("refresh-hidden", "{}", card);
+    app.use_client(Some(Client::new(&quick_server(), "me", "p", Duration::from_secs(10))));
+    app.window.show().unwrap();
+    app.window.hide().unwrap();
+    assert!(!board_is_shown(&app), "исходное состояние: доска скрыта (в трее)");
+    app.window.invoke_refresh_all(); // то, что зовёт пункт трея «Обновить статусы»
+    common::window::wait_for(jobs, "конец обновления", Duration::from_secs(10), || !app.window.get_refreshing());
+    assert!(app.window.get_dialog_open(), "итог F5 — окно поверх доски открыто");
+    assert_eq!(app.window.get_dialog_action().as_str(), "Перенести", "закрытая на сервере заявка — вопрос «перенести закрытые?»");
+    assert!(board_is_shown(&app), "доска была скрыта — вопрос показывает доску, иначе он висит невидимым и держит очередь окон");
+}
+
+fn a_visible_board_stays_as_it_was_when_a_result_comes(jobs: &Jobs) {
+    use slint::ComponentHandle;
+    let (app, _d) = open("import-visible", "{}", "[]");
+    app.use_client(Some(Client::new(&quick_server(), "me", "p", Duration::from_secs(10))));
+    app.window.show().unwrap();
+    assert!(board_is_shown(&app), "исходное состояние: доска на экране");
+    app.window.invoke_import_mine();
+    common::window::wait_for(jobs, "конец импорта", Duration::from_secs(10), || !app.window.get_importing());
+    assert!(app.window.get_dialog_open(), "итог импорта показан");
+    assert!(board_is_shown(&app), "доска на экране осталась на экране (показ не переключает её в скрытую)");
+}
+
 #[test]
 fn the_tray_menu_follows_the_state_of_the_app() {
     let (_windows, jobs) = common::window::install();
@@ -317,6 +374,9 @@ fn the_tray_menu_follows_the_state_of_the_app() {
         ("F5 идёт", a_refresh_in_progress_greys_only_the_refresh_item),
         ("галочка автозапуска", the_menu_passes_the_autostart_mark_through),
         ("проблема настроек", a_broken_settings_file_gives_the_problem_text_for_the_notification),
+        ("импорт из трея при скрытой доске", a_tray_import_with_the_board_hidden_shows_the_board_and_its_report),
+        ("F5 из трея при скрытой доске", a_tray_refresh_with_the_board_hidden_shows_the_board_and_its_question),
+        ("видимая доска остаётся видимой", a_visible_board_stays_as_it_was_when_a_result_comes),
     ];
     let mut failed = Vec::new();
     for (what, check) in sections {
@@ -384,4 +444,20 @@ fn the_tray_markup_lists_the_items_of_the_model_in_order() {
     let greyable: Vec<bool> = drawn.iter().map(|d| d.2).collect();
     let want_greyable: Vec<bool> = model.iter().zip(menu("x", true, true, false)).map(|(a, b)| a.enabled != b.enabled).collect();
     assert_eq!(greyable, want_greyable, "серыми разметка делает те же пункты, что модель");
+}
+
+#[test]
+fn the_autostart_item_mark_is_bound_two_way_to_the_registry_property() {
+    // Slint переключает `checked` пункта сам при щелчке; у односторонней привязки это её снимает — и запись реестра («галочка встаёт
+    // по реестру», `set_autostart` в main.rs) пункта больше не достигает: при сбое записи галочка осталась бы новой. Двусторонняя
+    // привязка к `in-out` свойству держит пункт и реестр вместе. Значок на Linux не создать — проверяется разметка.
+    let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
+    let tray = &source[source.find("export component Tray").expect("в board.slint есть Tray")..];
+    let lines: Vec<&str> = tray.lines().map(str::trim).collect();
+    let declared = lines.iter().find(|l| l.contains("property <bool> autostart")).expect("у Tray есть свойство autostart");
+    assert!(declared.starts_with("in-out property"), "autostart — in-out (пункт пишет в него при щелчке): «{declared}»");
+    let at = lines.iter().position(|l| l.starts_with("title: \"Запускать вместе с Windows\"")).expect("в Tray есть пункт автозапуска");
+    let end = lines[at..].iter().position(|l| l.starts_with("MenuItem") || l.starts_with("MenuSeparator")).map_or(lines.len(), |n| at + n);
+    let checked = lines[at..end].iter().find(|l| l.starts_with("checked")).expect("у пункта автозапуска есть checked");
+    assert_eq!(*checked, "checked <=> root.autostart;", "галочка пункта привязана двусторонне к свойству");
 }

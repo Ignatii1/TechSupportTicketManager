@@ -148,6 +148,8 @@ struct World {
     hold_status: Option<Arc<Gate>>,
     /// `Executors` в ответе «карточка по номеру» (пусто — поля нет).
     executors: String,
+    /// Строки (JSON через запятую) в ответе списка «изменённые с даты» — их читает автовыгрузка; пусто — список пуст.
+    changed: String,
 }
 
 type Seen = Arc<Mutex<Vec<String>>>;
@@ -198,6 +200,10 @@ fn serve() -> (String, Seen, Arc<Mutex<World>>) {
                 let executors = if w.executors.is_empty() { String::new() } else { format!(r#","Executors":"{}""#, w.executors) };
                 Reply::json(&format!(r#"{{"Task":{{"Id":{id},"Name":"Заявка {id}","StatusName":"Открыта"{executors}}}}}"#))
             }
+            p if p.starts_with("/api/task?") && p.contains("ChangedMoreThan") && !w.changed.is_empty() => Reply::json(&format!(
+                r#"{{"Tasks":[{}],"Statuses":[{{"Id":28,"Name":"Закрыта"}}],"Paginator":{{"Count":1,"Page":1,"PageCount":1}}}}"#,
+                w.changed
+            )),
             p if p.starts_with("/api/task?") && p.contains("ChangedMoreThan") => Reply::json(EMPTY_LIST),
             p if p.starts_with("/api/task?") && p.contains("search=") => Reply::json(
                 r#"{"Tasks":[{"Id":700001,"Name":"Принтер не печатает","StatusId":28},{"Id":700002,"Name":"Принтер в бухгалтерии","StatusId":28}],
@@ -989,6 +995,56 @@ fn an_export_pass_survives_a_save_that_changes_nothing_of_its_own(jobs: &Jobs) {
     assert!(env.export_line().starts_with("база знаний:"), "{:?}", env.app.tray_tip());
 }
 
+fn the_next_export_pass_starts_from_the_mark_a_pass_saved_across_a_save(jobs: &Jobs) {
+    // C# читает отметку из `_settings` на каждом заходе: заход, что шёл во время сохранения настроек, оставил отметку m1 — следующий
+    // спрашивает с m1, а не с прежней m0
+    let env = Env::open(
+        "mark-across-save",
+        jobs,
+        Opts { tickets: vec![card(101, "Заявка", "Inbox", "")], export: true, skip: Some(vec![7]), mark: true, ..Opts::default() },
+    );
+    let gate = Arc::new(Gate::default());
+    // закрытая заявка, изменённая 5 декабря: отметка m1 = её время (после неё список приходит тот же — заход идёт «с m1»)
+    env.with(|w| {
+        w.changed = r#"{"Id":700001,"Name":"Принтер","StatusId":28,"Changed":"2026-12-05T10:00:00"}"#.into();
+        w.hold_status = Some(gate.clone());
+    });
+    assert!(env.app.auto_export_now(), "заход автовыгрузки начат");
+    until(jobs, "сервер взял запрос статусов", || gate.arrived.load(SeqCst));
+    env.apply(|s| s.wip_limit = 9); // только лимит: выгрузка та же, итог захода нужен
+    gate.release.store(true, SeqCst);
+    until(jobs, "заход записал свою отметку в settings.json", || {
+        env.on_disk().auto_export_since.is_some_and(|since| since.to_rfc3339().starts_with("2026-12-0"))
+    });
+    let asked =
+        |env: &Env| -> Vec<String> { env.seen.lock().unwrap().iter().filter(|h| h.contains("ChangedMoreThan=")).cloned().collect() };
+    until(jobs, "заход кончен — новый начат", || env.app.auto_export_now());
+    until(jobs, "новый заход спросил список по дате", || asked(&env).len() >= 2);
+    let (first, second) = (asked(&env)[0].clone(), asked(&env)[1].clone());
+    assert!(first.contains("ChangedMoreThan=2026-11-2"), "первый заход — с отметки m0 (20 ноября): {first}");
+    assert!(
+        second.contains("ChangedMoreThan=2026-12-0"),
+        "второй заход — с отметки m1 (5 декабря), что оставил первый, а не с прежней m0: {second}"
+    );
+}
+
+fn good_settings_clear_the_settings_problem_and_the_header(_: &Jobs) {
+    let dir = Tmp::new("problem-cleared");
+    fs::write(dir.join("settings.json"), "{ not json").unwrap();
+    fs::write(dir.join("tickets.json"), "[]").unwrap();
+    let app = App::open(dir.path(), true).unwrap();
+    let problem = app.settings_problem();
+    assert!(problem.contains("settings.json"), "исходное состояние: файл испорчен, проблема названа: «{problem}»");
+    assert!(app.window.get_notice().starts_with(problem.as_str()), "заголовок начинается с проблемы: «{}»", app.window.get_notice());
+    let good = Settings { wip_limit: 7, ..Settings::default() };
+    good.clone().save(dir.path()).unwrap();
+    app.apply_settings(good);
+    assert_eq!(app.settings_problem(), "", "хорошие настройки сохранены — проблемы больше нет");
+    let header = app.window.get_notice().to_string();
+    assert!(!header.contains(problem.as_str()), "заголовок доски больше не говорит о прочитанном плохо файле: «{header}»");
+    assert!(header.contains("Доска"), "остальное, что в заголовке, на месте: «{header}»");
+}
+
 // =====================================================================================================================
 
 #[test]
@@ -1034,6 +1090,11 @@ fn settings_are_applied_live_in_the_order_and_under_the_conditions_of_csharp() {
         ("4. смена учётной записи стирает строку выгрузки", an_account_change_clears_the_export_line),
         ("8. автообновление: «кто я» в уведомлении", a_pass_across_a_same_account_save_does_not_name_me_among_the_new_executors),
         ("8. автовыгрузка: обычное сохранение", an_export_pass_survives_a_save_that_changes_nothing_of_its_own),
+        (
+            "3. следующий заход начинает с отметки, оставленной через сохранение",
+            the_next_export_pass_starts_from_the_mark_a_pass_saved_across_a_save,
+        ),
+        ("5. хорошие настройки снимают проблему в заголовке", good_settings_clear_the_settings_problem_and_the_header),
     ];
     let mut failed = Vec::new();
     for (what, check) in sections {
