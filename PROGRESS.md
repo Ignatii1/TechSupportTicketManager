@@ -5,6 +5,13 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-07)
 
+- **Stage Р, round Б1 — attachments in the panel and the card menu: `rust-0.17.0`** (pre-release, exe SIZE bytes).
+  The panel's «Вложения»: rows from the card, sizes by `Range: bytes=0-0` one at a time, «Открыть» (a per-server cache
+  in `%TEMP%`, files Windows would run only shown in Explorer, «из интернета» mark), «Сохранить…» (the Windows save
+  dialog), retries and progress as C#; the card's right-click menu with C#'s items and «Копировать ссылку». Name rules —
+  C# parity tables; the panel's checks — PanelCheck's scenarios ported. Reviews (security, parity, tests) and the lead's
+  `/code-review high` (`docs/HISTORY.md`, 2026-12-07 Б1). **Next:** the user's Windows check (0т below), then round Б2
+  («Переписка» as rows, «В базу знаний», «Спросить базу знаний» → rust-0.18.0).
 - **Stage Р, round А2 — settings at run time, the tray, autostart: `rust-0.16.0`** (pre-release, exe 13 814 272 bytes, +497 KB). The
   settings window (C#'s fields, notes and texts without «Запись в Интрасервис» and «Claude»; errors under the fields;
   «Проверить подключение» with the form's values; the password field doesn't copy); settings applied live in
@@ -453,9 +460,17 @@ add a short entry there when you finish; don't read it unless you need the why.
   сбоев одним значением) и общий `next_page` в `walk_found`; виртуальные часы окна в проверках; слияние 39 тестовых
   файлов. Слой 6 (запись в прототипе) не нужен сейчас (пользователь, 2026-12-06): если вернёмся — первой карточкой
   решения записи C# чистыми функциями, чтобы их проверки стали таблицами сверки.
-- [ ] **Прототип на Rust** (`rust-0.16.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
+- [ ] **Прототип на Rust** (`rust-0.17.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
   справочники, текст заявки для агента, файлы базы знаний, выгрузка найденного и таблица, вложения, автовыгрузка,
   автообновление доски) — на рабочем ПК.
+  0т. 0.17.0 (вложения, меню карточки). (1) Открыть заявку с вложениями: раздел «Вложения» с числом, у файлов через
+     секунду — размеры. (2) «Открыть» у .pdf или .png — открылся своей программой; второй раз — сразу; у .exe/.bat/.html
+     — Проводник с выделенным файлом, в строке «такие файлы Windows запускает…». (3) «Сохранить…» — окно «Сохранить
+     вложение» с именем файла, поверх доски; сохранить на диск C: — «сохранено: путь»; свойства файла — «Разблокировать»
+     (пометка «из интернета»); на флешку FAT — «(без пометки «из интернета»…)»; сохранить поверх — Windows спросит о
+     замене. (4) Правая кнопка по карточке: карточка выбрана, панель открыта, меню TicketBoard.exe; «Копировать ссылку»
+     — вставить в Блокнот; «В работу» — карточка переехала; «Удалить» — тот же вопрос, что по Delete. (5) Длинное имя
+     файла переносится, кнопки не уезжают. **Прислать:** что не так; строки errors.log, если есть.
   0с. 0.16.0 (настройки, трей, автозапуск). TicketBoard.exe закрыт. (1) Кнопка «Настройки» на доске: поля те же, что
      в настройках TicketBoard.exe; «Лимит "В работе"» поменять и «Сохранить» — подпись колонки сразу другая; набрать в
      лимит букву — ошибка под полем, «Сохранить» отказывает; «Проверить подключение» — «Подключение есть». (2) В поле

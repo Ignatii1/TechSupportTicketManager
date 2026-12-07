@@ -78,7 +78,7 @@ one `read<T>` behind every «get → parse → unparsed»; the building blocks o
 agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 with a Location; any other 3xx → «ошибка
 сервера (HTTP N)»), `is_page`, `page`, `refusal(…, what)`; `uncounted_first` (count=false, on 400 again counted).
 
-## Stage Р: the Rust app becomes the product (rounds А1 `rust-0.15.0`, А2 `rust-0.16.0`)
+## Stage Р: the Rust app becomes the product (rounds А1 `rust-0.15.0`, А2 `rust-0.16.0`, Б1 `rust-0.17.0`)
 
 - А1 — its own files: `settings.json` read and written as C# (`settings/mod.rs`), the old `*-rs.json` state moved into
   it, `tickets.json` recovery and the startup order (`startup.rs`, `store.rs`) — see the paragraphs above.
@@ -111,6 +111,23 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   The export pass counts as running until its answer is posted (`BusyGuard` after the post). Checks that wait for a
   pass wait for its effect (`auto_sync_running`, `auto_export_running`, a new pass starting), never for «the window's
   queue grew» — another job there lets the check run before the answer (it hid a mutant in round А2).
+- Б1 — attachments in the panel and the card menu. `attachments.rs` — the name rules (`save_name`, `cache_path`,
+  `runs`; tables `attach-*` answered by C#) and `files_folder` (`%TEMP%/TicketBoard/files/<FNV-1a of the address>/<ticket>`
+  — not C#'s SHA-256: only the law «one server — one folder» is visible); `Client::file_size` (`Range: bytes=0-0`; 206/416
+  → the Content-Range total, 200 → Content-Length; shares `open_file` with `download_file`). `app/attachments.rs` — the
+  rows (key = ticket, file id, name; they live for the run), the size probe (one at a time, only for the selected card,
+  after its pause or its own read; another selection drops a late answer — the row is asked again), «Открыть» (no API →
+  text even for a cached file; cached → no request, re-marked if unmarked; download → temp → move, read-only; runnable by
+  the original or the cached name or `AssocIsDangerous` → shown in its folder, never opened), «Сохранить…» (dialog first,
+  then busy; copy from the cache or download to the target through a temp; read-only cleared; marked), retries as the
+  export (500 once, else 2/5/15 s), progress only while busy; a read-only board refuses both. `shell.rs` — the Windows
+  seam (`Shell`, `App::use_shell`): ShellExecute (its SE_ERR codes 26–32 get their own words), `explorer /select,"…"`,
+  `AssocIsDangerous`, `GetSaveFileNameW` (no owner window — ponytail), the `:Zone.Identifier` stream. One selection path
+  (`App::select_key`) restarts the probe only when the key changes. The card's `ContextMenuArea` sits between the
+  `DragArea` and the `TouchArea`; the TouchArea's right press selects the card and calls `menu.show` (the press never
+  reaches the menu itself). «Копировать ссылку» — the raw `url`, nothing when blank. Tests: `attachments.rs`,
+  `download.rs` (probe), `panel_files.rs`, `panel_files_save.rs` (harness `tests/common/files.rs`), `card_menu.rs`.
+  Windows-only, unverified here: the shell calls, the dialog, the mark, the menu's look and a real right click.
 
 ## Notes and gotchas
 

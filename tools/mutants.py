@@ -26,7 +26,7 @@ RUST = ROOT / "rust"
 # "lib" - модули #[cfg(test)] внутри src (cargo test --lib): без неё их проверки мутантов не видят
 CHECKS = {
     "src/app.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "shown_again", "startup_once",
-                   "readonly_corrupt", "settings_readonly", "settings_apply", "settings_window", "tray", "finder_memory"],
+                   "readonly_corrupt", "settings_readonly", "settings_apply", "settings_window", "tray", "finder_memory", "panel_files", "panel_files_save", "card_menu"],
     "src/app/panel.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "panel_files", "panel_files_save"],
     "src/app/attachments.rs": ["panel_files", "panel_files_save"],
     "src/shell.rs": ["panel_files", "panel_files_save"],

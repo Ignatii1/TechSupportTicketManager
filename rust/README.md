@@ -68,6 +68,14 @@ cargo build --release              # exe: target/release/ticketboard-rs(.exe)
   забывает её следы, заход во время сохранения отбрасывается); `src/tray.rs` — пункты меню трея и тексты уведомлений,
   `src/autostart.rs` — автозапуск (`HKCU\…\Run`, значение `TicketBoard`, `--minimized` — старт в трее). Проверки —
   `tests/settings_form.rs`, `tests/settings_window.rs`, `tests/settings_apply.rs`, `tests/tray.rs`, `tests/hotkey_route.rs`.
+- С 0.17.0 в панели — вложения, как у TicketBoard.exe: `src/attachments.rs` — имена (`save_name`, `cache_path`,
+  `runs` — таблицы сверки `attach-*`) и папка кэша `%TEMP%\TicketBoard\files\<ключ сервера>\<номер>` (ключ — FNV-1a
+  адреса, не SHA-256 C#: кэши двух программ не общие); `Client::file_size` — размер без скачивания (`Range: bytes=0-0`);
+  `src/app/attachments.rs` — строки, пробы размера по одной, «Открыть» (кэш, запускаемые — только показ в папке),
+  «Сохранить…», повторы и ход; `src/shell.rs` — шов вызовов Windows (`ShellExecute`, `explorer /select`,
+  `AssocIsDangerous`, окно «Сохранить», поток `Zone.Identifier`; проверки подменяют его — `App::use_shell`). Меню
+  карточки по правой кнопке — `ContextMenuArea` в `ui/board.slint`. Проверки — `tests/attachments.rs`,
+  `tests/panel_files*.rs` (сценарии `PanelCheck` C#), `tests/card_menu.rs`.
 - `src/dpapi.rs` — пароль: DPAPI CurrentUser, без энтропии, base64.
 - `src/intraservice/` — клиент Интрасервиса (слой 1, перенос `HttpIntraserviceClient`): `mod.rs` — типы и запросы
   (карточка, страница истории, пользователь, статусы, «Проверить», список по отбору, «мои открытые»), журнал `Log`,
