@@ -575,6 +575,11 @@ component Panel inherits Rectangle {
     in property <bool> comments-truncated;
     callback refresh-comments();
     callback toggle-all-events();
+    // две кнопки базы знаний (карточка Б2-3): каждая недоступна, пока идёт её команда
+    callback export-to-base();
+    callback ask-base();
+    in property <bool> exporting-to-base;
+    in property <bool> asking-base;
     in property <[NoteData]> notes;
     in property <[AttachmentData]> attachments;
     in-out property <string> title-text;
@@ -1107,6 +1112,11 @@ export component MainWindow inherits Window {
     in property <bool> comments-truncated;
     callback refresh-comments();
     callback toggle-all-events();
+    // две кнопки базы знаний (карточка Б2-3): каждая недоступна, пока идёт её команда
+    callback export-to-base();
+    callback ask-base();
+    in property <bool> exporting-to-base;
+    in property <bool> asking-base;
     // API настроен — «Проверить подключение»
     in property <bool> can-check;
     in property <bool> reading;
@@ -1417,6 +1427,14 @@ export component MainWindow inherits Window {
                         toggle-all-events => {
                             root.toggle-all-events();
                         }
+                        export-to-base => {
+                            root.export-to-base();
+                        }
+                        ask-base => {
+                            root.ask-base();
+                        }
+                        exporting-to-base: root.exporting-to-base;
+                        asking-base: root.asking-base;
                         notes: root.notes;
                         attachments: root.attachments;
                         title-text <=> root.title-text;

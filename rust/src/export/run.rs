@@ -105,6 +105,9 @@ pub struct Options {
     pub list_files: fn(&Path) -> io::Result<Vec<PathBuf>>,
     /// Что сделать, когда выгрузка пошла; None — ничего (автовыгрузка папку не запоминает).
     pub started: Option<Started>,
+    /// Встать в очередь, если пишет другая выгрузка (`queue` C#); `false` — сразу `ExportResult { busy: true, .. }`, ничего не
+    /// прочитано и не записано (кнопка «В базу знаний»).
+    pub queue: bool,
 }
 
 impl Default for Options {
@@ -120,6 +123,7 @@ impl Default for Options {
             listens: true,
             list_files: files::list_files,
             started: None,
+            queue: true,
         }
     }
 }
@@ -145,7 +149,13 @@ pub struct ExportResult {
     pub path_blocked: BTreeSet<i32>,
     /// Сколько выгрузка ждала очереди писать: у `export_rows` и `export_found`.
     pub waited: Duration,
+    /// Пишет другая выгрузка, а эта в очередь не встала (`Options::queue == false`): ничего не прочитано и не записано.
+    pub busy: bool,
 }
+
+/// Что сказать, когда пишет другая выгрузка, а эта в очередь не встаёт (`KnowledgeExport.Busy`).
+// заглушка карточки Б2-3: настоящий текст — у builder-а
+pub const BUSY: &str = "";
 
 /// Ход выгрузки, пока она ждёт очереди писать (`Waiting`).
 pub const WAITING: &str = "Жду: сейчас пишет другая выгрузка…";
@@ -868,6 +878,7 @@ impl Job<'_> {
             not_written: locked(&self.not_written).clone(),
             path_blocked: locked(&self.path_blocked).clone(),
             waited: Duration::ZERO,
+            busy: false,
         }
     }
 }

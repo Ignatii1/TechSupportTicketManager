@@ -42,6 +42,12 @@ impl Turn {
         Turn::default()
     }
 
+    /// Очередь занята сейчас (`Writer.CurrentCount == 0`) — проверка до чтения карточки.
+    // заглушка карточки Б2-3
+    pub fn busy(&self) -> bool {
+        false
+    }
+
     /// Занять очередь, если она свободна (`Writer.Wait(0)`).
     pub(super) fn try_take(&self) -> Option<Held<'_>> {
         let mut busy = locked(&self.0.busy);

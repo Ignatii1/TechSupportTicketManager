@@ -635,6 +635,11 @@ impl App {
         self.state.borrow_mut().clipboard = Rc::new(write);
     }
 
+    /// Счётчик буфера обмена (`GetClipboardSequenceNumber`): сменился, пока готовился запрос, — кто-то скопировал своё; проверки
+    /// окна подставляют свой счётчик.
+    // заглушка карточки Б2-3: ничего не хранит
+    pub fn use_clipboard_sequence(&self, _sequence: impl Fn() -> u32 + 'static) {}
+
     /// Вызовы Windows для вложений панели (открыть, показать в папке, окно «Сохранить», пометка): проверки подставляют свои;
     /// боевые — `Shell::default()`.
     pub fn use_shell(&self, shell: crate::shell::Shell) {
