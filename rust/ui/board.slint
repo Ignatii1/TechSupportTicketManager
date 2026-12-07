@@ -49,7 +49,7 @@ export struct PanelData {
     assets: string,
 }
 
-// СТАБ карточки Б1-3 (тестер): строка вложения в панели; настоящую разметку пишет builder
+// строка вложения в панели: размер и итог («скачиваю 40%», «сохранено: …») — строкой под именем; busy — идёт скачивание
 export struct AttachmentData {
     name: string,
     size: string,
@@ -469,6 +469,7 @@ component Panel inherits Rectangle {
     in property <string> sync-message;
     in property <string> conversation;
     in property <[NoteData]> notes;
+    in property <[AttachmentData]> attachments;
     in-out property <string> title-text;
     in-out property <string> url-text;
     in-out property <string> description-text;
@@ -485,6 +486,8 @@ component Panel inherits Rectangle {
     callback add-note(string);
     callback delete-note(string);
     callback delete-card();
+    callback open-attachment(int);
+    callback save-attachment(int);
 
     background: Theme.layer;
     border-radius: 8px;
@@ -711,6 +714,56 @@ component Panel inherits Rectangle {
                 value: root.panel.assets;
             }
 
+            // вложения; занятую строку кнопки не блокируют — щелчок по ней игнорирует Rust (как у C#)
+            if root.attachments.length > 0: Text {
+                text: "Вложения (" + root.attachments.length + ")";
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.text-primary;
+            }
+
+            for a[i] in root.attachments: VerticalLayout {
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: a.name;
+                        font-size: 13px;
+                        color: Theme.text-primary;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+
+                    Text {
+                        text: a.size;
+                        font-size: 12px;
+                        color: Theme.text-tertiary;
+                        vertical-alignment: center;
+                    }
+
+                    Toggle {
+                        text: "Открыть";
+                        clicked => {
+                            root.open-attachment(i);
+                        }
+                    }
+
+                    Toggle {
+                        text: "Сохранить…";
+                        clicked => {
+                            root.save-attachment(i);
+                        }
+                    }
+                }
+
+                if a.status != "": Text {
+                    text: a.status;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+            }
+
             Text {
                 text: "Заметки";
                 font-size: 14px;
@@ -814,7 +867,7 @@ export component MainWindow inherits Window {
     in-out property <string> search-text;
     in property <PanelData> panel;
     in property <[NoteData]> notes;
-    // СТАБ карточки Б1-3: вложения выбранной карточки
+    // вложения выбранной карточки
     in property <[AttachmentData]> attachments;
     in-out property <string> title-text;
     in-out property <string> url-text;
@@ -875,7 +928,7 @@ export component MainWindow inherits Window {
     callback add-note(string);
     callback delete-note(string);
     callback delete-card();
-    // СТАБ карточки Б1-3: «Открыть» и «Сохранить…» у вложения (номер строки)
+    // «Открыть» и «Сохранить…» у вложения (номер строки)
     callback open-attachment(int);
     callback save-attachment(int);
     callback dialog-accept();
@@ -1109,6 +1162,7 @@ export component MainWindow inherits Window {
                         sync-message: root.sync-message;
                         conversation: root.conversation;
                         notes: root.notes;
+                        attachments: root.attachments;
                         title-text <=> root.title-text;
                         url-text <=> root.url-text;
                         description-text <=> root.description-text;
@@ -1146,6 +1200,12 @@ export component MainWindow inherits Window {
                         }
                         delete-card => {
                             root.delete-card();
+                        }
+                        open-attachment(i) => {
+                            root.open-attachment(i);
+                        }
+                        save-attachment(i) => {
+                            root.save-attachment(i);
                         }
                     }
                 }

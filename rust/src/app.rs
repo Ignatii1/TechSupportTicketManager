@@ -12,11 +12,12 @@ use crate::refresh::{IMPORT_TITLE, MOVE_TITLE, NOTHING_TO_REFRESH, READ_ONLY, RE
 use crate::settings::{Settings, account_key, load_settings, read_settings};
 use crate::store::Store;
 use crate::{
-    CaptureWindow, CardData, ColumnData, MainWindow, NoteData, PanelData, SearchWindow, SettingsWindow, clipboard, dpapi, intraservice,
-    journal, metrics, sync,
+    AttachmentData, CaptureWindow, CardData, ColumnData, MainWindow, NoteData, PanelData, SearchWindow, SettingsWindow, clipboard, dpapi,
+    intraservice, journal, metrics, sync,
 };
 
 mod apply;
+mod attachments;
 mod autosync;
 mod conversations;
 mod dialog;
@@ -92,6 +93,22 @@ enum Message {
     },
     /// Заход автообновления прочитан (`app/autosync.rs`): что прочитал и его память.
     AutoSynced(Box<(crate::autosync::Fetched, crate::autosync::Memory, autosync::Started)>),
+    /// Размер вложения спрошен (`app/attachments.rs`); `generation` — чей выбор спрашивал: другой выбор ответ отбрасывает.
+    Probed {
+        row: attachments::RowKey,
+        generation: u64,
+        size: Result<Option<u64>, String>,
+    },
+    /// Ход скачивания вложения («скачиваю 40%», «повторяю: …»): пишется, только пока строка занята.
+    AttachmentStatus {
+        row: attachments::RowKey,
+        text: String,
+    },
+    /// Скачивание или копия вложения кончились: байты скачанного (None — копия) или чем не вышло.
+    Fetched {
+        job: attachments::Job,
+        result: Result<Option<u64>, attachments::Failure>,
+    },
 }
 
 /// Под чем начат заход автовыгрузки: учётная запись и папка из настроек (`StillExporting`).
@@ -166,6 +183,8 @@ struct State {
     cards: [Rc<VecModel<CardData>>; 4],
     columns: Rc<VecModel<ColumnData>>,
     notes: Rc<VecModel<NoteData>>,
+    /// Вложения панели: строки за запуск, пробы размеров, оболочка Windows (`app/attachments.rs`).
+    attachments: attachments::Attachments,
     capture: Capture,
     /// Окно поиска: условия до быстрого поиска, найденное, просмотр.
     finder: finder::Finder,
@@ -388,6 +407,8 @@ impl App {
         let notes = Rc::new(VecModel::<NoteData>::default());
         window.set_columns(ModelRc::from(columns.clone()));
         window.set_notes(ModelRc::from(notes.clone()));
+        let attachments = attachments::Attachments::default();
+        window.set_attachments(ModelRc::from(attachments.model.clone()));
         // акцент — как Accent в Tokens.Light/Dark.xaml
         window.set_drag_image(drag_image((0x00, 0x67, 0xc0)));
         window.set_drag_image_dark(drag_image((0x4c, 0xc2, 0xff)));
@@ -424,6 +445,7 @@ impl App {
             cards,
             columns,
             notes,
+            attachments,
             capture: Capture::default(),
             finder: finder::Finder::default(),
             clipboard: Rc::new(clipboard::set_text),
@@ -602,9 +624,10 @@ impl App {
         self.state.borrow_mut().clipboard = Rc::new(write);
     }
 
-    /// СТАБ карточки Б1-3 (тестер): шов Windows для вложений панели — пока ничего не хранит.
+    /// Вызовы Windows для вложений панели (открыть, показать в папке, окно «Сохранить», пометка): проверки подставляют свои;
+    /// боевые — `Shell::default()`.
     pub fn use_shell(&self, shell: crate::shell::Shell) {
-        let _ = shell;
+        self.state.borrow_mut().attachments.shell = shell;
     }
 
     /// Окно выбора папки выгрузки («Выбрать…»): проверки окна подставляют своё; боевое — `finder::pick_folder`. Получает папку,
@@ -795,6 +818,7 @@ impl App {
             App::select_key(&w, &state, &key);
             w.set_panel_open(true);
             state.borrow_mut().conversations.select(&key);
+            state.borrow_mut().attachments.restart(); // проба размеров прежней карточки не нужна
             App::show_panel_in(&w, &state.borrow(), true);
             App::mark_seen(&w, &state, &timer); // выбрали — значит, смотрят: переписка, если уже на экране, прочитана
             App::look_up(&w, &state, &inbox, &lookup, &key);
@@ -1012,6 +1036,20 @@ impl App {
             }
         });
 
+        // «Открыть» и «Сохранить…» у вложения
+        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
+        self.window.on_open_attachment(move |i| {
+            if let Some(w) = weak.upgrade() {
+                App::open_attachment(&w, &state, &inbox, i);
+            }
+        });
+        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
+        self.window.on_save_attachment(move |i| {
+            if let Some(w) = weak.upgrade() {
+                App::save_attachment(&w, &state, &inbox, i);
+            }
+        });
+
         // окно быстрого добавления
         let (state, inbox, main, cw) = (self.state.clone(), self.inbox.clone(), self.window.as_weak(), self.capture.as_weak());
         self.capture.on_edited(move |text| {
@@ -1076,6 +1114,8 @@ impl App {
         timer: &Rc<Timer>,
         m: Message,
     ) {
+        // ответ, что мог принести новые вложения открытой карточки: размеры — сразу, без паузы панели (карточку уже открыли)
+        let probe = matches!(m, Message::Synced { .. } | Message::Refreshed(_) | Message::QuietRead { .. });
         match m {
             Message::Title { generation, result } => {
                 state.borrow_mut().capture.answer(generation, result);
@@ -1132,6 +1172,12 @@ impl App {
             }
             Message::AutoSynced(r) => App::auto_synced(w, state, inbox, timer, *r),
             Message::Synced { key, n, card, life, mark } => App::synced(w, state, timer, key, n, card, life, mark),
+            Message::Probed { row, generation, size } => App::probed(w, state, inbox, row, generation, size),
+            Message::AttachmentStatus { row, text } => App::attachment_status(w, state, row, text),
+            Message::Fetched { job, result } => App::fetched(w, state, job, result),
+        }
+        if probe {
+            App::probe_next(w, state, inbox);
         }
     }
 

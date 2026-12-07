@@ -92,3 +92,12 @@ fn the_folder_is_cache_root_then_server_key_then_ticket() {
     assert_eq!(other.parent(), folder.parent(), "заявки одного сервера — под одним ключом");
     assert_ne!(other, folder);
 }
+
+#[test]
+fn the_key_is_fnv_1a_32_of_the_lowered_address() {
+    // контрольные значения FNV-1a 32 бит — из описания алгоритма (Fowler–Noll–Vo), не из кода: слабый хеш (`|` вместо `^`) закон
+    // «один сервер — одна папка» не нарушит, а лишние совпадения у разных серверов даст
+    assert_eq!(key_of("a"), "E40C292C");
+    assert_eq!(key_of("foobar"), "BF9CF968");
+    assert_eq!(key_of(" FooBar/ "), "BF9CF968", "адрес перед ключом: без пробелов, без «/» на конце, в нижнем регистре");
+}

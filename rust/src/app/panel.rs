@@ -87,6 +87,7 @@ impl App {
         let key = w.get_selected_key().to_string();
         let Some(t) = st.board.find(&key) else {
             st.notes.set_vec(Vec::new());
+            App::show_attachments(st, None);
             return;
         };
         let today = now().date_naive();
@@ -113,6 +114,7 @@ impl App {
         let message = if st.sync_message.0 == key { st.sync_message.1.as_str() } else { "" };
         w.set_sync_message(message.into());
         w.set_conversation(st.conversations.text_of(&key).into());
+        App::show_attachments(st, Some(t));
     }
 
     /// Тихое чтение открытой карточки (`LookupPanel`): через паузу — каждый выбор начинает её заново (таймер один, как
@@ -125,24 +127,33 @@ impl App {
             if let Some(w) = weak.upgrade()
                 && w.get_selected_key() == key.as_str()
             {
-                App::quiet_read(&w, &state, &inbox, &key, false);
+                // читать нечего (карточка и переписка свежие) — размеры вложений спросим сразу; иначе — после ответа
+                if !App::quiet_read(&w, &state, &inbox, &key, false) {
+                    App::probe_next(&w, &state, &inbox);
+                }
             }
         });
     }
 
     /// Тихое чтение карточки в панели: карточка — если не свежая (или `force_card`: автообновление видело новый комментарий,
-    /// а с ним часто приходит снимок), переписка — если её нет в памяти; ответ — `Message::QuietRead`.
-    pub(super) fn quiet_read(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, key: &str, force_card: bool) {
+    /// а с ним часто приходит снимок), переписка — если её нет в памяти; ответ — `Message::QuietRead`. true — чтение начато.
+    pub(super) fn quiet_read(
+        w: &MainWindow,
+        state: &Rc<RefCell<State>>,
+        inbox: &Arc<Mutex<Vec<Message>>>,
+        key: &str,
+        force_card: bool,
+    ) -> bool {
         let mut st = state.borrow_mut();
         if st.store.is_none() {
-            return;
+            return false;
         }
-        let Some(n) = st.board.find(key).and_then(|t| t.intraservice_id) else { return };
-        let Ok(client) = st.client.clone() else { return };
+        let Some(n) = st.board.find(key).and_then(|t| t.intraservice_id) else { return false };
+        let Ok(client) = st.client.clone() else { return false };
         let read_card = force_card || !st.fresh(key);
         let read_life = st.conversations.fresh(key).is_none();
         if !read_card && !read_life {
-            return;
+            return false;
         }
         let mark = read_card.then(|| st.mark_read(key));
         let by_person = !force_card;
@@ -152,6 +163,7 @@ impl App {
             let life = read_life.then(|| client.get_lifetime_page(n, 1));
             post(&inbox, &weak, Message::QuietRead { key, card, mark, life, client, by_person, asked });
         });
+        true
     }
 
     /// ⟳ карточки (`SyncAsync`): номер и API есть — прочитать в потоке, «обновляю…» пока; ответ — `receive`.

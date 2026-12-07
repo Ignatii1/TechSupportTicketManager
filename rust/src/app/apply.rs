@@ -50,9 +50,13 @@ impl App {
             }
             st.parser = LinkParser::new(&st.settings.id_pattern);
             st.capture.forget_lookup();
-            // сменили адрес или логин — переписка и свежесть карточек прежнего сервера не годятся
-            st.card_read.clear();
+            // переписка прежнего ответа не годится всегда; свежесть карточек и размеры вложений — только у другой учётной записи
+            // (лимит, пороги их не меняют: `ForgetPanelLookups`)
             st.conversations.clear();
+            if account_moved {
+                st.card_read.clear();
+                st.attachments.forget_idle();
+            }
             let cleared = App::forget_account(st);
             if account_moved {
                 st.export_line.clear(); // строка прежней учётной записи в подсказке трея ни к чему (`ForgetExport`)
@@ -99,8 +103,8 @@ impl App {
         }
         // открытая переписка — заново, не дожидаясь паузы (`LoadComments(SelectedTicket)`)
         let selected = self.window.get_selected_key().to_string();
-        if !selected.is_empty() {
-            App::quiet_read(&self.window, &self.state, &self.inbox, &selected, false);
+        if !selected.is_empty() && !App::quiet_read(&self.window, &self.state, &self.inbox, &selected, false) {
+            App::probe_next(&self.window, &self.state, &self.inbox);
         }
         let (host, settings) = {
             let st = self.state.borrow();
