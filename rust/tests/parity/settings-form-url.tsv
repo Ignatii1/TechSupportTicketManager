@@ -53,3 +53,8 @@ https://host:	||https://host:
 https://[::1	Нужен полный адрес: https://helpdesk.company.ru||https://[::1
 https://host:65535	||https://host:65535
 https://host:65536	Нужен полный адрес: https://helpdesk.company.ru||https://host:65536
+https://[]/	Нужен полный адрес: https://helpdesk.company.ru||https://[]/
+https://[::g]/	Нужен полный адрес: https://helpdesk.company.ru||https://[::g]/
+https://[::ffff:1.2.3.4]/	||https://[::ffff:1.2.3.4]/
+https://[::1]:99999/	Нужен полный адрес: https://helpdesk.company.ru||https://[::1]:99999/
+https://[::1]:8a/	Нужен полный адрес: https://helpdesk.company.ru||https://[::1]:8a/
