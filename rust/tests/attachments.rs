@@ -18,9 +18,10 @@ fn save_names_agree_with_csharp_on_every_table_row() {
 
 #[test]
 fn cache_paths_agree_with_csharp_on_every_table_row() {
-    // папки в таблице — через «/», путь строится так же, как у C# на Linux
+    // папки в таблице — через «/», ответы C# — с Linux; на Windows `join` ставит «\» — сравниваем с «/» (в самом имени
+    // «\» не бывает: `windows_name` меняет его на пробел, так что «\» — только разделитель, поставленный `join`)
     report(common::parity_mismatches("attach-cache-path", |c| {
-        cache_path(Path::new(&c[0]), c[1].parse().unwrap(), &c[2]).to_string_lossy().into_owned()
+        cache_path(Path::new(&c[0]), c[1].parse().unwrap(), &c[2]).to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
     }));
 }
 
