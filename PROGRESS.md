@@ -3,8 +3,18 @@
 Read before starting, update before finishing. Code map: `docs/map/` (index and the rules for everyone: `AGENTS.md`). Past rounds and their reasons: `docs/HISTORY.md` —
 add a short entry there when you finish; don't read it unless you need the why.
 
-## Current state (2026-12-06)
+## Current state (2026-12-07)
 
+- **Stage Р, round А2 — settings at run time, the tray, autostart: `rust-0.16.0`** (pre-release, exe SIZE bytes). The
+  settings window (C#'s fields, notes and texts without «Запись в Интрасервис» and «Claude»; errors under the fields;
+  «Проверить подключение» with the form's values; the password field doesn't copy); settings applied live in
+  `App.ApplySettings`' order (an account change forgets the old account's traces; a pass in flight is dropped as C#'s
+  `StillCurrent`/`StillExporting`); C#'s tray menu; autostart (`HKCU\…\Run`, value `TicketBoard`, `--minimized`); the
+  search window remembers its conditions and export folder, «Выбрать…» picks a folder. Reviews (correctness, tests,
+  security) and the lead's `/code-review high`: 19 fixes, each with a red check where Linux can run it; mutants on the
+  round's lines — survivors closed or named equivalent (`docs/HISTORY.md`, 2026-12-06 А2). **Next:** the user's Windows
+  check (0с below), then round Б (panel attachments, conversation rows, «В базу знаний», «Спросить базу знаний», the
+  card menu).
 - **Stage Р, round А1 — the Rust app owns its files: `rust-0.15.0`** (pre-release, exe 13 305 856 bytes, +53 KB) (the user, 2026-12-06: the Rust app becomes the
   product after parity with C# 0.26.1 without the writes; `docs/ROADMAP.md` → «Р.»). A parity audit (two opus
   auditors) found ~50 differences; the stage is split into rounds А1 (this), А2 (settings window, live apply, autostart,
@@ -16,8 +26,7 @@ add a short entry there when you finish; don't read it unless you need the why.
   `tickets.json` is set aside as `.corrupt-<time>` and the board starts empty, an unreadable one is a message and an
   exit (logged); the data folder write probe; a second start exits quietly; also the user's bug — a window shown again
   after hiding stayed blank until hovered — fixed (`repaint-epoch`). Reviews (correctness, tests) and the lead's
-  `/code-review high`: 10 fixes, each with a red check (`docs/HISTORY.md`, 2026-12-06). **Next:** the user's Windows
-  check (0р below), then round А2.
+  `/code-review high`: 10 fixes, each with a red check (`docs/HISTORY.md`, 2026-12-06).
 - **Refactor and speed before the writes — `v0.26.1` (released, exe 71 373 911 bytes) and `rust-0.14.1` (pre-release,
   exe 13 252 608 bytes, +1.5 KB)** (the user: «перед переходом к пишущим этапам
   пройдись по кодовой базе … найди места для рефакторинга и оптимизации»). Five read-only auditors, then six cards: the
@@ -434,13 +443,28 @@ add a short entry there when you finish; don't read it unless you need the why.
   `\` в `/` и принимает `https://host\hd`; форма Rust такой адрес отвергает, а `https:\\host` форма пропускает, но
   `has_api` (проверка начала строки) считает API выключенным. Редко; выровнять таблицей сверки (`settings-form-url` +
   строки с `\`) и одним правилом для формы и клиента.
+- [ ] **Rust: проверки окна поиска ждут «очередь окна выросла»** (найдено при разборе неустойчивой проверки А2,
+  2026-12-07): `finder_copy.rs` (~534, «поздние ответы») и `finder_export.rs` (`queued`) считают задачи в очереди окна —
+  чужая задача там не роняет проверку, но может пропустить её раньше ответа (проверка «ничего не сделал» станет пустой).
+  Ждать по признаку самого ответа, как `settings_apply` (`auto_sync_running`).
 - [ ] **Отложено с рефакторинга 0.26.1** (`docs/HISTORY.md`, 2026-12-05): `Breaker` в выгрузке прототипа (счётчики
   сбоев одним значением) и общий `next_page` в `walk_found`; виртуальные часы окна в проверках; слияние 39 тестовых
   файлов. Слой 6 (запись в прототипе) не нужен сейчас (пользователь, 2026-12-06): если вернёмся — первой карточкой
   решения записи C# чистыми функциями, чтобы их проверки стали таблицами сверки.
-- [ ] **Прототип на Rust** (`rust-0.15.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
+- [ ] **Прототип на Rust** (`rust-0.16.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
   справочники, текст заявки для агента, файлы базы знаний, выгрузка найденного и таблица, вложения, автовыгрузка,
   автообновление доски) — на рабочем ПК.
+  0с. 0.16.0 (настройки, трей, автозапуск). TicketBoard.exe закрыт. (1) Кнопка «Настройки» на доске: поля те же, что
+     в настройках TicketBoard.exe; «Лимит "В работе"» поменять и «Сохранить» — подпись колонки сразу другая; набрать в
+     лимит букву — ошибка под полем, «Сохранить» отказывает; «Проверить подключение» — «Подключение есть». (2) В поле
+     пароля набрать что-нибудь, выделить, Ctrl+C и правая кнопка — в буфер не попало (вставить в Блокнот); «Отмена».
+     Тёмная тема Windows: кнопки окна тёмные. (3) Поменять клавишу быстрого добавления (например Ctrl+Alt+N) и
+     сохранить — новая работает сразу, старая нет; в меню трея «Быстрое добавление» — с новой клавишей. (4) Меню трея:
+     все пункты TicketBoard.exe; «Открыть папку с данными» — Проводник; «Запускать вместе с Windows» — галочка;
+     выйти из Windows и войти — программа в трее, окна нет; галочку снять (и проверить: после щелчка она та же, что в
+     реестре). (5) Доску спрятать (крестик), в трее «Импорт моих заявок» — доска появляется с итогом. (6) Окно поиска:
+     условия и папка выгрузки после перезапуска те же; «Выбрать…» — окно выбора папки. **Прислать:** что не так;
+     строки errors.log, если есть.
   0р. 0.15.0 (свои файлы). Перед проверкой — копия папки программы (там `settings.json`, `tickets.json`). (1) Закрыть
      TicketBoard.exe, запустить прототип: доска и настройки те же; в папке нет `autosync-rs.json` и `autoexport-rs.json`
      (переехали в `settings.json`), в `settings.json` появились `AutoSyncAccount` и отметка выгрузки (`AutoExportSince`),
