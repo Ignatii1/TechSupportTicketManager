@@ -429,6 +429,32 @@ fn the_client_is_replaced_by_the_new_settings(jobs: &Jobs) {
     assert_eq!(my_lists(&env.seen), 0, "прежний сервер не спрашивали: {:?}", env.seen.lock().unwrap());
 }
 
+/// Что `main.rs` берёт у приложения для уведомления «Интрасервис по http» при запуске и после каждого применения настроек
+/// (`App.xaml.cs` `WarnIfInsecure` ~444-448: клиент есть и адрес `http://` — предупреждение, иначе ничего).
+fn the_http_note_follows_the_client_and_the_address(jobs: &Jobs) {
+    let note = Some(("Интрасервис по http".to_string(), "Пароль передаётся открытым текстом. Лучше адрес https://".to_string()));
+    let env = Env::open("http-note", jobs, Opts::default());
+    assert!(env.url.starts_with("http://"), "поддельный сервер — по http: {}", env.url);
+    assert_eq!(env.app.base_url(), env.url, "адрес из сохранённых настроек");
+    assert!(env.app.has_client(), "адрес, логин и пароль есть — клиент есть");
+    assert_eq!(ticketboard::tray::http_note(env.app.has_client(), &env.app.base_url()), note, "клиент и http — предупреждение");
+
+    env.apply(|s| s.base_url = "https://helpdesk.example/".into());
+    assert_eq!(env.app.base_url(), "https://helpdesk.example/", "после применения — новый адрес");
+    assert!(env.app.has_client());
+    assert_eq!(ticketboard::tray::http_note(env.app.has_client(), &env.app.base_url()), None, "https — без предупреждения");
+
+    env.apply(|s| s.base_url = String::new());
+    assert_eq!(env.app.base_url(), "", "адрес стёрт — пусто");
+    assert!(!env.app.has_client(), "адреса нет — клиента нет");
+    assert_eq!(ticketboard::tray::http_note(env.app.has_client(), &env.app.base_url()), None, "клиента нет — без предупреждения");
+
+    env.apply(|s| s.base_url = "http://other.example".into());
+    assert_eq!(env.app.base_url(), "http://other.example", "новый адрес по http");
+    assert!(env.app.has_client(), "клиент снова есть");
+    assert_eq!(ticketboard::tray::http_note(env.app.has_client(), &env.app.base_url()), note, "клиент и http — предупреждение снова");
+}
+
 fn without_an_address_the_api_is_off_after_the_save(jobs: &Jobs) {
     // `From` → null: адреса нет — API выключено; автообновление не идёт, таймеру нечего делать
     let env = Env::open("api-off", jobs, Opts::default());
@@ -1057,6 +1083,7 @@ fn settings_are_applied_live_in_the_order_and_under_the_conditions_of_csharp() {
         ("2. та же учётная запись — ничего не забыто", a_save_of_the_same_account_forgets_nothing),
         ("2. смена учётной записи — выгрузка с недели назад", an_account_change_restarts_the_export_from_a_week_ago),
         ("2. без адреса учётная запись на диск не пишется", the_stamp_is_not_saved_while_the_address_is_empty),
+        ("1. предупреждение об http: клиент и адрес", the_http_note_follows_the_client_and_the_address),
         ("3. лимит «В работе»", the_wip_limit_hint_follows_the_setting),
         ("3. просрочка — цвет карточек", the_overdue_days_recolour_the_cards),
         ("3. скрытые «Готово»", the_hide_done_days_refresh_the_done_column),

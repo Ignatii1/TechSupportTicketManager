@@ -956,6 +956,39 @@ impl Env {
     }
 }
 
+/// Пока поиск идёт, «Не больше» поменяли: список всё равно по тем же условиям — «изменены» не пишется (`SearchViewModel.Search`:
+/// `IsStale = CurrentFilter() with { Limit = filter.Limit } != filter`, ~521; `Limit` нет и среди `QueryFields`, ~76-80).
+fn the_limit_changed_during_a_search_does_not_make_the_list_stale(jobs: &Jobs) {
+    let e = env("limit-in-flight", jobs, |w| w.hold.store(true, Ordering::SeqCst));
+    let f = &e.app.finder;
+    f.set_status_index(2); // «Открытые»: чтобы их назвать, нужны статусы — поиск ждёт справочник
+    f.invoke_search();
+    e.wait("справочник статусов придержан — поиск в пути", || {
+        e.world.arrived.load(Ordering::SeqCst) >= 1 && f.get_busy()
+    });
+    f.set_limit("100".into());
+    f.invoke_limit_edited("100".into());
+    e.world.hold.store(false, Ordering::SeqCst);
+    e.wait("ответ поиска", || !f.get_busy() && f.get_rows().row_count() == 1);
+    assert!(!f.get_stale(), "«Не больше» не условие поиска: список не устарел");
+}
+
+/// Парная к предыдущей: условие поменяли, пока поиск шёл, — после ответа список помечен «изменены».
+fn a_condition_changed_during_a_search_makes_the_list_stale(jobs: &Jobs) {
+    let e = env("words-in-flight", jobs, |w| w.hold.store(true, Ordering::SeqCst));
+    let f = &e.app.finder;
+    f.set_status_index(2); // «Открытые»: чтобы их назвать, нужны статусы — поиск ждёт справочник
+    f.invoke_search();
+    e.wait("справочник статусов придержан — поиск в пути", || {
+        e.world.arrived.load(Ordering::SeqCst) >= 1 && f.get_busy()
+    });
+    f.set_words("другое".into());
+    f.invoke_edited();
+    e.world.hold.store(false, Ordering::SeqCst);
+    e.wait("ответ поиска", || !f.get_busy() && f.get_rows().row_count() == 1);
+    assert!(f.get_stale(), "условия поменяли, пока искали: список по прежним");
+}
+
 #[test]
 fn the_search_window_lists() {
     let (_windows, jobs) = common::window::install();
@@ -997,6 +1030,8 @@ fn the_search_window_lists() {
         ("восстановленный сервис, скрытый текстом, остаётся выбранным", a_restored_service_hidden_by_the_text_stays_chosen),
         ("новый список сервисов применяет текст, ничего не выбирая", a_new_service_list_applies_the_text_without_choosing),
         ("строка показанного списка — нужный сервис", a_row_of_the_shown_list_is_the_right_service),
+        ("«Не больше» во время поиска список не устаревает", the_limit_changed_during_a_search_does_not_make_the_list_stale),
+        ("условие во время поиска — список устарел", a_condition_changed_during_a_search_makes_the_list_stale),
     ];
     let mut failed = Vec::new();
     for (name, run) in scenarios {

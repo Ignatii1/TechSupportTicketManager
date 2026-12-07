@@ -76,11 +76,15 @@ struct Opts {
     writable: bool,
     /// `AutoExportReach` числом без имени (у списка окна такого значения нет).
     nameless_reach: bool,
+    /// `AutoExportReach` по имени (`Mine`, `Closed`, `All`).
+    reach: &'static str,
+    /// `KnowledgeAttachments` по имени (`Mine`, `All`, `None`).
+    attachments: &'static str,
 }
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { stored_password: true, writable: true, nameless_reach: false }
+        Opts { stored_password: true, writable: true, nameless_reach: false, reach: "Mine", attachments: "All" }
     }
 }
 
@@ -131,8 +135,8 @@ impl Env {
             "OverdueDays": 4,
             "AutoSyncMinutes": 15,
             "AutoExportClosed": false,
-            "AutoExportReach": if o.nameless_reach { serde_json::json!(7) } else { serde_json::json!("Mine") },
-            "KnowledgeAttachments": "All",
+            "AutoExportReach": if o.nameless_reach { serde_json::json!(7) } else { serde_json::json!(o.reach) },
+            "KnowledgeAttachments": o.attachments,
             "ClaudeRelayEnabled": true,
             "FieldOfTheFuture": 42
         });
@@ -732,6 +736,33 @@ fn the_password_is_not_copied(jobs: &Jobs) {
     assert_ne!(element, "LineEdit", "поле пароля — без меню «Копировать»");
 }
 
+/// Два списка «Какие»/«Вложения»: порядок строк — как у C# `SettingsViewModel.ReachChoices` (Mine, Closed, All) и
+/// `AttachmentChoices` (Mine, All, None) (`SettingsViewModel.cs` ~83-96); окно открывается на сохранённом, выбор строки пишется
+/// в `settings.json` именем перечисления.
+fn the_two_lists_follow_the_csharp_order(jobs: &Jobs) {
+    for (i, (name, index)) in [("Mine", 0), ("Closed", 1), ("All", 2)].into_iter().enumerate() {
+        let e = Env::open(&format!("reach-open-{i}"), jobs, Opts { reach: name, ..Opts::default() });
+        e.gear();
+        assert_eq!(e.app.settings.get_reach_index(), index, "сохранён охват {name} — строка {index}");
+        // выбор строки и «Сохранить»: имя в файле
+        let e = Env::open(&format!("reach-save-{i}"), jobs, Opts { reach: "Mine", ..Opts::default() });
+        e.gear();
+        e.typed(|w| w.set_reach_index(index));
+        e.app.settings.invoke_save();
+        assert_eq!(e.settings_file()["AutoExportReach"], name, "строка {index} — охват {name}");
+    }
+    for (i, (name, index)) in [("Mine", 0), ("All", 1), ("None", 2)].into_iter().enumerate() {
+        let e = Env::open(&format!("att-open-{i}"), jobs, Opts { attachments: name, ..Opts::default() });
+        e.gear();
+        assert_eq!(e.app.settings.get_attachments_index(), index, "сохранены вложения {name} — строка {index}");
+        let e = Env::open(&format!("att-save-{i}"), jobs, Opts { attachments: "Mine", ..Opts::default() });
+        e.gear();
+        e.typed(|w| w.set_attachments_index(index));
+        e.app.settings.invoke_save();
+        assert_eq!(e.settings_file()["KnowledgeAttachments"], name, "строка {index} — вложения {name}");
+    }
+}
+
 #[test]
 fn the_settings_window() {
     let (windows, jobs) = install();
@@ -763,5 +794,6 @@ fn the_settings_window() {
     });
     section("доска только для чтения", &|| the_read_only_board_refuses_to_save(&jobs));
     section("пароль не копируется", &|| the_password_is_not_copied(&jobs));
+    section("списки «Какие» и «Вложения»", &|| the_two_lists_follow_the_csharp_order(&jobs));
     assert!(failed.is_empty(), "не прошли разделы:\n{}", failed.join("\n"));
 }
