@@ -1,0 +1,9 @@
+# место файла (Present, Stale, Missing, Unknown) и ссылка → где заявка целиком, для пометки выреза; ответ пишет код C# (`KnowledgeAsk.Whole`)
+Present		\u0020— заявка целиком в файле базы
+Present	https://helpdesk.example/Task/View/5	\u0020— заявка целиком в файле базы и по ссылке
+Stale		
+Stale	https://helpdesk.example/Task/View/5	\u0020— заявка целиком по ссылке
+Missing		
+Missing	https://helpdesk.example/Task/View/5	\u0020— заявка целиком по ссылке
+Unknown		
+Unknown	https://helpdesk.example/Task/View/5	\u0020— заявка целиком по ссылке

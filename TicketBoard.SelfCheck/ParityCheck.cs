@@ -221,7 +221,33 @@ internal static class ParityCheck
         // кто теперь на заявке (`WhoNow`) — исполнители, группа, моё имя (пусто — «кто я» неизвестно)
         ["autosync-who-now"] = (3, c => MainViewModel.WhoNow(new Models.Ticket { Executors = c[0], ExecutorGroup = c[1] },
             c[2] == "" ? null : new IntraserviceUser(7, c[2]))),
+        // события истории (записи через U+001E, поля через U+001F: дата ISO с поясом или пусто, автор, статус, комментарий (пусто —
+        // нет), публичный true/false/пусто; «-» — записей нет) → строки панели в том же виде: автор, дата, текст (пусто — нет),
+        // внутренняя, чип статуса (`MainViewModel.ToRows`, закрытая — по отражению)
+        ["conversation-rows"] = (1, ConversationRows),
+        // номер, название, ссылка, путь файла в базе, место (Present, Stale, Missing, Unknown), текст заявки → запрос агенту
+        // (`KnowledgeAsk.Request`)
+        ["ask-request"] = (6, c => KnowledgeAsk.Request(int.Parse(c[0], CultureInfo.InvariantCulture), c[1], c[2], c[3],
+            Enum.Parse<KnowledgeAsk.BaseFile>(c[4]), c[5])),
+        // текст, предел (знаков UTF-16), пометка «где заявка целиком» → текст с вырезанной серединой (`KnowledgeAsk.Cut`)
+        ["ask-cut"] = (3, c => KnowledgeAsk.Cut(c[0], int.Parse(c[1], CultureInfo.InvariantCulture), c[2])),
+        // место файла и ссылка → пометка «где заявка целиком» (`KnowledgeAsk.Whole`, закрытая — по отражению)
+        ["ask-whole"] = (2, c => (string)typeof(KnowledgeAsk).GetMethod("Whole", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .Invoke(null, [Enum.Parse<KnowledgeAsk.BaseFile>(c[0]), c[1]])!),
     };
+
+    private const char EventSep = (char)0x1E, FieldSep = (char)0x1F;
+
+    private static string ConversationRows(string[] c)
+    {
+        var events = c[0] == "-" ? new List<IntraserviceEvent>() : c[0].Split(EventSep).Select(e => e.Split(FieldSep)).Select(f => new IntraserviceEvent(
+            f[0] == "" ? null : DateTimeOffset.Parse(f[0], CultureInfo.InvariantCulture), f[1], f[2], f[3] == "" ? null : f[3],
+            f[4] == "" ? null : f[4] == "true")).ToList();
+        var toRows = typeof(MainViewModel).GetMethod("ToRows", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var rows = (IReadOnlyList<CommentRow>)toRows.Invoke(null, [events])!;
+        return string.Join(EventSep, rows.Select(r => string.Join(FieldSep, r.Author, r.Date?.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture) ?? "",
+            r.Text ?? "", r.IsInternal ? "true" : "false", r.StatusChange ?? "")));
+    }
 
     private static int[] Numbers(string cell) =>
         cell.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(n => int.Parse(n, CultureInfo.InvariantCulture)).ToArray();
