@@ -25,6 +25,7 @@ pub mod refresh;
 pub mod rules;
 pub mod search;
 pub mod settings;
+pub mod shell;
 pub mod single;
 pub mod startup;
 pub mod store;

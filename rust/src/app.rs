@@ -602,6 +602,11 @@ impl App {
         self.state.borrow_mut().clipboard = Rc::new(write);
     }
 
+    /// СТАБ карточки Б1-3 (тестер): шов Windows для вложений панели — пока ничего не хранит.
+    pub fn use_shell(&self, shell: crate::shell::Shell) {
+        let _ = shell;
+    }
+
     /// Окно выбора папки выгрузки («Выбрать…»): проверки окна подставляют своё; боевое — `finder::pick_folder`. Получает папку,
     /// с которой начать; None — отмена.
     pub fn use_folder_picker(&self, pick: impl Fn(&str) -> Option<String> + 'static) {

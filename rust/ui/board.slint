@@ -49,6 +49,14 @@ export struct PanelData {
     assets: string,
 }
 
+// СТАБ карточки Б1-3 (тестер): строка вложения в панели; настоящую разметку пишет builder
+export struct AttachmentData {
+    name: string,
+    size: string,
+    status: string,
+    busy: bool,
+}
+
 export struct ColumnData {
     title: string,
     count: int,
@@ -806,6 +814,8 @@ export component MainWindow inherits Window {
     in-out property <string> search-text;
     in property <PanelData> panel;
     in property <[NoteData]> notes;
+    // СТАБ карточки Б1-3: вложения выбранной карточки
+    in property <[AttachmentData]> attachments;
     in-out property <string> title-text;
     in-out property <string> url-text;
     in-out property <string> description-text;
@@ -865,6 +875,9 @@ export component MainWindow inherits Window {
     callback add-note(string);
     callback delete-note(string);
     callback delete-card();
+    // СТАБ карточки Б1-3: «Открыть» и «Сохранить…» у вложения (номер строки)
+    callback open-attachment(int);
+    callback save-attachment(int);
     callback dialog-accept();
     callback dialog-decline();
     callback dialog-close();
