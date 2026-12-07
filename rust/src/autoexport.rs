@@ -259,7 +259,13 @@ impl AutoExport {
         let closed_names = settings.closed_names();
         let mut closed = Vec::new();
         if reach != ExportReach::All {
-            let statuses = match client.get_statuses() {
+            let statuses = client.get_statuses();
+            // остановили, пока ждали справочник (сохранили настройки: другая учётная запись или папка, выгрузку выключили) —
+            // дальше ни запроса, как `StillExporting` у C# сразу после `GetStatusesAsync`
+            if stop.load(Ordering::SeqCst) {
+                return None;
+            }
+            let statuses = match statuses {
                 Ok(statuses) => statuses,
                 Err(e) => return self.failed(e, end(), stop),
             };

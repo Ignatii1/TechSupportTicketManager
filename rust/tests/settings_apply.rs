@@ -936,21 +936,34 @@ fn an_export_pass_is_dropped_when_the_sync_went_to_zero(jobs: &Jobs) {
     assert_eq!(env.app.tray_tip(), tray_tip(""), "итог выгрузки при нуле минут в подсказку не попал");
 }
 
+/// Закрытая заявка в ответе на список: заход, дойди он до списка, спросил бы её историю.
+const CLOSED_TICKET: &str = r#"{"Id":700001,"Name":"Принтер","StatusId":28,"Changed":"2026-12-05T10:00:00"}"#;
+
+/// Запросы списка закрытых (`/api/task?StatusIds=…`) и истории заявки: их делает выгрузка после справочника статусов.
+fn export_reads(env: &Env) -> usize {
+    count(&env.seen, "/api/task?StatusIds=") + count(&env.seen, "/api/tasklifetime")
+}
+
 fn an_export_pass_is_dropped_when_the_account_changed(jobs: &Jobs) {
-    // `_settings.AccountKey == account`
+    // `_settings.AccountKey == account`; C# проверяет это и сразу после справочника статусов (`StillExporting` перед
+    // `ClosedExport.RunAsync`): заход прежней учётной записи дальше статусов ничего не спрашивает и ничего не пишет
     let (env, gate) = export_pass_in_flight("drop-export-account", jobs);
+    env.with(|w| w.changed = CLOSED_TICKET.into());
     env.apply(|s| s.login = "другой".into());
     let _next = let_the_old_export_pass_end(&env, &gate, |_| {});
     assert_eq!(env.app.tray_tip(), tray_tip(""), "итог выгрузки прежней учётной записи в подсказку не попал");
+    assert_eq!(export_reads(&env), 0, "заход прежней учётной записи после статусов ничего не спросил");
 }
 
 fn an_export_pass_is_dropped_when_the_folder_changed(jobs: &Jobs) {
-    // `AppSettings.SameFolder(FolderSetting, folder, DataDir)`
+    // `AppSettings.SameFolder(FolderSetting, folder, DataDir)`; и сразу после статусов — в прежнюю папку выгрузка не идёт
     let (env, gate) = export_pass_in_flight("drop-export-folder", jobs);
+    env.with(|w| w.changed = CLOSED_TICKET.into());
     let elsewhere = env.dir.join("kb-elsewhere").display().to_string();
     env.apply(|s| s.knowledge_dir = elsewhere.clone());
     let _next = let_the_old_export_pass_end(&env, &gate, |_| {});
     assert_eq!(env.app.tray_tip(), tray_tip(""), "итог выгрузки в прежнюю папку в подсказку не попал");
+    assert_eq!(export_reads(&env), 0, "заход в прежнюю папку после статусов ничего не спросил");
 }
 
 fn an_export_pass_is_dropped_when_the_export_was_switched_off_and_on_again(jobs: &Jobs) {
@@ -1012,9 +1025,11 @@ fn a_pass_across_a_same_account_save_does_not_name_me_among_the_new_executors(jo
 fn an_export_pass_survives_a_save_that_changes_nothing_of_its_own(jobs: &Jobs) {
     // обратная сторона: лимит «В работе» — выгрузка та же, её итог нужен
     let (env, gate) = export_pass_in_flight("keep-export", jobs);
+    env.with(|w| w.changed = CLOSED_TICKET.into());
     env.apply(|s| s.wip_limit = 9);
     gate.release.store(true, SeqCst);
     until(jobs, "строка итога автовыгрузки", || !env.export_line().is_empty());
+    assert_eq!(export_reads(&env), 2, "заход без помехи спросил список закрытых и историю заявки (без этого «0» выше — пустое)");
     assert!(env.export_line().starts_with("база знаний:"), "{:?}", env.app.tray_tip());
 }
 
