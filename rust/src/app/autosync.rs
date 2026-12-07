@@ -100,6 +100,11 @@ impl App {
         self.state.borrow().sync.memory.is_none()
     }
 
+    /// Заход автовыгрузки идёт: поток снимает «занято», уже отдав итог окну (`post`), — после этого итог в очереди окна.
+    pub fn auto_export_running(&self) -> bool {
+        self.state.borrow().export_busy.load(Ordering::SeqCst)
+    }
+
     /// Куда показывать уведомление (проверки — вместо `notify::show`): true — показано.
     pub fn use_notify(&self, show: impl Fn(&Note) -> bool + 'static) {
         self.state.borrow_mut().sync.notify = Rc::new(show);

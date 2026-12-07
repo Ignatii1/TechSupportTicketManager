@@ -100,12 +100,13 @@ fn settle(jobs: &Jobs, d: Duration) {
     }
 }
 
-/// Ответ потока захода уже в очереди окна (не выполняя его): окно ещё «не знает» ответа.
+/// Заход автовыгрузки кончил и его итог уже в очереди окна (поток снимает «занято», отдав итог), а окно его ещё не разобрало:
+/// очередь не трогаем. Не «очередь непуста» — в ней бывает и чужое, и тогда итог приходит уже после того, что проверка делает.
 #[track_caller]
-fn wait_for_the_answer_in_the_queue(jobs: &Jobs) {
+fn wait_for_the_export_answer_in_the_queue(app: &App) {
     let limit = Instant::now() + Duration::from_secs(6);
-    while jobs.lock().unwrap().is_empty() {
-        assert!(Instant::now() < limit, "ответ потока не пришёл в очередь окна");
+    while app.auto_export_running() {
+        assert!(Instant::now() < limit, "заход автовыгрузки не кончил");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -972,7 +973,7 @@ fn an_export_pass_is_dropped_when_the_export_was_switched_off_and_on_again(jobs:
     // сломала бы «выключили и включили — опять с недели назад»
     let env = Env::open("drop-export-off-on", jobs, Opts { export: true, ..Opts::default() });
     assert!(env.app.auto_export_now(), "заход автовыгрузки начат");
-    wait_for_the_answer_in_the_queue(jobs); // итог захода уже у окна, но разобран будет позже
+    wait_for_the_export_answer_in_the_queue(&env.app); // итог захода уже у окна, но разобран будет позже
     env.apply(|s| s.auto_export_closed = false);
     env.apply(|s| s.auto_export_closed = true);
     until(jobs, "итог захода разобран окном", || true);
