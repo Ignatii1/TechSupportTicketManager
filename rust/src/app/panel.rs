@@ -158,10 +158,11 @@ impl App {
         let mark = read_card.then(|| st.mark_read(key));
         let by_person = !force_card;
         let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.to_string(), Instant::now());
+        let generation = st.attachments.generation();
         std::thread::spawn(move || {
             let card = read_card.then(|| client.get_task(n).map(Box::new));
             let life = read_life.then(|| client.get_lifetime_page(n, 1));
-            post(&inbox, &weak, Message::QuietRead { key, card, mark, life, client, by_person, asked });
+            post(&inbox, &weak, Message::QuietRead { key, card, mark, life, client, by_person, asked, generation });
         });
         true
     }
@@ -174,13 +175,16 @@ impl App {
             (None, _) => "у заявки нет номера".to_string(),
             (_, Err(why)) => why,
             (Some(n), Ok(client)) => {
-                st.syncing.insert(key.to_string());
+                if !st.syncing.insert(key.to_string()) {
+                    return; // ⟳ уже идёт (AsyncRelayCommand не запускается второй раз)
+                }
+                let generation = st.attachments.generation();
                 let mark = st.mark_read(key);
                 let (weak, inbox, key) = (w.as_weak(), inbox.clone(), key.to_string());
                 std::thread::spawn(move || {
                     let card = client.get_task(n).map(Box::new);
                     let life = card.is_ok().then(|| client.get_lifetime_page(n, 1));
-                    post(&inbox, &weak, Message::Synced { key, n, card, life, mark });
+                    post(&inbox, &weak, Message::Synced { key, n, card, life, mark, generation });
                 });
                 "обновляю…".to_string()
             }

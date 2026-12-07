@@ -57,6 +57,8 @@ enum Message {
         card: Result<Box<intraservice::Task>, String>,
         life: Option<Result<intraservice::LifetimePage, String>>,
         mark: Mark,
+        /// Выбор, когда чтение началось: сменился — ответ пробу размеров не начинает.
+        generation: u64,
     },
     Title {
         generation: u64,
@@ -90,6 +92,8 @@ enum Message {
         by_person: bool,
         /// Когда спросили: переписка, что пришла в память позже (заход, ⟳, F5), новее этой.
         asked: Instant,
+        /// Выбор, когда чтение началось: сменился — ответ пробу размеров не начинает.
+        generation: u64,
     },
     /// Заход автообновления прочитан (`app/autosync.rs`): что прочитал и его память.
     AutoSynced(Box<(crate::autosync::Fetched, crate::autosync::Memory, autosync::Started)>),
@@ -818,7 +822,6 @@ impl App {
             App::select_key(&w, &state, &key);
             w.set_panel_open(true);
             state.borrow_mut().conversations.select(&key);
-            state.borrow_mut().attachments.restart(); // проба размеров прежней карточки не нужна
             App::show_panel_in(&w, &state.borrow(), true);
             App::mark_seen(&w, &state, &timer); // выбрали — значит, смотрят: переписка, если уже на экране, прочитана
             App::look_up(&w, &state, &inbox, &lookup, &key);
@@ -1125,8 +1128,15 @@ impl App {
         timer: &Rc<Timer>,
         m: Message,
     ) {
-        // ответ, что мог принести новые вложения открытой карточки: размеры — сразу, без паузы панели (карточку уже открыли)
-        let probe = matches!(m, Message::Synced { .. } | Message::Refreshed(_) | Message::QuietRead { .. });
+        // ответ, что мог принести новые вложения открытой карточки: размеры — сразу, без паузы панели (карточку уже открыли);
+        // только на ответ про выбранную карточку и только если выбор с начала чтения не менялся (`cts.IsCancellationRequested`)
+        let probe = match &m {
+            Message::Synced { key, generation, .. } | Message::QuietRead { key, generation, .. } => {
+                w.get_selected_key() == key.as_str() && state.borrow().attachments.generation() == *generation
+            }
+            Message::Refreshed(_) => true,
+            _ => false,
+        };
         match m {
             Message::Title { generation, result } => {
                 state.borrow_mut().capture.answer(generation, result);
@@ -1178,11 +1188,11 @@ impl App {
                 App::tell(w, &mut state.borrow_mut(), IMPORT_TITLE, &r.text);
             }
             Message::Refreshed(r) => App::refreshed(w, state, timer, *r),
-            Message::QuietRead { key, card, mark, life, client, by_person, asked } => {
+            Message::QuietRead { key, card, mark, life, client, by_person, asked, .. } => {
                 App::quiet_read_answered(w, state, timer, key, card, mark, life, client, by_person, asked)
             }
             Message::AutoSynced(r) => App::auto_synced(w, state, inbox, timer, *r),
-            Message::Synced { key, n, card, life, mark } => App::synced(w, state, timer, key, n, card, life, mark),
+            Message::Synced { key, n, card, life, mark, .. } => App::synced(w, state, timer, key, n, card, life, mark),
             Message::Probed { row, generation, size } => App::probed(w, state, inbox, row, generation, size),
             Message::AttachmentStatus { row, text } => App::attachment_status(w, state, row, text),
             Message::Fetched { job, result } => App::fetched(w, state, job, result),
@@ -1226,9 +1236,14 @@ impl App {
     /// Выбрать заявку ("" — никакую) — один путь на все: щелчок по карточке, уведомление, новая из быстрого ввода или
     /// поиска, удаление. Другая заявка стирает сообщение под ⟳ (`MainViewModel.OnSelectedTicketChanged`), иначе щелчок по
     /// уведомлению вернул бы у прежней её старый ответ.
+    /// Сменился ли выбор: только тогда прежняя проба размеров не нужна (`LookupPanel` отменяет прежнее чтение), а выбор той же
+    /// карточки ничего не меняет (`IsSelected = true` на выбранной).
     fn select_key(w: &MainWindow, state: &Rc<RefCell<State>>, key: &str) {
-        if w.get_selected_key() != key {
-            state.borrow_mut().sync_message = Default::default();
+        let changed = w.get_selected_key() != key;
+        if changed {
+            let mut st = state.borrow_mut();
+            st.sync_message = Default::default();
+            st.attachments.restart();
         }
         w.set_selected_key(key.into());
     }

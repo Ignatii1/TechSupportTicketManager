@@ -35,6 +35,8 @@ struct Row {
 pub(super) enum Failure {
     Server(String),
     Disk(String),
+    /// Скачано (столько байтов), но на место не встало — размер уже известен (`(Length, Size)` до `MoveWhenFreeAsync`).
+    Placing(u64, String),
 }
 
 /// Что делает скачивание, когда кончится.
@@ -67,6 +69,10 @@ pub(super) struct Attachments {
 
 impl Attachments {
     /// Выбрали карточку: идущая проба размера не нужна — её ответ, что ещё придёт, отбросится (клиент не умеет оборвать запрос).
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub(super) fn restart(&mut self) {
         self.generation += 1;
         self.probing = false;
@@ -157,7 +163,7 @@ impl App {
         st.attachments.probing = true;
         let (generation, weak, inbox) = (st.attachments.generation, w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
-            let size = client.file_size(row.1, is_html(&row.2));
+            let size = client.file_size(row.1, is_html(&visible(&row.2)));
             post(&inbox, &weak, Message::Probed { row, generation, size });
         });
     }
@@ -226,6 +232,7 @@ impl App {
         let Some((key, _client)) = App::begin(w, state, index) else { return };
         let path = cached_path(&state.borrow(), &key);
         if path.exists() {
+            App::mark_cached(w, state, &key, &path);
             state.borrow_mut().attachments.row(&key).status.clear();
             App::redraw_attachments(w, &state.borrow());
             App::open_file(w, state, &key, &path);
@@ -257,8 +264,7 @@ impl App {
         let (length, shell_delays, move_file) =
             (st.attachments.row(&key).length, st.attachments.shell.retry_delays.clone(), st.attachments.shell.move_file);
         let row = st.attachments.row(&key);
-        row.busy = true;
-        row.status.clear();
+        row.busy = true; // прежний итог остаётся до первого хода или результата (C# ставит только IsBusy)
         let job = Job { file_url: file_url(&st, key.1), row: key, ticket_url, kind };
         App::redraw_attachments(w, &st);
         drop(st);
@@ -289,7 +295,12 @@ impl App {
         let bytes = match result {
             Ok(bytes) => bytes,
             Err(failure) => {
+                if let Failure::Placing(n, _) = &failure {
+                    (row.length, row.size) = (Some(*n), human(*n));
+                }
                 row.status = match failure {
+                    Failure::Placing(_, e) if saving => format!("не сохранилось: {e}"),
+                    Failure::Placing(_, e) => format!("не записалось: {e}"),
                     Failure::Server(e) => format!("не скачалось: {}", intraservice::brief(&e)),
                     Failure::Disk(e) if saving => format!("не сохранилось: {e}"),
                     Failure::Disk(e) => format!("не записалось: {e}"),
@@ -321,6 +332,21 @@ impl App {
         if !saving && attributes.is_ok() {
             App::open_file(w, state, &job.row, &path);
         }
+    }
+
+    /// Лежащий в папке файл без пометки «из интернета» (прежний запуск кончился между подменой и пометкой): пометить до
+    /// открытия. ponytail: пометка — на потоке окна и на готовом файле (C# — на временном до подмены): между подменой и
+    /// пометкой файл стоит под настоящим именем без неё; следующее «Открыть» это чинит.
+    fn mark_cached(w: &MainWindow, state: &Rc<RefCell<State>>, key: &RowKey, path: &Path) {
+        let st = state.borrow();
+        let sh = &st.attachments.shell;
+        if !sh.marks_matter || (sh.is_marked)(path) {
+            return;
+        }
+        let ticket_url = st.board.find(&w.get_selected_key()).map(|t| t.url.clone()).unwrap_or_default();
+        let _ = set_readonly(path, false);
+        (sh.mark)(path, &ticket_url, &file_url(&st, key.1));
+        let _ = set_readonly(path, true);
     }
 
     /// Открыть вложение из папки временных или, если Windows его запустит, только показать в папке (`OpenAttachment`).
@@ -374,8 +400,9 @@ fn download(
     }
     for attempt in 0.. {
         let tmp = disk::file_temp(target);
-        let result = download_once(client, row, &tmp, length, said)
-            .and_then(|bytes| disk::move_into_place(&tmp, target, move_file, &|| false).map(|()| bytes).map_err(disk_error));
+        let result = download_once(client, row, &tmp, length, said).and_then(|bytes| {
+            disk::move_into_place(&tmp, target, move_file, &|| false).map(|()| bytes).map_err(|e| Failure::Placing(bytes, e.to_string()))
+        });
         let Err(Failure::Server(error)) = &result else {
             if result.is_err() {
                 let _ = fs::remove_file(&tmp);
@@ -415,7 +442,7 @@ fn download_once(
         }
     };
     let done = client
-        .download_file(row.1, &mut out, &mut progress, &|| false, u64::MAX, is_html(&row.2))
+        .download_file(row.1, &mut out, &mut progress, &|| false, u64::MAX, is_html(&visible(&row.2)))
         .map_err(|e| Failure::Disk(e.to_string()))?;
     if done.error.is_empty() { Ok(done.bytes) } else { Err(Failure::Server(done.error)) }
 }
