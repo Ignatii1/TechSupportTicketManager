@@ -788,16 +788,34 @@ fn a_read_that_began_before_the_selection_changed_back_does_not_start_the_probe(
 
 fn an_apply_while_the_panel_reads_does_not_start_the_probe(jobs: &Jobs) {
     // C# `LookupPanel`: проба идёт после своего чтения. Сохранили настройки, пока тихое чтение панели ещё идёт, — размеры до
-    // его ответа не спрашиваются (мутант `delete !` в apply.rs:106 жил: проверки этого не было). На нынешнем коде проверка
-    // зелёная — она держит мутанта, не ошибку
+    // ответа чтения не спрашиваются (мутант `delete !` в apply.rs:106 жил: проверки этого не было). На нынешнем коде проверка
+    // зелёная — она держит мутанта, не ошибку. Чтение, начатое применением (история), держится на сервере: законной пробы после
+    // его ответа ещё нет, а мутантова ушла бы при применении; «не спросили» — после круга до сервера и обратно (`fence`), а не
+    // гонки с ответом, после которого проба законна
     let (env, gate, _release) = held_read_of_a("apply-reads", jobs);
+    let life = Gate::new();
+    let _life = Release(life.clone());
+    env.server.with(|w| {
+        w.life_holds.insert(7101, life.clone());
+        w.lives.insert(
+            7101,
+            format!(
+                r#"{{"TaskLifetimes":[{{"Date":"{COMMENT_AT}","Editor":"Сидоров С.","EditorId":9,"Comments":"Вопрос про применение"}}],"Paginator":{{"Page":1,"PageCount":1}}}}"#
+            ),
+        );
+    });
     env.select(7101);
     env.until("чтение карточки 7101 дошло до сервера и ждёт", || gate.arrived());
     env.apply(|s| s.wip_limit = 9);
-    env.until("настройки применены: история прочитана заново, своим чтением", || {
-        env.server.count("/api/tasklifetime") >= 1
+    env.until("чтение истории, начатое применением, дошло до сервера и ждёт", || {
+        life.arrived()
     });
+    env.server.fence();
     assert_eq!(env.server.all_file_requests(), 0, "пока чтение панели не ответило, размеры не спрашиваются: {}", env.dump());
+    life.open();
+    env.until("переписка, прочитанная применением, в панели", || {
+        env.app.window.get_conversation().contains("Вопрос про применение")
+    });
     gate.open();
     env.until("размер a.bin в панели", || env.size_of("a.bin") == "100 Б");
 }
@@ -887,6 +905,115 @@ fn a_cached_file_that_cannot_be_marked_opens_with_the_note(jobs: &Jobs) {
 }
 
 // =====================================================================================================================
+// Карточка Б1-8: пробелы из проверки тестов раунда Б1
+// =====================================================================================================================
+
+const NOT_FOUND_JSON: &str = r#"{"Message":"file not found"}"#;
+const UNAVAILABLE_JSON: &str = r#"{"Message":"Service Unavailable"}"#;
+
+fn a_two_line_not_found_is_one_line_in_the_row(jobs: &Jobs) {
+    // PanelCheck ~163-164 и BoardServer.cs ~338: сервер отвечает 404 с `{"Message":"file not found"}` — ошибка клиента из двух
+    // строк, в строке панели — одна: фраза и первая строка ответа через « — » (`Brief`)
+    let env = board("brief-404", jobs, images());
+    lost(&env, &[900103]);
+    env.select(7101);
+    env.open_file("акт.pdf");
+    env.until("итог «не скачалось»", || {
+        env.status_of("акт.pдf".replace('д', "d").as_str()).starts_with("не скачалось: ") && !env.busy_of("акт.pdf")
+    });
+    assert_eq!(env.status_of("акт.pdf"), format!("не скачалось: файл не найден (HTTP 404) — {NOT_FOUND_JSON}"), "{}", env.dump());
+}
+
+fn the_final_failure_after_the_retries_is_one_line_with_the_servers_words(jobs: &Jobs) {
+    // BoardServer.cs ~274: 503 с `{"Message":"Service Unavailable"}`; три повтора, итог — одной строкой
+    let env = board("brief-503", jobs, vec![file(900151, "сбой.txt", bytes(40, 12))]);
+    env.server.with(|w| w.files.get_mut(&900151).unwrap().fails = 9);
+    env.select(7101);
+    env.open_file("сбой.txt");
+    env.until("итог «не скачалось»", || {
+        env.status_of("сбой.txt").starts_with("не скачалось: ") && !env.busy_of("сбой.txt")
+    });
+    assert_eq!(env.status_of("сбой.txt"), format!("не скачалось: ошибка сервера (HTTP 503) — {UNAVAILABLE_JSON}"), "{}", env.dump());
+}
+
+fn the_retry_note_is_one_line_with_the_servers_words(jobs: &Jobs) {
+    // C# 220: «повторяю: {Brief}» — фраза с кодом и первая строка ответа сервера, одной строкой
+    let env = Env::open(
+        "brief-retry",
+        jobs,
+        Opts {
+            cards: vec![card(7101, vec![file(900151, "сбой.txt", bytes(40, 12))])],
+            retry_delays: vec![Duration::from_millis(600); 3],
+            ..Opts::default()
+        },
+    );
+    env.server.with(|w| w.files.get_mut(&900151).unwrap().fails = 1);
+    env.select(7101);
+    env.open_file("сбой.txt");
+    env.until("строка «повторяю: …»", || env.status_of("сбой.txt").starts_with("повторяю: "));
+    assert_eq!(env.status_of("сбой.txt"), format!("повторяю: ошибка сервера (HTTP 503) — {UNAVAILABLE_JSON}"), "{}", env.dump());
+    opened(&env, 1, "сбой.txt");
+}
+
+fn a_reselect_while_the_probe_is_held_asks_no_second_time(jobs: &Jobs) {
+    // C# MainWindow.xaml.cs ~81-85: тот же выбор ничего не запускает. Ответ на пробу a.bin держится на сервере, выбор повторён,
+    // прошла двойная пауза панели — второго запроса размера нет (одна цепочка проб на строку); отпустили — размер и всё
+    let (env, release) = held_probe_of_a("probe-held-reselect", jobs, false);
+    env.select(7101);
+    env.settle(PANEL_PAUSE * 2);
+    assert_eq!(env.server.file_requests(900201, true), 1, "пока ответ держится, второго запроса размера нет: {}", env.dump());
+    release.0.open();
+    env.until("размер a.bin в панели", || env.size_of("a.bin") == "100 Б");
+    env.settle(PANEL_PAUSE);
+    assert_eq!(env.server.file_requests(900201, true), 1, "и после ответа файл спрошен один раз: {}", env.dump());
+}
+
+fn a_sync_while_the_probe_is_held_asks_no_second_time(jobs: &Jobs) {
+    // то же с ⟳: его ответ при идущей пробе (`probing`) новую не начинает
+    let (env, release) = held_probe_of_a("probe-held-sync", jobs, false);
+    env.app.window.invoke_sync();
+    assert!(env.app.window.get_syncing(), "«обновляю…» пошло");
+    env.until("ответ ⟳ лёг в панель: «обновляю…» кончилось", || !env.app.window.get_syncing());
+    env.settle(PANEL_PAUSE * 2);
+    assert_eq!(env.server.file_requests(900201, true), 1, "пока ответ держится, второго запроса размера нет: {}", env.dump());
+    release.0.open();
+    env.until("размер a.bin в панели", || env.size_of("a.bin") == "100 Б");
+    env.settle(PANEL_PAUSE);
+    assert_eq!(env.server.file_requests(900201, true), 1, "и после ответа файл спрошен один раз: {}", env.dump());
+}
+
+fn a_reselect_while_the_quiet_read_is_held_reads_nothing_again(jobs: &Jobs) {
+    // C# MainWindow.xaml.cs ~81-85: `IsSelected = true` у выбранной ничего не поднимает — `LookupPanel` не зовётся. Тихое чтение
+    // карточки держится на сервере; выбор повторён и прошла двойная пауза — ни второго `/api/task`, ни `/api/tasklifetime`
+    let (env, gate, _release) = held_read_of_a("reselect-read", jobs);
+    env.select(7101);
+    env.until("чтение карточки 7101 дошло до сервера и ждёт", || gate.arrived());
+    env.select(7101);
+    env.settle(PANEL_PAUSE * 2);
+    assert_eq!(env.server.count("/api/task/7101"), 1, "карточка не читается второй раз: {}", env.dump());
+    assert_eq!(env.server.count("/api/tasklifetime"), 0, "история не читается, пока первое чтение идёт: {}", env.dump());
+    gate.open();
+    env.until("размер a.bin в панели", || env.size_of("a.bin") == "100 Б");
+    assert_eq!(env.server.count("/api/task/7101"), 1, "{}", env.dump());
+    assert_eq!(env.server.count("/api/tasklifetime"), 1, "историю читало одно чтение: {}", env.dump());
+}
+
+fn f5_that_changes_no_files_does_not_start_the_probe_before_the_pause(jobs: &Jobs) {
+    // C# MainViewModel.cs ~414-419: размеры без паузы — только когда у открытой карточки сменились вложения; иначе единственный
+    // путь — выбор: пауза, потом проба. Тихое чтение ушедшей A держится, выбрали B, F5 ответил, файлы B те же — запрос размера
+    // файла B не раньше паузы панели
+    let (env, gate, _release) = held_read_of_a("f5-same-files", jobs);
+    env.select(7101);
+    env.until("чтение карточки 7101 дошло до сервера и ждёт", || gate.arrived());
+    let at = Instant::now();
+    env.select(7102);
+    env.app.window.invoke_refresh_all();
+    env.until("размер b.bin в панели", || env.size_of("b.bin") == "60 Б");
+    assert_eq!(env.server.count("/api/task/7102"), 1, "F5 прочитал карточку B, и тихое чтение её не повторяет: {}", env.dump());
+    first_range_waits_for_the_pause(&env, 900202, at);
+}
+
+// =====================================================================================================================
 
 #[test]
 fn the_panel_shows_attachments_and_opens_them_like_the_csharp_app() {
@@ -952,6 +1079,13 @@ fn the_panel_shows_attachments_and_opens_them_like_the_csharp_app() {
         ("Б1-7 (6б). подмена не удалась — размер показан", a_download_whose_move_fails_still_shows_the_downloaded_size),
         ("Б1-7 (7). лежащий без пометки метится до открытия", a_cached_file_without_the_mark_is_marked_before_it_opens),
         ("Б1-7 (7). не легла пометка — открыт с оговоркой", a_cached_file_that_cannot_be_marked_opens_with_the_note),
+        ("Б1-8 (1). 404: одна строка со словами сервера", a_two_line_not_found_is_one_line_in_the_row),
+        ("Б1-8 (1). итог после повторов: одна строка", the_final_failure_after_the_retries_is_one_line_with_the_servers_words),
+        ("Б1-8 (1). «повторяю: …» одной строкой со словами сервера", the_retry_note_is_one_line_with_the_servers_words),
+        ("Б1-8 (2а). повторный выбор при held-пробе", a_reselect_while_the_probe_is_held_asks_no_second_time),
+        ("Б1-8 (2б). ⟳ при held-пробе", a_sync_while_the_probe_is_held_asks_no_second_time),
+        ("Б1-8 (2в). повторный выбор при held-чтении", a_reselect_while_the_quiet_read_is_held_reads_nothing_again),
+        ("Б1-8 (3а). F5 без новых файлов — проба после паузы", f5_that_changes_no_files_does_not_start_the_probe_before_the_pause),
     ];
     let mut failed = Vec::new();
     for (what, check) in sections {

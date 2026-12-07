@@ -240,6 +240,20 @@ fn without_an_api_open_and_save_say_where_to_set_it_up(jobs: &Jobs) {
     assert!(env.rec.opened.borrow().is_empty() && env.server.paths().is_empty(), "ни открытия, ни запросов: {}", env.dump());
 }
 
+fn without_an_api_a_cached_file_is_not_opened_either(jobs: &Jobs) {
+    // C# MainViewModel.Attachments.cs ~189 (`_intraservice is null` — до всего, и до папки временных), PanelCheck ~406-414: файл
+    // лежит в папке с прошлого запуска, API не настроен — «Открыть» всё равно говорит, куда идти, и ничего не открывает
+    let env = Env::open("no-api-cached", jobs, Opts { cards: vec![card(7101, images())], no_client: true, ..Opts::default() });
+    let earlier = env.cached(7101, 900101, "экран.png");
+    fs::create_dir_all(earlier.parent().unwrap()).unwrap();
+    fs::write(&earlier, bytes(3000, 1)).unwrap();
+    env.select(7101);
+    env.open_file("экран.png");
+    env.until("строка «API не настроен» после «Открыть»", || env.status_of("экран.png") == NO_API);
+    assert!(env.rec.opened.borrow().is_empty() && env.rec.shown.borrow().is_empty(), "лежащий файл не открыт: {}", env.dump());
+    assert!(env.server.paths().is_empty(), "и запросов нет: {}", env.dump());
+}
+
 fn on_a_read_only_board_open_and_save_refuse_and_write_nothing(jobs: &Jobs) {
     // отличие (а): доска не своя (`store` нет) — «Открыть» и «Сохранить…» отказывают этим текстом; ни запросов, ни файлов
     let env = Env::open("read-only", jobs, Opts { cards: vec![card(7101, images())], read_only: true, ..Opts::default() });
@@ -508,6 +522,7 @@ fn the_panel_saves_attachments_and_follows_the_card_like_the_csharp_app() {
         ("пометка (Windows): не легла — сказано", on_windows_a_save_that_could_not_be_marked_says_so),
         ("пометка (не Windows): не легла — молча", off_windows_a_save_that_could_not_be_marked_says_nothing),
         ("без API — куда идти настраивать", without_an_api_open_and_save_say_where_to_set_it_up),
+        ("без API — лежащий файл тоже не открывается", without_an_api_a_cached_file_is_not_opened_either),
         ("только чтение — отказ, ничего не записано", on_a_read_only_board_open_and_save_refuse_and_write_nothing),
         ("13. та же учётная запись — ничего заново", a_save_of_the_same_account_asks_nothing_again),
         ("13. другая учётная запись — заново, занятая строка та же", a_changed_account_forgets_the_sizes_but_keeps_the_busy_row),

@@ -494,6 +494,8 @@ fn the_board_window() {
     app.window.invoke_select(id('d').into());
     pump_until(&jobs, || reads(70119) == d_reads + 1 && !app.fresh(&id('d')));
     assert_eq!((reads(702180), reads(702190)), (a_reads, c_reads), "прежние выборы не в счёт");
+    // «откроют снова» — как у C#: выбор той же карточки ничего не меняет (MainWindow.xaml.cs ~81-85), поэтому уйти на другую и вернуться
+    app.window.invoke_select(id('a').into());
     app.window.invoke_select(id('d').into());
     pump_until(&jobs, || reads(70119) == d_reads + 2 && !app.fresh(&id('d')));
     // выбрали — и тут же добавили карточку окном (выбрана новая, без номера): прежняя не читается

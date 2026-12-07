@@ -115,6 +115,8 @@ pub struct World {
     pub list: Vec<(i32, String, String)>,
     /// Чтение карточки `/api/task/{номер}` отвечает, когда его отпустят (ближайшее одно).
     pub card_holds: HashMap<i32, Arc<Gate>>,
+    /// Ответ про историю `/api/tasklifetime?taskid={номер}` ждёт, пока его отпустят (ближайший один).
+    pub life_holds: HashMap<i32, Arc<Gate>>,
     /// Что находит поиск по словам (`search=`): (номер, название); пусто — ничего.
     pub found: Vec<(i32, String)>,
 }
@@ -165,6 +167,15 @@ impl Server {
     /// Все запросы с этим путём дописаны сервером.
     pub fn finished(&self, prefix: &str) -> bool {
         self.log.lock().unwrap().iter().filter(|r| r.path.starts_with(prefix)).all(|r| r.finished)
+    }
+    /// Круг до сервера и обратно по новому соединению (ответ 404 без тела): запросы, что потоки окна отправили до этого вызова,
+    /// успели дойти — «ничего не спросили» после него честнее, чем после паузы по часам.
+    pub fn fence(&self) {
+        let host = self.url.trim_start_matches("http://");
+        let mut s = TcpStream::connect(host).unwrap();
+        s.write_all(format!("GET /api/fence HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+        let mut answer = Vec::new();
+        let _ = s.read_to_end(&mut answer);
     }
     pub fn paths(&self) -> Vec<String> {
         self.log.lock().unwrap().iter().map(|r| format!("{}{}", r.path, if r.range { " [Range]" } else { "" })).collect()
@@ -263,11 +274,14 @@ fn answer_file(s: &mut TcpStream, world: &Mutex<World>, id: i32, range: bool) {
     if range && let Some(gate) = &plan.hold {
         gate.held();
     }
+    // тела ошибок — как у `BoardServer.cs` (~274, ~338): json с `Message`, двустрочная ошибка клиента (`brief` склеивает её в строку)
     if plan.missing {
-        return send(s, 404, &[("Content-Type", "application/json".into())], Some(0), b"");
+        let body = r#"{"Message":"file not found"}"#;
+        return send(s, 404, &[("Content-Type", "application/json".into())], Some(body.len()), body.as_bytes());
     }
     if let Some(code) = plan.fail {
-        return send(s, code, &[("Content-Type", "application/json".into())], Some(0), b"");
+        let body = format!(r#"{{"Message":"{}"}}"#, reason(code));
+        return send(s, code, &[("Content-Type", "application/json".into())], Some(body.len()), body.as_bytes());
     }
     if range && !plan.no_length {
         if plan.body.is_empty() {
@@ -314,6 +328,10 @@ fn handle(mut s: TcpStream, server: &Server) {
         "/api/user?getcurrentuserinfo=true" => json(&mut s, USER),
         "/api/taskstatus" => json(&mut s, STATUSES),
         p if p.starts_with("/api/tasklifetime?") => {
+            let hold = world.lock().unwrap().life_holds.remove(&id_after(p, "taskid="));
+            if let Some(gate) = hold {
+                gate.held();
+            }
             let body = world.lock().unwrap().lives.get(&id_after(p, "taskid=")).cloned().unwrap_or_else(|| NO_LIFE.to_string());
             json(&mut s, &body)
         }
@@ -654,6 +672,10 @@ impl Env {
                 let r = rec.clone();
                 Rc::new(move |p, ticket, file| {
                     r.marks.borrow_mut().push((p.to_path_buf(), ticket.to_string(), file.to_string()));
+                    // как Windows: поток `:Zone.Identifier` в файл «только для чтения» не пишется — пометка не ложится
+                    if Env::read_only(p) {
+                        return false;
+                    }
                     if r.mark_result.get() && r.mark_sets_marked.get() {
                         r.marked.set(true);
                     }

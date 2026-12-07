@@ -1064,6 +1064,22 @@ fn a_416_names_the_total_in_its_content_range_and_without_it_there_is_no_length(
 }
 
 #[test]
+fn a_416_with_an_html_content_type_is_a_size_not_a_login_page() {
+    // IIS шлёт 416 с `Content-Type: text/html`: ответ на диапазон, а не страница входа вместо не-html файла — размер из
+    // Content-Range (C# `DownloadFileAsync(rangeTo: 0)`: 416 разбирается раньше страницы)
+    let server = fake(vec![
+        (1, reply(416, &[("Content-Type", "text/html; charset=utf-8"), ("Content-Range", "bytes */4096")], b"")),
+        (2, reply(416, &[("Content-Type", "text/html"), ("Content-Range", "bytes */0")], b"")),
+    ]);
+    let c = client(&server.url);
+    assert_eq!(c.file_size(1, false), Ok(Some(4096)), "416 + text/html: размер из Content-Range");
+    assert_eq!(c.file_size(2, false), Ok(Some(0)), "пустой файл: 416 + text/html — размер 0");
+    // а 200 с text/html у не-html вложения — по-прежнему страница
+    let page = fake(vec![(3, reply(200, &[("Content-Type", "text/html")], b"<html></html>"))]);
+    assert!(client(&page.url).file_size(3, false).unwrap_err().starts_with("сервер вернул страницу вместо файла"));
+}
+
+#[test]
 fn a_server_that_ignores_range_answers_200_and_its_length_is_the_size_without_reading_the_body() {
     // C# 9968: сервер без Range отдаёт файл целиком — длина из Content-Length; тела проба не читает: сервер обещает 200000
     // байт, шлёт 10 и молчит, — прочти проба тело, вышла бы ошибка «файл перестал приходить»

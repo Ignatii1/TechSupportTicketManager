@@ -122,6 +122,117 @@ fn the_card_menu_markup_has_csharps_items_in_order_calling_the_right_callbacks()
     assert_eq!(drawn_card_menu(), expected, "меню карточки: пункты и разделители как в MainWindow.xaml, у каждого свой вызов");
 }
 
+// ---------- проводка: меню и кнопки строк доходят до окна ----------
+
+fn board_source() -> String {
+    fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap()
+}
+
+/// Тело компонента: от `{` после заголовка (`component Column inherits`) до парной `}`.
+fn component_body<'a>(source: &'a str, header: &str) -> &'a str {
+    let at = source.find(header).unwrap_or_else(|| panic!("в board.slint нет «{header}»"));
+    let open = at + source[at..].find('{').expect("у компонента есть тело");
+    &source[open..=close_of(source, open)]
+}
+
+/// Блок элемента `Имя { … }` внутри тела (`for card in …: Card { … }` — перед именем «: »).
+fn element<'a>(body: &'a str, name: &str) -> &'a str {
+    let marker = format!(": {name} {{");
+    let at = body.find(&marker).unwrap_or_else(|| panic!("нет элемента «{name}»"));
+    let open = at + marker.len() - 1;
+    &body[open..=close_of(body, open)]
+}
+
+/// Обработчик `имя(параметры) => { … }` в блоке: (параметры без пробелов, тело без пробелов, `root.`, конечной «;»).
+fn handler(block: &str, name: &str) -> Option<(String, String)> {
+    let mut from = 0;
+    while let Some(i) = block[from..].find(name).map(|o| from + o) {
+        from = i + name.len();
+        if !block[..i].chars().last().is_some_and(char::is_whitespace) {
+            continue;
+        }
+        let rest = &block[from..];
+        let (params, after) = match rest.strip_prefix('(') {
+            Some(r) => {
+                let end = r.find(')')?;
+                (r[..end].replace(' ', ""), &r[end + 1..])
+            }
+            None => (String::new(), rest),
+        };
+        if let Some(b) = after.trim_start().strip_prefix("=>").map(str::trim_start).filter(|b| b.starts_with('{')) {
+            let call = b[1..close_of(b, 0)].trim().trim_end_matches(';').replace(' ', "").replace("root.", "");
+            return Some((params, call));
+        }
+    }
+    None
+}
+
+/// Каждый обработчик из `names` в блоке зовёт одноимённый обратный вызов с теми же параметрами; список несошедшегося.
+fn forwards(block: &str, names: &[&str]) -> Vec<String> {
+    names
+        .iter()
+        .filter_map(|name| match handler(block, name) {
+            Some((params, call)) if call == format!("{name}({params})") => None,
+            Some((params, call)) => Some(format!("{name}({params}) зовёт «{call}», а должен {name}({params})")),
+            None => Some(format!("{name}: обработчика нет")),
+        })
+        .collect()
+}
+
+#[test]
+fn the_column_hands_the_card_menu_to_its_own_callbacks() {
+    // Column { Card { move-to(column) => … } }: каждый пункт меню карточки доходит до одноимённого вызова колонки
+    let source = board_source();
+    let card = element(component_body(&source, "component Column inherits"), "Card");
+    let wrong = forwards(card, &["move-to", "open-link", "copy-link", "sync", "delete-card"]);
+    assert!(wrong.is_empty(), "Card в Column не доводит пункты меню до колонки: {wrong:#?}");
+}
+
+#[test]
+fn the_window_hands_the_column_calls_to_its_own_callbacks() {
+    // MainWindow { Column { … } }: те же пять — до одноимённых вызовов окна
+    let source = board_source();
+    let column = element(component_body(&source, "export component MainWindow inherits"), "Column");
+    let wrong = forwards(column, &["move-to", "open-link", "copy-link", "sync", "delete-card"]);
+    assert!(wrong.is_empty(), "Column в MainWindow не доводит вызовы до окна: {wrong:#?}");
+}
+
+#[test]
+fn the_panel_hands_its_calls_to_the_window_by_the_same_names() {
+    // MainWindow { Panel { … } }: имена и параметры вызовов панели — те же у окна (в том числе вложения)
+    let source = board_source();
+    let panel = element(component_body(&source, "export component MainWindow inherits"), "Panel");
+    let names = [
+        "edit-title",
+        "edit-url",
+        "edit-description",
+        "move-to",
+        "set-priority",
+        "sync",
+        "open-link",
+        "add-note",
+        "delete-note",
+        "delete-card",
+        "open-attachment",
+        "save-attachment",
+    ];
+    let wrong = forwards(panel, &names);
+    assert!(wrong.is_empty(), "Panel в MainWindow не доводит вызовы до окна: {wrong:#?}");
+}
+
+#[test]
+fn the_attachment_row_buttons_call_their_own_callbacks_with_the_row_number() {
+    // Panel: «Открыть» → open-attachment(i), «Сохранить…» → save-attachment(i); i — номер строки в `for a[i] in …`
+    let source = board_source();
+    let panel = component_body(&source, "component Panel inherits");
+    assert!(panel.contains("for a[i] in root.attachments"), "строки вложений нумеруются как i");
+    for (title, call) in [("Открыть", "open-attachment(i)"), ("Сохранить…", "save-attachment(i)")] {
+        let at = panel.find(&format!("text: \"{title}\";")).unwrap_or_else(|| panic!("в панели нет кнопки «{title}»"));
+        let (_, got) = handler(&panel[at..], "clicked").expect("у кнопки есть clicked");
+        assert_eq!(got, call, "кнопка «{title}» в строке вложения");
+    }
+}
+
 // ---------- окно ----------
 
 const URL_A: &str = "  https://x/Task/View/5 ";
