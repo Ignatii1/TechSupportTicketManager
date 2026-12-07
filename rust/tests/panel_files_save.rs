@@ -474,6 +474,21 @@ fn a_copy_from_the_cache_keeps_the_previous_status_until_its_result(jobs: &Jobs)
     assert!(env.status_of("экран.png").starts_with("сохранено: "), "итог заменил её: {}", env.dump());
 }
 
+fn a_save_whose_move_fails_says_not_saved(jobs: &Jobs) {
+    // C# SaveAttachment ~168: IOException при подмене (`MoveWhenFreeAsync` в DownloadToAsync) — «не сохранилось: …», не
+    // «не записалось» (то — у «Открыть»); ни файла на месте, ни временного рядом
+    let env = board("save-move-fails", jobs, images());
+    env.select(7101);
+    REFUSE_MOVES.store(true, std::sync::atomic::Ordering::SeqCst);
+    env.save_file("смета.xlsx");
+    env.until("итог «не сохранилось»", || {
+        env.status_of("смета.xlsx").starts_with("не сохранилось: ") && !env.busy_of("смета.xlsx")
+    });
+    assert_eq!(env.status_of("смета.xlsx"), "не сохранилось: диск полон", "{}", env.dump());
+    assert!(!env.save_dir.join("смета.xlsx").exists(), "на месте файла нет: {}", env.dump());
+    assert!(env.temps(&env.save_dir).is_empty(), "временного рядом нет: {:?}", env.temps(&env.save_dir));
+}
+
 fn a_download_keeps_the_previous_status_until_its_progress_or_result(jobs: &Jobs) {
     // там же: прежнее «не скачалось: …» стоит до первого хода или итога скачивания
     let env = board("download-status", jobs, images());
@@ -533,6 +548,7 @@ fn the_panel_saves_attachments_and_follows_the_card_like_the_csharp_app() {
         ("Б1-7 (1). второй ⟳ при «обновляю…» ничего не читает", a_second_sync_while_the_first_runs_reads_nothing),
         ("Б1-7 (6а). копирование не стирает прежнюю строку", a_copy_from_the_cache_keeps_the_previous_status_until_its_result),
         ("Б1-7 (6а). скачивание не стирает прежнюю строку", a_download_keeps_the_previous_status_until_its_progress_or_result),
+        ("Б1-7 (6б). «Сохранить…»: подмена не удалась — «не сохранилось»", a_save_whose_move_fails_says_not_saved),
     ];
     let mut failed = Vec::new();
     for (what, check) in sections {

@@ -893,6 +893,21 @@ fn a_cached_file_without_the_mark_is_marked_before_it_opens(jobs: &Jobs) {
     assert_eq!(env.server.file_requests(900104, false), 0, "запроса файла нет: {}", env.dump());
 }
 
+fn off_windows_a_cached_file_is_not_marked(jobs: &Jobs) {
+    // пометка — только там, где она что-то значит (`marks_matter`, Windows): иначе лежащий файл открывается как есть
+    let o = Opts { cards: vec![card(7101, images()), card(7102, vec![])], marks_matter: false, ..Opts::default() };
+    let env = Env::open("cached-off-windows", jobs, o);
+    env.rec.marked.set(false);
+    let earlier = env.cached(7101, 900104, "отчёт.docx");
+    fs::create_dir_all(earlier.parent().unwrap()).unwrap();
+    fs::write(&earlier, bytes(7000, 4)).unwrap();
+    env.select(7101);
+    env.open_file("отчёт.docx");
+    opened(&env, 1, "отчёт.docx");
+    assert!(env.rec.marks.borrow().is_empty(), "не помечен: {}", env.dump());
+    assert_eq!(env.status_of("отчёт.docx"), "", "{}", env.dump());
+}
+
 fn a_cached_file_that_cannot_be_marked_opens_with_the_note(jobs: &Jobs) {
     // правило строки после пометки прежнее: не легла — открыт, и «без пометки» сказано; но пометку попробовали
     let (env, earlier) = left_unmarked_from_the_previous_run("cached-unmarkable", jobs);
@@ -1079,6 +1094,7 @@ fn the_panel_shows_attachments_and_opens_them_like_the_csharp_app() {
         ("Б1-7 (6б). подмена не удалась — размер показан", a_download_whose_move_fails_still_shows_the_downloaded_size),
         ("Б1-7 (7). лежащий без пометки метится до открытия", a_cached_file_without_the_mark_is_marked_before_it_opens),
         ("Б1-7 (7). не легла пометка — открыт с оговоркой", a_cached_file_that_cannot_be_marked_opens_with_the_note),
+        ("Б1-7 (7). не Windows — лежащий не метится", off_windows_a_cached_file_is_not_marked),
         ("Б1-8 (1). 404: одна строка со словами сервера", a_two_line_not_found_is_one_line_in_the_row),
         ("Б1-8 (1). итог после повторов: одна строка", the_final_failure_after_the_retries_is_one_line_with_the_servers_words),
         ("Б1-8 (1). «повторяю: …» одной строкой со словами сервера", the_retry_note_is_one_line_with_the_servers_words),
