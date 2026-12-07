@@ -994,6 +994,17 @@ impl App {
             App::open_card_url(&state, &w.get_selected_key());
         });
 
+        // «Копировать ссылку» (`CopyLink`): поле ссылки как есть — без обрезки и без адреса из настроек; пустое — ничего, и без слов
+        let (weak, state) = (self.window.as_weak(), self.state.clone());
+        self.window.on_copy_link(move || {
+            let Some(w) = weak.upgrade() else { return };
+            let st = state.borrow();
+            let Some(t) = st.board.find(&w.get_selected_key()) else { return };
+            if !t.url.trim().is_empty() {
+                let _ = (st.clipboard)(&t.url);
+            }
+        });
+
         let (capture, state, inbox, main) = (self.capture.as_weak(), self.state.clone(), self.inbox.clone(), self.window.as_weak());
         self.window.on_new_ticket(move || {
             if let Some(c) = capture.upgrade() {

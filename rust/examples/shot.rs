@@ -145,6 +145,21 @@ fn main() {
          06.11.2026 09:12 · Иванов И. И. · внутренний\nПроверить драйвер"
             .into(),
     );
+    // вложения в разных состояниях: размер узнан, качается, запускаемый показан в папке (имена выдуманы)
+    let row = |name: &str, size: &str, status: &str, busy: bool| ticketboard::AttachmentData {
+        name: name.into(),
+        size: size.into(),
+        status: status.into(),
+        busy,
+    };
+    app.window.set_attachments(
+        Rc::new(slint::VecModel::from(vec![
+            row("скриншот ошибки печати.png", "245 КБ", "", false),
+            row("журнал очереди печати за неделю.xlsx", "1,4 МБ", "скачиваю 40%", true),
+            row("драйвер.exe", "18 МБ", "такие файлы Windows запускает — TicketBoard их не открывает: файл показан в папке", false),
+        ]))
+        .into(),
+    );
     save(&window, size, &out.join("board-light.png"));
     app.window.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
     settle();

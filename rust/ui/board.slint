@@ -132,6 +132,13 @@ component Card inherits Rectangle {
     callback clicked;
     // двойной щелчок — заявка в браузере (`OnCardDoubleClick`); первый щелчок её уже выбрал
     callback double-clicked;
+    // меню по правой кнопке (`MainWindow.xaml`, ContextMenu карточки): пункты действуют на выбранную карточку, а правая кнопка её
+    // сначала выбирает (`OnCardRightClick`)
+    callback move-to(int);
+    callback open-link();
+    callback copy-link();
+    callback sync();
+    callback delete-card();
 
     border-radius: 8px;
     background: Theme.layer;
@@ -146,13 +153,75 @@ component Card inherits Rectangle {
         drag-image-offset-x: 24;
         drag-image-offset-y: 16;
 
-        TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                root.clicked();
+        // нажатие любой кнопки берёт TouchArea (и DragArea) — до самого меню правая кнопка не доходит: меню открывает она
+        menu := ContextMenuArea {
+            Menu {
+                MenuItem {
+                    title: "Во входящие";
+                    activated => {
+                        root.move-to(0);
+                    }
+                }
+                MenuItem {
+                    title: "В работу";
+                    activated => {
+                        root.move-to(1);
+                    }
+                }
+                MenuItem {
+                    title: "Ждёт ответа";
+                    activated => {
+                        root.move-to(2);
+                    }
+                }
+                MenuItem {
+                    title: "Готово";
+                    activated => {
+                        root.move-to(3);
+                    }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    title: "Открыть в Интрасервисе";
+                    activated => {
+                        root.open-link();
+                    }
+                }
+                MenuItem {
+                    title: "Копировать ссылку";
+                    activated => {
+                        root.copy-link();
+                    }
+                }
+                MenuItem {
+                    title: "Обновить из Интрасервиса";
+                    activated => {
+                        root.sync();
+                    }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    title: "Удалить";
+                    activated => {
+                        root.delete-card();
+                    }
+                }
             }
-            double-clicked => {
-                root.double-clicked();
+
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.clicked();
+                }
+                double-clicked => {
+                    root.double-clicked();
+                }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                        root.clicked();
+                        menu.show({ x: self.mouse-x, y: self.mouse-y });
+                    }
+                }
             }
         }
     }
@@ -267,6 +336,12 @@ component Column inherits Rectangle {
     callback open-card(string);
     callback dropped(data-transfer);
     callback hint-clicked();
+    // меню карточки — дальше окну
+    callback move-to(int);
+    callback open-link();
+    callback copy-link();
+    callback sync();
+    callback delete-card();
 
     border-radius: 8px;
     background: drop.has-drag ? Theme.accent-fill : Theme.column;
@@ -347,6 +422,21 @@ component Column inherits Rectangle {
                         }
                         double-clicked => {
                             root.open-card(card.key);
+                        }
+                        move-to(column) => {
+                            root.move-to(column);
+                        }
+                        open-link => {
+                            root.open-link();
+                        }
+                        copy-link => {
+                            root.copy-link();
+                        }
+                        sync => {
+                            root.sync();
+                        }
+                        delete-card => {
+                            root.delete-card();
                         }
                     }
                 }
@@ -715,15 +805,28 @@ component Panel inherits Rectangle {
             }
 
             // вложения; занятую строку кнопки не блокируют — щелчок по ней игнорирует Rust (как у C#)
-            if root.attachments.length > 0: Text {
-                text: "Вложения (" + root.attachments.length + ")";
-                font-size: 14px;
-                font-weight: 600;
-                color: Theme.text-primary;
+            // заголовок с числом — как у колонок («Входящие 3»)
+            if root.attachments.length > 0: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Text {
+                    text: "Вложения";
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                }
+
+                Text {
+                    text: root.attachments.length;
+                    font-size: 14px;
+                    color: Theme.text-tertiary;
+                }
             }
 
+            // строка и её состояние — одной группой: отступ снизу отделяет её от следующей
             for a[i] in root.attachments: VerticalLayout {
                 spacing: 2px;
+                padding-bottom: 4px;
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
@@ -731,6 +834,7 @@ component Panel inherits Rectangle {
                         font-size: 13px;
                         color: Theme.text-primary;
                         wrap: word-wrap;
+                        vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
 
@@ -1143,6 +1247,21 @@ export component MainWindow inherits Window {
                         }
                         open-card(key) => {
                             root.open-card(key);
+                        }
+                        move-to(column) => {
+                            root.move-to(column);
+                        }
+                        open-link => {
+                            root.open-link();
+                        }
+                        copy-link => {
+                            root.copy-link();
+                        }
+                        sync => {
+                            root.sync();
+                        }
+                        delete-card => {
+                            root.delete-card();
                         }
                         dropped(data) => {
                             root.drop-card(data, index);
