@@ -95,6 +95,11 @@ impl App {
         App::start_sync(&self.window, &self.state, &self.inbox, false)
     }
 
+    /// Заход автообновления идёт: его память у потока и вернётся, когда окно разберёт ответ (применит или отбросит).
+    pub fn auto_sync_running(&self) -> bool {
+        self.state.borrow().sync.memory.is_none()
+    }
+
     /// Куда показывать уведомление (проверки — вместо `notify::show`): true — показано.
     pub fn use_notify(&self, show: impl Fn(&Note) -> bool + 'static) {
         self.state.borrow_mut().sync.notify = Rc::new(show);

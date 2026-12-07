@@ -794,18 +794,15 @@ fn sync_pass_in_flight(tag: &str, jobs: &Jobs) -> (Env, Arc<Gate>) {
     (env, gate)
 }
 
-/// Ответ отпущен, окно применило (или отбросило) его: ждём, пока в очереди окна станет больше, чем было до отпускания (что
-/// накопилось раньше — от `apply` — не ответ захода), и выполняем очередь.
+/// Ответ отпущен, окно применило (или отбросило) его: ждём, пока память захода вернётся окну — её возвращает только разбор
+/// ответа. Не по очереди окна: в ней бывает и чужое (тогда проверки шли до ответа, а последняя падала — раз в 6 прогонов).
 #[track_caller]
 fn release_and_deliver(env: &Env, gate: &Gate) {
-    let before = env.jobs.lock().unwrap().len();
+    assert!(env.app.auto_sync_running(), "заход ждёт сервер");
     gate.release.store(true, SeqCst);
-    let limit = Instant::now() + Duration::from_secs(6);
-    while env.jobs.lock().unwrap().len() <= before {
-        assert!(Instant::now() < limit, "ответ потока не пришёл в очередь окна");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    until(&env.jobs, "ответ захода разобран окном", || true);
+    until(&env.jobs, "ответ захода разобран окном (память захода вернулась)", || {
+        !env.app.auto_sync_running()
+    });
 }
 
 fn a_sync_pass_is_dropped_when_the_account_changed(jobs: &Jobs) {
