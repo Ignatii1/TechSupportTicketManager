@@ -6,7 +6,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 ## Current state (2026-12-09)
 
 - **Stage Р, round В1 — the tray icon with the count, board keys and empty states, quick capture and the search list:
-  `rust-0.19.0`** (pre-release, exe SIZE bytes). The tray icon drawn at run time (C#'s glyph by the taskbar theme, the
+  `rust-0.19.0`** (pre-release, exe 14 388 224 bytes, +190 KB). The tray icon drawn at run time (C#'s glyph by the taskbar theme, the
   «Входящие» count, the overload dot) and C#'s tooltip; Ctrl+F, Esc (a panel field no longer closes the panel), «Заявок
   пока нет», «Входящих нет», ↗ on cards, «перегруз»; the hotkey toggles quick capture; the search list scrolls (it didn't),
   takes keys, waits 250 ms before reading and caches texts as C#. Reviews (parity, tests, correctness) and the lead's
