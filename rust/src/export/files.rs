@@ -159,13 +159,22 @@ impl Known {
 /// Что лежит в папках месяцев `shards` (и прямо в tickets): номер из `wanted` → файлы заявки, только по именам (`ScanNames`).
 /// Дубль заявки в чужом месяце так не найдётся.
 pub(super) fn scan_names(tickets_dir: &Path, wanted: &HashSet<i32>, shards: &[String]) -> HashMap<i32, Known> {
+    scan_names_checked(tickets_dir, wanted, shards).unwrap_or_default()
+}
+
+/// То же, но папка, которая есть и не читается, — `Err` (`FileInBase`: «проверить не удалось»); не папка и нет её — пропуск.
+pub(super) fn scan_names_checked(tickets_dir: &Path, wanted: &HashSet<i32>, shards: &[String]) -> Result<HashMap<i32, Known>, ()> {
     let mut map: HashMap<i32, Known> = HashMap::new();
     let mut seen = HashSet::new();
     let mut folders: Vec<(String, PathBuf)> =
         shards.iter().filter(|s| seen.insert(fold(s))).map(|s| (format!("{s}/"), tickets_dir.join(s))).collect();
     folders.push((String::new(), tickets_dir.to_path_buf()));
     for (prefix, folder) in folders {
-        let Ok(entries) = fs::read_dir(&folder) else { continue };
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(_) if folder.is_dir() => return Err(()),
+            Err(_) => continue,
+        };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if !entry.file_type().is_ok_and(|t| t.is_file()) {
@@ -181,19 +190,19 @@ pub(super) fn scan_names(tickets_dir: &Path, wanted: &HashSet<i32>, shards: &[St
             }
         }
     }
-    map
+    Ok(map)
 }
 
 /// То же, но по всем папкам tickets, вглубь: у карточки нет даты создания — месяц неизвестен (`ScanNames` без списка месяцев,
 /// `EnumerateFiles(…, AllDirectories)`). Путь — от tickets через «/».
-pub(super) fn scan_names_all(tickets_dir: &Path, wanted: &HashSet<i32>) -> HashMap<i32, Known> {
-    fn walk(folder: &Path, prefix: &str, wanted: &HashSet<i32>, map: &mut HashMap<i32, Known>) {
-        let Ok(entries) = fs::read_dir(folder) else { return };
+pub(super) fn scan_names_all(tickets_dir: &Path, wanted: &HashSet<i32>) -> Result<HashMap<i32, Known>, ()> {
+    fn walk(folder: &Path, prefix: &str, wanted: &HashSet<i32>, map: &mut HashMap<i32, Known>) -> Result<(), ()> {
+        let entries = fs::read_dir(folder).map_err(|_| ())?;
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Ok(kind) = entry.file_type() else { continue };
             if kind.is_dir() {
-                walk(&entry.path(), &format!("{prefix}{name}/"), wanted, map);
+                walk(&entry.path(), &format!("{prefix}{name}/"), wanted, map)?;
             } else if let Some(id) = kind.is_file().then(|| id_in_name(&name)).flatten().filter(|id| wanted.contains(id)) {
                 let known = map.entry(id).or_default();
                 let rel = format!("{prefix}{name}");
@@ -204,10 +213,11 @@ pub(super) fn scan_names_all(tickets_dir: &Path, wanted: &HashSet<i32>) -> HashM
                 }
             }
         }
+        Ok(())
     }
     let mut map = HashMap::new();
-    walk(tickets_dir, "", wanted, &mut map);
-    map
+    walk(tickets_dir, "", wanted, &mut map)?;
+    Ok(map)
 }
 
 pub(super) fn same_path(a: &str, b: &str) -> bool {

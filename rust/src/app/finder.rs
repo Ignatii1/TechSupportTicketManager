@@ -1498,7 +1498,7 @@ impl App {
         App::changed(w, state, timer, Scope::Board, &key);
         App::show_panel_in(w, &state.borrow(), true);
         if state.borrow().client.is_ok() {
-            App::sync_card(w, state, inbox, &key);
+            App::sync_card(w, state, inbox, &key, true);
         }
         App::show_finder_in(s, &state.borrow());
     }

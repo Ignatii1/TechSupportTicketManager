@@ -58,6 +58,8 @@ enum Message {
         card: Result<Box<intraservice::Task>, String>,
         life: Option<Result<intraservice::LifetimePage, String>>,
         mark: Mark,
+        /// Когда спросили: новее страница от «Обновить переписку» — эта её не затирает.
+        asked: Instant,
         /// Выбор, когда чтение началось: сменился — ответ пробу размеров не начинает.
         generation: u64,
     },
@@ -843,10 +845,12 @@ impl App {
             let Some(w) = weak.upgrade() else { return };
             let changed = App::select_key(&w, &state, &key);
             w.set_panel_open(true);
-            state.borrow_mut().conversations.select(&key);
+            // щелчок по выбранной карточке ничего не меняет: показанная переписка остаётся (`IsSelected = true` у выбранной)
+            if changed {
+                state.borrow_mut().conversations.select(&key);
+            }
             App::show_panel_in(&w, &state.borrow(), true);
             App::mark_seen(&w, &state, &timer); // выбрали — значит, смотрят: переписка, если уже на экране, прочитана
-            // щелчок по уже выбранной карточке ничего не начинает (`IsSelected = true` у выбранной — ни события, ни `LookupPanel`)
             if changed {
                 App::look_up(&w, &state, &inbox, &lookup, &key);
             }
@@ -1013,7 +1017,7 @@ impl App {
         self.window.on_sync(move || {
             let Some(w) = weak.upgrade() else { return };
             let key = w.get_selected_key().to_string();
-            App::sync_card(&w, &state, &inbox, &key);
+            App::sync_card(&w, &state, &inbox, &key, false);
         });
 
         let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
@@ -1164,7 +1168,7 @@ impl App {
             App::show_panel_in(&w, &state.borrow(), true);
             let numbered = state.borrow().board.find(&key).is_some_and(|t| t.intraservice_id.is_some());
             if numbered && state.borrow().client.is_ok() {
-                App::sync_card(&w, &state, &inbox, &key);
+                App::sync_card(&w, &state, &inbox, &key, true);
             }
         });
     }
@@ -1246,7 +1250,7 @@ impl App {
                 App::quiet_read_answered(w, state, timer, key, card, mark, life, client, by_person, asked)
             }
             Message::AutoSynced(r) => App::auto_synced(w, state, inbox, timer, *r),
-            Message::Synced { key, n, card, life, mark, .. } => App::synced(w, state, timer, key, n, card, life, mark),
+            Message::Synced { key, n, card, life, mark, asked, .. } => App::synced(w, state, timer, key, n, card, life, mark, asked),
             Message::Probed { row, generation, size } => App::probed(w, state, inbox, row, generation, size),
             Message::AttachmentStatus { row, text } => App::attachment_status(w, state, row, text),
             Message::Fetched { job, result } => App::fetched(w, state, job, result),

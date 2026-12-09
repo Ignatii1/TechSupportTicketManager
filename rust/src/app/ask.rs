@@ -26,6 +26,8 @@ pub(super) enum Answer {
 pub(super) struct Done {
     command: Command,
     key: String,
+    /// Номер заявки в миг нажатия: карточку могли убрать с доски, а строка в журнал нужна с номером (`#{n}`).
+    n: i32,
     /// Счётчик буфера в миг нажатия: сменился — кто-то скопировал своё.
     clipboard: u32,
     /// Сколько раз применяли настройки, когда началось: «кто я» с прежним сервером не запоминается.
@@ -113,6 +115,7 @@ impl Job {
             let (why, failure) = match r.errors.get(&self.n) {
                 Some(error) => (format!("{error}{notes}"), None),
                 // до заявки не дошли (папку базы не создать): причина — в итоге выгрузки, и в журнал (`CardCheck`: «подробности — в лог»)
+                // ponytail: сюда доходит только сбой папки базы; появится другой путь «не начато» в движке — решать по нему, не по `r.error`
                 None if !r.error.is_empty() => (format!("не выгружена: {}", r.error), Some(r.error.clone())),
                 None => ("не выгружена".to_string(), None),
             };
@@ -187,7 +190,7 @@ impl App {
                     (me, Answer::Text(text), failure)
                 }
             };
-            post(&inbox, &weak, Message::Base(Done { command, key, clipboard, generation, me, answer, failure }));
+            post(&inbox, &weak, Message::Base(Done { command, key, n, clipboard, generation, me, answer, failure }));
         });
     }
 
@@ -196,10 +199,8 @@ impl App {
     pub(super) fn base_done(w: &MainWindow, state: &Rc<RefCell<State>>, done: Done) {
         let message = {
             let mut st = state.borrow_mut();
-            if let Some(error) = &done.failure
-                && let Some(n) = st.board.find(&done.key).and_then(|t| t.intraservice_id)
-            {
-                log(&st, &format!("«В базу знаний» #{n}: {error}"));
+            if let Some(error) = &done.failure {
+                log(&st, &format!("«В базу знаний» #{}: {error}", done.n));
             }
             // настройки сохранили, пока шёл запрос, — «кто я» мог быть с прежнего сервера
             if st.me.is_none() && st.sync.generation == done.generation {

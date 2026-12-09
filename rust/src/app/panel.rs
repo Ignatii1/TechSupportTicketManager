@@ -190,12 +190,10 @@ impl App {
         force_card: bool,
     ) -> bool {
         let mut st = state.borrow_mut();
-        if st.store.is_none() {
-            return false;
-        }
         let Some(n) = st.board.find(key).and_then(|t| t.intraservice_id) else { return false };
         let Ok(client) = st.client.clone() else { return false };
-        let read_card = force_card || !st.fresh(key);
+        // доска только для чтения карточку не применяет — читается одна переписка, на показ
+        let read_card = st.store.is_some() && (force_card || !st.fresh(key));
         let read_life = st.conversations.fresh(key).is_none();
         if !read_card && !read_life {
             return false;
@@ -212,8 +210,10 @@ impl App {
         true
     }
 
-    /// ⟳ карточки (`SyncAsync`): номер и API есть — прочитать в потоке, «обновляю…» пока; ответ — `receive`.
-    pub(super) fn sync_card(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, key: &str) {
+    /// ⟳ карточки (`SyncAsync`): номер и API есть — прочитать в потоке, «обновляю…» пока; ответ — `receive`. `new_card` —
+    /// карточка только что добавлена (выбор сам грузит переписку, `LoadComments`): история читается, что бы ни сказала карточка;
+    /// у обычного ⟳ — только после удачного чтения карточки.
+    pub(super) fn sync_card(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, key: &str, new_card: bool) {
         let mut st = state.borrow_mut();
         let Some(t) = st.board.find(key) else { return };
         let message = match (t.intraservice_id, st.client.clone()) {
@@ -225,11 +225,11 @@ impl App {
                 }
                 let generation = st.attachments.generation();
                 let mark = st.mark_read(key);
-                let (weak, inbox, key) = (w.as_weak(), inbox.clone(), key.to_string());
+                let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.to_string(), Instant::now());
                 std::thread::spawn(move || {
                     let card = client.get_task(n).map(Box::new);
-                    let life = Some(client.get_lifetime_page(n, 1)); // история читается сама по себе (`LoadComments`), что бы ни сказала карточка
-                    post(&inbox, &weak, Message::Synced { key, n, card, life, mark, generation });
+                    let life = (new_card || card.is_ok()).then(|| client.get_lifetime_page(n, 1));
+                    post(&inbox, &weak, Message::Synced { key, n, card, life, mark, asked, generation });
                 });
                 "обновляю…".to_string()
             }
@@ -313,6 +313,7 @@ impl App {
         card: Result<Box<intraservice::Task>, String>,
         life: Option<Result<intraservice::LifetimePage, String>>,
         mark: Mark,
+        asked: Instant,
     ) {
         let applied = {
             let mut st = state.borrow_mut();
@@ -325,7 +326,8 @@ impl App {
             if w.get_selected_key() == key.as_str() {
                 st.sync_message = (key.clone(), message);
             }
-            if let Some(life) = &life {
+            // страница новее («Обновить переписку» ответила, пока шёл ⟳) — эту не берём
+            if let Some(life) = life.as_ref().filter(|_| !st.conversations.newer_than(&key, asked)) {
                 st.conversations.take(&key, life, w.get_selected_key() == key.as_str());
             }
             let writable = st.store.is_some();

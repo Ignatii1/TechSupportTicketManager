@@ -1,6 +1,6 @@
 //! «Спросить базу знаний»: запрос агенту и где файл заявки в базе (`KnowledgeAsk`, `KnowledgeExport.FileInBase`).
 
-use super::files::{TICKETS_FOLDER, is_ours, place_of, read_props, same_path, scan_names, scan_names_all};
+use super::files::{TICKETS_FOLDER, is_ours, place_of, read_props, same_path, scan_names_all, scan_names_checked};
 use super::table::read_date;
 use super::{mask, one_line};
 use crate::intraservice::{Date, Found};
@@ -133,10 +133,11 @@ pub fn file_in_base(dir: &Path, row: &Found) -> (String, Place) {
     }
     let wanted = HashSet::from([row.id]);
     // даты создания нет — месяц неизвестен, файл ищется во всех папках (дольше, но это редкость)
-    let known = match row.created {
-        Some(_) => scan_names(&tickets_dir, &wanted, &[shard]),
+    let scanned = match row.created {
+        Some(_) => scan_names_checked(&tickets_dir, &wanted, &[shard]),
         None => scan_names_all(&tickets_dir, &wanted),
     };
+    let Ok(known) = scanned else { return (in_base(&rel), Place::Unknown) };
     let found = known
         .get(&row.id)
         .into_iter()
