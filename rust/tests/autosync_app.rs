@@ -1659,9 +1659,9 @@ fn a_read_only_board_leaves_the_folder_byte_identical_even_with_stale_files_of_a
 }
 
 fn a_read_only_board_reads_the_settings_it_does_not_write(jobs: &Jobs) {
-    // читает настоящие настройки (адрес, логин, пароль → «Проверить подключение» есть), а не значения по умолчанию
+    // читает настоящие настройки (адрес из файла), а не значения по умолчанию; свойство окна `can-check` ушло (его никто не читал)
     let env = Env::open("ro-reads", jobs, Opts { read_only: true, ..Opts::default() });
-    assert!(env.app.window.get_can_check(), "адрес, логин и пароль из settings.json прочитаны");
+    assert_eq!(env.app.base_url(), env.url, "адрес из settings.json прочитан, а не значение по умолчанию");
     // испорчен — доска говорит об этом и файл не затирает
     let env = Env::open("ro-corrupt", jobs, Opts { settings: Some("{ \"WipLimit\": ".into()), read_only: true, ..Opts::default() });
     let notice = env.app.window.get_notice().to_string();

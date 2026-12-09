@@ -831,6 +831,108 @@ fn copy_takes_every_recently_read_text_from_the_cache(jobs: &Jobs) {
     assert!(e.message().starts_with("В буфере обмена — заявок: 2"), "в буфере обе: {}", e.message());
 }
 
+// ---------- порядок выбора и кэш после «Копировать» (карточка В1-5; `SearchViewModel.cs:696-705`) ----------
+
+/// Просмотр не читает сам (пауза в минуту): ответы сервера — только от «Копировать».
+fn quiet(e: &Env) {
+    e.app.use_preview_delay(Duration::from_secs(60));
+}
+
+/// Ctrl+A оставляет прежних выбранных первыми, добавленные идут за ними по порядку списка (WPF `SelectAll`): 5, 2 и все —
+/// [5, 2, 0, 1, 3, 4]; «Копировать» кладёт тексты в этом порядке; снятие последней — просмотр на последней из оставшихся
+/// (`rows.LastOrDefault()`), то есть на 3.
+fn ctrl_a_keeps_the_order_of_picking(jobs: &Jobs) {
+    let e = env("all-order", jobs);
+    e.world.rows.store(6, Ordering::SeqCst);
+    e.find();
+    quiet(&e);
+    e.app.finder.invoke_pick(5, true, false);
+    e.app.finder.invoke_pick(2, true, false);
+    e.app.finder.invoke_list_key("all".into(), false);
+    let order = [5, 2, 0, 1, 3, 4];
+    let want: Vec<String> = order.iter().map(|i| plain(&e.agent_text(900 + i))).collect();
+    e.app.finder.invoke_copy();
+    e.wait("текст в буфере", || !e.clip.borrow().is_empty());
+    assert_eq!(plain(&e.clip.borrow()[0]), want.join("\n\n"), "тексты в буфере — в порядке выбора 5, 2, затем остальные по списку");
+}
+
+/// То же выбор (5, 2, Ctrl+A), без «Копировать»: снять строку 4 Ctrl+щелчком — просмотр на последней из оставшихся в порядке
+/// выбора, то есть на 3 (`rows.LastOrDefault()`), а не на 5 — последней по списку.
+fn after_ctrl_a_the_preview_goes_to_the_last_of_the_order(jobs: &Jobs) {
+    let e = env("all-order-preview", jobs);
+    e.world.rows.store(6, Ordering::SeqCst);
+    e.find();
+    quiet(&e);
+    e.app.finder.invoke_pick(5, true, false);
+    e.app.finder.invoke_pick(2, true, false);
+    e.app.finder.invoke_list_key("all".into(), false);
+    e.app.finder.invoke_pick(4, true, false);
+    assert_eq!(e.app.finder.get_selected(), 3, "просмотр — на последней из оставшихся в порядке выбора: 3, не 5");
+    assert!(e.app.finder.get_preview_title().contains("903"), "и в заголовке она: {}", e.app.finder.get_preview_title());
+}
+
+/// Выбрать подряд строки `from..=to` (щелчок и Shift+щелчок).
+fn pick_range(e: &Env, from: i32, to: i32) {
+    e.app.finder.invoke_pick(from, false, false);
+    e.app.finder.invoke_pick(to, false, true);
+}
+
+/// Тексты, прочитанные «Копировать», кладутся в кэш (`TextOfAsync` заполняет `_texts` для просмотра и копирования): щелчок по одной
+/// из трёх — текст сразу, без запроса и без паузы.
+fn copy_fills_the_cache(jobs: &Jobs) {
+    let e = env("copy-cache", jobs);
+    e.world.rows.store(3, Ordering::SeqCst);
+    e.find();
+    quiet(&e);
+    pick_range(&e, 0, 2);
+    e.app.finder.invoke_copy();
+    e.wait("текст в буфере", || !e.clip.borrow().is_empty());
+    assert_eq!(e.count("/api/task/"), 3, "проверка сама: «Копировать» прочитала три карточки");
+    e.app.finder.invoke_pick(1, false, false);
+    assert!(!e.app.finder.get_preview_busy(), "текст прочитан копированием — просмотр не занят");
+    assert_eq!(plain(&e.preview()), plain(&e.agent_text(901)), "текст строки 901 показан сразу");
+    assert_eq!(e.count("/api/task/"), 3, "нового запроса карточки нет");
+}
+
+/// Без «изменена» в строках кэша нет и после «Копировать»: щелчок читает заново.
+fn copy_without_a_stamp_fills_no_cache(jobs: &Jobs) {
+    let e = env("copy-nostamp", jobs);
+    e.world.no_changed.store(true, Ordering::SeqCst);
+    e.world.rows.store(3, Ordering::SeqCst);
+    e.find();
+    quiet(&e);
+    pick_range(&e, 0, 2);
+    e.app.finder.invoke_copy();
+    e.wait("текст в буфере", || !e.clip.borrow().is_empty());
+    e.app.use_preview_delay(Duration::ZERO);
+    e.app.finder.invoke_pick(1, false, false);
+    e.wait("повторное чтение карточки", || e.count("/api/task/") == 4);
+}
+
+/// Кэш стирается на 61-й записи и от «Копировать»: 60 текстов двумя копированиями (30 + 30), потом ещё два — кэш остался из двух
+/// последних (`if (_texts.Count >= 60) _texts.Clear()` перед добавлением).
+fn copy_clears_the_cache_at_sixty(jobs: &Jobs) {
+    let e = env("copy-60", jobs);
+    e.world.rows.store(62, Ordering::SeqCst);
+    e.find();
+    quiet(&e);
+    for (from, to) in [(0, 29), (30, 59), (60, 61)] {
+        pick_range(&e, from, to);
+        let done = e.clip.borrow().len();
+        e.app.finder.invoke_copy();
+        e.wait("текст в буфере", || e.clip.borrow().len() > done);
+    }
+    let cards = e.count("/api/task/");
+    assert_eq!(cards, 62, "проверка сама: каждая из 62 строк прочитана один раз");
+    e.app.use_preview_delay(Duration::ZERO);
+    e.app.finder.invoke_pick(60, false, false); // не 61: она уже в просмотре, и щелчок по ней его не перечитывает
+    assert!(!e.app.finder.get_preview_busy(), "строка 960 из последнего копирования в кэше — текст сразу, не «читаю заявку…»");
+    assert_eq!(plain(&e.preview()), plain(&e.agent_text(960)), "и это её текст");
+    e.app.finder.invoke_pick(0, false, false);
+    assert!(e.app.finder.get_preview_busy(), "строки 900 в кэше нет — стёрт на 61-й записи, она читается заново");
+    e.wait("повторное чтение строки 900", || e.count("/api/task/") == cards + 1);
+}
+
 #[test]
 fn the_search_window_copies_the_agent_text() {
     let (_windows, jobs) = common::window::install();
@@ -865,6 +967,11 @@ fn the_search_window_copies_the_agent_text() {
         ("без «изменена» кэша нет", without_a_stamp_the_preview_is_never_cached),
         ("шестьдесят записей — кэш стирается", the_cache_is_cleared_at_sixty_entries),
         ("«Копировать» берёт из общего кэша", copy_takes_every_recently_read_text_from_the_cache),
+        ("Ctrl+A — порядок выбора сохранён", ctrl_a_keeps_the_order_of_picking),
+        ("после Ctrl+A просмотр — на последней в порядке выбора", after_ctrl_a_the_preview_goes_to_the_last_of_the_order),
+        ("«Копировать» кладёт тексты в кэш", copy_fills_the_cache),
+        ("без «изменена» кэша нет и после копирования", copy_without_a_stamp_fills_no_cache),
+        ("копирование стирает кэш на 61-й записи", copy_clears_the_cache_at_sixty),
     ];
     let mut failed = Vec::new();
     for (name, run) in scenarios {

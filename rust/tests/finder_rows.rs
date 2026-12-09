@@ -344,6 +344,19 @@ fn keys_of_the_window_reach_the_list(jobs: &Jobs) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Ctrl+A с включённым Caps Lock приходит буквой «A»: список выбирает все строки так же, как с «a» (как Ctrl+F/Ctrl+N доски).
+fn ctrl_a_with_caps_lock_selects_all(jobs: &Jobs) {
+    let (app, _url, dir) = open("caps-a");
+    let _opened = shown_window(&app);
+    search(&app, jobs, "один", 5);
+    let y = row_y(&app, 1);
+    click(&app, ROW_X, y);
+    assert_eq!(shown(&app), want(5, &[1], &[]), "проверка сама: щелчок выбрал строку 2");
+    key_of(app.finder.window(), "A", &[Key::Control]);
+    assert_eq!(shown(&app), want(5, &[0, 1, 2, 3, 4], &[]), "Ctrl+A с Caps Lock — выбраны все пять");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Стрелки в поле условий — стрелки поля: список не двигается.
 fn keys_in_a_query_field_stay_the_fields(jobs: &Jobs) {
     let (app, _url, dir) = open("field-keys");
@@ -647,6 +660,7 @@ fn the_search_rows_are_updated_in_place() {
         ("Ctrl+A — все строки", select_all),
         ("без текущей строки ↓ и ↑ — первая", without_a_current_row_arrows_go_to_the_first),
         ("клавиши окна доходят до списка", keys_of_the_window_reach_the_list),
+        ("Ctrl+A с Caps Lock — все строки", ctrl_a_with_caps_lock_selects_all),
         ("клавиши в поле условий — поля", keys_in_a_query_field_stay_the_fields),
         ("на краях ↓ ничего не меняет, якорь цел", at_the_ends_nothing_changes),
         ("Shift+↓ на последней — на месте", shift_down_on_the_last_row_changes_nothing),

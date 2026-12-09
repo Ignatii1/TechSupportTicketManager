@@ -787,6 +787,25 @@ fn the_search_is_kept_when_only_other_settings_change(jobs: &Jobs) {
     assert_eq!(count(&env.seen, "/api/taskstatus"), asked, "справочник заново не читали");
 }
 
+fn a_preview_in_its_pause_ends_with_the_reason_when_the_client_goes(jobs: &Jobs) {
+    // C# `SearchViewModel.cs` ~628-705: без клиента просмотр не остаётся «читаю заявку…» — в нём причина. Учётная запись та же
+    // (адрес и логин прежние, пароль стёрт — клиента нет), поиск не забыт; пауза просмотра кончилась уже без клиента
+    let env = Env::open("preview-no-client", jobs, Opts::default());
+    searched(&env);
+    env.app.use_preview_delay(Duration::from_millis(400));
+    env.app.finder.invoke_select(0);
+    assert!(env.app.finder.get_preview_busy(), "проверка сама: в паузе просмотр занят");
+    env.app.use_client_maker(|_: &Settings| None);
+    env.apply(|s| s.wip_limit = 9);
+    assert_eq!(env.app.finder.get_rows().row_count(), 2, "проверка сама: учётная запись та же — список на месте");
+    let until = Instant::now() + Duration::from_secs(5);
+    while env.app.finder.get_preview_busy() && Instant::now() < until {
+        settle(jobs, Duration::from_millis(20));
+    }
+    assert!(!env.app.finder.get_preview_busy(), "пауза кончилась, клиента нет — просмотр не остаётся «читаю заявку…»");
+    assert_eq!(env.app.finder.get_preview_text().to_string(), "API не настроен: трей → Настройки…", "в просмотре — причина");
+}
+
 fn the_last_search_loses_the_ids_of_the_old_account(jobs: &Jobs) {
     // `SearchViewModel.ApplySettings`: учётная запись сменилась — в `LastSearch` номера сервиса, типа, фильтра и статуса — 0,
     // «один статус» — «любой», слова остаются; записано в settings.json
@@ -1124,6 +1143,7 @@ fn settings_are_applied_live_in_the_order_and_under_the_conditions_of_csharp() {
         ("6. шаблон ссылки", the_link_parser_uses_the_new_pattern_at_once),
         ("7. поиск забывается при смене учётной записи", the_search_is_forgotten_when_the_account_changes),
         ("7. поиск не забывается без неё", the_search_is_kept_when_only_other_settings_change),
+        ("7. просмотр в паузе без клиента — причина, не «занято»", a_preview_in_its_pause_ends_with_the_reason_when_the_client_goes),
         ("7. LastSearch: номера забыты при смене учётной записи", the_last_search_loses_the_ids_of_the_old_account),
         ("7. LastSearch: без смены — не тронут", the_last_search_is_kept_when_only_other_settings_change),
         ("8. автообновление: учётная запись сменилась", a_sync_pass_is_dropped_when_the_account_changed),
