@@ -36,7 +36,6 @@ impl App {
                 Some(make) => make(&st.settings).map(Arc::new).ok_or_else(|| NO_API.to_string()),
                 None => client_for(st.journal.as_deref(), &st.settings),
             };
-            self.window.set_can_check(st.settings.has_api());
             self.window.set_hotkey_text(st.settings.hotkey.as_str().into());
             self.capture.set_hotkey_text(st.settings.hotkey.as_str().into()); // подвал окна добавления
             st.me = None;

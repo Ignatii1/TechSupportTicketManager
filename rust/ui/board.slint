@@ -1250,7 +1250,6 @@ export component MainWindow inherits Window {
     in property <bool> exporting-to-base;
     in property <bool> asking-base;
     // API настроен
-    in property <bool> can-check;
     // доска пуста совсем (карточек нет вовсе, не «поиск ничего не нашёл») и клавиша быстрого добавления из настроек, как набрана
     in property <bool> board-empty;
     in property <string> hotkey-text;
@@ -2439,7 +2438,7 @@ export component SearchWindow inherits Window {
                     vertical-stretch: 2;
                     min-height: 120px;
                     key-pressed(event) => {
-                        if event.modifiers.control && event.text == "a" {
+                        if event.modifiers.control && (event.text == "a" || event.text == "A") {
                             root.list-key("all", false);
                         } else if event.text == Key.DownArrow {
                             root.list-key("down", event.modifiers.shift);

@@ -472,7 +472,6 @@ impl App {
         window.set_notice(notice.as_str().into());
         window.set_writable(writable);
         window.set_hotkey_text(settings.hotkey.as_str().into());
-        window.set_can_check(settings.has_api());
         let parser = LinkParser::new(&settings.id_pattern);
         // settings.json не прочитан — настройки по умолчанию, но это не «выключили»: автовыгрузка ничего не трогает (у C# отметка
         // остаётся в том же settings.json); отметку в настройки пишет окно, не поток захода

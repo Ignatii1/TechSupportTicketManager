@@ -248,7 +248,18 @@ impl Finder {
         let (changed, text, at) = self.texts.get(&row.id)?;
         (row.changed.as_ref() == Some(changed) && at.elapsed() < ttl).then(|| text.clone())
     }
+
+    /// Положить текст в кэш; на 60-й записи кэш стирается целиком (`_texts.Clear()`).
+    fn cache(&mut self, id: i32, changed: intraservice::Date, text: String) {
+        if self.texts.len() >= MAX_TEXTS {
+            self.texts.clear();
+        }
+        self.texts.insert(id, (changed, text, Instant::now()));
+    }
 }
+
+/// Текст, прочитанный «Копировать»: номер, «изменена» и сам текст — в кэш просмотра.
+type CachedRead = (i32, intraservice::Date, String);
 
 /// Больше заявок в буфер не кладём (`MaxCopy`): в чат больше не поместится.
 const MAX_COPY: usize = 30;
@@ -344,7 +355,7 @@ pub(super) enum Found {
     /// Пауза перед чтением прошла: если выбор тот же (`generation`), строку `index` пора читать.
     PreviewDue { generation: u64, index: usize },
     /// «Копировать»: «я» и текст выбранной заявки — или почему его нет.
-    Copied { generation: u64, me: Option<intraservice::User>, texts: Vec<String>, errors: Vec<String> },
+    Copied { generation: u64, me: Option<intraservice::User>, texts: Vec<String>, read: Vec<CachedRead>, errors: Vec<String> },
     /// «Копировать»: готово столько из стольких.
     Copying { generation: u64, done: usize, total: usize },
     /// «Выгрузить выбранные»: строка хода и итог (или почему не начата).
@@ -690,7 +701,17 @@ impl App {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
             let Some(row) = st.finder.results.rows.get(index).cloned() else { return };
-            let Ok(client) = st.client.clone() else { return };
+            let client = match st.client.clone() {
+                Ok(client) => client,
+                // пауза прошла, а клиента уже нет (настройки сменили): как в `preview()` — причина, а не вечное «читаю»
+                Err(why) => {
+                    let f = &mut st.finder;
+                    f.preview_busy = false;
+                    f.preview_text = why;
+                    drop(guard);
+                    return App::show_finder_state(s, &state.borrow());
+                }
+            };
             let (id, changed, generation) = (row.id, row.changed, st.finder.preview_generation);
             (TextJob::of(st, client, row), id, changed, generation)
         };
@@ -751,7 +772,6 @@ impl App {
                     let Some(&last) = added.last() else { return };
                     f.picked.order.extend(added);
                     f.picked.set = f.picked.order.iter().copied().collect();
-                    f.picked.order.sort_unstable();
                     f.picked.anchor.get_or_insert(f.selected.unwrap_or(0));
                     drop(st);
                     App::show_finder_in(s, &state.borrow());
@@ -850,7 +870,7 @@ impl App {
             let total = texts.len();
             let (queue, done) = (Mutex::new(texts.into_iter().enumerate().collect::<Vec<_>>()), AtomicUsize::new(0));
             // тексты — по порядку строк, ошибки — по порядку прихода (`errors.Add` у C#): первая — кто кончил первым
-            let (results, errors) = (Mutex::new(vec![None; total]), Mutex::new(Vec::new()));
+            let (results, errors, read) = (Mutex::new(vec![None; total]), Mutex::new(Vec::new()), Mutex::new(Vec::new()));
             // по 4 запроса разом, как у C#: сервер общий
             std::thread::scope(|scope| {
                 for _ in 0..total.min(4) {
@@ -864,7 +884,12 @@ impl App {
                             }
                             let result = match text {
                                 Text::Ready(t) => Ok(t),
-                                Text::Read(job) => job.text(&me).map_err(|e| format!("#{}: {e}", job.row.id)),
+                                Text::Read(job) => job.text(&me).map_err(|e| format!("#{}: {e}", job.row.id)).inspect(|t| {
+                                    // прочитанное — в кэш просмотра (`TextOfAsync` у C#); без «изменена» не кэшируется
+                                    if let Some(changed) = job.row.changed {
+                                        read.lock().unwrap_or_else(|e| e.into_inner()).push((job.row.id, changed, t.clone()));
+                                    }
+                                }),
                             };
                             match result {
                                 Ok(t) => results.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(t),
@@ -878,7 +903,8 @@ impl App {
             });
             let texts = results.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().flatten().collect();
             let errors = errors.into_inner().unwrap_or_else(|e| e.into_inner());
-            send(&inbox, &weak, Found::Copied { generation, me, texts, errors });
+            let read = read.into_inner().unwrap_or_else(|e| e.into_inner());
+            send(&inbox, &weak, Found::Copied { generation, me, texts, read, errors });
         });
     }
 
@@ -1220,10 +1246,7 @@ impl App {
                             f.shown = true;
                             // без «изменена» не кэшируем; на 60-й записи кэш стирается целиком (`_texts.Clear()`)
                             if let Some(changed) = changed {
-                                if f.texts.len() >= MAX_TEXTS {
-                                    f.texts.clear();
-                                }
-                                f.texts.insert(id, (changed, text, Instant::now()));
+                                f.cache(id, changed, text);
                             }
                         }
                         Err(e) => f.preview_text = format!("Не удалось прочитать заявку:\n{e}"),
@@ -1246,12 +1269,15 @@ impl App {
                     drop(st);
                     return App::show_finder_state(s, &state.borrow());
                 }
-                Found::Copied { generation, me, texts, errors } => {
+                Found::Copied { generation, me, texts, read, errors } => {
                     if generation != f.copy_generation {
                         return;
                     }
                     f.me = f.me.take().or(me);
                     f.copying = false;
+                    for (id, changed, text) in read {
+                        f.cache(id, changed, text);
+                    }
                     if f.copy_stop.load(Ordering::SeqCst) {
                         f.work_message = "Остановлено, в буфер ничего не положено.".into();
                         drop(st);

@@ -185,11 +185,15 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     });
     // значок — число и точка с каждой сменой доски; размер и темы (панели задач, окна) могут смениться и без неё — их смотрит
     // таймер меню (`redraw_tray` рисует заново только при перемене)
-    let (badge, drawn) = (Rc::new(Cell::new(app.tray_badge())), Rc::new(Cell::new(None)));
+    let (badge, drawn) = (Rc::new(Cell::new(app.tray_badge())), Rc::new(Cell::<Option<Drawn>>::new(None)));
     let (weak, window, shown) = (tray.as_weak(), app.window.as_weak(), badge.clone());
     let last = drawn.clone();
     app.on_tray_badge(move |b| {
         shown.set(b);
+        // значок тот же — реестр и размер не читаем (это каждый набранный знак поиска доски); их смотрит таймер ниже
+        if last.get().is_some_and(|d| d.3 == b) {
+            return;
+        }
         if let (Some(t), Some(w)) = (weak.upgrade(), window.upgrade()) {
             redraw_tray(&t, &w, b, &last);
         }
