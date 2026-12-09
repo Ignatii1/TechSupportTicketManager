@@ -6,7 +6,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 ## Current state (2026-12-07)
 
 - **Stage Р, round Б2 — the conversation as rows, «В базу знаний», «Спросить базу знаний»: `rust-0.18.0`** (pre-release,
-  exe SIZE bytes). The panel's conversation as C#'s rows (the eye for status-only records, «⟳ Обновить переписку», C#'s
+  exe 14 194 176 bytes, +208 KB). The panel's conversation as C#'s rows (the eye for status-only records, «⟳ Обновить переписку», C#'s
   messages), notes as C#; «В базу знаний» — this ticket now with the search window's engine, no queue (C#'s busy text);
   «Спросить базу знаний» — the agent's request on the clipboard (C#'s text, where the file is in the base, the clipboard
   sequence check). Rules by C# parity tables; window checks from CardCheck. Reviews and the lead's `/code-review high`
