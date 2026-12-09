@@ -1,7 +1,13 @@
 //! Быстрое добавление — случаи `CardCheck` (разделы 1 и 2): что видно в окне, что спросить у сервера и какая карточка
 //! получится.
 
+mod common;
+
 use chrono::{DateTime, FixedOffset};
+use common::window::Jobs;
+use slint::ComponentHandle;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use ticketboard::app::App;
 use ticketboard::board::{Priority, Status};
 use ticketboard::capture::*;
 use ticketboard::link::{DEFAULT_ID_PATTERN, LinkParser};
@@ -88,4 +94,97 @@ fn what_the_window_shows_and_asks() {
     off.forget_lookup();
     assert!(off.set_text("70112", &p, true).is_some(), "после смены настроек — заново");
     assert_eq!(PAUSE.as_millis(), 400);
+}
+
+// ---------- окно: хоткей переключает окно добавления ----------
+// `App.xaml.cs:311` + `QuickCaptureWindow.xaml.cs:44-47` (`ToggleCapture`): окно видно — спрятать, иначе показать как всегда
+// (пустое поле). N на доске и пункт трея только показывают. Платформа Slint ставится один раз на процесс: проверка одна,
+// разделы — под `catch_unwind`, у каждого свой каталог и своё окно.
+
+fn open_window(name: &str, settings: &str) -> (App, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("tb-rs-capture-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("tickets.json"), "[]").unwrap();
+    std::fs::write(dir.join("settings.json"), settings).unwrap();
+    (App::open(&dir, true).unwrap(), dir)
+}
+
+fn toggle_hides_a_visible_window(_: &Jobs) {
+    let (app, dir) = open_window("hide", "{}");
+    app.show_capture();
+    assert!(app.capture.window().is_visible(), "проверка сама: окно показано");
+    app.toggle_capture();
+    assert!(!app.capture.window().is_visible(), "хоткей при видимом окне — спрятать");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn toggle_shows_a_hidden_window_empty(_: &Jobs) {
+    let (app, dir) = open_window("show", "{}");
+    assert!(!app.capture.window().is_visible(), "проверка сама: окно спрятано");
+    app.show_capture();
+    app.capture.set_text("недописанное".into());
+    app.capture.invoke_edited("недописанное".into());
+    app.capture.invoke_cancel();
+    assert!(!app.capture.window().is_visible(), "проверка сама: Esc спрятал окно");
+    app.toggle_capture();
+    assert!(app.capture.window().is_visible(), "хоткей при спрятанном окне — показать");
+    assert_eq!(app.capture.get_text(), "", "показано заново — поле пустое, как при N");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn toggle_twice_returns(_: &Jobs) {
+    let (app, dir) = open_window("twice", "{}");
+    let seen: Vec<bool> = (0..3)
+        .map(|_| {
+            app.toggle_capture();
+            app.capture.window().is_visible()
+        })
+        .collect();
+    assert_eq!(seen, [true, false, true], "с самого начала: показать, спрятать, показать");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn board_n_only_shows(_: &Jobs) {
+    let (app, dir) = open_window("n", "{}");
+    app.window.invoke_new_ticket();
+    assert!(app.capture.window().is_visible(), "N — показать");
+    app.window.invoke_new_ticket();
+    assert!(app.capture.window().is_visible(), "N при видимом окне — не прячет (прячет только хоткей)");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn footer_hotkey_follows_the_settings(_: &Jobs) {
+    let (app, dir) = open_window("footer", r#"{"Hotkey":"Ctrl+Alt+Q"}"#);
+    assert_eq!(app.capture.get_hotkey_text(), "Ctrl+Alt+Q", "в подвале — клавиша из настроек, как там набрана");
+    app.apply_settings(ticketboard::settings::Settings { hotkey: "Ctrl+Shift+K".into(), ..Default::default() });
+    assert_eq!(app.capture.get_hotkey_text(), "Ctrl+Shift+K", "после сохранения настроек — новая клавиша");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn footer_hotkey_default(_: &Jobs) {
+    let (app, dir) = open_window("footer-default", "{}");
+    assert_eq!(app.capture.get_hotkey_text(), "Ctrl+Alt+Space", "настроек нет — клавиша по умолчанию, как у C#");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_capture_window_toggles_on_the_hotkey() {
+    let (_windows, jobs) = common::window::install();
+    type Section = (&'static str, fn(&Jobs));
+    let sections: &[Section] = &[
+        ("хоткей прячет видимое окно", toggle_hides_a_visible_window),
+        ("хоткей показывает спрятанное пустым", toggle_shows_a_hidden_window_empty),
+        ("хоткей туда и обратно", toggle_twice_returns),
+        ("N на доске только показывает", board_n_only_shows),
+        ("подвал: клавиша из настроек и после сохранения", footer_hotkey_follows_the_settings),
+        ("подвал: клавиша по умолчанию", footer_hotkey_default),
+    ];
+    let mut failed = Vec::new();
+    for (name, run) in sections {
+        if catch_unwind(AssertUnwindSafe(|| run(&jobs))).is_err() {
+            failed.push(*name);
+        }
+    }
+    assert!(failed.is_empty(), "упали разделы окна ({} из {}; причины — выше): {failed:#?}", failed.len(), sections.len());
 }

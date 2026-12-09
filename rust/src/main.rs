@@ -25,6 +25,61 @@ fn fail(text: &str) {
     unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from("Заявки — прототип на Rust"), MB_ICONERROR) };
 }
 
+/// Размер значка трея: `GetSystemMetrics(SM_CXSMICON)`, не меньше 16 (как `IconUtilities.GetRequiredCustomIconSize` у C#).
+#[cfg(windows)]
+fn tray_px() -> u32 {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+    // SAFETY: вызов без указателей
+    (unsafe { GetSystemMetrics(SM_CXSMICON) }).max(16) as u32
+}
+
+#[cfg(not(windows))]
+fn tray_px() -> u32 {
+    16
+}
+
+/// Панель задач тёмная: `SystemUsesLightTheme` = 0 (значения нет или не прочиталось — тёмная, как у старых Windows).
+#[cfg(windows)]
+fn taskbar_dark() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::{HSTRING, w};
+    let (mut light, mut size) = (1u32, 4u32);
+    // SAFETY: указатели на локальные переменные живут до конца вызова, `size` — размер `light`
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut light as *mut u32 as *mut _),
+            Some(&mut size),
+        )
+    };
+    read.is_err() || light == 0
+}
+
+#[cfg(not(windows))]
+fn taskbar_dark() -> bool {
+    true
+}
+
+/// Что нарисовано на значке сейчас: размер, тема панели задач, тема окна, число и точка.
+type Drawn = (u32, bool, bool, tray::Badge);
+
+/// Рисует значок трея заново, только если изменилось то, что на нём нарисовано (`last`).
+fn redraw_tray(tray: &Tray, window: &ticketboard::MainWindow, badge: tray::Badge, last: &Cell<Option<Drawn>>) {
+    let dark = window.global::<ticketboard::Palette>().get_color_scheme() == slint::language::ColorScheme::Dark;
+    let now = (tray_px(), taskbar_dark(), dark, badge);
+    if last.get() == Some(now) {
+        return;
+    }
+    last.set(Some(now));
+    let pixels = tray::icon(now.0, now.1, now.2, badge);
+    let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pixels, now.0, now.0);
+    tray.set_picture(slint::Image::from_rgba8(buffer));
+}
+
 #[cfg(not(windows))]
 fn fail(text: &str) {
     eprintln!("{text}");
@@ -128,11 +183,25 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     tray.on_quit(|| {
         let _ = slint::quit_event_loop();
     });
+    // значок — число и точка с каждой сменой доски; размер и темы (панели задач, окна) могут смениться и без неё — их смотрит
+    // таймер меню (`redraw_tray` рисует заново только при перемене)
+    let (badge, drawn) = (Rc::new(Cell::new(app.tray_badge())), Rc::new(Cell::new(None)));
+    let (weak, window, shown) = (tray.as_weak(), app.window.as_weak(), badge.clone());
+    let last = drawn.clone();
+    app.on_tray_badge(move |b| {
+        shown.set(b);
+        if let (Some(t), Some(w)) = (weak.upgrade(), window.upgrade()) {
+            redraw_tray(&t, &w, b, &last);
+        }
+    });
+    redraw_tray(&tray, &app.window, badge.get(), &drawn);
+    tray.set_tip(app.tray_tip().into());
     // ponytail: у `SystemTrayIcon` Slint нет сигнала «меню открывается» — подписи и серые пункты берутся из состояния
     // приложения каждые полсекунды (меню открыто дольше — оно обновится само); потолок — полсекунды отставания
     let menu = Timer::default();
     let (watched, weak) = (app.clone(), tray.as_weak());
     let mark = autostart.clone();
+    let (window, shown, last) = (app.window.as_weak(), badge.clone(), drawn.clone());
     menu.start(TimerMode::Repeated, Duration::from_millis(500), move || {
         let Some(t) = weak.upgrade() else { return };
         let items = watched.tray_menu(mark.get());
@@ -142,9 +211,13 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
             t.set_import_enabled(import.enabled);
             t.set_refresh_enabled(refresh.enabled);
         }
+        // размер значка и темы Windows меняются без событий для нас — тот же опрос
+        if let Some(w) = window.upgrade() {
+            redraw_tray(&t, &w, shown.get(), &last);
+        }
     });
 
-    // подсказка трея — с итогом автовыгрузки (его присылает каждый заход: `auto_tick` после автообновления)
+    // подсказка трея — число во «Входящих», перегруз и итог автовыгрузки (его присылает каждый заход: `auto_tick` после автообновления)
     let weak = tray.as_weak();
     app.on_tray_tip(move |tip| {
         if let Some(t) = weak.upgrade() {

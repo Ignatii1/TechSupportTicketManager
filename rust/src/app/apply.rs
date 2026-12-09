@@ -37,6 +37,7 @@ impl App {
                 None => client_for(st.journal.as_deref(), &st.settings),
             };
             self.window.set_can_check(st.settings.has_api());
+            self.window.set_hotkey_text(st.settings.hotkey.as_str().into());
             st.me = None;
             st.sync.generation += 1; // «кто я» — заново, и у захода, что идёт сейчас
             if let Some(memory) = &mut st.sync.memory {
@@ -87,9 +88,6 @@ impl App {
             App::show_panel_in(&self.window, st, false);
             App::show_sync_state(&self.window, st);
             st.dirty |= cleared;
-            if let Some(show) = st.tray_sink.clone() {
-                show(&autoexport::tray_tip(&st.export_line));
-            }
             account_moved
         };
         if self.state.borrow().dirty {

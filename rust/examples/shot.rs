@@ -1,5 +1,5 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, drag.png, capture.png, search.png, settings-light.png и settings-dark.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -58,7 +58,7 @@ fn sample(now: chrono::DateTime<chrono::FixedOffset>) -> String {
             };
             format!(
                 r#"{{"Id": "k{i}", "Title": "{title}", "Description": "{description}", "Status": "{status}", "Priority": "{priority}", "IntraserviceId": {id},
-                   "StatusChangedAt": "{}"{completed}, "Service": "{service}", "CreatorCompany": "{company}", "UnreadComments": {unread},
+                   "Url": "https://hd.example.ru/Task/View/{id}", "StatusChangedAt": "{}"{completed}, "Service": "{service}", "CreatorCompany": "{company}", "UnreadComments": {unread},
                    "Files": [{}], "Notes": [{}], "ExternalStatus": "В работе", "Creator": "Петрова А."}}"#,
                 ago(*days),
                 files.join(","),
@@ -274,5 +274,54 @@ fn main() {
     app.settings.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
     settle();
     save(&settings, tall, &out.join("settings-dark.png"));
+
+    // пустая доска: подсказка с клавишей из настроек (второе приложение в другой папке — окна встают в список следом)
+    let empty_dir = std::env::temp_dir().join(format!("tb-rs-shot-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&empty_dir);
+    std::fs::create_dir_all(&empty_dir).unwrap();
+    std::fs::write(empty_dir.join("tickets.json"), "[]").unwrap();
+    let at = windows.borrow().len();
+    let empty = App::open(&empty_dir, true).unwrap();
+    let empty_window = windows.borrow()[at].clone();
+    empty_window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+    empty_window.set_size(size);
+    empty.window.show().unwrap();
+    save(&empty_window, size, &out.join("board-empty.png"));
+    std::fs::remove_dir_all(&empty_dir).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+    tray_sheet(&out.join("tray.png"));
+}
+
+/// Значки трея крупно (×8, без сглаживания): строки — тёмная и светлая панель задач (окно светлое, затем тёмное), столбцы —
+/// 16, 20, 24, 32 px × (пусто, 3, «9+» с перегрузом); фон клетки — цвет панели задач.
+fn tray_sheet(path: &Path) {
+    use ticketboard::tray::{Badge, icon};
+    const ZOOM: usize = 8;
+    let sizes = [16u32, 20, 24, 32];
+    let badges = [Badge { inbox: 0, overloaded: false }, Badge { inbox: 3, overloaded: false }, Badge { inbox: 10, overloaded: true }];
+    let rows = [(true, false), (false, false), (true, true), (false, true)];
+    let cell = 32 * ZOOM + 16;
+    let (w, h) = (cell * sizes.len() * badges.len(), cell * rows.len());
+    let mut sheet = vec![0u8; w * h * 4];
+    for (r, &(taskbar_dark, window_dark)) in rows.iter().enumerate() {
+        let back: [u8; 3] = if taskbar_dark { [32, 32, 32] } else { [238, 238, 238] };
+        for (c, (&px, &badge)) in sizes.iter().flat_map(|s| badges.iter().map(move |b| (s, b))).enumerate() {
+            let pixels = icon(px, taskbar_dark, window_dark, badge);
+            for y in 0..cell {
+                for x in 0..cell {
+                    let (sx, sy) = (x / ZOOM, y / ZOOM);
+                    let src = (sx < px as usize && sy < px as usize).then(|| &pixels[(sy * px as usize + sx) * 4..][..4]);
+                    let a = src.map_or(0, |p| p[3] as u32);
+                    let at = ((r * cell + y) * w + c * cell + x) * 4;
+                    for i in 0..3 {
+                        let fg = src.map_or(0, |p| p[i] as u32);
+                        sheet[at + i] = ((fg * a + back[i] as u32 * (255 - a)) / 255) as u8;
+                    }
+                    sheet[at + 3] = 255;
+                }
+            }
+        }
+    }
+    image::save_buffer(path, &sheet, w as u32, h as u32, image::ColorType::Rgba8).unwrap();
+    println!("{}", path.display());
 }

@@ -29,7 +29,7 @@ mod settings;
 use chrono::Local;
 use dialog::{Ask, Dialog};
 use panel::open_url;
-use refresh::{Refreshed, connection_text};
+use refresh::Refreshed;
 use slint::{
     ComponentHandle, DataTransfer, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel,
 };
@@ -67,7 +67,6 @@ enum Message {
         generation: u64,
         result: Result<String, String>,
     },
-    Report(String),
     /// Итог захода автовыгрузки: строка в подсказку трея и отметка, что заход поставил, — её в `settings.json` пишет окно.
     AutoExport {
         line: Option<String>,
@@ -162,6 +161,9 @@ type AppliedSink = Rc<dyn Fn(&Settings)>;
 /// Показать подсказку трея.
 type TraySink = Rc<dyn Fn(&str)>;
 
+/// Нарисовать значок трея.
+type BadgeSink = Rc<dyn Fn(crate::tray::Badge)>;
+
 /// Выбор папки: с какой начать → выбранная; None — отмена.
 type FolderPicker = Rc<dyn Fn(&str) -> Option<String>>;
 
@@ -241,12 +243,16 @@ struct State {
     export_line: String,
     /// Куда отдать новую подсказку трея: трей создаёт main.rs.
     tray_sink: Option<TraySink>,
+    /// Куда отдать новый значок трея (число во «Входящих», перегруз).
+    badge_sink: Option<BadgeSink>,
     /// Автообновление (`app/autosync.rs`).
     sync: autosync::AutoSync,
     /// Переписка: в памяти (`_commentCache`) и в панели (`_commentsShownFor`).
     conversations: conversations::Conversations,
     /// Чем открывать ссылку: оболочка Windows (`open_url`); проверки подменяют.
     opener: Rc<dyn Fn(&str)>,
+    /// Окно доски: `refresh_in` говорит ему, пуста ли доска.
+    main: slint::Weak<MainWindow>,
     /// Как собрать клиента из настроек: по умолчанию — `client_for`; проверки подменяют (пароль DPAPI на Linux не расшифровать).
     client_maker: Option<ClientMaker>,
     /// Кому сказать, что настройки применены (main.rs: таймер, клавиша, предупреждение об http).
@@ -265,6 +271,27 @@ struct Mark {
 }
 
 impl State {
+    /// Значок трея по всем карточкам: поиск и отборы его не трогают (`ColumnViewModel.IsOverloadedTotal`).
+    fn tray_badge(&self) -> crate::tray::Badge {
+        let count = |status: Status| self.board.all().filter(|t| t.status == status).count();
+        crate::tray::Badge { inbox: count(Status::Inbox), overloaded: count(Status::InProgress) as i64 > self.settings.rules().wip_limit }
+    }
+
+    /// Подсказка трея: значок и итог автовыгрузки.
+    fn tray_tip(&self) -> String {
+        crate::tray::tip(self.tray_badge(), &self.export_line)
+    }
+
+    /// Отдать трею значок и подсказку — после каждой смены доски и настроек (трей сам рисует, только если что-то изменилось).
+    fn feed_tray(&self) {
+        if let Some(show) = &self.badge_sink {
+            show(self.tray_badge());
+        }
+        if let Some(show) = &self.tray_sink {
+            show(&self.tray_tip());
+        }
+    }
+
     /// Карточку читали меньше `CARD_FRESH` назад (или читают сейчас): тихое чтение её не спросит.
     fn fresh(&self, key: &str) -> bool {
         self.card_read.get(key).is_some_and(|read| read.elapsed() < CARD_FRESH)
@@ -333,7 +360,7 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> CardD
         unread: t.unread_comments,
         files: t.files.as_ref().map_or(0, Vec::len) as i32,
         notes: t.notes.len() as i32,
-        has_link: false,
+        has_link: !t.url.trim().is_empty(),
     }
 }
 
@@ -434,6 +461,7 @@ impl App {
         let notice = notice(dir, &problem, writable, unread.as_deref());
         window.set_notice(notice.as_str().into());
         window.set_writable(writable);
+        window.set_hotkey_text(settings.hotkey.as_str().into());
         window.set_can_check(settings.has_api());
         let parser = LinkParser::new(&settings.id_pattern);
         // settings.json не прочитан — настройки по умолчанию, но это не «выключили»: автовыгрузка ничего не трогает (у C# отметка
@@ -448,6 +476,7 @@ impl App {
             export_options: crate::export::run::Options::default(),
             export_line: String::new(),
             tray_sink: None,
+            badge_sink: None,
             journal,
             data_dir: dir.to_path_buf(),
             board,
@@ -487,6 +516,7 @@ impl App {
             sync: autosync::AutoSync::default(),
             conversations: Default::default(),
             opener: Rc::new(open_url),
+            main: window.as_weak(),
             client_maker: None,
             applied: None,
             protector: settings::default_protector(),
@@ -606,20 +636,22 @@ impl App {
         self.save_now();
     }
 
-    /// Подсказка трея сейчас: заголовок и итог автовыгрузки.
+    /// Подсказка трея сейчас: число во «Входящих», перегруз и итог автовыгрузки.
     pub fn tray_tip(&self) -> String {
-        autoexport::tray_tip(&self.state.borrow().export_line)
+        self.state.borrow().tray_tip()
     }
 
-    /// Что нарисовать на значке (заглушка карточки В1-1).
+    /// Что нарисовать на значке: все карточки «Входящих» и перегруз «В работе».
     pub fn tray_badge(&self) -> crate::tray::Badge {
-        crate::tray::Badge::default()
+        self.state.borrow().tray_badge()
     }
 
-    /// Кому отдавать значок, когда он меняется (заглушка карточки В1-1: никому).
-    pub fn on_tray_badge(&self, _show: impl Fn(crate::tray::Badge) + 'static) {}
+    /// Кому отдавать значок после каждой смены доски и настроек (трей — у main.rs).
+    pub fn on_tray_badge(&self, show: impl Fn(crate::tray::Badge) + 'static) {
+        self.state.borrow_mut().badge_sink = Some(Rc::new(show));
+    }
 
-    /// Кому отдавать подсказку трея, когда она меняется (трей — у main.rs).
+    /// Кому отдавать подсказку трея после каждой смены доски и настроек, итога автовыгрузки (трей — у main.rs).
     pub fn on_tray_tip(&self, show: impl Fn(&str) + 'static) {
         self.state.borrow_mut().tray_sink = Some(Rc::new(show));
     }
@@ -769,6 +801,9 @@ impl App {
         App::show_capture_in(&self.capture, &self.state, &self.inbox, &self.window.as_weak());
     }
 
+    /// Хоткей: окно добавления видно — спрятать, нет — показать (`ToggleCapture`).
+    pub fn toggle_capture(&self) {}
+
     fn show_capture_in(
         capture: &CaptureWindow,
         state: &Rc<RefCell<State>>,
@@ -853,14 +888,15 @@ impl App {
         self.window.on_select(move |key| {
             let Some(w) = weak.upgrade() else { return };
             let changed = App::select_key(&w, &state, &key);
-            w.set_panel_open(true);
+            // выбор «никакой» (Esc при закрытой панели) панель не открывает
+            w.set_panel_open(!key.is_empty());
             // щелчок по выбранной карточке ничего не меняет: показанная переписка остаётся (`IsSelected = true` у выбранной)
             if changed {
                 state.borrow_mut().conversations.select(&key);
             }
             App::show_panel_in(&w, &state.borrow(), true);
             App::mark_seen(&w, &state, &timer); // выбрали — значит, смотрят: переписка, если уже на экране, прочитана
-            if changed {
+            if changed && !key.is_empty() {
                 App::look_up(&w, &state, &inbox, &lookup, &key);
             }
         });
@@ -1078,31 +1114,6 @@ impl App {
             }
         });
 
-        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
-        self.window.on_check_connection(move || {
-            let Some(w) = weak.upgrade() else { return };
-            let st = state.borrow();
-            let on_board = st.board.numbers();
-            let closed = st.settings.closed_names();
-            let client = st.client.clone();
-            w.set_reading(true);
-            let (weak, inbox) = (w.as_weak(), inbox.clone());
-            std::thread::spawn(move || {
-                let started = Instant::now();
-                let (check, mine) = match client {
-                    Err(e) => (Err(e), None),
-                    Ok(client) => {
-                        let check = client.check();
-                        let mine = check.is_ok().then(|| client.my_open(&closed));
-                        (check, mine)
-                    }
-                };
-                let text = connection_text(&check, mine.as_ref(), &on_board, started.elapsed().as_millis());
-                let text = format!("{text}\n\nСеть: напрямую, без прокси; {}", intraservice::system_proxy());
-                post(&inbox, &weak, Message::Report(text));
-            });
-        });
-
         let (weak, cw, state, inbox, timer) =
             (self.window.as_weak(), self.capture.as_weak(), self.state.clone(), self.inbox.clone(), self.save_timer.clone());
         self.window.on_deliver(move || {
@@ -1209,7 +1220,7 @@ impl App {
                 App::show_capture_in_window(c, &state.borrow());
             }
             Message::AutoExport { line, mark, started, ran, stop } => {
-                let sink = {
+                {
                     let mut st = state.borrow_mut();
                     // выгрузку выключили, учётная запись или папка другие — итог захода уже ни к чему (`StillExporting`)
                     if stop.load(Ordering::SeqCst) || !still_exporting(&st, &started) {
@@ -1228,15 +1239,8 @@ impl App {
                     if let Some(line) = line {
                         st.export_line = line;
                     }
-                    st.tray_sink.clone()
-                };
-                if let Some(show) = sink {
-                    show(&autoexport::tray_tip(&state.borrow().export_line));
+                    st.feed_tray();
                 }
-            }
-            Message::Report(text) => {
-                w.set_reading(false);
-                App::tell(w, &mut state.borrow_mut(), "Подключение к Интрасервису", &text);
             }
             Message::Imported(mine) => {
                 let report = {
@@ -1408,6 +1412,11 @@ impl App {
         let today = now.date_naive();
         st.refreshed_on = today;
         let rules = st.settings.rules();
+        // «Входящих нет»: во «Входящих» карточек нет совсем (отбор их не прячет), а на доске они есть
+        let inbox_empty = st.board.all().all(|t| t.status != Status::Inbox) && !st.board.is_empty();
+        if let Some(w) = st.main.upgrade() {
+            w.set_board_empty(st.board.is_empty());
+        }
         for status in Status::ALL {
             let cards: Vec<CardData> =
                 st.board.visible(status, now, rules, &st.filter).iter().map(|t| card_data(t, today, &st.settings)).collect();
@@ -1418,7 +1427,7 @@ impl App {
                 count,
                 hint: Board::hint(status, rules, &st.filter).into(),
                 overloaded: st.board.overloaded(status, now, rules, &st.filter),
-                empty_hint: false,
+                empty_hint: status == Status::Inbox && inbox_empty,
                 cards: ModelRc::from(st.cards[status.index()].clone()),
             };
             if status.index() < st.columns.row_count() {
@@ -1427,10 +1436,11 @@ impl App {
                 st.columns.push(column);
             }
         }
+        st.feed_tray();
     }
 }
 
-const NO_API: &str = "API не настроен: адрес, логин и пароль — в настройках TicketBoard";
+const NO_API: &str = "API не настроен: трей → Настройки…";
 
 /// Итог захода автовыгрузки ещё нужен: выгрузка может идти, учётная запись и папка те же (`StillExporting`).
 fn still_exporting(st: &State, started: &ExportStart) -> bool {

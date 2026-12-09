@@ -1,4 +1,4 @@
-//! Импорт моих, F5 и «Проверить подключение» в окне (`MainViewModel.Intraservice.cs`): запрос в потоке, ответ — `receive`.
+//! Импорт моих и F5 в окне (`MainViewModel.Intraservice.cs`): запрос в потоке, ответ — `receive`.
 
 use super::*;
 
@@ -10,46 +10,6 @@ pub(super) struct Refreshed {
     results: Vec<(String, i32, Result<Box<intraservice::Task>, String>)>,
     statuses: Result<Vec<intraservice::Status>, String>,
     life: Option<(String, Result<intraservice::LifetimePage, String>)>,
-}
-
-/// «Проверить подключение» — текстом: есть ли (`CheckAsync`), кто я, что считается закрытым, мои открытые (как их читает
-/// импорт) и сколько из них нет на доске. Только чтение.
-pub(super) fn connection_text(
-    check: &Result<(), String>,
-    mine: Option<&intraservice::MyOpen>,
-    on_board: &HashSet<i32>,
-    took: u128,
-) -> String {
-    if let Err(e) = check {
-        return format!("Подключения нет ({took} мс): {e}");
-    }
-    let mut lines = vec![format!("Подключение есть, ответ за {took} мс.")];
-    let Some(mine) = mine else { return lines.join("\n") };
-    let Some(me) = &mine.me else {
-        lines.push(format!("Мои открытые заявки не прочитались: {}", mine.error));
-        return lines.join("\n");
-    };
-    lines.push(format!("Вы — {} (№{}).", me.name, me.id));
-    lines.push(format!("Закрытыми считаются: {}.", mine.closed.names().join(", ")));
-    if !mine.error.is_empty() {
-        lines.push(format!("Мои открытые заявки прочитались не все ({}): {}", mine.rows.len(), mine.error));
-        return lines.join("\n");
-    }
-    let missing: Vec<i32> = mine.rows.iter().map(|f| f.id).filter(|id| !on_board.contains(id)).collect();
-    let count = if mine.complete {
-        mine.rows.len().to_string()
-    } else {
-        format!("взяты первые {} из {}", mine.rows.len(), mine.total)
-    };
-    let tail = if missing.is_empty() {
-        "все на доске".to_string()
-    } else {
-        let first: Vec<String> = missing.iter().take(10).map(|id| format!("#{id}")).collect();
-        let more = if missing.len() > 10 { format!(" и ещё {}", missing.len() - 10) } else { String::new() };
-        format!("на доске {}, нет на доске {}: {}{more}", mine.rows.len() - missing.len(), missing.len(), first.join(", "))
-    };
-    lines.push(format!("Мои открытые заявки: {count} — {tail}."));
-    lines.join("\n")
 }
 
 impl App {
@@ -190,66 +150,5 @@ impl App {
         } else {
             App::ask(w, &mut st, Ask::MoveClosed(to_move), MOVE_TITLE, &text, "Перенести", "Оставить");
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::intraservice::{MyOpen, User};
-    use crate::rules::ClosedNames;
-
-    fn found(ids: &[i32]) -> Vec<crate::intraservice::Found> {
-        ids.iter().map(|&id| crate::intraservice::Found { id, ..Default::default() }).collect()
-    }
-
-    #[test]
-    fn the_connection_report() {
-        let me = Some(User { id: 40800, name: "Иванов И. И.".into() });
-        let closed = ClosedNames::new(&["Закрыта".to_string(), "Выполнена".to_string()]);
-        let board: HashSet<i32> = [1, 2, 99].into();
-        let mine =
-            MyOpen { rows: found(&[1, 2, 3]), total: 3, complete: true, error: String::new(), closed: closed.clone(), me: me.clone() };
-        assert_eq!(
-            connection_text(&Ok(()), Some(&mine), &board, 42),
-            "Подключение есть, ответ за 42 мс.\nВы — Иванов И. И. (№40800).\nЗакрытыми считаются: Выполнена, Закрыта.\nМои открытые заявки: 3 — на доске 2, нет на доске 1: #3."
-        );
-        // все на доске; больше десяти не на доске — первые десять и сколько ещё
-        let all = MyOpen { rows: found(&[1, 2]), total: 2, ..mine.clone() };
-        assert!(connection_text(&Ok(()), Some(&all), &board, 1).ends_with("Мои открытые заявки: 2 — все на доске."));
-        let many = MyOpen { rows: found(&(100..112).collect::<Vec<_>>()), total: 12, ..mine.clone() };
-        assert!(
-            connection_text(&Ok(()), Some(&many), &board, 1)
-                .ends_with("нет на доске 12: #100, #101, #102, #103, #104, #105, #106, #107, #108, #109 и ещё 2."),
-            "{}",
-            connection_text(&Ok(()), Some(&many), &board, 1)
-        );
-        // ровно десять — все названы, «и ещё» нет
-        let ten = MyOpen { rows: found(&(100..110).collect::<Vec<_>>()), total: 10, ..mine.clone() };
-        assert!(connection_text(&Ok(()), Some(&ten), &board, 1).ends_with("#108, #109."));
-        // список неполный (потолок страниц); не прочитался; кто я — неизвестно
-        let partial = MyOpen { rows: found(&[1, 3]), total: 2500, complete: false, ..mine.clone() };
-        assert!(
-            connection_text(&Ok(()), Some(&partial), &board, 1)
-                .ends_with("Мои открытые заявки: взяты первые 2 из 2500 — на доске 1, нет на доске 1: #3.")
-        );
-        let broken =
-            MyOpen { rows: found(&[1]), error: "ошибка сервера (HTTP 500):\n{}".into(), complete: false, ..mine.clone() };
-        assert!(
-            connection_text(&Ok(()), Some(&broken), &board, 1)
-                .ends_with("Мои открытые заявки прочитались не все (1): ошибка сервера (HTTP 500):\n{}"),
-            "{}",
-            connection_text(&Ok(()), Some(&broken), &board, 1)
-        );
-        let nobody = MyOpen { error: "неверный логин или пароль (HTTP 401)".into(), ..MyOpen::default() };
-        assert_eq!(
-            connection_text(&Ok(()), Some(&nobody), &board, 5),
-            "Подключение есть, ответ за 5 мс.\nМои открытые заявки не прочитались: неверный логин или пароль (HTTP 401)"
-        );
-        // подключения нет — только это, целиком
-        assert_eq!(
-            connection_text(&Err("сервер недоступен:\nNo such host".into()), None, &board, 9),
-            "Подключения нет (9 мс): сервер недоступен:\nNo such host"
-        );
     }
 }

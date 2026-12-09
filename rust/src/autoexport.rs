@@ -3,7 +3,7 @@
 //! строку итога в подсказке трея (`app.rs`).
 
 use crate::export::closed::{BUDGET, ExportFailures, ExportMark, ExportReach, ExportScope, due, mark_serves, took};
-use crate::export::files::{self, ignore_temps_in_git};
+use crate::export::files::ignore_temps_in_git;
 use crate::export::pass::run_pass;
 use crate::export::run::Options;
 use crate::intraservice::{Client, Date, User};
@@ -23,22 +23,9 @@ pub const FIRST_PASS: Duration = Duration::from_secs(15);
 /// файл читает и удаляет только перенос при запуске.
 pub const MARK_FILE: &str = "autoexport-rs.json";
 
-/// Заголовок подсказки трея.
-const TRAY_HEAD: &str = "Заявки — прототип на Rust";
-
 /// Период заходов: `max(1, минуты)` минут (таймер автообновления).
 pub fn next_pass_in(minutes: i32) -> Duration {
     Duration::from_secs(minutes.max(1) as u64 * 60)
-}
-
-/// Подсказка трея: заголовок и строка автовыгрузки, не длиннее 127 единиц UTF-16, иначе первые 126 и «…» (`UpdateTrayIcon`).
-pub fn tray_tip(state: &str) -> String {
-    let tip = if state.is_empty() { TRAY_HEAD.to_string() } else { format!("{TRAY_HEAD}\n{state}") };
-    if files::u16len(&tip) <= 127 {
-        return tip;
-    }
-    // знак, что не влезает в 126 единиц целиком, не режем пополам
-    format!("{}…", files::cut(&tip, 126))
 }
 
 /// Та же папка выгрузки (`SameFolder`): пусто — «knowledge» рядом с данными; по полному пути, без учёта регистра и косой на конце.

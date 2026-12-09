@@ -25,7 +25,7 @@ RUST = ROOT / "rust"
 # какие цели cargo test держат файл (без -C каждый мутант собирает все цели проверок: минута вместо восьми секунд);
 # "lib" - модули #[cfg(test)] внутри src (cargo test --lib): без неё их проверки мутантов не видят
 CHECKS = {
-    "src/app.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "shown_again", "startup_once",
+    "src/app.rs": ["ui", "capture", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "shown_again", "startup_once",
                    "readonly_corrupt", "settings_readonly", "settings_apply", "settings_window", "tray", "finder_memory", "panel_files", "panel_files_save", "card_menu", "panel_conversation", "panel_ask", "panel_export", "tray_board", "board_window"],
     "src/app/panel.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "panel_files", "panel_files_save", "panel_conversation", "panel_ask", "panel_export"],
     "src/app/attachments.rs": ["panel_files", "panel_files_save"],
@@ -56,7 +56,7 @@ CHECKS = {
     "src/conversation.rs": ["conversation", "panel_conversation"],
     "src/export/ask.rs": ["ask", "panel_ask"],
     "src/app/ask.rs": ["panel_ask", "panel_export"],
-    "src/app/apply.rs": ["settings_apply", "settings_window", "tray", "panel_files", "panel_files_save", "panel_export", "tray_board", "board_window"],
+    "src/app/apply.rs": ["capture", "settings_apply", "settings_window", "tray", "panel_files", "panel_files_save", "panel_export", "tray_board", "board_window"],
     "src/app/settings.rs": ["settings_window"],
     "src/tray.rs": ["tray", "tray_board"],
     "src/autostart.rs": ["tray"],

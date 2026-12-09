@@ -10,11 +10,13 @@ mod common;
 use common::window::{Jobs, pump_until};
 // ponytail: слушатель модели Slint отдаёт только через свой скрытый `private_unstable_api` (без новой зависимости и
 // без привязки к версии); обновили Slint и путь пропал — проверка не соберётся и скажет об этом сразу
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::private_unstable_api::re_exports::{ModelChangeListener, ModelChangeListenerContainer};
-use slint::{Model, ModelRc};
+use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize};
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
+use std::rc::Rc;
 use std::time::Duration;
 use ticketboard::FoundRow;
 use ticketboard::app::App;
@@ -113,6 +115,248 @@ fn more_says_only_new_rows(jobs: &Jobs) {
     let mut said = log.take();
     said.1.sort();
     assert_eq!(said, (vec![], (50..100).collect::<Vec<_>>(), 0, 0), "«Показать ещё»: только новые строки, старые не тронуты, без reset");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// ---------- двойной щелчок по строке и клавиши списка (карточка В1-3) ----------
+// C#: `SearchWindow.xaml.cs:97-103` — двойной щелчок по строке (не по кнопке в ней) открывает заявку в браузере;
+// `SearchWindow.xaml:210-213` — ListBox `SelectionMode="Extended"`: ↓/↑ — одна строка, Shift — подряд от якоря, Home/End,
+// Ctrl+A. Клавиши списка — обратный вызов `list-key(имя, shift)`; те же клавиши окна — отдельный раздел.
+
+/// Окно поиска показано и растянуто; открывалка записывает адреса.
+fn shown_window(app: &App) -> Rc<RefCell<Vec<String>>> {
+    app.window.invoke_open_search();
+    app.finder.window().set_size(PhysicalSize::new(1120, 1500));
+    let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+    let sink = opened.clone();
+    app.use_opener(move |u| sink.borrow_mut().push(u.to_string()));
+    opened
+}
+
+fn click(app: &App, x: f32, y: f32) {
+    let position = LogicalPosition::new(x, y);
+    let w = app.finder.window();
+    w.dispatch_event(WindowEvent::PointerMoved { position });
+    w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+    w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+    slint::platform::update_timers_and_animations();
+}
+
+/// Середина полосы строк: ни условий слева, ни кнопок справа.
+const ROW_X: f32 = 560.0;
+
+/// Высота, на которой щелчок выбирает строку `i` одну (находим щупом, а не считаем по вёрстке; щелчок по строке безвреден).
+fn row_y(app: &App, i: usize) -> f32 {
+    (0..1500)
+        .step_by(3)
+        .map(|y| y as f32)
+        .find(|&y| {
+            click(app, ROW_X, y);
+            shown(app).iter().enumerate().all(|(k, r)| r.1 == (k == i))
+        })
+        .unwrap_or_else(|| panic!("щелчком по окну строку {i} не выбрать: строки не видны"))
+}
+
+/// Где что в окне: щупаем на отдельном окне с теми же размерами и тем же списком — щелчки щупа сами бы сложились в двойные на
+/// строках проверяемого окна. Строка щупа — первая высота, где щелчок выбирает её одну; кнопка «+ На доску» — где щелчок по
+/// строке 1 добавляет её на доску (смещение вниз от верхнего края строки и `x`).
+struct Geometry {
+    row_y: Vec<f32>,
+    plus: (f32, f32),
+}
+
+fn geometry(jobs: &Jobs) -> Geometry {
+    let (app, _url, dir) = open("geometry");
+    let _opened = shown_window(&app);
+    search(&app, jobs, "один", 5);
+    let row_y: Vec<f32> = (0..5).map(|i| row_y(&app, i)).collect();
+    let on_board = |app: &App| shown(app)[0].2;
+    assert!(!on_board(&app), "проверка сама: строка 1 ещё не на доске");
+    let plus = (0..60)
+        .step_by(6)
+        .find_map(|dy| {
+            (0..1120)
+                .rev()
+                .step_by(4)
+                .map(|x| x as f32)
+                .find(|&x| {
+                    click(&app, x, row_y[0] + dy as f32);
+                    on_board(&app)
+                })
+                .map(|x| (x, dy as f32))
+        })
+        .expect("кнопки «+ На доску» в строке не нашли");
+    let _ = std::fs::remove_dir_all(dir);
+    Geometry { row_y, plus }
+}
+
+fn key_of(window: &slint::Window, text: impl Into<slint::SharedString>, mods: &[Key]) {
+    let text = text.into();
+    for m in mods {
+        window.dispatch_event(WindowEvent::KeyPressed { text: (*m).into() });
+    }
+    window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    window.dispatch_event(WindowEvent::KeyReleased { text });
+    for m in mods.iter().rev() {
+        window.dispatch_event(WindowEvent::KeyReleased { text: (*m).into() });
+    }
+    slint::platform::update_timers_and_animations();
+}
+
+fn link(url: &str, id: i32) -> String {
+    format!("{}/Task/View/{id}", url.trim_end_matches('/'))
+}
+
+/// Двойной щелчок по строке (не по кнопке) — её заявка в открывалке, один раз.
+fn double_click_opens_the_row(jobs: &Jobs) {
+    let y = geometry(jobs).row_y[1];
+    let (app, url, dir) = open("dbl");
+    let opened = shown_window(&app);
+    search(&app, jobs, "один", 5);
+    click(&app, ROW_X, y);
+    click(&app, ROW_X, y);
+    assert_eq!(*opened.borrow(), [link(&url, 2)], "двойной щелчок по строке 2 — её заявка в браузер, один раз");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Одиночный щелчок по строке не открывает: открывает только двойной.
+fn single_click_does_not_open(jobs: &Jobs) {
+    let y = geometry(jobs).row_y[3];
+    let (app, _url, dir) = open("single");
+    let opened = shown_window(&app);
+    search(&app, jobs, "один", 5);
+    click(&app, ROW_X, y);
+    assert!(opened.borrow().is_empty(), "один щелчок — только выбор: {:?}", opened.borrow());
+    assert_eq!(shown(&app), want(5, &[3], &[]));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Двойной щелчок по кнопке «+ На доску» в строке — дело кнопки (строка добавлена), а строка от себя заявку не открывает:
+/// открывала бы — в открывалке был бы адрес.
+fn double_click_on_a_button_is_the_buttons(jobs: &Jobs) {
+    let g = geometry(jobs);
+    let (x, y) = (g.plus.0, g.row_y[1] + g.plus.1);
+    let (app, _url, dir) = open("dbl-button");
+    let opened = shown_window(&app);
+    search(&app, jobs, "один", 5);
+    click(&app, x, y);
+    click(&app, x, y);
+    assert!(shown(&app)[1].2, "проверка сама: кнопка «+ На доску» строки 2 сработала");
+    assert!(opened.borrow().is_empty(), "двойной щелчок по кнопке строка своим двойным щелчком не открывает: {:?}", opened.borrow());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Выбрана строка 2 (щелчок), ходим клавишами списка через обратный вызов.
+fn listed(jobs: &Jobs, name: &str) -> (App, std::path::PathBuf) {
+    let (app, _url, dir) = open(name);
+    search(&app, jobs, "один", 5);
+    app.finder.invoke_pick(1, false, false);
+    (app, dir)
+}
+
+#[track_caller]
+fn press_list(app: &App, name: &str, shift: bool, picked: &[usize], current: usize) {
+    app.finder.invoke_list_key(name.into(), shift);
+    assert_eq!(shown(app), want(5, picked, &[]), "«{name}» (Shift: {shift}) — выбранные строки");
+    assert_eq!(app.finder.get_selected(), current as i32, "«{name}» (Shift: {shift}) — текущая строка (в просмотре)");
+    assert_eq!(app.finder.get_preview_title().to_string(), format!("#{} Заявка {}", current + 1, current + 1), "просмотр идёт за текущей");
+}
+
+/// ↓/↑ — текущая строка на одну и выбрана одна; на краю ничего не меняется.
+fn arrows_move_by_one(jobs: &Jobs) {
+    let (app, dir) = listed(jobs, "arrows");
+    press_list(&app, "down", false, &[2], 2);
+    press_list(&app, "up", false, &[1], 1);
+    press_list(&app, "up", false, &[0], 0);
+    press_list(&app, "up", false, &[0], 0); // выше первой — на месте
+    app.finder.invoke_list_key("end".into(), false);
+    press_list(&app, "down", false, &[4], 4); // ниже последней — на месте
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Shift+↓/↑ — подряд от якоря до текущей; якорь — строка, откуда начали.
+fn shift_arrows_select_a_range(jobs: &Jobs) {
+    let (app, dir) = listed(jobs, "shift-arrows");
+    press_list(&app, "down", false, &[2], 2); // якорь — строка 3
+    press_list(&app, "down", true, &[2, 3], 3);
+    press_list(&app, "down", true, &[2, 3, 4], 4);
+    press_list(&app, "down", true, &[2, 3, 4], 4); // дальше края — на месте
+    press_list(&app, "up", true, &[2, 3], 3);
+    press_list(&app, "up", true, &[2], 2);
+    press_list(&app, "up", true, &[1, 2], 1); // через якорь на другую сторону
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Home/End — первая/последняя одна; с Shift — подряд от якоря.
+fn home_and_end(jobs: &Jobs) {
+    let (app, dir) = listed(jobs, "home-end");
+    press_list(&app, "home", false, &[0], 0);
+    press_list(&app, "end", false, &[4], 4);
+    app.finder.invoke_pick(2, false, false);
+    press_list(&app, "home", true, &[0, 1, 2], 0);
+    press_list(&app, "end", true, &[2, 3, 4], 4);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Ctrl+A — все строки.
+fn select_all(jobs: &Jobs) {
+    let (app, dir) = listed(jobs, "all");
+    app.finder.invoke_list_key("all".into(), false);
+    assert_eq!(shown(&app), want(5, &[0, 1, 2, 3, 4], &[]), "Ctrl+A — выбраны все пять");
+    // выбор «все» — настоящий выбор: «Копировать»/«Выгрузить» берут все; щелчок по одной снова оставляет одну
+    app.finder.invoke_pick(3, false, false);
+    assert_eq!(shown(&app), want(5, &[3], &[]));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Текущей строки нет (после поиска): ↓ и ↑ идут на первую.
+fn without_a_current_row_arrows_go_to_the_first(jobs: &Jobs) {
+    for key in ["down", "up"] {
+        let (app, _url, dir) = open(&format!("none-{key}"));
+        search(&app, jobs, "один", 5);
+        assert_eq!((shown(&app), app.finder.get_selected()), (want(5, &[], &[]), -1), "проверка сама: ничего не выбрано");
+        press_list(&app, key, false, &[0], 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Те же клавиши настоящими нажатиями: щелчок по строке даёт списку фокус, и стрелки, Shift, Home/End, Ctrl+A работают.
+fn keys_of_the_window_reach_the_list(jobs: &Jobs) {
+    let (app, _url, dir) = open("window-keys");
+    let _opened = shown_window(&app);
+    search(&app, jobs, "один", 5);
+    let y = row_y(&app, 1);
+    click(&app, ROW_X, y);
+    assert_eq!(shown(&app), want(5, &[1], &[]), "проверка сама: щелчок выбрал строку 2");
+    let w = app.finder.window();
+    key_of(w, Key::DownArrow, &[]);
+    assert_eq!(shown(&app), want(5, &[2], &[]), "↓ после щелчка по строке 2 — строка 3 одна");
+    key_of(w, Key::DownArrow, &[Key::Shift]);
+    assert_eq!(shown(&app), want(5, &[2, 3], &[]), "Shift+↓ — строки 3..4");
+    key_of(w, Key::Home, &[]);
+    assert_eq!(shown(&app), want(5, &[0], &[]), "Home — строка 1 одна");
+    key_of(w, Key::End, &[]);
+    assert_eq!(shown(&app), want(5, &[4], &[]), "End — последняя");
+    key_of(w, Key::UpArrow, &[]);
+    assert_eq!(shown(&app), want(5, &[3], &[]), "↑ — предыдущая");
+    key_of(w, "a", &[Key::Control]);
+    assert_eq!(shown(&app), want(5, &[0, 1, 2, 3, 4], &[]), "Ctrl+A — все");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Стрелки в поле условий — стрелки поля: список не двигается.
+fn keys_in_a_query_field_stay_the_fields(jobs: &Jobs) {
+    let (app, _url, dir) = open("field-keys");
+    let _opened = shown_window(&app);
+    search(&app, jobs, "один", 5);
+    app.finder.invoke_pick(1, false, false);
+    app.finder.invoke_focus_words();
+    let w = app.finder.window();
+    for k in [Key::DownArrow, Key::UpArrow, Key::End] {
+        key_of(w, k, &[]);
+    }
+    assert_eq!(shown(&app), want(5, &[1], &[]), "в поле условий выбор в списке не двигается");
+    assert_eq!(app.finder.get_selected(), 1);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -279,6 +523,16 @@ fn the_search_rows_are_updated_in_place() {
         ("новый поиск и смена клиента — новая модель", new_search_replaces),
         ("модель сообщает только об изменённом", rows_say_only_what_changed),
         ("«Показать ещё» сообщает только о новых строках", more_says_only_new_rows),
+        ("двойной щелчок по строке открывает заявку", double_click_opens_the_row),
+        ("одиночный щелчок не открывает", single_click_does_not_open),
+        ("двойной щелчок по кнопке строки — дело кнопки", double_click_on_a_button_is_the_buttons),
+        ("↓/↑ на одну строку", arrows_move_by_one),
+        ("Shift+↓/↑ — подряд от якоря", shift_arrows_select_a_range),
+        ("Home/End, с Shift и без", home_and_end),
+        ("Ctrl+A — все строки", select_all),
+        ("без текущей строки ↓ и ↑ — первая", without_a_current_row_arrows_go_to_the_first),
+        ("клавиши окна доходят до списка", keys_of_the_window_reach_the_list),
+        ("клавиши в поле условий — поля", keys_in_a_query_field_stay_the_fields),
     ];
     let mut failed = Vec::new();
     for (name, run) in scenarios {

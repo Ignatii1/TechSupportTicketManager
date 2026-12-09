@@ -494,14 +494,11 @@ fn conversation(app: &App) -> String {
     conversation_text(&app.window)
 }
 
-/// Подождать, пока ответ потока захода уйдёт в очередь окна (не выполняя его): окно ещё «не знает» ответа.
+/// Подождать, пока поток захода пришлёт окну свой ответ (не выполняя его): окно ещё «не знает» ответа. `since` — `posted()` до
+/// начала захода; чужое, что лежало в очереди, не в счёт. Потоков, кроме захода, у проверки нет (карточка не выбрана).
 #[track_caller]
-fn wait_for_the_answer_in_the_queue(jobs: &Jobs) {
-    let limit = Instant::now() + Duration::from_secs(6);
-    while jobs.lock().unwrap().is_empty() {
-        assert!(Instant::now() < limit, "ответ потока не пришёл в очередь окна");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+fn wait_for_the_answer(since: usize) {
+    common::window::wait_posted("ответ потока захода", since, 1, Duration::from_secs(6));
 }
 
 /// Окно поверх доски: (заголовок, текст, действие, отказ).
@@ -1348,8 +1345,9 @@ fn f5_running_at_apply_time_means_no_closed_news(jobs: &Jobs) {
         w.list = vec![row(101, "Заявка", "Открыта", NEW)];
         w.cards.insert(102, ("Закрыта".into(), NEW.into()));
     });
+    let since = common::window::posted();
     assert!(env.app.auto_sync_now());
-    wait_for_the_answer_in_the_queue(jobs); // ответ захода готов, окно его ещё не применило
+    wait_for_the_answer(since); // ответ захода готов, окно его ещё не применило
     env.app.window.invoke_refresh_all(); // идёт F5: он сам спросит о закрытых
     assert!(env.app.window.get_refreshing());
     until(jobs, "итог захода в заголовке", || !env.state().is_empty());

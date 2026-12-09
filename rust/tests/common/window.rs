@@ -22,12 +22,34 @@ pub struct Headless {
 
 struct Queue(Jobs);
 
+/// Сколько раз потоки за весь процесс слали что-то окну (`invoke_from_event_loop`). Одно число на всех: проверка берёт его до того,
+/// как отпустила свой запрос, и ждёт, пока оно вырастет на столько, сколько потоков она отпустила (`wait_posted`).
+static POSTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn posted() -> usize {
+    POSTED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Дождаться ответов, которых ждёт эта проверка, — своих, а не любых: с `since` (`posted()` до того, как запрос отпущен) потоки
+/// прислали окну ещё `n` раз. Ничего не выполняет — окно «не знает» ответов, как и надо проверке, что ловит поздний ответ.
+/// Чужая работа, лежавшая в очереди раньше, в счёт не идёт (`queue.len()` её считал и пускал проверку к ответу раньше времени).
+/// Годится, пока потоки, что могут прислать что-то ещё, у проверки известны: остальные ею держатся (`hold`) или их нет.
+#[track_caller]
+pub fn wait_posted(what: &str, since: usize, n: usize, limit: Duration) {
+    let until = Instant::now() + limit;
+    while posted() < since + n {
+        assert!(Instant::now() < until, "не дождались: {what} (потоки прислали {} из {n})", posted().saturating_sub(since));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 impl EventLoopProxy for Queue {
     fn quit_event_loop(&self) -> Result<(), slint::EventLoopError> {
         Ok(())
     }
     fn invoke_from_event_loop(&self, event: Box<dyn FnOnce() + Send>) -> Result<(), slint::EventLoopError> {
         self.0.lock().unwrap().push(event);
+        POSTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 }

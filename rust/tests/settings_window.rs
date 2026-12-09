@@ -243,14 +243,11 @@ fn esc(window: &slint::Window) {
     slint::platform::update_timers_and_animations();
 }
 
-/// Ответ потока проверки уже в очереди окна (не выполняя его): окно ещё «не знает» ответа.
+/// Ответ потока проверки уже прислан окну (не выполняя его): окно ещё «не знает» ответа. Ждём именно ответа проверки — `since`
+/// это `posted()` до того, как запрос отпущен; другое, что лежит в очереди, не в счёт. Проверка одна на окно: её поток — единственный.
 #[track_caller]
-fn wait_for_the_answer_in_the_queue(jobs: &Jobs) {
-    let limit = Instant::now() + Duration::from_secs(6);
-    while jobs.lock().unwrap().is_empty() {
-        assert!(Instant::now() < limit, "ответ потока проверки не пришёл в очередь окна");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+fn wait_for_the_answer(since: usize) {
+    common::window::wait_posted("ответ потока проверки подключения", since, 1, Duration::from_secs(6));
 }
 
 /// Выполнить, что потоки успели прислать в окно.
@@ -608,8 +605,9 @@ fn a_stale_answer_after_an_edit_is_dropped(jobs: &Jobs) {
         assert_eq!(e.check_text(), "Проверяю…");
         assert!(e.app.settings.get_checking());
         e.typed(|w| w.set_login("other".into()));
+        let since = common::window::posted();
         gate.release.store(true, SeqCst);
-        wait_for_the_answer_in_the_queue(&e.jobs);
+        wait_for_the_answer(since);
         run_jobs(&e.jobs);
         let shown = e.check_text();
         assert!(shown != "Подключение есть" && !shown.starts_with("Не удалось"), "denied={denied}: устаревший ответ показан: «{shown}»");
@@ -634,8 +632,9 @@ fn an_answer_after_the_window_was_closed_is_dropped(jobs: &Jobs) {
     assert!(!e.visible());
     e.gear();
     assert_eq!((e.check_text(), e.app.settings.get_checking()), (String::new(), false), "свежая форма: без результата, кнопка свободна");
+    let since = common::window::posted();
     gate.release.store(true, SeqCst);
-    wait_for_the_answer_in_the_queue(&e.jobs);
+    wait_for_the_answer(since);
     run_jobs(&e.jobs);
     assert_eq!((e.check_text(), e.app.settings.get_checking()), (String::new(), false), "ответ прежнего окна в новом не показан");
     assert_eq!(e.applied.get(), 0);

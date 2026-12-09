@@ -827,19 +827,6 @@ impl Env {
             slint::platform::update_timers_and_animations();
         }
     }
-
-    /// Ответов потоков в очереди окна набралось не меньше `n` (их не выполняя) или вышел срок: потоки, что не пришлют ответ
-    /// вовсе, не повисят проверку, а пришедшие до срока проверку не обманут.
-    fn queued(&self, n: usize, limit: Duration) -> bool {
-        let until = Instant::now() + limit;
-        while self.jobs.lock().unwrap().len() < n {
-            if Instant::now() >= until {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        true
-    }
 }
 
 /// 19. Просмотр строки не прочитался (сервер ответил ошибкой): щелчок по ней же читает её снова — и текст появляется.
@@ -1052,9 +1039,10 @@ fn stale_copy_progress_does_not_overwrite_the_new_copy(jobs: &Jobs) {
     second.hold.store(true, Ordering::SeqCst);
     f.invoke_copy(); // две строки: вторая из просмотра готова, первая держится
     e.wait_is("ход нового копирования", || e.message(), "Готовлю текст: 1 из 2…");
-    assert!(e.queued(0, Duration::ZERO));
-    e.world.hold.store(false, Ordering::SeqCst); // прежние чтения возвращаются и шлют свой ход и итог
-    e.queued(4, Duration::from_secs(3));
+    // прежние чтения возвращаются и шлют свой ход и итог (четыре отправки; новое копирование держит свою карточку)
+    let since = common::window::posted();
+    e.world.hold.store(false, Ordering::SeqCst);
+    common::window::wait_posted("ход и итог прежнего копирования", since, 4, Duration::from_secs(8));
     e.pump();
     assert_eq!(e.message(), "Готовлю текст: 1 из 2…", "ход прежнего копирования новое не переписал");
     second.hold.store(false, Ordering::SeqCst);
@@ -1076,8 +1064,9 @@ fn export_progress_after_stop_is_not_shown(jobs: &Jobs) {
     f.invoke_export_selected();
     e.wait("обе карточки от выгрузки ушли", || e.world.card_in.load(Ordering::SeqCst) >= before + 2);
     e.wait("четверть секунды выгрузки прошла", || started.elapsed() >= Duration::from_millis(400));
-    e.world.hold.store(false, Ordering::SeqCst); // 901 кончилась — ход «Выгружено 1 из 2» отправлен потоком
-    assert!(e.queued(1, Duration::from_secs(5)), "ход выгрузки не пришёл");
+    let since = common::window::posted();
+    e.world.hold.store(false, Ordering::SeqCst); // 901 кончилась — ход «Выгружено 1 из 2» отправлен потоком (900 держится)
+    common::window::wait_posted("ход выгрузки «Выгружено 1 из 2»", since, 1, Duration::from_secs(5));
     f.invoke_stop(); // до того, как окно принято его читать
     assert_eq!(e.message(), STOPPING);
     e.pump();
