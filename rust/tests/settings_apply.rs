@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use ticketboard::app::App;
-use ticketboard::autoexport::{account_key, tray_tip};
+use ticketboard::autoexport::account_key;
 use ticketboard::autosync::news::Note;
 use ticketboard::board::{Ticket, parse_tickets};
 use ticketboard::intraservice::Client;
@@ -377,9 +377,16 @@ impl Env {
         self.app.window.get_columns().row_data(column).expect("колонка есть").cards.iter().collect()
     }
 
-    /// Строка итога автовыгрузки в подсказке трея («» — её нет).
+    /// Строка итога автовыгрузки в подсказке трея («» — её нет): после «Заявки — входящих…» и, если есть, строки перегруза
+    /// (подсказка C#: `App.xaml.cs` 206-209).
     fn export_line(&self) -> String {
-        self.app.tray_tip().strip_prefix(&tray_tip("")).unwrap_or("").trim_start_matches('\n').to_string()
+        let tip = self.app.tray_tip();
+        let mut lines = tip.lines();
+        let head = lines.next().unwrap_or("");
+        assert!(head.starts_with("Заявки — входящих"), "подсказка начинается как у C#: «{tip}»");
+        let rest: Vec<&str> = lines.collect();
+        let rest = if rest.first() == Some(&"«В работе» больше лимита") { &rest[1..] } else { &rest[..] };
+        rest.join("\n")
     }
 
     /// Заход автовыгрузки начат и дошёл до итога в подсказке трея.
@@ -654,7 +661,7 @@ fn an_export_that_cannot_run_clears_the_tray_line(jobs: &Jobs) {
     env.export_pass();
     assert!(env.export_line().starts_with("база знаний:"), "итог захода в подсказке: {:?}", env.app.tray_tip());
     env.apply(|s| s.auto_sync_minutes = 0);
-    assert_eq!(env.app.tray_tip(), tray_tip(""), "выгрузка идти не может — строки в подсказке нет");
+    assert_eq!(env.app.tray_tip(), "Заявки — входящих нет", "выгрузка идти не может — строки в подсказке нет");
 }
 
 fn an_export_without_a_client_clears_the_tray_line(jobs: &Jobs) {
@@ -662,7 +669,7 @@ fn an_export_without_a_client_clears_the_tray_line(jobs: &Jobs) {
     let env = Env::open("line-no-client", jobs, Opts { export: true, ..Opts::default() });
     env.export_pass();
     env.apply(|s| s.base_url = String::new());
-    assert_eq!(env.app.tray_tip(), tray_tip(""), "клиента нет — строки в подсказке нет");
+    assert_eq!(env.app.tray_tip(), "Заявки — входящих нет", "клиента нет — строки в подсказке нет");
 }
 
 fn an_export_that_still_can_run_keeps_the_tray_line(jobs: &Jobs) {
@@ -924,7 +931,7 @@ fn an_export_pass_is_dropped_when_the_export_was_switched_off(jobs: &Jobs) {
     let _next = let_the_old_export_pass_end(&env, &gate, |e| {
         e.apply(|s| s.auto_export_closed = true);
     });
-    assert_eq!(env.app.tray_tip(), tray_tip(""), "итог выключенной выгрузки в подсказку не попал");
+    assert_eq!(env.app.tray_tip(), "Заявки — входящих нет", "итог выключенной выгрузки в подсказку не попал");
 }
 
 fn an_export_pass_is_dropped_when_the_sync_went_to_zero(jobs: &Jobs) {
@@ -934,7 +941,7 @@ fn an_export_pass_is_dropped_when_the_sync_went_to_zero(jobs: &Jobs) {
     let _next = let_the_old_export_pass_end(&env, &gate, |e| {
         e.apply(|s| s.auto_sync_minutes = 5);
     });
-    assert_eq!(env.app.tray_tip(), tray_tip(""), "итог выгрузки при нуле минут в подсказку не попал");
+    assert_eq!(env.app.tray_tip(), "Заявки — входящих нет", "итог выгрузки при нуле минут в подсказку не попал");
 }
 
 /// Закрытая заявка в ответе на список: заход, дойди он до списка, спросил бы её историю.
@@ -952,7 +959,7 @@ fn an_export_pass_is_dropped_when_the_account_changed(jobs: &Jobs) {
     env.with(|w| w.changed = CLOSED_TICKET.into());
     env.apply(|s| s.login = "другой".into());
     let _next = let_the_old_export_pass_end(&env, &gate, |_| {});
-    assert_eq!(env.app.tray_tip(), tray_tip(""), "итог выгрузки прежней учётной записи в подсказку не попал");
+    assert_eq!(env.app.tray_tip(), "Заявки — входящих нет", "итог выгрузки прежней учётной записи в подсказку не попал");
     assert_eq!(export_reads(&env), 0, "заход прежней учётной записи после статусов ничего не спросил");
 }
 
@@ -963,7 +970,7 @@ fn an_export_pass_is_dropped_when_the_folder_changed(jobs: &Jobs) {
     let elsewhere = env.dir.join("kb-elsewhere").display().to_string();
     env.apply(|s| s.knowledge_dir = elsewhere.clone());
     let _next = let_the_old_export_pass_end(&env, &gate, |_| {});
-    assert_eq!(env.app.tray_tip(), tray_tip(""), "итог выгрузки в прежнюю папку в подсказку не попал");
+    assert_eq!(env.app.tray_tip(), "Заявки — входящих нет", "итог выгрузки в прежнюю папку в подсказку не попал");
     assert_eq!(export_reads(&env), 0, "заход в прежнюю папку после статусов ничего не спросил");
 }
 
@@ -978,7 +985,7 @@ fn an_export_pass_is_dropped_when_the_export_was_switched_off_and_on_again(jobs:
     env.apply(|s| s.auto_export_closed = false);
     env.apply(|s| s.auto_export_closed = true);
     until(jobs, "итог захода разобран окном", || true);
-    assert_eq!(env.app.tray_tip(), tray_tip(""), "итог остановленного захода в подсказку не попал");
+    assert_eq!(env.app.tray_tip(), "Заявки — входящих нет", "итог остановленного захода в подсказку не попал");
     assert!(!env.marked(), "отметка остановленного захода не записана");
 }
 
@@ -997,7 +1004,7 @@ fn an_account_change_clears_the_export_line(jobs: &Jobs) {
     env.export_pass();
     assert!(env.export_line().starts_with("база знаний:"));
     env.apply(|s| s.login = "другой".into());
-    assert_eq!(env.app.tray_tip(), tray_tip(""), "учётная запись другая — строки прежней выгрузки в подсказке нет");
+    assert_eq!(env.app.tray_tip(), "Заявки — входящих нет", "учётная запись другая — строки прежней выгрузки в подсказке нет");
 }
 
 fn a_pass_across_a_same_account_save_does_not_name_me_among_the_new_executors(jobs: &Jobs) {

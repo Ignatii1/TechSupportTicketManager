@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use ticketboard::autoexport::{AutoExport, FIRST_PASS, MARK_FILE, SavedMark, account_key, next_pass_in, read_mark, same_folder, tray_tip};
+use ticketboard::autoexport::{AutoExport, FIRST_PASS, MARK_FILE, SavedMark, account_key, next_pass_in, read_mark, same_folder};
 use ticketboard::export::closed::ExportReach;
 use ticketboard::export::run::{Options, Turn, export_rows};
 use ticketboard::export::{AttachmentScope, Context};
@@ -541,7 +541,8 @@ fn wait_until(what: &str, ready: impl Fn() -> bool) {
     }
 }
 
-const HEAD: &str = "Заявки — прототип на Rust";
+// доски в этих проверках пустые, лимит 0: голова подсказки C# — «входящих нет», без строки перегруза
+const HEAD: &str = "Заявки — входящих нет";
 const MARK_KEPT: &str = "2026-11-25 10:00";
 const WEEK_BACK: &str = "2026-11-19 12:00";
 
@@ -714,28 +715,7 @@ fn the_first_pass_is_fifteen_seconds_after_start_and_then_every_period_but_not_f
     assert_eq!(next_pass_in(-3), Duration::from_secs(60), "отрицательный — как ноль");
 }
 
-#[test]
-fn the_tray_tip_is_the_title_and_the_state_line_when_there_is_one() {
-    assert_eq!(tray_tip(""), HEAD);
-    assert_eq!(tray_tip("база знаний: 12:05, выгружено 3"), format!("{HEAD}\nбаза знаний: 12:05, выгружено 3"));
-}
-
-#[test]
-fn the_tray_tip_keeps_127_utf16_units_and_cuts_longer_to_126_and_an_ellipsis() {
-    // C# App.UpdateTrayIcon: `tip.Length <= 127 ? tip : tip[..126] + "…"` — .Length это единицы UTF-16, а не знаки и не байты
-    let head = format!("{HEAD}\n");
-    assert_eq!(head.encode_utf16().count(), 26);
-    let exact = "я".repeat(101);
-    let tip = tray_tip(&exact);
-    assert_eq!(tip, format!("{head}{exact}"), "ровно 127 единиц — целиком");
-    let longer = "я".repeat(102);
-    let tip = tray_tip(&longer);
-    assert_eq!(tip, format!("{head}{}…", "я".repeat(100)), "128 единиц — первые 126 и «…»");
-    assert_eq!(tip.encode_utf16().count(), 127);
-    // 100 «я» и один знак вне BMP — 101 знак, но 128 единиц UTF-16: счёт по знакам оставил бы строку целой
-    let wide = format!("{}\u{1F600}", "я".repeat(100));
-    assert_eq!(tray_tip(&wide), format!("{head}{}…", "я".repeat(100)), "считаются единицы UTF-16, не знаки");
-}
+// сама подсказка и её обрезка до 127 единиц — `tests/tray.rs` (`tray::tip`)
 
 #[test]
 fn the_account_key_is_the_address_without_slashes_and_the_login_in_lower_case() {

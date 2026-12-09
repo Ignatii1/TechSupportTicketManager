@@ -651,7 +651,7 @@ fn auto_export_follows_the_remembered_folder(jobs: &Jobs) {
     assert_eq!(e.export_to(&new), format!("{DONE}{NOTE_AUTO}"), "выгрузка из окна поиска в G");
     assert_eq!(e.folder_saved(), json!(new), "G запомнена");
     assert!(e.app.auto_export_now(), "заход автовыгрузки начат");
-    e.wait("заход автовыгрузки дошёл до итога", || !e.app.tray_tip().ends_with("прототип на Rust"));
+    e.wait("заход автовыгрузки дошёл до итога", || e.app.tray_tip().contains("база знаний"));
     assert_eq!(e.settings()["AutoExportDir"], json!(new), "отметка теперь у G, а не у F");
 }
 
