@@ -82,6 +82,11 @@ cargo build --release              # exe: target/release/ticketboard-rs(.exe)
   без очереди: `Options.queue = false`, `Turn::busy`) и «Спросить базу знаний» (номер последовательности буфера — шов
   `App::use_clipboard_sequence`). Проверки — `tests/conversation.rs`, `tests/ask.rs`, `tests/panel_conversation.rs`,
   `tests/panel_ask.rs`, `tests/panel_export.rs`.
+- С 0.19.0: `src/tray.rs` — значок трея рисуется сам (`icon`: глиф из кадров .ico C# в `ui/tray/`, число «Входящих»,
+  точка перегруза) и подсказка (`tip`); числа — по всем карточкам (`App::tray_badge`); клавиши доски и пустые состояния
+  — в `ui/board.slint` и `refresh_in`; клавиши списка окна поиска, пауза просмотра и кэш текстов — `src/app/finder.rs`
+  (`list_key`, `use_preview_delay`). Проверки — `tests/tray.rs`, `tests/tray_board.rs`, `tests/board_window.rs`,
+  `tests/capture.rs`, `tests/finder_rows.rs`, `tests/finder_copy.rs`.
 - `src/dpapi.rs` — пароль: DPAPI CurrentUser, без энтропии, base64.
 - `src/intraservice/` — клиент Интрасервиса (слой 1, перенос `HttpIntraserviceClient`): `mod.rs` — типы и запросы
   (карточка, страница истории, пользователь, статусы, «Проверить», список по отбору, «мои открытые»), журнал `Log`,
@@ -95,8 +100,9 @@ cargo build --release              # exe: target/release/ticketboard-rs(.exe)
   `metrics::startup_text` и отметки в `src/main.rs`.
 - `src/app.rs` — доска → модели Slint, выбор, правки (запись через 600 мс и при выходе), панель, окно добавления, ⟳ с
   перепиской, импорт и F5 в потоках, окна поверх доски по очереди, тихое чтение открытой карточки и её переписки (пауза
-  400 мс, свежесть 2 мин), двойной щелчок по карточке — ссылка, «Проверить подключение»; `src/main.rs` — окно, трей,
-  клавиша, мьютекс, таймер автообновления и автовыгрузки.
+  400 мс, свежесть 2 мин), двойной щелчок по карточке и ↗ — ссылка, пустая доска и пустые «Входящие», числа для значка
+  трея; `src/tray.rs` — меню трея, подсказка и сам значок (глиф, число «Входящих», точка перегруза); `src/main.rs` — окно,
+  трей, клавиша (переключает быстрое добавление), мьютекс, таймер автообновления и автовыгрузки.
 - **Таблицы сверки** — `tests/parity/*.tsv`: входы и ответ кода C# на них. Ответы пишет сам C#
   (`dotnet run --project TicketBoard.SelfCheck -- parity --write` из корня) и он же сверяет таблицу с собой (область
   `parity`); здесь таблицу читает `common::parity_mismatches` и называет все строки, где перенос ответил иначе

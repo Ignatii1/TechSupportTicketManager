@@ -78,7 +78,7 @@ one `read<T>` behind every «get → parse → unparsed»; the building blocks o
 agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 with a Location; any other 3xx → «ошибка
 сервера (HTTP N)»), `is_page`, `page`, `refusal(…, what)`; `uncounted_first` (count=false, on 400 again counted).
 
-## Stage Р: the Rust app becomes the product (rounds А1 `rust-0.15.0`, А2 `rust-0.16.0`, Б1 `rust-0.17.0`, Б2 `rust-0.18.0`)
+## Stage Р: the Rust app becomes the product (rounds А1 `rust-0.15.0`, А2 `rust-0.16.0`, Б1 `rust-0.17.0`, Б2 `rust-0.18.0`, В1 `rust-0.19.0`)
 
 - А1 — its own files: `settings.json` read and written as C# (`settings/mod.rs`), the old `*-rs.json` state moved into
   it, `tickets.json` recovery and the startup order (`startup.rs`, `store.rs`) — see the paragraphs above.
@@ -140,6 +140,24 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   click — moved → «скопировали другое»; works on a read-only board); the board's «кто я» cache (`State.me`), reset by
   `apply_settings`. Tests: `conversation.rs`, `ask.rs`, `panel_conversation.rs`, `panel_ask.rs`, `panel_export.rs`
   (harness `tests/common/base.rs`). Windows-only, unverified here: the real clipboard sequence number.
+- В1 — the tray, the board's keys and empty states, quick capture and the search list. `tray.rs` — `tip(Badge, export)`
+  (C#'s formula, > 127 UTF-16 units → 126 + «…») and `icon(px, taskbar_dark, window_dark, Badge)` → straight-alpha RGBA:
+  the glyph from C#'s .ico frames (`ui/tray/{dark,light}-{16,32}.rgba`; the smallest frame ≥ px, else the largest,
+  scaled bilinearly), the badge plate (h = round(12k), «9+» above 9, own 5×7 digits — `ponytail`), the overload dot with a
+  transparent ring r + k. `App::tray_badge` counts ALL cards (search and filters don't touch the tray); `feed_tray` at the
+  end of `refresh_in` feeds the badge and tip sinks; `main.rs` draws (`GetSystemMetrics(SM_CXSMICON)`, the registry's
+  `SystemUsesLightTheme`) only on a change, the 500 ms tray-menu timer re-reads size and theme. Board: Ctrl+F/«а», Esc
+  in any field leaves it and keeps the panel, Esc with nothing open deselects (`select("")`), Ctrl+N from fields;
+  `board-empty` = no cards at all, `empty-hint` = no inbox cards while the board has some (C# counts visible ones —
+  deliberate); row 3 of a card is C#'s DockPanel (↗ right, the rest clipped); «Проверить подключение» is only in the
+  settings window. Quick capture: the hotkey toggles it (`toggle_capture_of`), fixed width 480. Search list:
+  `list_key` (↓↑ Home End, Shift ranges, Ctrl+A keeps the picking order), the preview's 250 ms pause and the text cache
+  (id + `changed`, 3 min, 60 entries; filled by the preview and «Копировать», emptied by `use_client`), the list scrolls
+  (`content-height` = rows × a fixed `row-height` — titles elide; the height is tuned against `tests/repaint.rs`).
+  Tests: `tray.rs` (the .ico oracle copied to `tests/parity/`, a guard compares it with C#'s), `tray_board.rs`,
+  `board_window.rs`, `capture.rs`, `finder_rows.rs`, `finder_copy.rs`; `common::window::wait_posted` waits for a
+  number of posts from threads, not for «the queue grew». Windows-only, unverified here: the real tray, the theme and
+  DPI size, the hotkey, scrolling and focus on a real window.
 
 ## Notes and gotchas
 
@@ -450,7 +468,7 @@ read-only board refuses («Доска только для чтения: …») a
   (`app.rs`, `main.rs`, `ui/board.slint`): a repeated `slint::Timer` — first after `FIRST_PASS` (15 s), then
   `next_pass_in(minutes)`; `App::auto_export_now()` runs the pass on a worker thread (`try_lock`: a tick while a pass
   runs does nothing; returns whether it started one); the line goes back through the `Message` queue into the tray's
-  `tip` (`tray_tip`: ≤ 127 UTF-16 units); quit sets the pass's stop flag. Not verified headless: the timer itself and the
+  `tip` (`tray::tip`, with the inbox count: ≤ 127 UTF-16 units); quit sets the pass's stop flag. Not verified headless: the timer itself and the
   real tray tooltip on Windows.
 - Deliberate differences: settings read once at start (no settings window, the apps never run together) — no
   «switched off mid-pass»; the board's own auto-sync (assignments, notifications) isn't ported — the timer runs only the

@@ -3,8 +3,17 @@
 Read before starting, update before finishing. Code map: `docs/map/` (index and the rules for everyone: `AGENTS.md`). Past rounds and their reasons: `docs/HISTORY.md` —
 add a short entry there when you finish; don't read it unless you need the why.
 
-## Current state (2026-12-07)
+## Current state (2026-12-09)
 
+- **Stage Р, round В1 — the tray icon with the count, board keys and empty states, quick capture and the search list:
+  `rust-0.19.0`** (pre-release, exe SIZE bytes). The tray icon drawn at run time (C#'s glyph by the taskbar theme, the
+  «Входящие» count, the overload dot) and C#'s tooltip; Ctrl+F, Esc (a panel field no longer closes the panel), «Заявок
+  пока нет», «Входящих нет», ↗ on cards, «перегруз»; the hotkey toggles quick capture; the search list scrolls (it didn't),
+  takes keys, waits 250 ms before reading and caches texts as C#. Reviews (parity, tests, correctness) and the lead's
+  `/code-review high` (`docs/HISTORY.md`, 2026-12-09 В1). Known limit: at 1100 px with the panel open, a card's row 3
+  clips (round В2: C#'s sizes and the panel over the board). **Next:** the user's Windows check (0ф below), then round В2
+  (hotkey names, the backslash address, reorder within a column, the appear animation, the panel over the board), then
+  1.0.
 - **Stage Р, round Б2 — the conversation as rows, «В базу знаний», «Спросить базу знаний»: `rust-0.18.0`** (pre-release,
   exe 14 194 176 bytes, +208 KB). The panel's conversation as C#'s rows (the eye for status-only records, «⟳ Обновить переписку», C#'s
   messages), notes as C#; «В базу знаний» — this ticket now with the search window's engine, no queue (C#'s busy text);
@@ -467,9 +476,18 @@ add a short entry there when you finish; don't read it unless you need the why.
   сбоев одним значением) и общий `next_page` в `walk_found`; виртуальные часы окна в проверках; слияние 39 тестовых
   файлов. Слой 6 (запись в прототипе) не нужен сейчас (пользователь, 2026-12-06): если вернёмся — первой карточкой
   решения записи C# чистыми функциями, чтобы их проверки стали таблицами сверки.
-- [ ] **Прототип на Rust** (`rust-0.18.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
+- [ ] **Прототип на Rust** (`rust-0.19.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
   справочники, текст заявки для агента, файлы базы знаний, выгрузка найденного и таблица, вложения, автовыгрузка,
   автообновление доски) — на рабочем ПК.
+  0ф. 0.19.0 (трей, клавиши, быстрое добавление, окно поиска). (1) Трей: значок с числом «Входящих» (переносите
+     карточки — число меняется; больше 9 — «9+»); лимит «В работе» 1 и две карточки там — оранжевая точка; подсказка
+     «Заявки — входящих: N»; светлая и тёмная панель задач — глиф виден на обеих (переключить тему Windows). (2) Доска:
+     Ctrl+F — в поиске; Esc в поле названия панели — панель остаётся; Esc ещё раз — закрылась; ещё раз — выбор снят; ↗ у
+     карточки — её заявка в браузере; удалить все карточки (или новая папка) — «Заявок пока нет», «Добавить заявку».
+     (3) Хоткей: открыл быстрое добавление, ещё раз — спрятал. (4) Окно поиска: найти много заявок — список
+     прокручивается колесом и полосой; щёлкнуть строку, ↓↓↓ — выбор едет, список прокручивается за ним, просмотр
+     появляется, когда остановились; Shift+↓, Ctrl+A, Home/End; двойной щелчок по строке — браузер. **Прислать:** снимок
+     значка трея крупно (если цифра не читается), что не так в (2)–(4).
   0у. 0.18.0 (переписка, база знаний). (1) Заявка с комментариями: «Переписка» строками — время, автор, «внутр.» у
      внутренних, чип статуса там, где он сменился; «Показать все события (N)» показывает смены статуса без текста и
      остаётся включённым на другой карточке; «⟳ Обновить переписку» — новый комментарий из Интрасервиса появился сразу.
