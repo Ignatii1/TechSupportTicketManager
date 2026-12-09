@@ -328,3 +328,100 @@ fn an_unusable_base_path_is_unknown_not_missing() {
     let bad = PathBuf::from(format!("{}\0x", base.path().display()));
     assert_eq!(file_in_base(&bad, &row()), (OURS_IN_BASE.to_string(), Place::Unknown));
 }
+
+// =====================================================================================================================
+// Карточка Б2-5: папку не прочитать — «проверить не удалось»
+// =====================================================================================================================
+//
+// C# `FileInBase` (KnowledgeExport.cs ~541-575): `EnumerateFiles` по папке месяца (по всем папкам, если даты создания нет) бросает
+// `UnauthorizedAccessException` / `IOException`, `catch` отвечает «тот же путь и `Unknown`». Папка без прав читается только не от
+// root'а: файл на месте папки C# не даёт (`Where(Directory.Exists)` его пропускает — «нет»), так что права и нужны. Под root'ом
+// проверка запускает саму себя от `nobody` (`setpriv`) — тем же исполняемым файлом, вспомогательным тестом ниже.
+
+#[cfg(unix)]
+mod unreadable {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    /// Что спрашивает вспомогательный тест: переменные окружения — база и случай.
+    const BASE: &str = "TB_UNREADABLE_BASE";
+    const CASE: &str = "TB_UNREADABLE_CASE";
+
+    fn effective_user_is_root() -> bool {
+        let out = Command::new("id").arg("-u").output().expect("id -u");
+        String::from_utf8_lossy(&out.stdout).trim() == "0"
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// Сам вопрос к `file_in_base`: от имени того, кто сейчас запущен.
+    fn ask_as_current_user(case: &str, base: &Path) -> (String, Place) {
+        match case {
+            "month" => file_in_base(base, &row()),
+            "nodate" => file_in_base(base, &Found { created: None, ..row() }),
+            other => panic!("случай «{other}»"),
+        }
+    }
+
+    /// База с папкой, которую читать нельзя: месяц заявки (case month) или чужой месяц при заявке без даты (case nodate).
+    fn base_with_unreadable_folder(tag: &str, case: &str) -> (Tmp, PathBuf) {
+        let base = Tmp::new(tag);
+        let folder = base.path().join("tickets").join(if case == "month" { "2026-10" } else { "2026-09" });
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(base.path().join("tickets").join("2026-10")).unwrap();
+        (base, folder)
+    }
+
+    /// Вопрос с закрытой папкой; ответ — после того, как права возвращены (чтобы папку можно было убрать).
+    fn answer(tag: &str, case: &str) -> (String, Place) {
+        let (base, folder) = base_with_unreadable_folder(tag, case);
+        set_mode(&folder, 0o000);
+        if effective_user_is_root() {
+            // root читает всё — папку «закрывает» только другой пользователь: тот же тестовый файл от nobody
+            let exe = std::env::current_exe().unwrap();
+            let out = Command::new("setpriv")
+                .args(["--reuid=65534", "--regid=65534", "--clear-groups"])
+                .arg(exe)
+                .args(["--exact", "unreadable::helper", "--nocapture", "--test-threads=1"])
+                .env(BASE, base.path())
+                .env(CASE, case)
+                .output()
+                .expect("setpriv (util-linux) нужен, чтобы под root'ом читать папку от имени nobody");
+            let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+            set_mode(&folder, 0o755);
+            let line = text
+                .lines()
+                .find_map(|l| l.split_once("ANSWER ").map(|(_, a)| a))
+                .unwrap_or_else(|| panic!("помощник не ответил:\n{text}"));
+            let (path, place) = line.rsplit_once('|').unwrap();
+            (path.to_string(), super::place(place))
+        } else {
+            let got = ask_as_current_user(case, base.path());
+            set_mode(&folder, 0o755);
+            got
+        }
+    }
+
+    /// Не проверка: ответ `file_in_base` от имени nobody для родительской проверки (сама по себе ничего не утверждает).
+    #[test]
+    fn helper() {
+        let (Ok(base), Ok(case)) = (std::env::var(BASE), std::env::var(CASE)) else { return };
+        let (path, place) = ask_as_current_user(&case, Path::new(&base));
+        println!("ANSWER {path}|{place:?}");
+    }
+
+    #[test]
+    fn an_unreadable_month_folder_is_unknown_not_missing() {
+        // C#: `EnumerateFiles` папки месяца без прав бросает — «проверить не удалось», путь тот же
+        assert_eq!(answer("unreadable-month", "month"), (OURS_IN_BASE.to_string(), Place::Unknown));
+    }
+
+    #[test]
+    fn an_unreadable_folder_when_the_card_has_no_creation_date_is_unknown_too() {
+        // без даты создания C# обходит все папки (`AllDirectories`): закрытая — тот же `Unknown`; путь — в «без даты»
+        assert_eq!(answer("unreadable-nodate", "nodate"), ("tickets/без даты/70114 — Нет доступа к 1С.md".to_string(), Place::Unknown));
+    }
+}

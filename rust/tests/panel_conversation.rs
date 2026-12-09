@@ -460,6 +460,101 @@ fn a_row_time_is_in_the_offset_of_its_own_date(jobs: &Jobs) {
     );
 }
 
+// =====================================================================================================================
+// Карточка Б2-5: поправки итогового разбора раунда
+// =====================================================================================================================
+
+fn on_a_read_only_board_the_conversation_is_still_read_and_nothing_is_written(jobs: &Jobs) {
+    // C# `LoadComments` ничего не пишет: доска «только для чтения» переписку всё равно показывает (только показ). Раньше при
+    // `store == None` тихое чтение не шло, и «загружаю…» оставалось навсегда
+    let env = Env::open("ro-conversation", jobs, Opts { cards: vec![card(7101, vec![])], read_only: true, ..Opts::default() });
+    env.server.with(|w| {
+        w.lives.insert(7101, main_life());
+    });
+    let (tickets, settings) = (fs::read(env.dir.join("tickets.json")).unwrap(), fs::read(env.dir.join("settings.json")).unwrap());
+    env.select(7101);
+    env.until("переписка 7101 на доске только для чтения", || message(&env) != "загружаю…");
+    assert_eq!((shown(&env), message(&env).as_str()), (three(), ""), "{}", view(&env));
+    env.server.fence();
+    assert_eq!(fs::read(env.dir.join("tickets.json")).unwrap(), tickets, "tickets.json не тронут");
+    assert_eq!(fs::read(env.dir.join("settings.json")).unwrap(), settings, "settings.json не тронут");
+}
+
+fn on_a_read_only_board_the_refusal_of_the_history_is_shown_too(jobs: &Jobs) {
+    let env = Env::open("ro-refused", jobs, Opts { cards: vec![card(7101, vec![])], read_only: true, ..Opts::default() });
+    env.server.with(|w| {
+        w.lives.insert(7101, main_life());
+        w.life_errors.insert(7101, 403);
+    });
+    env.select(7101);
+    env.until("ответ про историю на доске только для чтения", || message(&env) != "загружаю…");
+    assert!(message(&env).starts_with("нет доступа (HTTP 403)"), "{}", view(&env));
+}
+
+fn clicking_the_selected_card_again_keeps_what_the_panel_shows(jobs: &Jobs) {
+    // C# `MainWindow.xaml.cs` ~81-85: выбор уже выбранной карточки ничего не меняет. Ошибка чтения в память не кладётся, и
+    // повторный щелчок стирал её в «загружаю…», а чтение не начиналось (оно идёт только при смене выбора)
+    let env = board_with("reselect", jobs);
+    env.server.with(|w| {
+        w.life_errors.insert(7101, 403);
+    });
+    env.select(7101);
+    answered(&env);
+    let (shown_before, reads) = (message(&env), lifetime_reads(&env, 7101));
+    assert!(shown_before.starts_with("нет доступа (HTTP 403)"), "{}", view(&env));
+    env.select(7101);
+    assert_eq!(message(&env), shown_before, "щелчок по выбранной карточке: сообщение то же, не «загружаю…»: {}", view(&env));
+    env.server.fence();
+    assert_eq!(lifetime_reads(&env, 7101), reads, "и нового чтения не начато: {:?}", env.server.paths());
+}
+
+fn the_sync_button_keeps_the_shown_conversation_when_the_card_does_not_read(jobs: &Jobs) {
+    // C# `MainViewModel.Intraservice.cs` ~19-25: `if (await SyncAsync(t) && SelectedTicket == t) LoadComments(t, force: true)` — ⟳
+    // существующей карточки читает историю, только когда карточка прочиталась
+    let env = opened_main("sync-card-fails", jobs);
+    env.server.with(|w| {
+        w.cards.remove(&7101); // карточку сервер не отдаёт (404)
+        w.lives.insert(7101, life(vec![event(Some("2026-10-06T08:00:00"), Some("Сидоров С."), None, Some("Другая страница"), None)], 1));
+    });
+    let reads = lifetime_reads(&env, 7101);
+    env.app.window.invoke_sync();
+    sync_finished(&env);
+    env.server.fence();
+    assert_eq!(lifetime_reads(&env, 7101), reads, "карточка не прочиталась — историю ⟳ не читает: {:?}", env.server.paths());
+    assert_eq!(shown(&env), three(), "строки на экране остались прежними: {}", view(&env));
+}
+
+fn a_late_sync_answer_does_not_overwrite_a_newer_refreshed_page(jobs: &Jobs) {
+    // как `quiet_read_answered`: переписку, что принёс кто-то другой, пока шёл запрос, — новее; поздний ответ ⟳ её не затирает
+    let env = opened_main("late-sync", jobs);
+    let gate = Gate::new();
+    let _release = Release(gate.clone());
+    env.server.with(|w| {
+        w.card_holds.insert(7101, gate.clone());
+    });
+    let reads = lifetime_reads(&env, 7101);
+    env.app.window.invoke_sync();
+    env.until("карточка ⟳ дошла до сервера и ждёт", || gate.arrived());
+    env.server.with(|w| {
+        w.lives.insert(
+            7101,
+            life(vec![event(Some("2026-10-06T08:00:00"), Some("Сидоров С."), None, Some("Новое после обновления"), None)], 1),
+        );
+    });
+    env.app.window.invoke_refresh_comments();
+    env.until("«Обновить переписку» принёс новую страницу", || {
+        shown(&env).iter().any(|r| r.2 == "Новое после обновления")
+    });
+    env.server.with(|w| {
+        w.lives.insert(7101, main_life()); // страница ⟳ — без нового комментария
+    });
+    gate.open();
+    env.until("⟳ ответил и прочитал историю", || {
+        !env.app.window.get_syncing() && lifetime_reads(&env, 7101) == reads + 2
+    });
+    assert!(shown(&env).iter().any(|r| r.2 == "Новое после обновления"), "поздний ответ ⟳ затёр более новую страницу: {}", view(&env));
+}
+
 #[test]
 fn the_panels_pause_is_the_one_of_the_csharp_app() {
     // C# `Comments.cs` ~85 `Task.Delay(400)`, `MainViewModel.Attachments.cs` `LookupPanel`
@@ -508,6 +603,14 @@ fn the_panel_shows_the_conversation_as_rows_like_the_csharp_app() {
             a_new_card_from_the_search_window_shows_its_conversation_when_the_card_does_not_read,
         ),
         ("время строки — в смещении её даты", a_row_time_is_in_the_offset_of_its_own_date),
+        (
+            "доска для чтения: переписка читается, ничего не пишется",
+            on_a_read_only_board_the_conversation_is_still_read_and_nothing_is_written,
+        ),
+        ("доска для чтения: отказ истории виден", on_a_read_only_board_the_refusal_of_the_history_is_shown_too),
+        ("щелчок по выбранной карточке ничего не стирает", clicking_the_selected_card_again_keeps_what_the_panel_shows),
+        ("⟳: карточка не прочиталась — история не читается", the_sync_button_keeps_the_shown_conversation_when_the_card_does_not_read),
+        ("поздний ответ ⟳ не затирает новую страницу", a_late_sync_answer_does_not_overwrite_a_newer_refreshed_page),
     ];
     let mut failed = Vec::new();
     for (what, check) in sections {

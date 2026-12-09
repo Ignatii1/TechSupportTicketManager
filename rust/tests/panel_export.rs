@@ -317,6 +317,28 @@ fn a_folder_that_cannot_be_made_is_logged(jobs: &Jobs) {
     assert!(lines.iter().any(|l| l.starts_with("«В базу знаний» #70114: ")), "в errors.log нет строки про заявку: {lines:?}");
 }
 
+fn the_log_line_has_the_number_taken_at_the_click_when_the_card_is_gone(jobs: &Jobs) {
+    // C# `ExportToBase`: `#{n}` — номер, снятый до начала (`t.IntraserviceId`), строка в журнале и тогда, когда карточку с доски уже
+    // убрали, пока шла выгрузка
+    let e = open("export-blocked-gone", jobs, true, true);
+    let blocker = e.dir.join("blocker.txt");
+    fs::write(&blocker, "").unwrap();
+    apply(&e, |s| s.knowledge_dir = blocker.join("kb").display().to_string());
+    e.open_card(70114);
+    let before = e.hold_cards();
+    e.app.window.invoke_export_to_base();
+    e.wait("карточка выгрузки дошла до сервера", || e.world.card_in.load(SeqCst) > before);
+    e.app.window.invoke_delete_card();
+    e.app.window.invoke_dialog_accept();
+    e.release_cards();
+    e.wait("кнопка снова доступна — команда кончила", || !e.app.window.get_exporting_to_base());
+    let lines = journal(&e);
+    assert!(
+        lines.iter().any(|l| l.starts_with("«В базу знаний» #70114: ")),
+        "карточку убрали с доски — в errors.log всё равно строка с номером: {lines:?}"
+    );
+}
+
 fn an_ordinary_failure_is_not_logged(jobs: &Jobs) {
     // C#: в журнал — только исключение; ошибка сервера — строка под ⟳ (она — не исключение), журнала нет
     let e = open("export-card-error-log", jobs, true, true);
@@ -379,6 +401,7 @@ fn the_to_the_knowledge_base_button_exports_the_ticket_now() {
         ("примечания выгрузки строкой ниже", notes_of_the_export_come_below_the_result),
         ("папку не создать", a_folder_that_cannot_be_made_is_a_line_not_a_crash),
         ("папку не создать — строка в errors.log", a_folder_that_cannot_be_made_is_logged),
+        ("папку не создать, карточку убрали — строка с номером", the_log_line_has_the_number_taken_at_the_click_when_the_card_is_gone),
         ("ошибка сервера — в журнал не пишется", an_ordinary_failure_is_not_logged),
         ("«кто я» с прежних настроек не запоминается", who_am_i_of_the_old_settings_is_not_remembered),
         ("второе нажатие, пока идёт, — ничего", a_second_press_while_it_runs_does_nothing),
