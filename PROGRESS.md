@@ -5,6 +5,13 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-09)
 
+- **1.0 — the Rust app is the product: `v1.0.0`** (full release, exe SIZE bytes). `TicketBoard.exe` from `rust/` replaces
+  the C# exe in the same folder (same files, same autostart value); «прототип» gone from the window title (C#'s «Заявки» /
+  «Заявки · …»), message boxes, the status line; `rust.yml` makes `v*` tags full releases. C# frozen at v0.26.1 — the
+  oracle (parity tables, SelfCheck). Not in 1.0: the writes to Intraservice and the Claude relay (their settings kept).
+  Round В2 (hotkey names, a backslash in the address, reorder within a column, the appear animation, the panel over the
+  board at < 1100 px) — backlog, done if the user hits one (`docs/HISTORY.md`, 2026-12-09 1.0). **Next:** the user's
+  switch and Windows check (0х below).
 - **Stage Р, round В1 — the tray icon with the count, board keys and empty states, quick capture and the search list:
   `rust-0.19.0`** (pre-release, exe 14 388 224 bytes, +190 KB). The tray icon drawn at run time (C#'s glyph by the taskbar theme, the
   «Входящие» count, the overload dot) and C#'s tooltip; Ctrl+F, Esc (a panel field no longer closes the panel), «Заявок
@@ -479,6 +486,11 @@ add a short entry there when you finish; don't read it unless you need the why.
 - [ ] **Прототип на Rust** (`rust-0.19.0`, пре-релиз; слои 3, 4.1–4.5 и 5 — шапка, поиск по доске, окно поиска, его
   справочники, текст заявки для агента, файлы базы знаний, выгрузка найденного и таблица, вложения, автовыгрузка,
   автообновление доски) — на рабочем ПК.
+  0х. 1.0 (переход). (1) Скопировать папку программы. Закрыть TicketBoard.exe 0.26.1 (трей → «Выход»), переименовать его в
+     `TicketBoard-cs.exe`, положить новый `TicketBoard.exe` из v1.0.0 рядом. (2) Запустить: доска та же, заголовок окна
+     «Заявки», в трее значок с числом; «Настройки» — адрес, логин и пароль на месте (пароль не просит заново).
+     (3) Перезагрузить Windows (если автозапуск включён): программа стартует в трее. (4) Пункты 0ф — если ещё не
+     проверены. **Прислать:** что не так; если не запустилась — текст окна ошибки и строки errors.log.
   0ф. 0.19.0 (трей, клавиши, быстрое добавление, окно поиска). (1) Трей: значок с числом «Входящих» (переносите
      карточки — число меняется; больше 9 — «9+»); лимит «В работе» 1 и две карточки там — оранжевая точка; подсказка
      «Заявки — входящих: N»; светлая и тёмная панель задач — глиф виден на обеих (переключить тему Windows). (2) Доска:

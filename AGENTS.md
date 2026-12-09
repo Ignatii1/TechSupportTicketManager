@@ -15,15 +15,15 @@ card is moved by hand** (0.25.0) — both off by default, each after a check and
 writes: not auto-sync's or F5's moves, import, export or the Claude relay (`docs/map/write.md`). All data is local JSON
 in the exe's own folder (`App.DataDir` = `AppContext.BaseDirectory`), so the app is portable.
 
-**The Rust app lives in `rust/`** (since 2026-11-06; the user's reason: size, memory, speed; pre-releases `rust-*`).
-**Stage Р** (the user, 2026-12-06; `docs/ROADMAP.md`): it reaches the C# app without the writes and becomes the product
-(1.0); C# is then retired and stays the oracle — a port keeps the C# behaviour rule by rule. It writes `tickets.json`,
-`settings.json` (as C#'s `AppSettings`, every field kept — since rust-0.15.0) and the knowledge base's files (the same
-layout as the C# export) only while it holds TicketBoard.exe's single-instance mutex (held → it exits quietly; a
-broken `tickets.json` is set aside, an unreadable one is a message and an exit — as C#), and never writes Intraservice
-(`docs/map/rust.md`, `rust/README.md`). **One app at a time** (the user, 2026-11-26): the two apps share `tickets.json`, the
-settings and the knowledge base in turn, never at once — a port keeps the files compatible, but doesn't build or test for both
-running together.
+**Since 1.0 (2026-12-09) the product is the Rust app in `rust/`** (built as `TicketBoard.exe`, a drop-in replacement of the
+C# exe in the same folder; full releases `v1.*` from `rust.yml`; the user's reason: size, memory, speed). It does what
+C# 0.26.1 does **without the writes to Intraservice and the Claude relay**; their settings stay in `settings.json`
+untouched. **The C# app (`TicketBoard/`) is frozen at v0.26.1 and stays the oracle**: no new features there; a change to a
+rule the two share keeps the C# behaviour rule by rule, and its answers come from the parity tables and SelfCheck. The
+Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every field kept) and the knowledge base's files
+(the C# export's layout) only while it holds the single-instance mutex (held → it exits quietly; a broken
+`tickets.json` is set aside, an unreadable one is a message and an exit — as C#), and never writes Intraservice
+(`docs/map/rust.md`, `rust/README.md`). **One app at a time**: both apps share the files in turn, never at once.
 
 - WPF, .NET 10 (`net10.0-windows`), MVVM via CommunityToolkit.Mvvm (`[ObservableProperty]`, `[RelayCommand]`).
 - Libraries: WPF-UI (Fluent/Mica windows), gong-wpf-dragdrop, H.NotifyIcon.Wpf. Nothing else; don't add packages for
@@ -100,11 +100,12 @@ dependencies at `opt-level = 1` — don't override them per call (a second profi
 - **The UI can't run on Linux.** Say so rather than claiming a UI change works; the user tests on his Windows work PC.
   The XAML compiles with the build, `xamlcheck.py` checks keys and bindings, the Rust window is tested headless and
   `rust/examples/shot.rs` renders PNGs of it. Rendering on Windows, focus and the tray stay unverified — name them.
-- CI (`.github/workflows/build.yml`, windows-latest) runs SelfCheck and publishes the exe as a run artifact on pushes to
-  `main`, PRs and manual runs. **The user tests only from GitHub Releases on his work PC**, so a finished round (built,
-  SelfCheck green, reviewed) ends with a merge to `main` and a release; bump `<Version>` in `TicketBoard.csproj` in the
-  same commit. **Tags can't be pushed from the agent container** (the git proxy refuses them) — dispatch `build.yml` with the
-  `release_tag` input and GitHub creates the tag and the Release.
+- CI (windows-latest): `rust.yml` runs `cargo test` and builds `TicketBoard.exe` on pushes to `main` that touch `rust/`,
+  PRs and manual runs; `build.yml` still runs the frozen C# app's SelfCheck. **The user tests only from GitHub Releases on
+  his work PC**, so a finished round (built, gate green, reviewed) ends with a merge to `main` and a release; bump
+  `version` in `rust/Cargo.toml` in the same commit. **Tags can't be pushed from the agent container** (the git proxy
+  refuses them) — dispatch `rust.yml` with the `release_tag` input (`v1.x.y` — a full release; `rust-…` — a pre-release)
+  and GitHub creates the tag and the Release.
 
 ## Working with the user
 

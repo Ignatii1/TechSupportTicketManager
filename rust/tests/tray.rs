@@ -38,8 +38,8 @@ fn the_run_value_is_the_quoted_path_and_minimized() {
 #[test]
 fn the_run_value_quotes_a_path_with_spaces_and_keeps_it_as_is() {
     assert_eq!(
-        autostart::value(Path::new(r"C:\Program Files\Заявки\ticketboard-rs.exe")),
-        r#""C:\Program Files\Заявки\ticketboard-rs.exe" --minimized"#
+        autostart::value(Path::new(r"C:\Program Files\Заявки\TicketBoard.exe")),
+        r#""C:\Program Files\Заявки\TicketBoard.exe" --minimized"#
     );
 }
 

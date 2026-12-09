@@ -78,7 +78,7 @@ one `read<T>` behind every «get → parse → unparsed»; the building blocks o
 agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 with a Location; any other 3xx → «ошибка
 сервера (HTTP N)»), `is_page`, `page`, `refusal(…, what)`; `uncounted_first` (count=false, on 400 again counted).
 
-## Stage Р: the Rust app becomes the product (rounds А1 `rust-0.15.0`, А2 `rust-0.16.0`, Б1 `rust-0.17.0`, Б2 `rust-0.18.0`, В1 `rust-0.19.0`)
+## Stage Р: the Rust app becomes the product (rounds А1 `rust-0.15.0`, А2 `rust-0.16.0`, Б1 `rust-0.17.0`, Б2 `rust-0.18.0`, В1 `rust-0.19.0`; 1.0 `v1.0.0` — the product: the exe is `TicketBoard.exe`, `rust.yml` makes `v*` tags full releases)
 
 - А1 — its own files: `settings.json` read and written as C# (`settings/mod.rs`), the old `*-rs.json` state moved into
   it, `tickets.json` recovery and the startup order (`startup.rs`, `store.rs`) — see the paragraphs above.

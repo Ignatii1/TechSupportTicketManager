@@ -160,7 +160,9 @@ fn the_board_window() {
     window.set_size(PhysicalSize::new(1100, 720));
     app.window.show().unwrap();
     assert!(app.writable(), "доска своя — пишет");
-    assert!(app.window.get_notice().contains("TicketBoard.exe не запустится"), "{}", app.window.get_notice());
+    // с 1.0 строка — только где доска (C#-версия ушла, «пока открыт прототип…» больше не к чему)
+    assert!(app.window.get_notice().starts_with("Доска — "), "{}", app.window.get_notice());
+    assert!(!app.window.get_notice().contains("прототип"), "{}", app.window.get_notice());
     window.draw_if_needed(|r| {
         let mut buf = vec![slint::platform::software_renderer::PremultipliedRgbaColor::default(); 1100 * 720];
         r.render(&mut buf, 1100);
@@ -613,7 +615,7 @@ fn the_board_window() {
     let before = snapshot(&other);
     let ro = App::open(&other, false).unwrap();
     assert!(!ro.writable() && !ro.window.get_writable());
-    assert!(ro.window.get_notice().contains("TicketBoard.exe открыт — доска только для чтения"), "{}", ro.window.get_notice());
+    assert!(ro.window.get_notice().contains("Доску держит другая копия программы — доска только для чтения"), "{}", ro.window.get_notice());
     ro.window.invoke_select(id('a').into());
     ro.window.invoke_edit_title("чужое".into());
     ro.window.invoke_set_priority(0);

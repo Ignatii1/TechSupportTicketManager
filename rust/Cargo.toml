@@ -1,6 +1,6 @@
 [package]
 name = "ticketboard-rs"
-version = "0.19.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.97"
 publish = false
@@ -14,7 +14,8 @@ path = "src/lib.rs"
 doctest = false
 
 [[bin]]
-name = "ticketboard-rs"
+# имя exe — как у прежней C#-версии: 1.0 кладётся на её место (те же файлы рядом, тот же автозапуск)
+name = "TicketBoard"
 path = "src/main.rs"
 
 [dependencies]

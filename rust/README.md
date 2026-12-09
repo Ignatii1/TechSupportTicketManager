@@ -8,7 +8,7 @@ cd rust
 cargo test                         # все проверки (~5 с после сборки); окно — программной отрисовкой, без экрана
 cargo clippy --all-targets         # и под Windows: --target x86_64-pc-windows-gnu (DPAPI, реестр, память, клавиша)
 cargo run --example shot -- <папка>  # снимки: board-light.png, board-dark.png, drag.png, capture.png
-cargo build --release              # exe: target/release/ticketboard-rs(.exe)
+cargo build --release              # exe: target/release/TicketBoard(.exe)
 ```
 
 - `src/board.rs` — `tickets.json` (формат TicketBoard.exe: все поля `Ticket` в том порядке, в каком их пишет C#; чужие

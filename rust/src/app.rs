@@ -378,8 +378,10 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> CardD
 pub fn notice(dir: &Path, problem: &str, writable: bool, unread: Option<&str>) -> String {
     let base = match (writable, unread) {
         (_, Some(e)) => format!("{e} — доска только для чтения, файл не тронут."),
-        (true, None) => format!("Доска — {}; пока открыт прототип, TicketBoard.exe не запустится.", dir.display()),
-        (false, None) => "TicketBoard.exe открыт — доска только для чтения. Закройте его и запустите прототип снова.".to_string(),
+        (true, None) => format!("Доска — {}", dir.display()),
+        (false, None) => {
+            "Доску держит другая копия программы — доска только для чтения. Закройте её и запустите программу снова.".to_string()
+        }
     };
     if problem.is_empty() { base } else { format!("{problem}. {base}") }
 }
@@ -1496,10 +1498,10 @@ mod tests {
     #[test]
     fn the_notice_names_the_owner_and_a_settings_problem_first() {
         let dir = Path::new("/data/tb");
-        assert_eq!(notice(dir, "", true, None), "Доска — /data/tb; пока открыт прототип, TicketBoard.exe не запустится.");
+        assert_eq!(notice(dir, "", true, None), "Доска — /data/tb");
         assert_eq!(
             notice(dir, "", false, None),
-            "TicketBoard.exe открыт — доска только для чтения. Закройте его и запустите прототип снова."
+            "Доску держит другая копия программы — доска только для чтения. Закройте её и запустите программу снова."
         );
         assert_eq!(
             notice(dir, "", true, Some("tickets.json не прочитан: x")),

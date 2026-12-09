@@ -1201,7 +1201,7 @@ component Panel inherits Rectangle {
 export component MainWindow inherits Window {
     // идут импорт или F5 — сказано в заголовке окна, как `BoardTitle` у C#; иначе — итог автообновления («обновлено 12:05»)
     title: root.importing ? "Заявки — импорт…" : root.refreshing ? "Заявки — обновляю статусы…"
-        : root.sync-state != "" ? "Заявки — прототип на Rust · " + root.sync-state : "Заявки — прототип на Rust";
+        : root.sync-state != "" ? "Заявки · " + root.sync-state : "Заявки";
     // строка автообновления (`AutoSyncState`): «обновлено 12:05 · закрыты в Интрасервисе: 2 — F5», «не удалось обновить»
     in property <string> sync-state;
     icon: @image-url("app.png");

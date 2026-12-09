@@ -1,5 +1,5 @@
-//! Запуск прототипа: окно доски, трей, глобальная клавиша (быстрое добавление по клавише из настроек). Доску держит
-//! TicketBoard.exe или второй прототип — выход без окна; папка не пишется или `tickets.json` не прочитан — окно с
+//! Запуск программы: окно доски, трей, глобальная клавиша (быстрое добавление по клавише из настроек). Доску держит
+//! другая копия программы (или прежняя TicketBoard.exe на C#) — выход без окна; папка не пишется или `tickets.json` не прочитан — окно с
 //! причиной и выход (`startup`). Закрытие окна прячет его в трей, выход — из
 //! меню трея, как у TicketBoard.exe; при выходе — запись доски.
 
@@ -16,13 +16,13 @@ use ticketboard::metrics::since_start;
 use ticketboard::tray::{self, TrayAction};
 
 /// Окно с ошибкой: у exe нет консоли, без него падение было бы молчаливым. В `errors.log` — только когда доска своя
-/// (`run` ставит свой обработчик): в режиме чтения прототип ничего не пишет.
+/// (`run` ставит свой обработчик): в режиме чтения программа ничего не пишет.
 #[cfg(windows)]
 fn fail(text: &str) {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
     use windows::core::HSTRING;
     // SAFETY: строки живут до конца вызова
-    unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from("Заявки — прототип на Rust"), MB_ICONERROR) };
+    unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from("Заявки"), MB_ICONERROR) };
 }
 
 /// Размер значка трея: `GetSystemMetrics(SM_CXSMICON)`, не меньше 16 (как `IconUtilities.GetRequiredCustomIconSize` у C#).
@@ -88,7 +88,7 @@ fn fail(text: &str) {
 fn main() {
     // запуск по этапам (строка цифр): до `main` — загрузка exe и библиотек, проверка антивирусом
     let started = since_start();
-    std::panic::set_hook(Box::new(|info| fail(&format!("Прототип упал:\n{info}"))));
+    std::panic::set_hook(Box::new(|info| fail(&format!("Ошибка — программа закроется:\n{info}"))));
     if let Err(e) = run(started) {
         fail(&format!("Окно не открылось: {e}"));
     }
@@ -113,8 +113,8 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     if app.writable() {
         let journal = dir.clone();
         std::panic::set_hook(Box::new(move |info| {
-            ticketboard::journal::append(&journal, &format!("Прототип упал: {info}"));
-            fail(&format!("Прототип упал:\n{info}"));
+            ticketboard::journal::append(&journal, &format!("Программа упала: {info}"));
+            fail(&format!("Ошибка — программа закроется:\n{info}"));
         }));
     }
     app.window.window().on_close_requested(|| CloseRequestResponse::HideWindow);

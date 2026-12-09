@@ -1,8 +1,8 @@
-# Прототип на Rust (папка rust/): проверки и сборка ticketboard-rs.exe на Windows.
+# TicketBoard (папка rust/, с 1.0 — основная версия): проверки и сборка TicketBoard.exe на Windows.
 # Каждый push в main и PR с изменениями в rust/ — exe в артефактах запуска.
-# Пре-релиз — вручную: Actions → rust-prototype → Run workflow → тег в поле release_tag (например rust-0.1.0).
-# Тег не на «v»: build.yml выпускает C#-версию по тегам v*, «последний выпуск» остаётся у неё.
-name: rust-prototype
+# Выпуск — вручную: Actions → rust → Run workflow → тег в поле release_tag. Тег v* (v1.0.0) — полный выпуск, он же
+# «последний»; rust-* — пре-релиз. C#-версия (build.yml) заморожена на v0.26.1.
+name: rust
 
 on:
   push:
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Пре-релиз прототипа с этим тегом (например rust-0.1.0). Пусто — только сборка.'
+        description: 'Выпуск с этим тегом: v1.0.0 — полный, rust-… — пре-релиз. Пусто — только сборка.'
         required: false
         default: ''
 
@@ -38,18 +38,21 @@ jobs:
         run: cargo build --release --locked
 
       - name: Размер exe
-        run: '"ticketboard-rs.exe: {0:N0} байт" -f (Get-Item target/release/ticketboard-rs.exe).Length'
+        run: '"TicketBoard.exe: {0:N0} байт" -f (Get-Item target/release/TicketBoard.exe).Length'
         shell: pwsh
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ticketboard-rs
-          path: rust/target/release/ticketboard-rs.exe
+          name: TicketBoard
+          path: rust/target/release/TicketBoard.exe
 
-      - name: Пре-релиз
+      - name: Выпуск
         if: inputs.release_tag != ''
-        # тег — через окружение, а не подстановкой в команду
-        run: gh release create "$env:TAG" target/release/ticketboard-rs.exe --prerelease --title "Прототип на Rust ($env:TAG)" --notes-file RELEASE.md --target "$env:SHA"
+        # тег — через окружение, а не подстановкой в команду; v* — полный выпуск («последний»), иначе пре-релиз
+        run: |
+          $pre = if ($env:TAG -like 'v*') { @() } else { @('--prerelease') }
+          $title = if ($env:TAG -like 'v*') { "TicketBoard $env:TAG" } else { "TicketBoard на Rust ($env:TAG)" }
+          gh release create "$env:TAG" target/release/TicketBoard.exe @pre --title $title --notes-file RELEASE.md --target "$env:SHA"
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
