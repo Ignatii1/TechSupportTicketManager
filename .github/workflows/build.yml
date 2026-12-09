@@ -1,19 +1,17 @@
-# Сборка TicketBoard.exe на Windows.
+# C#-версия (заморожена на v0.26.1, оракул Rust-версии): сборка и SelfCheck на Windows.
 # Каждый push/PR — exe в артефактах запуска (Actions → запуск → Artifacts).
-# Тег v* (например v1.0.0) — ещё и GitHub Release с exe.
-# Можно и вручную: Actions → build → Run workflow → вписать тег в поле release_tag.
-# Тег при этом создаст сам GitHub (из окружения агента теги не отправляются).
+# Выпуски v1.* и дальше делает rust.yml (основная версия — Rust); здесь выпуск — только с тегом v0.* вручную:
+# Actions → build → Run workflow → тег в поле release_tag (GitHub создаст его сам — из окружения агента теги не уходят).
 name: build
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Выпустить релиз с этим тегом (например v0.2.0). Пусто — только сборка.'
+        description: 'Выпуск C#-версии с тегом v0.* (v1.* — у rust.yml). Пусто — только сборка.'
         required: false
         default: ''
 
@@ -41,7 +39,7 @@ jobs:
           path: publish/TicketBoard.exe
 
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
-        run: gh release create "${{ inputs.release_tag || github.ref_name }}" publish/TicketBoard.exe --generate-notes --target ${{ github.sha }}
+        if: startsWith(inputs.release_tag, 'v0.')
+        run: gh release create "${{ inputs.release_tag }}" publish/TicketBoard.exe --generate-notes --target ${{ github.sha }}
         env:
           GH_TOKEN: ${{ github.token }}

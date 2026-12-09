@@ -11,6 +11,51 @@ pub fn value(exe: &Path) -> String {
     format!("\"{}\" --minimized", exe.display())
 }
 
+/// Перевести ли запись автозапуска на этот exe: она ведёт на другой exe той же папки (та же доска — 1.0 положили рядом с
+/// пре-релизом или C#-версией). Копия в другой папке чужую запись не трогает. Пути Windows — без учёта регистра.
+pub fn repoint(stored: &str, exe: &str) -> bool {
+    let stored = stored.trim();
+    // путь — в кавычках (так пишут обе версии); без кавычек — до « --»
+    let path = match stored.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(""),
+        None => stored.split(" --").next().unwrap_or("").trim(),
+    };
+    let folder = |p: &str| p.rfind(['\\', '/']).map(|i| p[..i].to_lowercase());
+    !path.is_empty() && path.to_lowercase() != exe.to_lowercase() && folder(path).is_some() && folder(path) == folder(exe)
+}
+
+/// Что записано в автозапуске сейчас (нет записи или не строка — None).
+#[cfg(windows)]
+pub fn stored() -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::HSTRING;
+    let mut buffer = vec![0u16; 1024];
+    let mut size = (buffer.len() * 2) as u32;
+    // SAFETY: буфер и его размер в байтах — свои, строки живут до конца вызова
+    let found = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(RUN_KEY),
+            &HSTRING::from(VALUE_NAME),
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    if found.is_err() {
+        return None;
+    }
+    let len = (size as usize / 2).min(buffer.len());
+    Some(String::from_utf16_lossy(&buffer[..len]).trim_end_matches('\0').to_string())
+}
+
+/// Не Windows: реестра нет.
+#[cfg(not(windows))]
+pub fn stored() -> Option<String> {
+    None
+}
+
 /// Запись есть (путь не сверяется, как у C#: `GetValue is string`).
 #[cfg(windows)]
 pub fn is_enabled() -> bool {

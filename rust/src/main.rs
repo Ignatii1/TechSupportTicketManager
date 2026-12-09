@@ -134,6 +134,13 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     day.start(TimerMode::Repeated, Duration::from_secs(60), move || aged.tick());
 
     let tray = Tray::new()?;
+    // 1.0 положили рядом с прежним exe (пре-релиз или C#-версия под другим именем): запись автозапуска, что вела на него,
+    // переходит на этот — иначе Windows запускала бы старый exe, а галочка в трее стояла бы как ни в чём не бывало
+    if let (Some(stored), Ok(exe)) = (ticketboard::autostart::stored(), std::env::current_exe())
+        && ticketboard::autostart::repoint(&stored, &exe.display().to_string())
+    {
+        let _ = ticketboard::autostart::set(true);
+    }
     let autostart = Rc::new(Cell::new(ticketboard::autostart::is_enabled()));
     tray.set_autostart(autostart.get());
     let weak = app.window.as_weak();

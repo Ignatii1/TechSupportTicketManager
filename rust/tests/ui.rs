@@ -608,7 +608,7 @@ fn the_board_window() {
     app.add_notice("Ctrl+Alt+Space не занять");
     assert!(app.window.get_notice().starts_with("Ctrl+Alt+Space не занять. Доска"), "{}", app.window.get_notice());
 
-    // доска чужая (TicketBoard.exe открыт): правки не принимаются, папка — байт в байт
+    // доска чужая (её держит другая копия программы): правки не принимаются, папка — байт в байт
     let other = dir.join("чужая");
     std::fs::create_dir_all(&other).unwrap();
     std::fs::write(other.join("tickets.json"), BOARD).unwrap();

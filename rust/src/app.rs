@@ -168,7 +168,7 @@ type BadgeSink = Rc<dyn Fn(crate::tray::Badge)>;
 type FolderPicker = Rc<dyn Fn(&str) -> Option<String>>;
 
 struct State {
-    /// Папка `errors.log` — только когда доска своя: в режиме чтения прототип ничего не пишет.
+    /// Папка `errors.log` — только когда доска своя: в режиме чтения программа ничего не пишет.
     journal: Option<PathBuf>,
     /// Папка данных (рядом с exe): от неё — «knowledge» по умолчанию (`KnowledgePath`).
     data_dir: PathBuf,

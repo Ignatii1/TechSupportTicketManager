@@ -114,4 +114,5 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   `CARGO_PROFILE_DEV_DEBUG=0 cargo mutants -j 4 -f <файл> -C=--test -C=<проверки>` (копии, рабочее дерево не
   трогается; `-C` — собирать только эти проверки, ~8 с на мутанта).
 - `ui/board.slint` — окно (Slint 1.18, стиль Fluent, программная отрисовка); цвета — из `Themes/Tokens.*.xaml`.
-- CI — `.github/workflows/rust.yml` (windows-latest), пре-релиз — по `release_tag` (`rust-X.Y.Z`).
+- CI — `.github/workflows/rust.yml` (windows-latest): выпуск — по `release_tag`; `v1.x.y` — полный («последний»), `rust-…`
+  — пре-релиз. C#-версия (`build.yml`) выпускает только `v0.*`.

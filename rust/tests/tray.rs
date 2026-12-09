@@ -44,6 +44,23 @@ fn the_run_value_quotes_a_path_with_spaces_and_keeps_it_as_is() {
 }
 
 #[test]
+fn autostart_is_repointed_to_this_exe_only_from_another_exe_of_the_same_folder() {
+    // 1.0 кладётся рядом с прежним exe (та же папка — та же доска): запись, оставленная пре-релизом или C#-версией под
+    // другим именем, переходит на этот exe; копия в другой папке (попробовать из «Загрузок») чужую запись не трогает
+    let this = r"C:\Tools\TicketBoard\TicketBoard.exe";
+    assert!(autostart::repoint(r#""C:\Tools\TicketBoard\ticketboard-rs.exe" --minimized"#, this), "пре-релиз рядом");
+    assert!(autostart::repoint(r#""C:\Tools\TicketBoard\TicketBoard-cs.exe" --minimized"#, this), "C# под новым именем");
+    assert!(!autostart::repoint(r#""C:\Tools\TicketBoard\TicketBoard.exe" --minimized"#, this), "уже этот exe");
+    assert!(!autostart::repoint(r#""c:\tools\ticketboard\TICKETBOARD.EXE" --minimized"#, this), "регистр в путях Windows не важен");
+    assert!(!autostart::repoint(r#""C:\Users\me\Downloads\TicketBoard.exe" --minimized"#, this), "другая папка — не трогать");
+    assert!(
+        !autostart::repoint(r#""C:\Tools\TicketBoard\TicketBoard.exe" --minimized"#, r"C:\Users\me\Downloads\TicketBoard.exe"),
+        "запуск из другой папки не уводит запись"
+    );
+    assert!(!autostart::repoint("", this), "пустая запись");
+}
+
+#[test]
 fn the_autostart_entry_is_named_like_csharps() {
     // одно приложение за раз: запись C# переносится на этот exe, а не живёт рядом с ней
     assert_eq!(autostart::RUN_KEY, r"Software\Microsoft\Windows\CurrentVersion\Run");
