@@ -689,6 +689,40 @@ impl App {
         }
     }
 
+    /// Клавиша списка (`SelectionMode.Extended`): стрелки, Home/End — текущая строка (в просмотре) и выбор одной, с Shift —
+    /// подряд от якоря; без текущей ↓ и ↑ идут на первую; Ctrl+A — все строки, текущая и просмотр остаются как есть.
+    fn list_key(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, key: &str, shift: bool) {
+        let target = {
+            let mut st = state.borrow_mut();
+            let f = &mut st.finder;
+            let n = f.results.rows.len();
+            if n == 0 {
+                return;
+            }
+            let target = match (key, f.selected) {
+                ("all", _) => {
+                    f.picked.order = (0..n).collect();
+                    f.picked.set = f.picked.order.iter().copied().collect();
+                    None
+                }
+                ("home", _) => Some(0),
+                ("end", _) => Some(n - 1),
+                ("down" | "up", None) => Some(0),
+                ("down", Some(i)) => Some((i + 1).min(n - 1)),
+                ("up", Some(i)) => Some(i.saturating_sub(1)),
+                _ => return,
+            };
+            if target.is_none() {
+                f.picked.anchor.get_or_insert(f.selected.unwrap_or(0));
+            }
+            target
+        };
+        match target {
+            Some(i) => App::pick(s, state, inbox, i, false, shift),
+            None => App::show_finder_in(s, &state.borrow()),
+        }
+    }
+
     /// Строка `i` в просмотре и её текст показан или читается.
     fn shows(f: &Finder, i: usize) -> bool {
         f.selected == Some(i) && (f.shown.is_some() || f.preview_busy)
@@ -1319,6 +1353,12 @@ impl App {
         self.finder.on_pick(move |i, ctrl, shift| {
             if let (Some(s), Ok(i)) = (sw.upgrade(), usize::try_from(i)) {
                 App::pick(&s, &state, &inbox, i, ctrl, shift);
+            }
+        });
+        let (sw, state, inbox) = (self.finder.as_weak(), self.state.clone(), self.finder_inbox.clone());
+        self.finder.on_list_key(move |key, shift| {
+            if let Some(s) = sw.upgrade() {
+                App::list_key(&s, &state, &inbox, &key, shift);
             }
         });
         let (sw, state, inbox) = (self.finder.as_weak(), self.state.clone(), self.finder_inbox.clone());

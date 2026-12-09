@@ -377,15 +377,14 @@ mod hotkey {
         route.set(key.id());
         static HANDLER: std::sync::Once = std::sync::Once::new();
         HANDLER.call_once(|| {
-            let (route, capture, window) = (route.clone(), app.writable(), app.window.as_weak());
+            let (route, capture, window, cw) = (route.clone(), app.writable(), app.window.as_weak(), app.capture.as_weak());
             GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
                 if route.is_ours(e.id) && e.state == HotKeyState::Pressed {
-                    let _ =
-                        window.upgrade_in_event_loop(
-                            move |w| {
-                                if capture { w.invoke_new_ticket() } else { ticketboard::app::show_board(&w, false) }
-                            },
-                        );
+                    let cw = cw.clone();
+                    let _ = window.upgrade_in_event_loop(move |w| match cw.upgrade() {
+                        Some(c) if capture => ticketboard::app::toggle_capture_of(&w, &c),
+                        _ => ticketboard::app::show_board(&w, false),
+                    });
                 }
             }));
         });

@@ -327,6 +327,16 @@ pub fn show_board(w: &MainWindow, show_only: bool) {
     }
 }
 
+/// Хоткей над окнами: добавление видно — спрятать, нет — показать, как «N» (поле пустое). Отдельно от `App` — обработчик
+/// хоткея держит только слабые ссылки на окна.
+pub fn toggle_capture_of(main: &MainWindow, capture: &CaptureWindow) {
+    if capture.window().is_visible() {
+        let _ = capture.hide();
+    } else {
+        main.invoke_new_ticket();
+    }
+}
+
 pub struct App {
     pub window: MainWindow,
     pub capture: CaptureWindow,
@@ -802,7 +812,9 @@ impl App {
     }
 
     /// Хоткей: окно добавления видно — спрятать, нет — показать (`ToggleCapture`).
-    pub fn toggle_capture(&self) {}
+    pub fn toggle_capture(&self) {
+        toggle_capture_of(&self.window, &self.capture);
+    }
 
     fn show_capture_in(
         capture: &CaptureWindow,
@@ -839,6 +851,7 @@ impl App {
         w.set_hint(c.hint.as_str().into());
         w.set_priority_level(c.priority as i32);
         w.set_digits_set_priority(c.digits_set_priority());
+        w.set_hotkey_text(st.settings.hotkey.as_str().into());
     }
 
     fn show_capture_state(&self) {

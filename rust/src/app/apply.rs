@@ -38,6 +38,7 @@ impl App {
             };
             self.window.set_can_check(st.settings.has_api());
             self.window.set_hotkey_text(st.settings.hotkey.as_str().into());
+            self.capture.set_hotkey_text(st.settings.hotkey.as_str().into()); // подвал окна добавления
             st.me = None;
             st.sync.generation += 1; // «кто я» — заново, и у захода, что идёт сейчас
             if let Some(memory) = &mut st.sync.memory {

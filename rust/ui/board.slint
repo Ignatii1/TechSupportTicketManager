@@ -1804,10 +1804,10 @@ export component MainWindow inherits Window {
 // Быстрое добавление (QuickCaptureWindow): по клавише из настроек поверх всех окон; Enter — карточка, Esc и уход фокуса —
 // спрятать, 1/2/3 — приоритет, пока в поле ссылка (с пустого поля набирают номер).
 export component CaptureWindow inherits Window {
-    title: "Новая заявка — Заявки";
+    title: "Быстрое добавление";
     icon: @image-url("app.png");
-    width: 520px;
-    height: 180px;
+    preferred-width: 480px;
+    min-width: 480px;
     always-on-top: true;
     // окно снова показано — +1: нарисовать целиком (как у MainWindow, tests/shown_again.rs)
     in-out property <int> repaint-epoch;
@@ -1854,7 +1854,7 @@ export component CaptureWindow inherits Window {
             spacing: 8px;
             input := LineEdit {
                 text <=> root.text;
-                placeholder-text: "Ссылка на заявку или номер";
+                placeholder-text: "Вставьте ссылку из Интрасервиса или введите название";
                 font-size: 14px;
                 edited(text) => {
                     root.edited(text);
@@ -1906,6 +1906,36 @@ export component CaptureWindow inherits Window {
                     }
                 }
             }
+
+            // подвал (QuickCaptureWindow.xaml:86-92)
+            HorizontalLayout {
+                spacing: 4px;
+                Kbd {
+                    text: "Enter";
+                }
+
+                Text {
+                    text: "во «Входящие»";
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Text {
+                    text: "Глобальный хоткей: ";
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                    vertical-alignment: center;
+                }
+
+                Kbd {
+                    text: root.hotkey-text;
+                }
+            }
         }
     }
 }
@@ -1940,7 +1970,7 @@ component Labeled inherits VerticalLayout {
 // Поиск в Интрасервисе (SearchWindow.xaml): слева условия, справа найденное и просмотр выбранной заявки. Enter в любом
 // поле — «Найти», Esc — спрятать окно (условия и список живут, пока жива программа).
 export component SearchWindow inherits Window {
-    title: "Поиск в Интрасервисе — Заявки";
+    title: "Поиск заявок";
     icon: @image-url("app.png");
     preferred-width: 1120px;
     preferred-height: 740px;
@@ -2070,7 +2100,9 @@ export component SearchWindow inherits Window {
             reject
         }
 
+        VerticalLayout {
         HorizontalLayout {
+            vertical-stretch: 1;
             // условия
             Rectangle {
                 width: 320px;
@@ -2375,9 +2407,28 @@ export component SearchWindow inherits Window {
                     wrap: word-wrap;
                 }
 
-                ScrollView {
+                // клавиши списка (`SelectionMode.Extended`): фокус даёт щелчок по строке; в полях условий клавиши — полей
+                list-keys := FocusScope {
                     vertical-stretch: 2;
                     min-height: 120px;
+                    key-pressed(event) => {
+                        if event.modifiers.control && event.text == "a" {
+                            root.list-key("all", false);
+                        } else if event.text == Key.DownArrow {
+                            root.list-key("down", event.modifiers.shift);
+                        } else if event.text == Key.UpArrow {
+                            root.list-key("up", event.modifiers.shift);
+                        } else if event.text == Key.Home {
+                            root.list-key("home", event.modifiers.shift);
+                        } else if event.text == Key.End {
+                            root.list-key("end", event.modifiers.shift);
+                        } else {
+                            return reject;
+                        }
+                        accept
+                    }
+
+                ScrollView {
                     content-width: self.visible-width;
                     // ponytail: строки правятся на месте (одна модель на список); без этой обёртки Slint 1.18 на дробном масштабе
                     // (1.25, 1.5) оставлял на границе перерисованной строки старую линию в пиксель (tests/repaint.rs). Почему
@@ -2391,10 +2442,15 @@ export component SearchWindow inherits Window {
                             background: row.picked || i == root.selected ? Theme.accent-fill : touch.has-hover ? Theme.subtle-fill : transparent;
                             touch := TouchArea {
                                 pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                        list-keys.focus();
+                                    }
                                     if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
                                         root.pick(i, e.modifiers.control, e.modifiers.shift);
                                     }
                                 }
+                                // двойной щелчок по строке (не по кнопке в ней) — заявка в браузере (`SearchWindow.xaml.cs:97-103`)
+                                double-clicked => { root.open(i); }
                             }
 
                             line := HorizontalLayout {
@@ -2461,6 +2517,7 @@ export component SearchWindow inherits Window {
                         }
                     }
                     }
+                }
                 }
 
                 Rectangle {
@@ -2571,6 +2628,52 @@ export component SearchWindow inherits Window {
                     color: Theme.text-secondary;
                 }
             }
+        }
+
+        // подвал (SearchWindow.xaml:305-316)
+        Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+
+        HorizontalLayout {
+            padding: 8px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 4px;
+            Kbd {
+                text: "Enter";
+            }
+
+            Text {
+                text: "найти";
+                font-size: 12px;
+                color: Theme.text-tertiary;
+                vertical-alignment: center;
+            }
+
+            Kbd {
+                text: "Esc";
+            }
+
+            Text {
+                text: "закрыть (выгрузка продолжится)";
+                font-size: 12px;
+                color: Theme.text-tertiary;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            Text {
+                text: "Телефоны и почта людей в файлы и в буфер не попадают";
+                font-size: 12px;
+                color: Theme.text-tertiary;
+                vertical-alignment: center;
+            }
+        }
         }
 
         // вопрос перед большой выгрузкой (`AskWindow.Ask`: «Выгрузить» / «Отмена»)
