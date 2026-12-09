@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-09)
 
-- **1.0 — the Rust app is the product: `v1.0.0`** (full release, exe SIZE bytes). `TicketBoard.exe` from `rust/` replaces
+- **1.0 — the Rust app is the product: `v1.0.0`** (full release, exe 14 391 296 bytes, +3 KB). `TicketBoard.exe` from `rust/` replaces
   the C# exe in the same folder (same files, same autostart value); «прототип» gone from the window title (C#'s «Заявки» /
   «Заявки · …»), message boxes, the status line; `rust.yml` makes `v*` tags full releases. C# frozen at v0.26.1 — the
   oracle (parity tables, SelfCheck). Not in 1.0: the writes to Intraservice and the Claude relay (their settings kept).
