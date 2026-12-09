@@ -2063,6 +2063,11 @@ export component SearchWindow inherits Window {
     callback open(int);
     // клавиша списка результатов: "down", "up", "home", "end", "all"; с Shift ли
     callback list-key(string, bool);
+    // положение списка результатов (ScrollView) — клавиши списка подводят к текущей строке; проверки читают его (`tests/finder_rows.rs`)
+    // ponytail: заглушка карточки В1-4 — builder привязывает к ScrollView списка (viewport-y, viewport-height, visible-height)
+    in-out property <length> list-viewport-y;
+    out property <length> list-viewport-height;
+    out property <length> list-visible-height;
     // условия поменялись — список на экране ещё по прежним
     callback edited();
     callback cancel();

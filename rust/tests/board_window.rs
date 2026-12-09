@@ -25,6 +25,8 @@ pub const B: &str = "00000000-0000-4000-8000-00000000000b";
 pub struct Kit {
     pub app: App,
     pub dir: PathBuf,
+    /// Номер окна доски среди окон процесса — для отрисовки.
+    pub at: usize,
 }
 
 /// Доска из `tickets.json` (и `settings.json`, если дан), окно 1100×720 показано.
@@ -40,7 +42,7 @@ fn open(name: &str, tickets: &str, settings: Option<&str>) -> Kit {
     let app = App::open(&dir, true).unwrap();
     WINDOWS.with(|w| w.borrow().as_ref().unwrap().borrow()[at].clone()).set_size(PhysicalSize::new(1100, 720));
     app.window.show().unwrap();
-    Kit { app, dir }
+    Kit { app, dir, at }
 }
 
 /// Две карточки «Входящих» с номерами и ссылками — для клавиш.
@@ -285,6 +287,118 @@ fn the_card_arrow_opens_its_own_link_not_the_selected_ones(_jobs: &Jobs) {
     assert_eq!(*opened.borrow(), ["https://hd.example/Task/View/702180"], "ссылка — карточки «Принтер», не выбранной «Папки»");
 }
 
+/// «Заявки без номера нет в Интрасервисе» — строки «Интрасервис» в панели у неё нет (`TicketPanel.xaml`: строка с номером). Смотрим на
+/// нарисованное: подписи полей панели («Добавлена», «В колонке», «Инициатор»…) идут столбиком через одинаковый шаг; у карточки с номером
+/// между «В колонке» и «Инициатором» ещё строка «Интрасервис» с кнопками — шаг там неравный. Окно 1100×720, подписи — в полосе x 700..790.
+fn label_tops(k: &Kit, from_y: usize, to_y: usize) -> Vec<usize> {
+    use slint::platform::software_renderer::PremultipliedRgbaColor;
+    let (w, h) = (1100usize, 720usize);
+    let mut px = vec![PremultipliedRgbaColor::default(); w * h];
+    let window = WINDOWS.with(|ws| ws.borrow().as_ref().unwrap().borrow()[k.at].clone());
+    window.request_redraw();
+    window.draw_if_needed(|r| {
+        r.render(&mut px, w);
+    });
+    let inked = |y: usize| {
+        (700..790).any(|x| {
+            let p = px[y * w + x];
+            (255 - p.red as i32) + (255 - p.green as i32) + (255 - p.blue as i32) > 90
+        })
+    };
+    // начало каждой строки текста: чернила есть, а строкой выше их нет
+    (from_y..to_y).filter(|&y| inked(y) && !inked(y - 1)).collect()
+}
+
+fn the_panel_has_no_intraservice_row_for_a_card_without_a_number(_jobs: &Jobs) {
+    const WITH: &str =
+        r#"[{"Id": "00000000-0000-4000-8000-00000000000a", "Title": "Принтер", "Status": "Inbox", "IntraserviceId": 702180}]"#;
+    const WITHOUT: &str = r#"[{"Id": "00000000-0000-4000-8000-00000000000a", "Title": "Принтер", "Status": "Inbox"}]"#;
+    let with = open("row-with", WITH, None);
+    with.select(A);
+    let without = open("row-without", WITHOUT, None);
+    without.select(A);
+    let (y0, y1) = (232, 405);
+    let (tops_with, tops_without) = (label_tops(&with, y0, y1), label_tops(&without, y0, y1));
+    let even = |t: &[usize]| t.windows(2).all(|p| p[1] - p[0] == t[1] - t[0]);
+    assert!(
+        !even(&tops_with) || tops_with.len() < 7,
+        "проверка сама: у карточки с номером в панели есть строка «Интрасервис» с кнопками — подписи идут неравным шагом: {tops_with:?}"
+    );
+    assert_eq!(tops_without.len(), 7, "у карточки без номера подписей полей в полосе семь (Добавлена … Оборудование): {tops_without:?}");
+    assert!(even(&tops_without), "у карточки без номера строки «Интрасервис» нет — подписи идут одним шагом: {tops_without:?}");
+}
+
+/// Слева, где «Добавить заявку» на пустой доске: щёлкаем по сетке шагом 12 px (ближе — двойной щелчок) в области доски под шапкой;
+/// быстрое добавление открылось — кнопка нажата по-настоящему.
+fn add_button_opens_capture(k: &Kit) -> Option<(f32, f32)> {
+    for y in (100..650).step_by(12) {
+        for x in (20..1080).step_by(12) {
+            k.app.capture.window().hide().unwrap();
+            k.click(x as f32, y as f32);
+            if k.app.capture.window().is_visible() {
+                k.app.capture.window().hide().unwrap();
+                return Some((x as f32, y as f32));
+            }
+        }
+    }
+    None
+}
+
+fn the_add_button_of_an_empty_board_is_pressed_for_real(_jobs: &Jobs) {
+    let k = open("empty-click", "[]", None);
+    assert!(k.app.window.get_board_empty(), "проверка сама: доска пуста");
+    assert!(add_button_opens_capture(&k).is_some(), "щелчок по «Добавить заявку» на пустой доске открывает быстрое добавление");
+}
+
+fn an_empty_board_overlay_is_not_over_a_board_with_cards(_jobs: &Jobs) {
+    let k = open("nonempty-click", TWO, None);
+    assert!(!k.app.window.get_board_empty(), "проверка сама: на доске есть карточки");
+    assert_eq!(
+        add_button_opens_capture(&k),
+        None,
+        "на доске с карточками «Добавить заявку» нет — щелчки по доске быстрого добавления не открывают"
+    );
+}
+
+/// Щелчок по телу карточки («Принтер», у неё есть ссылка) выбирает её и ничего не открывает; по месту ↗ у карточки без ссылки — тоже.
+fn only_the_arrow_of_a_linked_card_opens_a_link(_jobs: &Jobs) {
+    let k = open("card-body", BOARD_12, None);
+    let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+    let sink = opened.clone();
+    k.app.use_opener(move |u| sink.borrow_mut().push(u.to_string()));
+    // тело карточки «Принтер» (название), панель закрыта
+    k.app.window.set_panel_open(false);
+    k.click(60.0, 135.0);
+    assert_eq!(k.app.window.get_selected_key(), A, "проверка сама: щелчок по названию попал в карточку «Принтер»");
+    assert!(opened.borrow().is_empty(), "щелчок по телу карточки выбирает её, ссылку не открывает: {:?}", opened.borrow());
+    // ↗ у «Принтера» — найти; у «Своей задачи» без ссылки на том же месте ничего нет
+    let mut at = None;
+    'scan: for y in (95..200).step_by(12) {
+        for x in (20..280).step_by(12) {
+            k.app.window.set_panel_open(false);
+            k.click(x as f32, y as f32);
+            if !opened.borrow().is_empty() {
+                at = Some((x as f32, y as f32));
+                break 'scan;
+            }
+        }
+    }
+    let (x, y) = at.expect("у карточки со ссылкой есть ↗");
+    opened.borrow_mut().clear();
+    k.click(550.0, 500.0);
+    for dy in [-24.0f32, -12.0, 0.0, 12.0, 24.0] {
+        for dx in [-12.0f32, 0.0, 12.0] {
+            k.app.window.set_panel_open(false);
+            k.click(x + dx, y + 88.0 + dy);
+        }
+    }
+    assert!(
+        opened.borrow().is_empty(),
+        "у карточки «Своя задача» без ссылки там, где был бы ↗, ничего не открывается: {:?}",
+        opened.borrow()
+    );
+}
+
 type Section = (&'static str, fn(&Jobs));
 
 #[test]
@@ -305,6 +419,10 @@ fn the_board_window_keys_and_empty_states() {
         ("«Входящих нет»", the_inbox_hint_is_for_an_inbox_with_no_cards_while_the_board_has_some),
         ("has-link", has_link_follows_the_url_of_a_card),
         ("↗ открывает свою ссылку", the_card_arrow_opens_its_own_link_not_the_selected_ones),
+        ("без номера нет строки «Интрасервис»", the_panel_has_no_intraservice_row_for_a_card_without_a_number),
+        ("«Добавить заявку» нажимается", the_add_button_of_an_empty_board_is_pressed_for_real),
+        ("«Добавить заявку» только на пустой доске", an_empty_board_overlay_is_not_over_a_board_with_cards),
+        ("щелчок по телу карточки ничего не открывает", only_the_arrow_of_a_linked_card_opens_a_link),
     ];
     let mut failed = Vec::new();
     for (name, run) in sections {

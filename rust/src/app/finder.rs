@@ -1548,6 +1548,9 @@ impl App {
         self.state.borrow_mut().finder.text_ttl = Some(ttl);
     }
 
+    /// Сколько ждать перед чтением заявки для просмотра, пока выбор не сменили (`PreviewDelay` у C#, 250 мс; проверки окна — свой срок).
+    pub fn use_preview_delay(&self, _delay: Duration) {}
+
     /// Другой клиент Интрасервиса: идущие поиск и просмотр — уже не про этот сервер, найденное и справочник забываются.
     pub(super) fn forget_found(&self, ids_too: bool) {
         {

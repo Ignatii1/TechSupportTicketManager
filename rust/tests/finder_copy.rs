@@ -38,6 +38,8 @@ struct World {
     no_changed: AtomicBool,
     /// Время изменения заявок («Changed») — и в списке, и в карточке.
     changed: Mutex<String>,
+    /// Сколько строк в списке поиска (900, 901, …); по умолчанию две.
+    rows: AtomicUsize,
     /// Запросов карточки от окна пришло / отвечено.
     card_in: AtomicUsize,
     card_done: AtomicUsize,
@@ -52,6 +54,7 @@ impl World {
             me_down: AtomicBool::new(false),
             no_changed: AtomicBool::new(false),
             changed: Mutex::new(CHANGED_A.into()),
+            rows: AtomicUsize::new(2),
             card_in: AtomicUsize::new(0),
             card_done: AtomicUsize::new(0),
         }
@@ -70,10 +73,11 @@ impl World {
         let row = |id: i32| {
             format!(r#"{{"Id":{id},"Name":"Заявка {id}","StatusId":31,"Creator":"Петров Пётр",{changed}"Description":"{description}"}}"#)
         };
+        let n = self.rows.load(Ordering::SeqCst);
+        let rows: Vec<String> = (900..900 + n as i32).map(row).collect();
         format!(
-            r#"{{"Tasks":[{},{}],"Statuses":[{{"Id":31,"Name":"Открыта"}}],"Paginator":{{"Count":2,"Page":1,"PageCount":1}}}}"#,
-            row(900),
-            row(901)
+            r#"{{"Tasks":[{}],"Statuses":[{{"Id":31,"Name":"Открыта"}}],"Paginator":{{"Count":{n},"Page":1,"PageCount":1}}}}"#,
+            rows.join(",")
         )
     }
 
@@ -271,7 +275,8 @@ impl Env {
     fn find(&self) {
         let f = &self.app.finder;
         self.app.window.invoke_server_search("слово".into());
-        self.wait("список поиска", || f.get_rows().row_count() == 2 && !f.get_busy());
+        let n = self.world.rows.load(Ordering::SeqCst);
+        self.wait("список поиска", || f.get_rows().row_count() == n && !f.get_busy());
         // справочники окна читаются рядом со списком (типы и фильтры в этом мире — 404, их не прочитали — это подпись):
         // пока их ответы не доставлены, они лежали бы в очереди окна и попали бы под счёт «поздних ответов»
         self.wait("справочники окна", || !f.get_reference_notes().is_empty());
@@ -282,9 +287,10 @@ impl Env {
     fn find_again(&self) {
         let f = &self.app.finder;
         let before = self.count("/api/task?");
+        let n = self.world.rows.load(Ordering::SeqCst);
         f.invoke_search();
         self.wait("список поиска ещё раз", || {
-            self.count("/api/task?") > before && f.get_rows().row_count() == 2 && !f.get_busy()
+            self.count("/api/task?") > before && f.get_rows().row_count() == n && !f.get_busy()
         });
     }
 
@@ -524,7 +530,11 @@ fn client_change_stops_the_copy(jobs: &Jobs) {
     e.world.hold.store(true, Ordering::SeqCst);
     e.app.finder.invoke_select(0);
     e.app.finder.invoke_copy();
-    e.wait("запрос карточки ушёл", || e.world.card_in.load(Ordering::SeqCst) >= 1);
+    // оба запроса — просмотра и копирования: одного (просмотра) мало — рабочий копирования мог ещё не взять свою строку, и
+    // «три отправки» ниже не набрались бы
+    e.wait("запросы карточки просмотра и копирования ушли", || {
+        e.world.card_in.load(Ordering::SeqCst) >= 2
+    });
     e.app.use_client(e.other_client());
     assert_eq!(e.message(), "Остановлено, в буфер ничего не положено.");
     // поздние ответы — в очередь окна: просмотра, «ход» копирования и его итог (три отправки двух потоков); ничего не выполняя,
@@ -679,6 +689,148 @@ fn exported_line_is_the_moment_of_reading(jobs: &Jobs) {
     assert!((before..=after).contains(&at), "exported {at} не между {before} и {after}");
 }
 
+// ---------- пауза и кэш текстов просмотра (карточка В1-4; `SearchViewModel.cs:108-110, 628-705`) ----------
+
+/// Выбрать строку и дождаться её текста (пауза просмотра — ноль).
+#[track_caller]
+fn previewed(e: &Env, i: i32) -> String {
+    e.app.finder.invoke_select(i);
+    e.wait(&format!("текст строки {i}"), || {
+        !e.app.finder.get_preview_busy()
+            && e.app.finder.get_preview_title().contains(&format!("#{}", 900 + i))
+            && !e.app.finder.get_preview_text().is_empty()
+    });
+    e.preview()
+}
+
+/// Держим ↓ над пятью строками быстрее паузы: ни одного запроса в паузе, потом ровно один — за последней строкой, и не раньше
+/// срока (`Task.Delay(PreviewDelay)` с отменой при смене выбора).
+fn holding_down_reads_only_the_last_row_after_the_pause(jobs: &Jobs) {
+    let e = env("pause", jobs);
+    e.world.rows.store(5, Ordering::SeqCst);
+    e.find();
+    let delay = Duration::from_millis(1500);
+    e.app.use_preview_delay(delay);
+    let start = Instant::now();
+    for _ in 0..5 {
+        e.app.finder.invoke_list_key("down".into(), false);
+    }
+    assert_eq!(e.app.finder.get_selected(), 4, "проверка сама: пять ↓ — пятая строка");
+    assert!(e.app.finder.get_preview_busy(), "в паузе — «читаю заявку…» (IsPreviewBusy у C#)");
+    assert_eq!(e.count("/api/task/"), 0, "в паузе карточек не спрашивают");
+    e.wait("запрос карточки последней строки", || e.world.card_in.load(Ordering::SeqCst) >= 1);
+    assert!(start.elapsed() >= delay, "запрос пришёл через {:?} — раньше паузы {delay:?}", start.elapsed());
+    e.wait_preview();
+    assert_eq!(e.count("/api/task/"), 1, "прочитана одна заявка, не пять: {:?}", e.seen.lock().unwrap());
+    assert_eq!(e.count("/api/task/904"), 1, "и это последняя строка");
+    assert!(e.app.finder.get_preview_title().contains("904"), "просмотр — за последней строкой: {}", e.app.finder.get_preview_title());
+}
+
+/// Прочитанная недавно заявка, «изменена» та же: просмотр сразу, без запроса и без паузы (пауза — минута: ждать её нечем).
+fn a_recent_text_is_shown_at_once_without_a_request(jobs: &Jobs) {
+    let e = env("cache-hit", jobs);
+    e.find();
+    e.app.use_preview_delay(Duration::ZERO);
+    let first = previewed(&e, 0);
+    previewed(&e, 1);
+    let cards = e.count("/api/task/");
+    e.app.use_preview_delay(Duration::from_secs(60));
+    assert_eq!(previewed(&e, 0), first, "тот же текст");
+    assert_eq!(e.count("/api/task/"), cards, "заявку 900 читали недавно, «изменена» та же — второго запроса нет");
+}
+
+/// Новый поиск прочитанные тексты не забывает (`_texts` у C# чистится только со сменой учётной записи).
+fn the_cache_survives_a_new_search(jobs: &Jobs) {
+    let e = env("cache-search", jobs);
+    e.find();
+    e.app.use_preview_delay(Duration::ZERO);
+    let first = previewed(&e, 0);
+    e.app.use_preview_delay(Duration::from_secs(60));
+    e.find_again();
+    let cards = e.count("/api/task/");
+    assert_eq!(previewed(&e, 0), first);
+    assert_eq!(e.count("/api/task/"), cards, "новый поиск прочитанные тексты не забывает");
+}
+
+/// Другой клиент — кэш стёрт (`_texts.Clear()`): заявка читается снова.
+fn a_new_client_empties_the_cache(jobs: &Jobs) {
+    let e = env("cache-client", jobs);
+    e.find();
+    e.app.use_preview_delay(Duration::ZERO);
+    previewed(&e, 0);
+    let cards = e.count("/api/task/");
+    e.app.use_client(e.other_client());
+    e.find();
+    previewed(&e, 0);
+    assert_eq!(e.count("/api/task/"), cards + 1, "другой клиент — кэш стёрт, заявка читается снова");
+}
+
+/// Изменилась «изменена» в строке — читаем заново (кэш «пока заявка не менялась»).
+fn a_changed_stamp_reads_the_preview_again(jobs: &Jobs) {
+    let e = env("cache-changed", jobs);
+    e.find();
+    e.app.use_preview_delay(Duration::ZERO);
+    let first = previewed(&e, 0);
+    *e.world.changed.lock().unwrap() = CHANGED_B.into();
+    let want = plain(&e.agent_text(900));
+    e.find_again();
+    let cards = e.count("/api/task/");
+    let second = previewed(&e, 0);
+    assert_eq!(e.count("/api/task/"), cards + 1, "«изменена» другая — карточка прочитана снова");
+    assert_eq!(plain(&second), want, "и текст — по новой");
+    assert_ne!(plain(&first), plain(&second));
+}
+
+/// В строках нет «изменена»: «не менялась» не доказать — кэша нет, даже у недавно прочитанной.
+fn without_a_stamp_the_preview_is_never_cached(jobs: &Jobs) {
+    let e = env("cache-nostamp", jobs);
+    e.world.no_changed.store(true, Ordering::SeqCst);
+    e.find();
+    e.app.use_preview_delay(Duration::ZERO);
+    previewed(&e, 0);
+    previewed(&e, 1);
+    let cards = e.count("/api/task/");
+    previewed(&e, 0);
+    assert_eq!(e.count("/api/task/"), cards + 1, "без «изменена» кэша нет — заявка читается снова");
+}
+
+/// Шестьдесят записей: на 61-й кэш стирается целиком (`if (_texts.Count >= 60) _texts.Clear()`) — первая строка забыта, 61-я есть.
+fn the_cache_is_cleared_at_sixty_entries(jobs: &Jobs) {
+    let e = env("cache-60", jobs);
+    e.world.rows.store(62, Ordering::SeqCst);
+    e.find();
+    e.app.use_preview_delay(Duration::ZERO);
+    for i in 0..61 {
+        previewed(&e, i);
+    }
+    let cards = e.count("/api/task/");
+    assert_eq!(cards, 61, "проверка сама: каждая из 61 строк прочитана один раз");
+    previewed(&e, 0);
+    assert_eq!(e.count("/api/task/"), cards + 1, "на 61-й записи кэш стёрт: строка 0 читается снова");
+    previewed(&e, 60);
+    assert_eq!(e.count("/api/task/"), cards + 1, "а 61-я строка в кэше осталась — без запроса");
+}
+
+/// «Копировать» берёт из того же кэша, не только показанное сейчас: просмотрели 900 и 901, добавили 900 Ctrl+щелчком — текст
+/// обеих уходит в буфер без единого запроса.
+fn copy_takes_every_recently_read_text_from_the_cache(jobs: &Jobs) {
+    let e = env("cache-copy", jobs);
+    e.find();
+    e.app.use_preview_delay(Duration::ZERO);
+    previewed(&e, 0);
+    previewed(&e, 1);
+    let cards = e.count("/api/task/");
+    e.app.use_preview_delay(Duration::from_secs(60));
+    e.app.finder.invoke_pick(0, true, false);
+    e.wait("просмотр строки 900 из кэша", || {
+        !e.app.finder.get_preview_busy() && e.app.finder.get_preview_title().contains("900")
+    });
+    e.app.finder.invoke_copy();
+    e.wait("текст в буфере", || !e.clip.borrow().is_empty());
+    assert_eq!(e.count("/api/task/"), cards, "обе заявки читали недавно — буфер и просмотр на сервер за ними не ходят");
+    assert!(e.message().starts_with("В буфере обмена — заявок: 2"), "в буфере обе: {}", e.message());
+}
+
 #[test]
 fn the_search_window_copies_the_agent_text() {
     let (_windows, jobs) = common::window::install();
@@ -705,6 +857,14 @@ fn the_search_window_copies_the_agent_text() {
         ("итог считает знаки UTF-16", summary_counts_utf16_units),
         ("смена клиента после копирования — итог остался", client_change_after_the_copy_keeps_the_summary),
         ("exported — момент чтения", exported_line_is_the_moment_of_reading),
+        ("↓ над пятью строками — одно чтение после паузы", holding_down_reads_only_the_last_row_after_the_pause),
+        ("недавний текст — сразу, без запроса", a_recent_text_is_shown_at_once_without_a_request),
+        ("кэш переживает новый поиск", the_cache_survives_a_new_search),
+        ("другой клиент — кэш стёрт", a_new_client_empties_the_cache),
+        ("другая «изменена» — чтение заново", a_changed_stamp_reads_the_preview_again),
+        ("без «изменена» кэша нет", without_a_stamp_the_preview_is_never_cached),
+        ("шестьдесят записей — кэш стирается", the_cache_is_cleared_at_sixty_entries),
+        ("«Копировать» берёт из общего кэша", copy_takes_every_recently_read_text_from_the_cache),
     ];
     let mut failed = Vec::new();
     for (name, run) in scenarios {

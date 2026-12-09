@@ -352,11 +352,126 @@ fn keys_in_a_query_field_stay_the_fields(jobs: &Jobs) {
     app.finder.invoke_pick(1, false, false);
     app.finder.invoke_focus_words();
     let w = app.finder.window();
+    // проверка сама: фокус в поле условий (набранное доходит до него) — иначе «список не двигается» верно и без этого правила
+    key_of(w, "x", &[]);
+    assert_eq!(app.finder.get_words().to_string(), "x", "проверка сама: после focus-words набранная буква заменила выделенный текст поля");
     for k in [Key::DownArrow, Key::UpArrow, Key::End] {
         key_of(w, k, &[]);
     }
     assert_eq!(shown(&app), want(5, &[1], &[]), "в поле условий выбор в списке не двигается");
     assert_eq!(app.finder.get_selected(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// ---------- края списка, Shift без якоря, Ctrl+A, прокрутка (карточка В1-4) ----------
+
+/// Края (`ListBox`): на последней строке ↓ ничего не меняет — ни выбор, ни якорь; то же Shift+↓ на последней и ↑ на первой.
+fn at_the_ends_nothing_changes(jobs: &Jobs) {
+    let (app, _url, dir) = open("ends");
+    search(&app, jobs, "один", 5);
+    press_list(&app, "home", false, &[0], 0); // якорь — строка 1
+    press_list(&app, "end", true, &[0, 1, 2, 3, 4], 4); // Shift+End — все
+    press_list(&app, "down", false, &[0, 1, 2, 3, 4], 4); // ↓ на последней: выбор не схлопнулся
+    press_list(&app, "up", true, &[0, 1, 2, 3], 3); // якорь не сдвинулся — всё ещё строка 1
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn shift_down_on_the_last_row_changes_nothing(jobs: &Jobs) {
+    let (app, _url, dir) = open("ends-shift-down");
+    search(&app, jobs, "один", 5);
+    app.finder.invoke_pick(0, false, false);
+    app.finder.invoke_pick(4, true, false); // Ctrl+щелчок: строки 1 и 5, текущая — 5
+    press_list(&app, "down", true, &[0, 4], 4);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn up_on_the_first_row_changes_nothing(jobs: &Jobs) {
+    let (app, _url, dir) = open("ends-up");
+    search(&app, jobs, "один", 5);
+    app.finder.invoke_pick(2, false, false); // якорь — строка 3
+    press_list(&app, "home", true, &[0, 1, 2], 0);
+    press_list(&app, "up", false, &[0, 1, 2], 0); // ↑ на первой: выбор остался
+    press_list(&app, "down", true, &[1, 2], 1); // якорь — по-прежнему строка 3
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Shift без якоря (список получил фокус без щелчка по строке): первое же движение ставит якорь — текущая строка, а нет её — цель.
+fn shift_arrows_without_an_anchor_start_from_the_first_move(jobs: &Jobs) {
+    let (app, _url, dir) = open("no-anchor");
+    search(&app, jobs, "один", 5);
+    press_list(&app, "down", true, &[0], 0);
+    press_list(&app, "down", true, &[0, 1], 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Мышью — по-прежнему: Shift+щелчок без якоря выбирает одну строку.
+fn a_shift_click_without_an_anchor_picks_that_row(jobs: &Jobs) {
+    let (app, _url, dir) = open("no-anchor-click");
+    search(&app, jobs, "один", 5);
+    app.finder.invoke_pick(2, false, true);
+    assert_eq!(shown(&app), want(5, &[2], &[]));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Ctrl+A переносит просмотр на последнюю ДОБАВЛЕННУЮ строку по порядку списка (`SetSelection(rows, e.AddedItems.LastOrDefault())`);
+/// добавленных нет — всё как было.
+fn ctrl_a_moves_the_preview_to_the_last_added_row(jobs: &Jobs) {
+    let (app, _url, dir) = open("all-preview");
+    search(&app, jobs, "один", 5);
+    app.finder.invoke_pick(3, false, false);
+    app.finder.invoke_pick(4, false, true); // строки 4..5, просмотр — 5
+    press_list(&app, "all", false, &[0, 1, 2, 3, 4], 2); // добавлены 1, 2, 3 — последняя из них
+    press_list(&app, "all", false, &[0, 1, 2, 3, 4], 2); // добавлять нечего — просмотр не двигается
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn ctrl_a_after_a_single_row_previews_the_last_row(jobs: &Jobs) {
+    let (app, dir) = listed(jobs, "all-single");
+    press_list(&app, "all", false, &[0, 1, 2, 3, 4], 4); // выбрана была 2-я; добавлены 1, 3, 4, 5
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Клавиши подводят список к текущей строке (`ScrollIntoView`): End — последняя на виду, ↓ за нижний край — прокрутка на строку,
+/// Home — наверх. 50 строк, окно ниже списка. Положение — `list-viewport-y` (≤ 0), размеры — `list-viewport-height` (все строки)
+/// и `list-visible-height`.
+fn keys_bring_the_current_row_into_view(jobs: &Jobs) {
+    let (app, _url, dir) = open("scroll");
+    let _opened = shown_window(&app);
+    app.finder.window().set_size(PhysicalSize::new(1120, 640));
+    search(&app, jobs, "много", 50);
+    let f = &app.finder;
+    let (all, visible) = (f.get_list_viewport_height(), f.get_list_visible_height());
+    assert!(visible > 0.0 && all > visible * 2.0, "проверка сама: 50 строк не помещаются в список (все {all}, на виду {visible})");
+    let row = all / 50.0;
+    let offset = || -f.get_list_viewport_y();
+    let near = |a: f32, b: f32| (a - b).abs() <= 1.5;
+    f.invoke_list_key("end".into(), false);
+    assert!(
+        offset() + visible >= all - 1.5 && offset() <= all - visible + 1.5,
+        "End: последняя строка на виду (сдвиг {}, на виду {visible}, всего {all})",
+        offset()
+    );
+    f.invoke_list_key("home".into(), false);
+    assert!(near(offset(), 0.0), "Home: список снова с верха (сдвиг {})", offset());
+    let first_hidden = (visible / row).floor() as i32; // первая строка, чей низ ниже края
+    let mut last = 0.0;
+    for i in 1..=first_hidden + 1 {
+        f.invoke_list_key("down".into(), false);
+        assert_eq!(f.get_selected(), i, "проверка сама: ↓ идёт по строкам");
+        if i < first_hidden {
+            assert!(near(offset(), 0.0), "↓ на строку {i}, что на виду: список не двигается (сдвиг {})", offset());
+        } else if i == first_hidden {
+            let (top, bottom) = (i as f32 * row, (i + 1) as f32 * row);
+            assert!(
+                offset() <= top + 1.5 && offset() + visible >= bottom - 1.5,
+                "↓ за нижний край: строка {i} целиком на виду (сдвиг {})",
+                offset()
+            );
+        } else {
+            assert!(near(offset() - last, row), "↓ ещё на строку: список прокручен ровно на строку {row} (был {last}, стал {})", offset());
+        }
+        last = offset();
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -533,6 +648,14 @@ fn the_search_rows_are_updated_in_place() {
         ("без текущей строки ↓ и ↑ — первая", without_a_current_row_arrows_go_to_the_first),
         ("клавиши окна доходят до списка", keys_of_the_window_reach_the_list),
         ("клавиши в поле условий — поля", keys_in_a_query_field_stay_the_fields),
+        ("на краях ↓ ничего не меняет, якорь цел", at_the_ends_nothing_changes),
+        ("Shift+↓ на последней — на месте", shift_down_on_the_last_row_changes_nothing),
+        ("↑ на первой — на месте", up_on_the_first_row_changes_nothing),
+        ("Shift без якоря — якорь ставит первое движение", shift_arrows_without_an_anchor_start_from_the_first_move),
+        ("Shift+щелчок без якоря — одна строка", a_shift_click_without_an_anchor_picks_that_row),
+        ("Ctrl+A — просмотр на последней добавленной", ctrl_a_moves_the_preview_to_the_last_added_row),
+        ("Ctrl+A после одной строки — на последней", ctrl_a_after_a_single_row_previews_the_last_row),
+        ("клавиши подводят список к текущей строке", keys_bring_the_current_row_into_view),
     ];
     let mut failed = Vec::new();
     for (name, run) in scenarios {

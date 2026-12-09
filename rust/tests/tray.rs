@@ -552,9 +552,10 @@ fn drawn(px: u32, taskbar_dark: bool, window_dark: bool, b: tray::Badge) -> Vec<
 }
 
 /// Кадр .ico из C# (`TicketBoard/Assets/tray-*.ico`: PNG-кадры 16 и 32 px) — как у C#, до наложения бейджа и точки.
+/// Читается из копий в `tests/parity/` (оракул, как .tsv): копия `rust/` у прогона мутантов не видит папку C#.
 fn ico_frame(taskbar_dark: bool, size: u32) -> Vec<u8> {
     let name = if taskbar_dark { "tray-dark.ico" } else { "tray-light.ico" };
-    let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../TicketBoard/Assets").join(name)).unwrap();
+    let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parity").join(name)).unwrap();
     let count = u16::from_le_bytes([data[4], data[5]]) as usize;
     for n in 0..count {
         let e = &data[6 + 16 * n..22 + 16 * n];
@@ -569,6 +570,21 @@ fn ico_frame(taskbar_dark: bool, size: u32) -> Vec<u8> {
         }
     }
     panic!("в {name} нет кадра {size}");
+}
+
+/// Копии .ico в `tests/parity/` — те же байты, что у C#. Пропускается только там, где папки C# нет (копия `rust/` у прогона
+/// мутантов); в репозитории она есть, и расхождение копий — провал.
+#[test]
+fn the_ico_copies_are_byte_identical_to_the_csharp_assets() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let assets = root.join("../TicketBoard/Assets");
+    if !assets.exists() {
+        return;
+    }
+    for name in ["tray-dark.ico", "tray-light.ico"] {
+        let (copy, original) = (fs::read(root.join("tests/parity").join(name)).unwrap(), fs::read(assets.join(name)).unwrap());
+        assert!(copy == original, "копия tests/parity/{name} не совпала с TicketBoard/Assets/{name} — оракул разошёлся с C#");
+    }
 }
 
 /// Невидимое не сравниваем: цвет прозрачного пикселя ничего не значит.
@@ -782,6 +798,119 @@ fn the_dot_has_a_transparent_ring_cut_out_of_the_glyph_and_the_badge() {
                 let a = at(&over, px, x, y)[3];
                 assert!(a <= 80, "px {px}, входящих {count}: ({x},{y}) в зазоре вокруг точки должен быть прозрачным, а альфа {a}");
             }
+        }
+    }
+}
+
+// ---------- кольцо вокруг точки перегруза и выбор кадра (карточка В1-4) ----------
+
+/// Расстояние от центра пикселя до центра точки.
+fn dot_distance(px: u32, x: u32, y: u32) -> f64 {
+    let (k, _) = geometry(px);
+    ((x as f64 + 0.5 - (px as f64 - 3.5 * k)).powi(2) + (y as f64 + 0.5 - 3.5 * k).powi(2)).sqrt()
+}
+
+/// У C# кольцо вокруг точки шириной ровно `k` (`dotR + k`, App.xaml.cs:226-232): за пределами r + k (и пикселя на сглаживание)
+/// перегруз ничего не меняет — ни у глифа, ни у плашки, ни у цифры.
+#[test]
+fn outside_the_ring_the_overload_changes_nothing() {
+    for px in SIZES {
+        let (k, _) = geometry(px);
+        let r = 3.5 * k;
+        let calm = drawn(px, true, false, badge(7, false));
+        let over = drawn(px, true, false, badge(7, true));
+        for y in 0..px {
+            for x in 0..px {
+                if dot_distance(px, x, y) > r + k + 0.5 {
+                    assert_eq!(
+                        at(&calm, px, x, y),
+                        at(&over, px, x, y),
+                        "px {px}: ({x},{y}) дальше r + k + 0.5 от точки — перегруз его трогать не должен"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Кольцо k, а не k + 0.5: у «7» перегруз стирает цифру только там, куда кольцо достаёт — точки цифры, чей центр дальше
+/// r + k + 0.5 от точки, остаются (сегодня кольцо шире на полпикселя и съедает «верх» семёрки: «7» читается как «/»).
+#[test]
+fn the_overload_ring_leaves_the_digit_pixels_outside_it() {
+    for px in SIZES {
+        let (k, _) = geometry(px);
+        for window_dark in [false, true] {
+            // глиф панели задач берём того же оттенка, что плашка, чтобы цвет цифры не совпал с цветом глифа
+            let ink = ON_ACCENT[window_dark as usize];
+            let calm = drawn(px, window_dark, window_dark, badge(7, false));
+            let over = drawn(px, window_dark, window_dark, badge(7, true));
+            let all: Vec<(u32, u32)> =
+                (0..px).flat_map(|y| (0..px).map(move |x| (x, y))).filter(|&(x, y)| is(at(&calm, px, x, y), ink)).collect();
+            assert!(!all.is_empty(), "px {px}: условие проверки — цифра нарисована");
+            let outside: Vec<_> = all.iter().filter(|&&(x, y)| dot_distance(px, x, y) >= 3.5 * k + k + 0.5).collect();
+            assert!(!outside.is_empty(), "px {px}: условие проверки — у цифры есть точки за кольцом");
+            for &&(x, y) in &outside {
+                assert!(
+                    is(at(&over, px, x, y), ink),
+                    "px {px}, окно тёмное: {window_dark}: точка цифры ({x},{y}) за кольцом шириной k стёрта перегрузом"
+                );
+            }
+        }
+    }
+}
+
+/// Кадр между 16 и 32 берётся 32-й (C#: наименьший кадр не меньше px): глиф на 20 и 24 px — это 32, сжатый билинейно по
+/// премноженному цвету, а не 16, растянутый вверх. Эталон считается здесь же из байт .ico.
+fn reference_glyph(px: u32, src_size: u32, src: &[u8]) -> Vec<f64> {
+    let ratio = src_size as f64 / px as f64;
+    let pre = |x: i64, y: i64| -> [f64; 4] {
+        let (x, y) = (x.clamp(0, src_size as i64 - 1) as u32, y.clamp(0, src_size as i64 - 1) as u32);
+        let p = at(src, src_size, x, y);
+        let a = p[3] as f64 / 255.0;
+        [p[0] as f64 * a, p[1] as f64 * a, p[2] as f64 * a, p[3] as f64]
+    };
+    let mut out = Vec::new();
+    for y in 0..px {
+        for x in 0..px {
+            let (fx, fy) = ((x as f64 + 0.5) * ratio - 0.5, (y as f64 + 0.5) * ratio - 0.5);
+            let (x0, y0) = (fx.floor(), fy.floor());
+            let (tx, ty) = (fx - x0, fy - y0);
+            let mut sum = [0.0; 4];
+            for (dx, dy, w) in [(0, 0, (1.0 - tx) * (1.0 - ty)), (1, 0, tx * (1.0 - ty)), (0, 1, (1.0 - tx) * ty), (1, 1, tx * ty)] {
+                let p = pre(x0 as i64 + dx, y0 as i64 + dy);
+                for c in 0..4 {
+                    sum[c] += p[c] * w;
+                }
+            }
+            out.extend_from_slice(&sum);
+        }
+    }
+    out
+}
+
+fn premultiplied_distance(img: &[u8], reference: &[f64]) -> f64 {
+    let mut total = 0.0;
+    for (n, p) in img.chunks(4).enumerate() {
+        let a = p[3] as f64 / 255.0;
+        let mine = [p[0] as f64 * a, p[1] as f64 * a, p[2] as f64 * a, p[3] as f64];
+        for c in 0..4 {
+            total += (mine[c] - reference[n * 4 + c]).abs();
+        }
+    }
+    total / reference.len() as f64
+}
+
+#[test]
+fn a_size_between_the_frames_takes_the_32_frame() {
+    for px in [20, 24] {
+        for taskbar_dark in [true, false] {
+            let img = drawn(px, taskbar_dark, false, badge(0, false));
+            let from_32 = premultiplied_distance(&img, &reference_glyph(px, 32, &ico_frame(taskbar_dark, 32)));
+            let from_16 = premultiplied_distance(&img, &reference_glyph(px, 16, &ico_frame(taskbar_dark, 16)));
+            assert!(
+                from_32 < from_16 && from_32 < 2.0,
+                "px {px}, панель задач тёмная: {taskbar_dark}: глиф должен идти от кадра 32 (среднее расхождение {from_32:.2}), а не от 16 ({from_16:.2})"
+            );
         }
     }
 }
