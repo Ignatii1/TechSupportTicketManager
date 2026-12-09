@@ -45,7 +45,7 @@ CHECKS = {
     "src/store.rs": ["store", "startup", "ui", "readonly_corrupt", "startup_once"],
     "src/startup.rs": ["startup", "startup_once", "tray"],
     "src/single.rs": ["startup", "single"],
-    "src/app/finder.rs": ["finder", "finder_review", "finder_lists", "finder_copy", "finder_export", "finder_found", "finder_open", "finder_rows", "finder_memory", "settings_apply", "lib"],
+    "src/app/finder.rs": ["finder", "finder_review", "finder_lists", "finder_copy", "finder_export", "finder_found", "finder_open", "finder_rows", "finder_memory", "settings_apply", "lib", "panel_conversation"],
     # with_flagged зовут F5 и автообновление — его держат их проверки, не tests/rules.rs
     "src/rules.rs": ["rules", "lib", "sync", "refresh", "autosync_apply", "autosync_read"],
     "src/intraservice/mod.rs": ["intraservice", "download", "directories", "search", "export_read", "export_found", "autoexport_pass", "lib"],
