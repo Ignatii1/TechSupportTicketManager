@@ -90,7 +90,7 @@ pub fn cut(text: &str, max: usize, whole: &str) -> String {
     let nl = u16::from(b'\n');
     let slack = max / 6;
     let head_at = max * 2 / 3;
-    let h = if head_at > 0 { u[..head_at].iter().rposition(|&c| c == nl) } else { None };
+    let h = u[..head_at].iter().rposition(|&c| c == nl);
     let head = match h {
         Some(h) if head_at - (h + 1) <= slack => h + 1,
         _ if low(head_at) => head_at - 1,

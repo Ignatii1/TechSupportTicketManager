@@ -29,10 +29,10 @@ pub(super) fn panel_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settin
     }
 }
 
-/// Строка переписки для окна (`CommentItem`): время «дд.мм чч:мм» по часам компьютера или «—», автор, текст, «внутр.», статус.
+/// Строка переписки для окна (`CommentItem`): время «дд.мм чч:мм» в поясе самой даты или «—», автор, текст, «внутр.», статус.
 fn comment_data(r: &conversation::Row) -> CommentData {
     CommentData {
-        when: r.date.map_or("—".to_string(), |d| d.with_timezone(&Local).format("%d.%m %H:%M").to_string()).into(),
+        when: r.date.map_or("—".to_string(), |d| d.format("%d.%m %H:%M").to_string()).into(),
         author: r.author.as_str().into(),
         text: r.text.clone().unwrap_or_default().into(),
         internal: r.internal,
@@ -228,7 +228,7 @@ impl App {
                 let (weak, inbox, key) = (w.as_weak(), inbox.clone(), key.to_string());
                 std::thread::spawn(move || {
                     let card = client.get_task(n).map(Box::new);
-                    let life = card.is_ok().then(|| client.get_lifetime_page(n, 1));
+                    let life = Some(client.get_lifetime_page(n, 1)); // история читается сама по себе (`LoadComments`), что бы ни сказала карточка
                     post(&inbox, &weak, Message::Synced { key, n, card, life, mark, generation });
                 });
                 "обновляю…".to_string()

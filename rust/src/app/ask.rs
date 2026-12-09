@@ -32,6 +32,8 @@ pub(super) struct Done {
     generation: u64,
     me: Option<intraservice::User>,
     answer: Answer,
+    /// Сбой папки базы (не ответ сервера): поток журнала не имеет — строку в errors.log пишет окно (`Log?.Invoke`).
+    failure: Option<String>,
 }
 
 /// Всё, что потоку нужно от состояния, снятое в миг нажатия.
@@ -74,17 +76,17 @@ impl Job {
 
     /// Одна заявка — в базу (`ExportOneAsync`): занято — сразу; карточка и «кто я» (не узнали — не выгружаем: файл без роли
     /// считался бы верным); движок без очереди и без хода.
-    fn export(&self) -> (Option<intraservice::User>, String) {
+    fn export(&self) -> (Option<intraservice::User>, String, Option<String>) {
         if self.options.turn.busy() {
-            return (None, BUSY.to_string());
+            return (None, BUSY.to_string(), None);
         }
         let task = match self.client.get_task(self.n) {
             Ok(task) => task,
-            Err(e) => return (None, e),
+            Err(e) => return (None, e, None),
         };
         let me = match self.me() {
             Ok(me) => me,
-            Err(e) => return (None, e),
+            Err(e) => return (None, e, None),
         };
         let row = export::row_of(&task);
         let context = self.context(Some(me.clone()), self.settings.knowledge_attachments);
@@ -103,18 +105,18 @@ impl Job {
         );
         let me = Some(me);
         if r.busy {
-            return (me, BUSY.to_string());
+            return (me, BUSY.to_string(), None);
         }
         // что ещё сказала выгрузка (вложения, .gitignore, правило LFS) — строками ниже, и при неудаче
         let notes = if r.error.is_empty() { String::new() } else { format!("\n{}", r.error) };
         if !r.current.contains(&self.n) {
-            let why = match r.errors.get(&self.n) {
-                Some(error) => format!("{error}{notes}"),
-                // до заявки не дошли (папку базы не создать): причина — в итоге выгрузки
-                None if !r.error.is_empty() => format!("не выгружена: {}", r.error),
-                None => "не выгружена".to_string(),
+            let (why, failure) = match r.errors.get(&self.n) {
+                Some(error) => (format!("{error}{notes}"), None),
+                // до заявки не дошли (папку базы не создать): причина — в итоге выгрузки, и в журнал (`CardCheck`: «подробности — в лог»)
+                None if !r.error.is_empty() => (format!("не выгружена: {}", r.error), Some(r.error.clone())),
+                None => ("не выгружена".to_string(), None),
             };
-            return (me, why);
+            return (me, why, failure);
         }
         let (shard, name) = export::files::place_of(&self.dir.join(export::files::TICKETS_FOLDER), &row);
         let file = format!("{}/{shard}/{name}", export::files::TICKETS_FOLDER);
@@ -123,7 +125,7 @@ impl Job {
         } else {
             format!("в базе знаний: {file}")
         };
-        (me, said + &notes)
+        (me, said + &notes, None)
     }
 }
 
@@ -175,14 +177,17 @@ impl App {
         App::show_panel_in(w, &state.borrow(), false);
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
-            let (me, answer) = match command {
-                Command::Ask => job.ask(),
+            let (me, answer, failure) = match command {
+                Command::Ask => {
+                    let (me, answer) = job.ask();
+                    (me, answer, None)
+                }
                 Command::Export => {
-                    let (me, text) = job.export();
-                    (me, Answer::Text(text))
+                    let (me, text, failure) = job.export();
+                    (me, Answer::Text(text), failure)
                 }
             };
-            post(&inbox, &weak, Message::Base(Done { command, key, clipboard, generation, me, answer }));
+            post(&inbox, &weak, Message::Base(Done { command, key, clipboard, generation, me, answer, failure }));
         });
     }
 
@@ -191,6 +196,11 @@ impl App {
     pub(super) fn base_done(w: &MainWindow, state: &Rc<RefCell<State>>, done: Done) {
         let message = {
             let mut st = state.borrow_mut();
+            if let Some(error) = &done.failure
+                && let Some(n) = st.board.find(&done.key).and_then(|t| t.intraservice_id)
+            {
+                log(&st, &format!("«В базу знаний» #{n}: {error}"));
+            }
             // настройки сохранили, пока шёл запрос, — «кто я» мог быть с прежнего сервера
             if st.me.is_none() && st.sync.generation == done.generation {
                 st.me = done.me;
