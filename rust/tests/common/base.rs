@@ -44,6 +44,9 @@ pub struct World {
     pub card_in: AtomicUsize,
     pub description: Mutex<String>,
     pub comment: Mutex<String>,
+    /// Инициатор и исполнители карточки на сервере (по умолчанию «Петрова Анна»; «7» — «Я Сам»).
+    pub creator: Mutex<String>,
+    pub executors: Mutex<(String, String)>,
     /// `Changed` карточки; сменили — файл базы стал старше заявки.
     pub changed: Mutex<String>,
     /// Вложения заявки 70114: номер, имя, байты, «на сервере нет» (404).
@@ -55,6 +58,8 @@ impl World {
         let w = World::default();
         *w.description.lock().unwrap() = DESCRIPTION.to_string();
         *w.comment.lock().unwrap() = COMMENT.to_string();
+        *w.creator.lock().unwrap() = "Петрова Анна".to_string();
+        *w.executors.lock().unwrap() = ("7".to_string(), "Я Сам".to_string());
         *w.changed.lock().unwrap() = "2026-09-20T12:00:00+03:00".to_string();
         Arc::new(w)
     }
@@ -68,6 +73,7 @@ impl World {
         };
         let created = if self.no_created.load(SeqCst) { String::new() } else { r#""Created":"2026-09-10T10:00:00+03:00","#.to_string() };
         let files = self.files.lock().unwrap();
+        let executors = self.executors.lock().unwrap().clone();
         let attached = if id == 70114 && !files.is_empty() {
             let ids: Vec<String> = files.iter().map(|f| f.0.to_string()).collect();
             let names: Vec<&str> = files.iter().map(|f| f.1.as_str()).collect();
@@ -76,9 +82,12 @@ impl World {
             String::new()
         };
         Some(format!(
-            r#"{{"Task":{{"Id":{id},"Name":{},"StatusName":"Открыта","Creator":"Петрова Анна","CreatorPhone":"{PHONE}",{created}{attached}"Changed":"{}","ExecutorIds":"7","Executors":"Я Сам","Description":{}}}}}"#,
+            r#"{{"Task":{{"Id":{id},"Name":{},"StatusName":"Открыта","Creator":{},"CreatorPhone":"{PHONE}",{created}{attached}"Changed":"{}","ExecutorIds":{},"Executors":{},"Description":{}}}}}"#,
             serde_json::to_string(name).unwrap(),
+            serde_json::to_string(&*self.creator.lock().unwrap()).unwrap(),
             self.changed.lock().unwrap(),
+            serde_json::to_string(&executors.0).unwrap(),
+            serde_json::to_string(&executors.1).unwrap(),
             serde_json::to_string(&*self.description.lock().unwrap()).unwrap(),
         ))
     }
@@ -148,6 +157,11 @@ pub struct Env {
 
 /// `owner` — доска своя (пишется); `with_client` — API настроен.
 pub fn open(tag: &str, jobs: &Jobs, owner: bool, with_client: bool) -> Env {
+    open_with(tag, jobs, owner, with_client, true)
+}
+
+/// То же; `urls` — у заявок есть своя ссылка (`Url` в `tickets.json`); нет — берётся из настроек.
+pub fn open_with(tag: &str, jobs: &Jobs, owner: bool, with_client: bool, urls: bool) -> Env {
     let world = World::new();
     let w = world.clone();
     let (url, seen) = serve_paths(move |p| w.answer(p));
@@ -155,10 +169,11 @@ pub fn open(tag: &str, jobs: &Jobs, owner: bool, with_client: bool) -> Env {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let ticket = |n: i32, title: &str| {
-        serde_json::json!({
-            "Id": key(n), "Title": title, "Status": "InProgress", "IntraserviceId": n,
-            "Url": format!("https://hd/Task/View/{n}"),
-        })
+        let mut t = serde_json::json!({"Id": key(n), "Title": title, "Status": "InProgress", "IntraserviceId": n});
+        if urls {
+            t["Url"] = format!("https://hd/Task/View/{n}").into();
+        }
+        t
     };
     let plain = serde_json::json!({"Id": key(1), "Title": "Позвонить Иванову", "Status": "InProgress"});
     let tickets =

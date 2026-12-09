@@ -31,6 +31,11 @@ fn length(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+/// Начало текста — для сообщения проверки.
+fn head(text: &str) -> String {
+    text.chars().take(300).collect()
+}
+
 fn month_dir(e: &Env) -> std::path::PathBuf {
     let dir = e.base().join("tickets").join("2026-09");
     fs::create_dir_all(&dir).unwrap();
@@ -218,6 +223,88 @@ fn a_read_only_board_still_asks(jobs: &Jobs) {
     assert!(!e.base().exists(), "ни файла, ни папки базы");
 }
 
+fn a_ticket_without_its_own_link_gets_the_one_from_the_settings(jobs: &Jobs) {
+    // C# `AskKnowledge` ~22: `string.IsNullOrWhiteSpace(t.Url) ? _settings.TicketUrl(n) : t.Url`; `TicketUrl` — адрес/Task/View/номер
+    // (CardCheck: `Ссылка: {settings.TicketUrl(70114)}`)
+    let e = open_with("ask-no-url", jobs, true, true, false);
+    e.open_card(70114);
+    let link = format!("{}/Task/View/70114", e.url.trim_end_matches('/'));
+    let message = e.ask();
+    assert!(message.starts_with("запрос агенту в буфере"), "{message}");
+    let asked = e.last();
+    assert!(asked.contains(&format!("\nСсылка: {link}\n")), "у карточки нет своей ссылки — берётся адрес из настроек: {}", head(&asked));
+}
+
+fn the_cut_mark_names_the_settings_link_when_the_card_has_none(jobs: &Jobs) {
+    // C# `Whole(where, url)` с той же ссылкой: заявка длиннее предела режется, и пометка говорит «целиком — по ссылке», хотя у карточки
+    // своей ссылки нет
+    let e = open_with("ask-no-url-cut", jobs, true, true, false);
+    e.open_card(70114);
+    *e.world.comment.lock().unwrap() = "а".repeat(70_000);
+    let message = e.ask();
+    assert!(message.starts_with("запрос агенту в буфере"), "{message}");
+    let asked = e.last();
+    assert!(
+        asked.contains(" — заявка целиком по ссылке] …"),
+        "пометка выреза называет ссылку: {}",
+        asked.lines().find(|l| l.contains("вырезано")).unwrap_or("пометки выреза нет")
+    );
+}
+
+fn the_length_is_counted_in_utf16_units(jobs: &Jobs) {
+    // C# `request.Length` — единицы UTF-16: знак вне BMP (эмодзи) — два
+    let e = open("ask-utf16", jobs, true, true);
+    e.open_card(70114);
+    let emoji = char::from_u32(0x1F600).unwrap();
+    *e.world.comment.lock().unwrap() = format!("{emoji}{emoji}{emoji} не печатает");
+    let message = e.ask();
+    let asked = e.last();
+    assert!(length(&asked) > asked.chars().count(), "в запросе есть знаки вне BMP: {}", head(&asked));
+    assert_eq!(
+        message,
+        format!("запрос агенту в буфере ({} знаков) — вставьте в сессию с базой знаний", n0(length(&asked))),
+        "знаки — в единицах UTF-16 (в запросе их {}, а символов {})",
+        length(&asked),
+        asked.chars().count()
+    );
+}
+
+fn the_card_on_the_board_is_not_changed_by_the_ask(jobs: &Jobs) {
+    // C# `AskKnowledge` карточку не применяет (`ApplyCard` — у тихого чтения и ⟳): люди и поля на доске те же, `tickets.json` и панель — тоже
+    let e = open("ask-board-intact", jobs, true, true);
+    e.open_card(70114);
+    e.app.save_now();
+    let (panel, title) = (format!("{:?}", e.app.window.get_panel()), e.app.window.get_title_text().to_string());
+    let saved = fs::read(e.dir.join("tickets.json")).unwrap();
+    *e.world.creator.lock().unwrap() = "Сидоров Пётр".to_string();
+    *e.world.executors.lock().unwrap() = ("9".to_string(), "Другой Исполнитель".to_string());
+    let message = e.ask();
+    assert!(message.starts_with("запрос агенту в буфере"), "{message}");
+    assert!(e.last().contains("Сидоров Пётр"), "запрос — по свежей карточке с сервера: {}", head(&e.last()));
+    assert_eq!(format!("{:?}", e.app.window.get_panel()), panel, "поля карточки в панели не менялись");
+    assert_eq!(e.app.window.get_title_text(), title.as_str(), "название не менялось");
+    assert!(!e.app.dirty(), "доска не изменена — сохранять нечего");
+    e.app.save_now();
+    assert_eq!(fs::read(e.dir.join("tickets.json")).unwrap(), saved, "tickets.json тот же");
+}
+
+fn a_second_press_while_it_runs_does_nothing(jobs: &Jobs) {
+    // C# AsyncRelayCommand: пока команда идёт, второе нажатие не запускает вторую — карточка запроса одна, в буфер — одна запись
+    let e = open("ask-twice", jobs, true, true);
+    e.open_card(70114);
+    let before = e.hold_cards();
+    let cards = e.count("/api/task/70114");
+    e.app.window.invoke_ask_base();
+    e.app.window.invoke_ask_base();
+    e.wait("карточка запроса дошла до сервера", || e.world.card_in.load(SeqCst) > before);
+    e.release_cards();
+    let message = e.outcome();
+    assert!(message.starts_with("запрос агенту в буфере"), "{message}");
+    e.wait("кнопка снова доступна", || !e.app.window.get_asking_base());
+    assert_eq!(e.count("/api/task/70114") - cards, 1, "карточка запроса — одна: {:?}", e.seen.lock().unwrap());
+    assert_eq!(e.written(), 1, "в буфер — одна запись, не две");
+}
+
 #[test]
 fn the_ask_the_knowledge_base_button_puts_the_request_on_the_clipboard() {
     let (_windows, jobs) = common::window::install();
@@ -234,6 +321,11 @@ fn the_ask_the_knowledge_base_button_puts_the_request_on_the_clipboard() {
         ("буфер занят другой программой", the_clipboard_is_busy),
         ("выбрали другую карточку, пока готовился запрос", another_card_keeps_its_own_line),
         ("доска только для чтения", a_read_only_board_still_asks),
+        ("нет своей ссылки — адрес из настроек", a_ticket_without_its_own_link_gets_the_one_from_the_settings),
+        ("нет своей ссылки — она же в пометке выреза", the_cut_mark_names_the_settings_link_when_the_card_has_none),
+        ("знаки — в единицах UTF-16", the_length_is_counted_in_utf16_units),
+        ("карточка на доске не меняется", the_card_on_the_board_is_not_changed_by_the_ask),
+        ("второе нажатие, пока идёт, — ничего", a_second_press_while_it_runs_does_nothing),
     ];
     let mut failed = Vec::new();
     for (name, run) in scenarios {

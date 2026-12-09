@@ -297,6 +297,68 @@ fn a_folder_that_cannot_be_made_is_a_line_not_a_crash(jobs: &Jobs) {
     assert!(!e.app.window.get_exporting_to_base(), "кнопка снова доступна");
 }
 
+/// Строки `errors.log` без метки времени (`[гггг-мм-дд чч:мм:сс] текст`, между записями — пустая строка).
+fn journal(e: &Env) -> Vec<String> {
+    let text = fs::read_to_string(e.dir.join("errors.log")).unwrap_or_default();
+    text.split("\n\n").filter(|b| !b.trim().is_empty()).map(|b| b.split_once("] ").map_or(b, |(_, t)| t).to_string()).collect()
+}
+
+fn a_folder_that_cannot_be_made_is_logged(jobs: &Jobs) {
+    // C# `ExportToBase`: `Log?.Invoke($"«В базу знаний» #{n}: {ex}")` — в строке под ⟳ только «не выгружена: …», подробности — в журнал
+    // (CardCheck ~641-650)
+    let e = open("export-blocked-log", jobs, true, true);
+    let blocker = e.dir.join("blocker.txt");
+    fs::write(&blocker, "").unwrap();
+    apply(&e, |s| s.knowledge_dir = blocker.join("kb").display().to_string());
+    e.open_card(70114);
+    let message = e.export();
+    assert!(message.starts_with("не выгружена: "), "{message}");
+    let lines = journal(&e);
+    assert!(lines.iter().any(|l| l.starts_with("«В базу знаний» #70114: ")), "в errors.log нет строки про заявку: {lines:?}");
+}
+
+fn an_ordinary_failure_is_not_logged(jobs: &Jobs) {
+    // C#: в журнал — только исключение; ошибка сервера — строка под ⟳ (она — не исключение), журнала нет
+    let e = open("export-card-error-log", jobs, true, true);
+    e.open_card(70114);
+    e.world.card_fails.store(true, SeqCst);
+    let message = e.export();
+    assert!(message.contains("HTTP 500"), "{message}");
+    assert_eq!(journal(&e), Vec::<String>::new(), "ошибка сервера — не исключение, в журнал не пишется");
+}
+
+fn who_am_i_of_the_old_settings_is_not_remembered(jobs: &Jobs) {
+    // C# `MeAsync`: `ReferenceEquals(_intraservice, client)` — «кто я» с прежним сервером не запоминается: настройки сохранили, пока
+    // шла выгрузка, — следующая спрашивает заново
+    let e = open("export-me-old-settings", jobs, true, true);
+    e.open_card(70114);
+    let before = e.hold_cards();
+    e.app.window.invoke_export_to_base();
+    e.wait("карточка выгрузки дошла до сервера", || e.world.card_in.load(SeqCst) > before);
+    apply(&e, |s| s.login = "другой".to_string());
+    e.release_cards();
+    assert_eq!(e.outcome(), OK, "первая выгрузка");
+    assert_eq!(e.count("/api/user"), 1, "«кто я» спрошен для первой");
+    e.fresh(70114);
+    e.export();
+    assert_eq!(e.count("/api/user"), 2, "«кто я» со старого сервера не запомнен — спросили заново");
+}
+
+fn a_second_press_while_it_runs_does_nothing(jobs: &Jobs) {
+    // C# AsyncRelayCommand: пока команда идёт, второе нажатие не запускает вторую — на выгрузку две карточки (строка и движок), не четыре
+    let e = open("export-twice", jobs, true, true);
+    e.open_card(70114);
+    let before = e.hold_cards();
+    let cards = e.count("/api/task/70114");
+    e.app.window.invoke_export_to_base();
+    e.app.window.invoke_export_to_base();
+    e.wait("карточка выгрузки дошла до сервера", || e.world.card_in.load(SeqCst) > before);
+    e.release_cards();
+    assert_eq!(e.outcome(), OK);
+    e.wait("кнопка снова доступна", || !e.app.window.get_exporting_to_base());
+    assert_eq!(e.count("/api/task/70114") - cards, 2, "одна выгрузка — две карточки: {:?}", e.seen.lock().unwrap());
+}
+
 #[test]
 fn the_to_the_knowledge_base_button_exports_the_ticket_now() {
     let (_windows, jobs) = common::window::install();
@@ -316,6 +378,10 @@ fn the_to_the_knowledge_base_button_exports_the_ticket_now() {
         ("кнопка недоступна, пока идёт; чужая карточка", the_button_is_disabled_while_it_runs_and_another_card_keeps_its_line),
         ("примечания выгрузки строкой ниже", notes_of_the_export_come_below_the_result),
         ("папку не создать", a_folder_that_cannot_be_made_is_a_line_not_a_crash),
+        ("папку не создать — строка в errors.log", a_folder_that_cannot_be_made_is_logged),
+        ("ошибка сервера — в журнал не пишется", an_ordinary_failure_is_not_logged),
+        ("«кто я» с прежних настроек не запоминается", who_am_i_of_the_old_settings_is_not_remembered),
+        ("второе нажатие, пока идёт, — ничего", a_second_press_while_it_runs_does_nothing),
     ];
     let mut failed = Vec::new();
     for (name, run) in scenarios {

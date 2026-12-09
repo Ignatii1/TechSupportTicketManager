@@ -433,3 +433,22 @@ fn the_wait_is_the_time_in_the_queue_and_not_the_work_after_it() {
         r.waited
     );
 }
+
+#[test]
+fn an_export_without_a_queue_is_busy_at_once_and_does_nothing() {
+    // C# `NotStarted(Busy) with { Busy = true }` (KnowledgeExport.cs ~158-160): пишет другая выгрузка, а эта в очередь не встаёт
+    // (`queue: false`, «В базу знаний» из панели) — занято сразу, с текстом C# буквально; ничего не создано, карточка не спрошена
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let fake = Fake::new();
+    let (first_dir, dir) = (Tmp::new("turn-first"), Tmp::new("turn-no-queue"));
+    let _ = fs::remove_dir_all(dir.path());
+    let holder = hold_the_turn(&fake, first_dir.path());
+    let (client, rows) = (fake.client(), [row(2)]);
+    let options = Options { queue: false, ..fast() };
+    let r = export_rows(&client, &rows, dir.path(), &url_of, &context(), &|_| {}, &AtomicBool::new(false), &options);
+    let_go(&fake, holder);
+    let busy = "сейчас пишет другая выгрузка (окно «Поиск заявок» или автовыгрузка) — нажмите, когда она закончится";
+    assert_eq!((r.busy, r.error.as_str()), (true, busy), "{r:?}");
+    assert!(r.current.is_empty() && r.created == 0, "ничего не выгружено: {r:?}");
+    assert!(fake.cards(2) == 0 && !dir.join("tickets").exists(), "карточку не спрашивали, папки заявок нет");
+}

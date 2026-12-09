@@ -372,6 +372,112 @@ fn refresh_reads_the_lifetime_page_at_once_and_asks_nothing_else(jobs: &Jobs) {
 }
 
 // =====================================================================================================================
+// Карточка Б2-4: добавление новой заявки, время строки в её смещении, пауза панели
+// =====================================================================================================================
+
+/// Панель уже открыта на другой заявке (7101, истории у неё нет) и своё чтение кончила: новая заявка панель не «открывает» — само
+/// открытие чтение не запускает, остаётся то, что начинает добавление.
+#[track_caller]
+fn panel_open_on_another_card(tag: &str, jobs: &Jobs) -> Env {
+    let env = Env::open(tag, jobs, Opts { cards: vec![card(7101, vec![])], ..Opts::default() });
+    env.select(7101);
+    env.until("панель на 7101: история пуста", || message(&env) == "переписки нет");
+    env
+}
+
+fn quick_capture(env: &Env, text: &str) {
+    env.app.show_capture();
+    env.app.capture.set_text(text.into());
+    env.app.capture.invoke_edited(text.into());
+    env.app.capture.invoke_accepted();
+}
+
+/// Строка под ⟳ — уже не «обновляю…»: ответ чтения новой заявки разобран (карточка не прочитана — ошибка сервера под ⟳).
+#[track_caller]
+fn sync_finished(env: &Env) {
+    env.until("ответ чтения новой заявки: строка под ⟳", || {
+        let m = env.app.window.get_sync_message();
+        !m.is_empty() && m != "обновляю…"
+    });
+}
+
+fn a_new_card_from_quick_capture_shows_its_conversation_when_the_card_does_not_read(jobs: &Jobs) {
+    // C# `MainViewModel.cs` ~201 `SelectedTicket = t` → ~278 `LoadComments` (Comments.cs ~85-88): историю читают сами, что бы ни
+    // случилось с карточкой. Сервер не отдаёт карточку (404 — заявки у него «нет»), история есть — «загружаю…» не остаётся
+    let env = panel_open_on_another_card("new-capture", jobs);
+    env.server.with(|w| {
+        w.lives.insert(70114, life(vec![event(Some("2026-10-05T09:30:00"), Some("Сидоров С."), None, Some("Из истории"), None)], 1));
+    });
+    quick_capture(&env, "#70114");
+    sync_finished(&env);
+    assert_eq!(
+        (shown(&env), message(&env).as_str()),
+        (vec![row("05.10 09:30", "Сидоров С.", "Из истории", false, "")], ""),
+        "история новой заявки при ошибке карточки: {}",
+        view(&env)
+    );
+}
+
+fn a_new_card_from_the_search_window_shows_its_conversation_when_the_card_does_not_read(jobs: &Jobs) {
+    // то же для «+» в окне поиска (`finder.rs` → `sync_card`)
+    let env = panel_open_on_another_card("new-finder", jobs);
+    env.server.with(|w| {
+        w.found = vec![(70114, "Принтер".to_string())];
+        w.lives.insert(70114, life(vec![event(Some("2026-10-05T09:30:00"), Some("Сидоров С."), None, Some("Из истории"), None)], 1));
+    });
+    env.app.window.invoke_server_search("принтер".into());
+    env.until("строки поиска", || env.app.finder.get_rows().row_count() == 1);
+    env.app.finder.invoke_add(0);
+    sync_finished(&env);
+    assert_eq!(
+        (shown(&env), message(&env).as_str()),
+        (vec![row("05.10 09:30", "Сидоров С.", "Из истории", false, "")], ""),
+        "история новой заявки из поиска при ошибке карточки: {}",
+        view(&env)
+    );
+}
+
+fn a_row_time_is_in_the_offset_of_its_own_date(jobs: &Jobs) {
+    // C# `{0:dd.MM HH:mm}` на `DateTimeOffset` (TicketPanel.xaml ~91; Parse смещение сохраняет): «…T14:07:07+03:00» — «14:07», какой бы ни
+    // была зона машины. Берём смещение, что не совпадает с местным на эту минуту
+    use chrono::{Local, Offset, TimeZone};
+    let local = Local.with_ymd_and_hms(2026, 10, 5, 14, 7, 7).unwrap().offset().fix().local_minus_utc();
+    let own = if local == 3 * 3600 { "+05:00" } else { "+03:00" };
+    let env = Env::open("row-offset", jobs, Opts { cards: vec![card(7109, vec![])], ..Opts::default() });
+    env.server.with(|w| {
+        w.lives.insert(
+            7109,
+            life(vec![event(Some(&format!("2026-10-05T14:07:07{own}")), Some("Сидоров С."), None, Some("Во столько"), None)], 1),
+        );
+    });
+    env.select(7109);
+    env.until("переписка 7109 в панели", || count(&env) == 1);
+    assert_eq!(
+        shown(&env),
+        vec![row("05.10 14:07", "Сидоров С.", "Во столько", false, "")],
+        "смещение даты {own}, местное {local} с: {}",
+        view(&env)
+    );
+}
+
+#[test]
+fn the_panels_pause_is_the_one_of_the_csharp_app() {
+    // C# `Comments.cs` ~85 `Task.Delay(400)`, `MainViewModel.Attachments.cs` `LookupPanel`
+    assert_eq!(PANEL_PAUSE, Duration::from_millis(400));
+}
+
+#[test]
+fn the_line_under_the_sync_button_is_grey_not_red() {
+    // C# `TicketPanel.xaml` ~221 `SelectableText` (TextTertiary, `Styles.xaml` ~391): строка под ⟳ — серая; красной она была бы у ошибки
+    let source = source();
+    let panel = panel_body(&source);
+    let at = panel.find("text: root.sync-message;").expect("в Panel есть TextInput со строкой под ⟳");
+    let open = panel[..at].rfind('{').expect("`{` TextInput");
+    let block = &panel[open..=close_of(panel, open)];
+    assert!(block.contains("color: Theme.text-tertiary;"), "цвет строки под ⟳ — Theme.text-tertiary:\n{block}");
+}
+
+// =====================================================================================================================
 // Запуск
 // =====================================================================================================================
 
@@ -393,6 +499,15 @@ fn the_panel_shows_the_conversation_as_rows_like_the_csharp_app() {
         ("«переписки нет»", an_empty_history_says_there_is_no_conversation),
         ("«только смены статуса»", only_status_changes_say_so_and_the_eye_still_shows_them),
         ("⟳: сразу, мимо памяти, без карточки", refresh_reads_the_lifetime_page_at_once_and_asks_nothing_else),
+        (
+            "новая из быстрого добавления: карточка не читается — история есть",
+            a_new_card_from_quick_capture_shows_its_conversation_when_the_card_does_not_read,
+        ),
+        (
+            "новая из окна поиска: карточка не читается — история есть",
+            a_new_card_from_the_search_window_shows_its_conversation_when_the_card_does_not_read,
+        ),
+        ("время строки — в смещении её даты", a_row_time_is_in_the_offset_of_its_own_date),
     ];
     let mut failed = Vec::new();
     for (what, check) in sections {
