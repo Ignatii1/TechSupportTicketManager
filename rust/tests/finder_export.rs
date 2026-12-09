@@ -179,6 +179,8 @@ fn env(name: &str, jobs: &Jobs, rows: usize, owner: bool, with_out: bool) -> Env
     app.use_client(Some(client(&url, "me")));
     // выгрузка без трёх секунд ожидания перед проверкой файлов: окну это ни к чему
     app.use_export_options(Options { vanish_wait: Duration::ZERO, ..Options::default() });
+    // просмотр без паузы 250 мс (`PreviewDelay`): здесь щелчки по строкам — не проезд стрелкой
+    app.use_preview_delay(Duration::ZERO);
     let clip = Rc::new(RefCell::new(Vec::new()));
     let c = clip.clone();
     app.use_clipboard(move |text| {

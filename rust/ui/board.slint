@@ -441,8 +441,7 @@ component Column inherits Rectangle {
                 Text {
                     text: root.column.count;
                     font-size: 14px;
-                    color: root.column.overloaded ? Theme.critical-fg : Theme.text-tertiary;
-                    font-weight: root.column.overloaded ? 600 : 400;
+                    color: Theme.text-tertiary;
                     vertical-alignment: center;
                 }
 
@@ -468,7 +467,7 @@ component Column inherits Rectangle {
                 Text {
                     text: root.column.hint;
                     font-size: 12px;
-                    color: root.column.overloaded ? Theme.critical-fg : root.hint-toggles && toggle.has-hover ? Theme.accent : Theme.text-tertiary;
+                    color: root.hint-toggles && toggle.has-hover ? Theme.accent : Theme.text-tertiary;
                     vertical-alignment: center;
                     horizontal-alignment: right;
                     overflow: elide;
@@ -1806,8 +1805,12 @@ export component MainWindow inherits Window {
 export component CaptureWindow inherits Window {
     title: "Быстрое добавление";
     icon: @image-url("app.png");
+    // не растягивается (`ResizeMode="NoResize"`, ширина 480, высота — по содержимому)
     preferred-width: 480px;
     min-width: 480px;
+    max-width: 480px;
+    min-height: capture-content.preferred-height;
+    max-height: capture-content.preferred-height;
     always-on-top: true;
     // окно снова показано — +1: нарисовать целиком (как у MainWindow, tests/shown_again.rs)
     in-out property <int> repaint-epoch;
@@ -1849,9 +1852,28 @@ export component CaptureWindow inherits Window {
             reject
         }
 
-        VerticalLayout {
+        capture-content := VerticalLayout {
             padding: 16px;
             spacing: 8px;
+            // шапка (QuickCaptureWindow.xaml:37-46): название, справа — Esc
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Быстрое добавление";
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Kbd {
+                    text: "Esc";
+                }
+            }
+
             input := LineEdit {
                 text <=> root.text;
                 placeholder-text: "Вставьте ссылку из Интрасервиса или введите название";
@@ -1926,14 +1948,10 @@ export component CaptureWindow inherits Window {
                 }
 
                 Text {
-                    text: "Глобальный хоткей: ";
-                    font-size: 12px;
+                    text: "Глобальный хоткей: " + root.hotkey-text;
+                    font-size: 11px;
                     color: Theme.text-tertiary;
                     vertical-alignment: center;
-                }
-
-                Kbd {
-                    text: root.hotkey-text;
                 }
             }
         }
@@ -2063,11 +2081,15 @@ export component SearchWindow inherits Window {
     callback open(int);
     // клавиша списка результатов: "down", "up", "home", "end", "all"; с Shift ли
     callback list-key(string, bool);
+    // высота строки списка результатов — одна для всех (названия и сведения обрезаются): высота слоя с повторителем из слоя не
+    // читается, а ScrollView нужна высота всех строк. ponytail: 79 — с запасом под шрифт Windows (три строки ≈ 53px + поля 24px);
+    // значение подобрано опытом: на других (74, 76, 77, 82) tests/repaint.rs видит остаток линии на границе строки — менять
+    // только вместе с ним
+    property <length> row-height: 79px;
     // положение списка результатов (ScrollView) — клавиши списка подводят к текущей строке; проверки читают его (`tests/finder_rows.rs`)
-    // ponytail: заглушка карточки В1-4 — builder привязывает к ScrollView списка (viewport-y, viewport-height, visible-height)
-    in-out property <length> list-viewport-y;
-    out property <length> list-viewport-height;
-    out property <length> list-visible-height;
+    in-out property <length> list-viewport-y <=> list-scroll.content-y;
+    out property <length> list-viewport-height <=> list-scroll.content-height;
+    out property <length> list-visible-height <=> list-scroll.visible-height;
     // условия поменялись — список на экране ещё по прежним
     callback edited();
     callback cancel();
@@ -2433,8 +2455,10 @@ export component SearchWindow inherits Window {
                         accept
                     }
 
-                ScrollView {
+                list-scroll := ScrollView {
                     content-width: self.visible-width;
+                    // высота содержимого — все строки: обёртка ниже прячет её от ScrollView, и без этого список не прокручивался
+                    content-height: root.rows.length * root.row-height;
                     // ponytail: строки правятся на месте (одна модель на список); без этой обёртки Slint 1.18 на дробном масштабе
                     // (1.25, 1.5) оставлял на границе перерисованной строки старую линию в пиксель (tests/repaint.rs). Почему
                     // обёртка помогает — не разобрано, найдено опытом; обновили Slint — tests/repaint.rs скажет
@@ -2442,7 +2466,7 @@ export component SearchWindow inherits Window {
                       VerticalLayout {
                         alignment: start;
                         for row[i] in root.rows: Rectangle {
-                            height: line.preferred-height + 12px;
+                            height: root.row-height;
                             border-radius: 4px;
                             background: row.picked || i == root.selected ? Theme.accent-fill : touch.has-hover ? Theme.subtle-fill : transparent;
                             touch := TouchArea {

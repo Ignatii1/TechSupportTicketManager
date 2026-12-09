@@ -205,8 +205,8 @@ pub fn icon(px: u32, taskbar_dark: bool, window_dark: bool, badge: Badge) -> Vec
     let k = px as f32 / 16.0;
     let theme = window_dark as usize;
     let dot = (px as f32 - 3.5 * k, 3.5 * k, 3.5 * k);
-    // зазор: круг чуть больше точки с запасом в полпикселя, чтобы по краю не оставалось полупрозрачной каймы
-    let gap = (dot.0, dot.1, dot.2 + k + 0.5);
+    // зазор: круг больше точки ровно на `k`, как у C# (`dotR + k`): шире — съедал верх цифры (у «7» выходило «/»)
+    let gap = (dot.0, dot.1, dot.2 + k);
 
     if badge.inbox > 0 {
         let text: &[usize] = if badge.inbox > 9 { &[9, PLUS] } else { &[badge.inbox] };

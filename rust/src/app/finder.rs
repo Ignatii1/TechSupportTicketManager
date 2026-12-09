@@ -71,9 +71,14 @@ pub(super) struct Finder {
     preview_text: String,
     preview_busy: bool,
     preview_generation: u64,
-    /// Текст в просмотре — заявка, её «изменена» по строке списка и когда прочитан: «Копировать» её же не читает снова, пока
-    /// она не менялась и текст не старше срока (кэш текстов C#, `CachedText`, — здесь только показанный).
-    shown: Option<(i32, Option<intraservice::Date>, String, Instant)>,
+    /// Прочитанные тексты по номеру заявки: её «изменена» по строке списка, текст и когда прочитан. Просмотр и «Копировать» не
+    /// читают её снова, пока она не менялась и текст не старше срока (`_texts`, `CachedText` у C#); новый поиск кэш не трогает,
+    /// смена клиента стирает.
+    texts: HashMap<i32, (intraservice::Date, String, Instant)>,
+    /// В просмотре — удачно прочитанный текст (а не пауза, чтение или ошибка).
+    shown: bool,
+    /// Сколько ждать перед чтением для просмотра (`PreviewDelay`, 250 мс); None — по умолчанию (`App::use_preview_delay`).
+    preview_delay: Option<Duration>,
     /// Сколько показанный текст годится для «Копировать» (`TextTtl` у C#, 3 мин): список мог устареть, а с ним и «изменена»
     /// строки. None — по умолчанию; проверки окна ставят свой (`App::use_text_ttl`).
     text_ttl: Option<Duration>,
@@ -234,7 +239,14 @@ impl Finder {
         self.asking = None; // вопрос был о прежнем списке
         self.preview_text.clear();
         self.preview_busy = false;
-        self.shown = None;
+        self.shown = false;
+    }
+
+    /// Текст строки из кэша: заявка не менялась (без «изменена» в строке — не доказать) и текст не старше срока.
+    fn cached(&self, row: &intraservice::Found) -> Option<String> {
+        let ttl = self.text_ttl.unwrap_or(TEXT_TTL);
+        let (changed, text, at) = self.texts.get(&row.id)?;
+        (row.changed.as_ref() == Some(changed) && at.elapsed() < ttl).then(|| text.clone())
     }
 }
 
@@ -270,6 +282,10 @@ fn put_and_tell(state: &Rc<RefCell<State>>, texts: &[String], errors: &[String])
 
 /// Сколько показанный текст годится для «Копировать» (`TextTtl` у C#): дольше — список мог устареть вместе с «изменена».
 const TEXT_TTL: Duration = Duration::from_secs(180);
+
+/// Пауза перед чтением для просмотра (`PreviewDelay` у C#) и сколько текстов держит кэш (`_texts.Count >= 60`).
+const PREVIEW_DELAY: Duration = Duration::from_millis(250);
+const MAX_TEXTS: usize = 60;
 
 /// Текст заявки для агента — что нужно потоку (`TextOfAsync` и `ContextAsync` у C#): клиент, строка, ссылка, закрытые
 /// названия из настроек и «я», если уже знаем.
@@ -325,6 +341,8 @@ pub(super) enum Found {
     },
     /// Просмотр выбранной: «я» (если спрашивали) и её текст для агента — или почему его нет.
     Preview { generation: u64, id: i32, changed: Option<intraservice::Date>, me: Option<intraservice::User>, text: Result<String, String> },
+    /// Пауза перед чтением прошла: если выбор тот же (`generation`), строку `index` пора читать.
+    PreviewDue { generation: u64, index: usize },
     /// «Копировать»: «я» и текст выбранной заявки — или почему его нет.
     Copied { generation: u64, me: Option<intraservice::User>, texts: Vec<String>, errors: Vec<String> },
     /// «Копировать»: готово столько из стольких.
@@ -633,23 +651,49 @@ impl App {
             next(&mut f.preview_generation);
             f.preview_title = format!("#{} {}", row.id, row.name);
             f.preview_text.clear();
-            f.shown = None;
+            f.shown = false;
             let row = row.clone();
-            match st.client.clone() {
-                Ok(client) => {
-                    f.preview_busy = true;
-                    let (id, changed, generation) = (row.id, row.changed, f.preview_generation);
-                    Some((TextJob::of(st, client, row), id, changed, generation))
-                }
-                Err(why) => {
+            match (st.client.clone(), f.cached(&row)) {
+                (Err(why), _) => {
                     f.preview_busy = false;
                     f.preview_text = why;
                     None
                 }
+                (Ok(_), Some(text)) => {
+                    f.preview_busy = false;
+                    f.preview_text = text;
+                    f.shown = true;
+                    None
+                }
+                (Ok(_), None) => {
+                    f.preview_busy = true;
+                    Some((f.preview_delay.unwrap_or(PREVIEW_DELAY), f.preview_generation))
+                }
             }
         };
         App::show_finder_state(s, &state.borrow());
-        let Some((job, id, changed, generation)) = ready else { return };
+        let Some((delay, generation)) = ready else { return };
+        if delay.is_zero() {
+            return App::read_preview(s, state, inbox, index);
+        }
+        // пауза: выбор сменили — `PreviewDue` с прежним номером отбросят, запроса не будет (`Task.Delay` с отменой у C#)
+        let (weak, inbox) = (s.as_weak(), inbox.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            send(&inbox, &weak, Found::PreviewDue { generation, index });
+        });
+    }
+
+    /// Пауза прошла, строка всё ещё выбрана — читать её карточку и переписку, в потоке.
+    fn read_preview(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, index: usize) {
+        let (job, id, changed, generation) = {
+            let mut guard = state.borrow_mut();
+            let st = &mut *guard;
+            let Some(row) = st.finder.results.rows.get(index).cloned() else { return };
+            let Ok(client) = st.client.clone() else { return };
+            let (id, changed, generation) = (row.id, row.changed, st.finder.preview_generation);
+            (TextJob::of(st, client, row), id, changed, generation)
+        };
         let (weak, inbox) = (s.as_weak(), inbox.clone());
         std::thread::spawn(move || {
             let (me, text) = job.run();
@@ -682,7 +726,7 @@ impl App {
                     f.preview_title.clear();
                     f.preview_text.clear();
                     f.preview_busy = false;
-                    f.shown = None;
+                    f.shown = false;
                 }
                 App::show_finder_state(s, &state.borrow());
             }
@@ -690,7 +734,9 @@ impl App {
     }
 
     /// Клавиша списка (`SelectionMode.Extended`): стрелки, Home/End — текущая строка (в просмотре) и выбор одной, с Shift —
-    /// подряд от якоря; без текущей ↓ и ↑ идут на первую; Ctrl+A — все строки, текущая и просмотр остаются как есть.
+    /// подряд от якоря; без текущей ↓ и ↑ идут на первую; на краю ↓ и ↑ ничего не меняют (ни выбор, ни якорь). Ctrl+A — все
+    /// строки, просмотр — на последней из добавленных, а добавлять нечего — всё как было. Сдвиг с Shift без якоря ставит его
+    /// сам: текущая строка, а её нет — цель. Список подводится к текущей строке (`ScrollIntoView` у C#).
     fn list_key(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, key: &str, shift: bool) {
         let target = {
             let mut st = state.borrow_mut();
@@ -701,31 +747,46 @@ impl App {
             }
             let target = match (key, f.selected) {
                 ("all", _) => {
-                    f.picked.order = (0..n).collect();
+                    let added: Vec<usize> = (0..n).filter(|&i| !f.picked.contains(i)).collect();
+                    let Some(&last) = added.last() else { return };
+                    f.picked.order.extend(added);
                     f.picked.set = f.picked.order.iter().copied().collect();
-                    None
+                    f.picked.order.sort_unstable();
+                    f.picked.anchor.get_or_insert(f.selected.unwrap_or(0));
+                    drop(st);
+                    App::show_finder_in(s, &state.borrow());
+                    return App::preview(s, state, inbox, last);
                 }
-                ("home", _) => Some(0),
-                ("end", _) => Some(n - 1),
-                ("down" | "up", None) => Some(0),
-                ("down", Some(i)) => Some((i + 1).min(n - 1)),
-                ("up", Some(i)) => Some(i.saturating_sub(1)),
+                ("home", _) => 0,
+                ("end", _) => n - 1,
+                ("down" | "up", None) => 0,
+                ("down", Some(i)) if i + 1 >= n => return,
+                ("up", Some(0)) => return,
+                ("down", Some(i)) => i + 1,
+                ("up", Some(i)) => i - 1,
                 _ => return,
             };
-            if target.is_none() {
-                f.picked.anchor.get_or_insert(f.selected.unwrap_or(0));
+            if shift {
+                f.picked.anchor.get_or_insert(f.selected.unwrap_or(target));
             }
             target
         };
-        match target {
-            Some(i) => App::pick(s, state, inbox, i, false, shift),
-            None => App::show_finder_in(s, &state.borrow()),
+        App::pick(s, state, inbox, target, false, shift);
+        // строки одной высоты: нужная — на `target` строк ниже верха; уже на виду — список не двигается, иначе ближайший край
+        let (all, visible) = (s.get_list_viewport_height(), s.get_list_visible_height());
+        let rows = state.borrow().finder.results.rows.len();
+        if rows == 0 {
+            return;
         }
+        let row = all / rows as f32;
+        let (top, offset) = (target as f32 * row, -s.get_list_viewport_y());
+        let offset = if top < offset { top } else { offset.max(top + row - visible) };
+        s.set_list_viewport_y(-offset.clamp(0.0, (all - visible).max(0.0)));
     }
 
     /// Строка `i` в просмотре и её текст показан или читается.
     fn shows(f: &Finder, i: usize) -> bool {
-        f.selected == Some(i) && (f.shown.is_some() || f.preview_busy)
+        f.selected == Some(i) && (f.shown || f.preview_busy)
     }
 
     /// «Копировать» (`Copy`): тексты выбранных заявок — в буфер обмена, одна за другой, не больше 30. Текст в просмотре
@@ -758,15 +819,11 @@ impl App {
                     None
                 }
                 Ok(client) => {
-                    let ttl = f.text_ttl.unwrap_or(TEXT_TTL);
                     let texts: Vec<Text> = rows
                         .into_iter()
-                        .map(|row| match &f.shown {
-                            // без «изменена» в строке «не менялась» не доказать — читаем заново, как C#
-                            Some((id, Some(changed), text, at)) if *id == row.id && row.changed == Some(*changed) && at.elapsed() < ttl => {
-                                Text::Ready(text.clone())
-                            }
-                            _ => Text::Read(Box::new(TextJob::of(st, client.clone(), row))),
+                        .map(|row| match f.cached(&row) {
+                            Some(text) => Text::Ready(text),
+                            None => Text::Read(Box::new(TextJob::of(st, client.clone(), row))),
                         })
                         .collect();
                     if texts.iter().all(|t| matches!(t, Text::Ready(_))) {
@@ -1032,7 +1089,7 @@ impl App {
     }
 
     /// Ответ потока — в окно, если он ещё про то, что на экране.
-    fn found(s: &SearchWindow, state: &Rc<RefCell<State>>, m: Found) {
+    fn found(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, m: Found) {
         {
             let mut st = state.borrow_mut();
             let f = &mut st.finder;
@@ -1160,12 +1217,26 @@ impl App {
                     match text {
                         Ok(text) => {
                             f.preview_text = text.clone();
-                            f.shown = Some((id, changed, text, Instant::now()));
+                            f.shown = true;
+                            // без «изменена» не кэшируем; на 60-й записи кэш стирается целиком (`_texts.Clear()`)
+                            if let Some(changed) = changed {
+                                if f.texts.len() >= MAX_TEXTS {
+                                    f.texts.clear();
+                                }
+                                f.texts.insert(id, (changed, text, Instant::now()));
+                            }
                         }
                         Err(e) => f.preview_text = format!("Не удалось прочитать заявку:\n{e}"),
                     }
                     drop(st);
                     return App::show_finder_state(s, &state.borrow());
+                }
+                Found::PreviewDue { generation, index } => {
+                    if generation != f.preview_generation {
+                        return;
+                    }
+                    drop(st);
+                    return App::read_preview(s, state, inbox, index);
                 }
                 Found::Copying { generation, done, total } => {
                     if generation != f.copy_generation || !f.copying || f.copy_stop.load(Ordering::SeqCst) {
@@ -1484,7 +1555,7 @@ impl App {
             let Some(s) = sw.upgrade() else { return };
             let messages = std::mem::take(&mut *inbox.lock().unwrap_or_else(|e| e.into_inner()));
             for m in messages {
-                App::found(&s, &state, m);
+                App::found(&s, &state, &inbox, m);
             }
         });
         // окно начинается с запомненных условий, а без них — с «моих закрытых» (`ApplyFilter(LastSearch ?? …)` в конструкторе)
@@ -1549,7 +1620,9 @@ impl App {
     }
 
     /// Сколько ждать перед чтением заявки для просмотра, пока выбор не сменили (`PreviewDelay` у C#, 250 мс; проверки окна — свой срок).
-    pub fn use_preview_delay(&self, _delay: Duration) {}
+    pub fn use_preview_delay(&self, delay: Duration) {
+        self.state.borrow_mut().finder.preview_delay = Some(delay);
+    }
 
     /// Другой клиент Интрасервиса: идущие поиск и просмотр — уже не про этот сервер, найденное и справочник забываются.
     pub(super) fn forget_found(&self, ids_too: bool) {
@@ -1558,6 +1631,7 @@ impl App {
             let has_client = st.client.is_ok();
             let f = &mut st.finder;
             f.start_over();
+            f.texts.clear(); // тексты прежнего сервера (`_texts.Clear()` у C#)
             // выгрузка шла со старого сервера — останавливается, итог скажет, что успели (`_work?.Cancel()` у C#)
             if f.exporting {
                 f.export_stop.store(true, Ordering::SeqCst);

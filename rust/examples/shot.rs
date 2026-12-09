@@ -111,7 +111,8 @@ fn main() {
     std::fs::write(dir.join("tickets.json"), sample(chrono::Local::now().fixed_offset())).unwrap();
     std::fs::write(
         dir.join("settings.json"),
-        r#"{"IntraserviceBaseUrl": "https://hd.example.ru", "IntraserviceLogin": "me", "IntraservicePasswordProtected": "AQAA"}"#,
+        // лимит «В работе» 1 при двух карточках — на снимке виден перегруз
+        r#"{"IntraserviceBaseUrl": "https://hd.example.ru", "IntraserviceLogin": "me", "IntraservicePasswordProtected": "AQAA", "WipLimit": 1}"#,
     )
     .unwrap();
     let app = App::open(&dir, true).unwrap();
@@ -186,7 +187,7 @@ fn main() {
     window.set_size(size);
 
     // быстрое добавление: номер распознан, название — из Интрасервиса
-    let small = PhysicalSize::new(520 * 2, 180 * 2);
+    let small = PhysicalSize::new(480 * 2, 230 * 2);
     capture.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
     capture.set_size(small);
     app.show_capture();
