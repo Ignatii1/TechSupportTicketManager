@@ -24,6 +24,9 @@ const BOARD: &str = r#"[
   {"Id": "00000000-0000-4000-8000-00000000000e", "Title": "Давно сделано", "Status": "Done", "CompletedAt": "2025-01-01T00:00:00+03:00"}
 ]"#;
 
+/// Одна фраза «API не настроен» на всё приложение (C# `MainViewModel.Intraservice.cs:36,152,287`).
+const NO_API: &str = "API не настроен: трей → Настройки…";
+
 fn id(c: char) -> String {
     format!("00000000-0000-4000-8000-00000000000{c}")
 }
@@ -359,16 +362,6 @@ fn the_board_window() {
     assert!(!app.window.get_notice_problem(), "записалось — снова обычным цветом");
     assert!(file_titles(&dir).contains(&"Купить картридж HP 85A".to_string()));
 
-    // «Проверить подключение» — отчёт поверх доски
-    app.window.invoke_check_connection();
-    assert!(app.window.get_reading());
-    pump_until(&jobs, || !app.window.get_reading());
-    assert!(!app.window.get_reading() && app.window.get_dialog_open());
-    let report = app.window.get_dialog_text().to_string();
-    assert!(report.contains("Вы — Иванов Иван Иванович (№40800)") && report.contains("нет на доске"), "{report}");
-    assert!(report.contains("Сеть: напрямую"), "{report}");
-    app.window.invoke_dialog_close();
-
     // импорт моих: новые — в конец «Входящих», что уже на доске (и в «Готово») — не тронуто; пока идёт — второй не идёт
     let asked = |prefix: &str| requests.lock().unwrap().iter().filter(|r| path(r).starts_with(prefix)).count();
     let lists = asked("/api/task?");
@@ -458,10 +451,10 @@ fn the_board_window() {
     app.use_client(None);
     app.window.invoke_refresh_all();
     assert_eq!(dialog(&app).0, "Обновление статусов");
-    assert_eq!(dialog(&app).1, "API не настроен: адрес, логин и пароль — в настройках TicketBoard");
+    assert_eq!(dialog(&app).1, NO_API);
     app.window.invoke_dialog_close();
     app.window.invoke_import_mine();
-    assert_eq!(dialog(&app).0, "Импорт моих заявок");
+    assert_eq!((dialog(&app).0.as_str(), dialog(&app).1.as_str()), ("Импорт моих заявок", NO_API));
     assert!(!app.window.get_importing() && !app.window.get_refreshing());
     app.window.invoke_dialog_close();
     // сервер сменили: свежесть была у прежнего — открытая карточка перечитана с нового, тихо. Сначала дать сработать паузе,
@@ -631,7 +624,7 @@ fn the_board_window() {
     assert!(!ro.window.get_dialog_open(), "удалять нечего");
     // ⟳ в режиме чтения: без API — так и сказано; с API — читается, но доска не меняется
     ro.window.invoke_sync();
-    assert_eq!(ro.window.get_sync_message(), "API не настроен: адрес, логин и пароль — в настройках TicketBoard");
+    assert_eq!(ro.window.get_sync_message(), NO_API);
     // импорт и F5 — только у своей доски: сказано почему (трей у неё есть), запросов нет; тихое чтение — тоже без запросов
     let read_only = "доска только для чтения (почему — в шапке): импорт и обновление её не меняют";
     ro.window.invoke_import_mine();

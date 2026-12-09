@@ -333,6 +333,7 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> CardD
         unread: t.unread_comments,
         files: t.files.as_ref().map_or(0, Vec::len) as i32,
         notes: t.notes.len() as i32,
+        has_link: false,
     }
 }
 
@@ -609,6 +610,14 @@ impl App {
     pub fn tray_tip(&self) -> String {
         autoexport::tray_tip(&self.state.borrow().export_line)
     }
+
+    /// Что нарисовать на значке (заглушка карточки В1-1).
+    pub fn tray_badge(&self) -> crate::tray::Badge {
+        crate::tray::Badge::default()
+    }
+
+    /// Кому отдавать значок, когда он меняется (заглушка карточки В1-1: никому).
+    pub fn on_tray_badge(&self, _show: impl Fn(crate::tray::Badge) + 'static) {}
 
     /// Кому отдавать подсказку трея, когда она меняется (трей — у main.rs).
     pub fn on_tray_tip(&self, show: impl Fn(&str) + 'static) {
@@ -1409,6 +1418,7 @@ impl App {
                 count,
                 hint: Board::hint(status, rules, &st.filter).into(),
                 overloaded: st.board.overloaded(status, now, rules, &st.filter),
+                empty_hint: false,
                 cards: ModelRc::from(st.cards[status.index()].clone()),
             };
             if status.index() < st.columns.row_count() {

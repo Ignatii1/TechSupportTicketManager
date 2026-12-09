@@ -25,7 +25,7 @@ use ticketboard::rules::ClosedNames;
 
 const CHANGED_A: &str = "2026-10-14T12:00:00+03:00";
 const CHANGED_B: &str = "2026-10-15T09:30:00+03:00";
-const NO_CLIENT: &str = "API не настроен: адрес, логин и пароль — в настройках TicketBoard";
+const NO_CLIENT: &str = "API не настроен: трей → Настройки…";
 
 /// Что делает сервер сейчас: переключатели сценария.
 struct World {

@@ -22,6 +22,8 @@ export struct CardData {
     unread: int,
     files: int,
     notes: int,
+    // у карточки есть ссылка — ↗ справа (В1-2; заглушка тестера)
+    has-link: bool,
 }
 
 export struct NoteData {
@@ -71,6 +73,8 @@ export struct ColumnData {
     count: int,
     hint: string,
     overloaded: bool,
+    // «Входящих нет — всё в работе» (В1-2; заглушка тестера)
+    empty-hint: bool,
     cards: [CardData],
 }
 
@@ -1140,6 +1144,9 @@ export component MainWindow inherits Window {
     in property <bool> asking-base;
     // API настроен — «Проверить подключение»
     in property <bool> can-check;
+    // доска пуста совсем и клавиша быстрого добавления из настроек (В1-2; заглушки тестера)
+    in property <bool> board-empty;
+    in property <string> hotkey-text;
     in property <bool> reading;
     // окно поверх: вопрос (есть кнопка действия) или отчёт
     in property <bool> dialog-open;

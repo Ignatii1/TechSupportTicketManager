@@ -461,3 +461,327 @@ fn the_autostart_item_mark_is_bound_two_way_to_the_registry_property() {
     let checked = lines[at..end].iter().find(|l| l.starts_with("checked")).expect("у пункта автозапуска есть checked");
     assert_eq!(*checked, "checked <=> root.autostart;", "галочка пункта привязана двусторонне к свойству");
 }
+
+// ---------- подсказка значка (карточка В1-1; `App.xaml.cs` 206-209) ----------
+
+fn badge(inbox: usize, overloaded: bool) -> tray::Badge {
+    tray::Badge { inbox, overloaded }
+}
+
+fn units(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+#[test]
+fn the_tip_says_how_many_are_in_the_inbox() {
+    assert_eq!(tray::tip(badge(0, false), ""), "Заявки — входящих нет", "пусто — «входящих нет»");
+    assert_eq!(tray::tip(badge(1, false), ""), "Заявки — входящих: 1");
+    assert_eq!(tray::tip(badge(12, false), ""), "Заявки — входящих: 12", "число не обрезается до «9+»");
+}
+
+#[test]
+fn the_tip_adds_the_overload_line_under_the_count() {
+    assert_eq!(tray::tip(badge(0, true), ""), "Заявки — входящих нет\n«В работе» больше лимита");
+    assert_eq!(tray::tip(badge(12, true), ""), "Заявки — входящих: 12\n«В работе» больше лимита");
+}
+
+#[test]
+fn the_tip_adds_the_export_line_last_and_only_when_there_is_one() {
+    let line = "база знаний: 12:05, выгружено 3";
+    assert_eq!(tray::tip(badge(1, false), line), format!("Заявки — входящих: 1\n{line}"));
+    assert_eq!(
+        tray::tip(badge(12, true), line),
+        format!("Заявки — входящих: 12\n«В работе» больше лимита\n{line}"),
+        "порядок: входящие, перегруз, выгрузка"
+    );
+    assert_eq!(tray::tip(badge(1, false), ""), "Заявки — входящих: 1", "пустая строка выгрузки — без «\\n» на конце");
+}
+
+#[test]
+fn the_tip_keeps_exactly_127_utf16_units() {
+    let head = "Заявки — входящих нет";
+    let export = "я".repeat(127 - units(head) - 1);
+    let tip = tray::tip(badge(0, false), &export);
+    assert_eq!(units(&tip), 127, "собрано ровно 127 единиц");
+    assert_eq!(tip, format!("{head}\n{export}"), "127 — не режется");
+}
+
+#[test]
+fn the_tip_cuts_128_units_to_126_and_an_ellipsis() {
+    let head = "Заявки — входящих нет";
+    let export = "я".repeat(128 - units(head) - 1);
+    let tip = tray::tip(badge(0, false), &export);
+    let kept = "я".repeat(126 - units(head) - 1);
+    assert_eq!(tip, format!("{head}\n{kept}…"), "128 → первые 126 и «…»");
+    assert_eq!(units(&tip), 127);
+}
+
+#[test]
+fn the_tip_counts_utf16_units_not_characters() {
+    // «𝟘» — две единицы UTF-16, один знак: считать знаками — не обрезать то, что Windows уже не покажет
+    let head = "Заявки — входящих нет";
+    let pairs = (126 - units(head) - 1) / 2;
+    let export = format!("{}яя", "𝟘".repeat(pairs));
+    assert_eq!(units(head) + 1 + 2 * pairs, 126, "условие проверки: разрез падает между знаками");
+    assert_eq!(tray::tip(badge(0, false), &export), format!("{head}\n{}…", "𝟘".repeat(pairs)));
+}
+
+// ---------- рисунок значка ----------
+
+type Rgba = [u8; 4];
+
+const SIZES: [u32; 4] = [16, 20, 24, 32];
+const ACCENT: [Rgba; 2] = [[0x00, 0x67, 0xc0, 255], [0x4c, 0xc2, 0xff, 255]]; // [светлое, тёмное] окно
+const ON_ACCENT: [Rgba; 2] = [[255, 255, 255, 255], [0, 0, 0, 255]];
+const CAUTION: [Rgba; 2] = [[0x9d, 0x5d, 0x00, 255], [0xfc, 0xe1, 0x00, 255]];
+
+fn at(img: &[u8], px: u32, x: u32, y: u32) -> Rgba {
+    let i = ((y * px + x) * 4) as usize;
+    [img[i], img[i + 1], img[i + 2], img[i + 3]]
+}
+
+/// Цвет совпал, пиксель почти непрозрачный (край у сглаживания может быть чуть светлее — это не его проверка).
+fn is(p: Rgba, c: Rgba) -> bool {
+    p[..3] == c[..3] && p[3] >= 230
+}
+
+fn drawn(px: u32, taskbar_dark: bool, window_dark: bool, b: tray::Badge) -> Vec<u8> {
+    let img = tray::icon(px, taskbar_dark, window_dark, b);
+    assert_eq!(img.len(), (px * px * 4) as usize, "RGBA8, px*px*4 байт (px = {px})");
+    img
+}
+
+/// Кадр .ico из C# (`TicketBoard/Assets/tray-*.ico`: PNG-кадры 16 и 32 px) — как у C#, до наложения бейджа и точки.
+fn ico_frame(taskbar_dark: bool, size: u32) -> Vec<u8> {
+    let name = if taskbar_dark { "tray-dark.ico" } else { "tray-light.ico" };
+    let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../TicketBoard/Assets").join(name)).unwrap();
+    let count = u16::from_le_bytes([data[4], data[5]]) as usize;
+    for n in 0..count {
+        let e = &data[6 + 16 * n..22 + 16 * n];
+        let (w, len, off) = (
+            e[0] as u32,
+            u32::from_le_bytes(e[8..12].try_into().unwrap()) as usize,
+            u32::from_le_bytes(e[12..16].try_into().unwrap()) as usize,
+        );
+        if w == size {
+            let png = image::load_from_memory_with_format(&data[off..off + len], image::ImageFormat::Png).unwrap();
+            return png.to_rgba8().into_raw();
+        }
+    }
+    panic!("в {name} нет кадра {size}");
+}
+
+/// Невидимое не сравниваем: цвет прозрачного пикселя ничего не значит.
+fn visible(img: &[u8]) -> Vec<u8> {
+    img.chunks(4).flat_map(|p| if p[3] == 0 { [0, 0, 0, 0] } else { [p[0], p[1], p[2], p[3]] }).collect()
+}
+
+fn geometry(px: u32) -> (f64, u32) {
+    let k = px as f64 / 16.0;
+    (k, (12.0 * k).round() as u32)
+}
+
+/// Самый левый пиксель цвета `c` у бейджа (там глифу такого цвета взяться неоткуда).
+fn badge_left(img: &[u8], px: u32, h: u32, c: Rgba) -> Option<u32> {
+    (px - h..px).flat_map(|y| (0..px).map(move |x| (x, y))).filter(|&(x, y)| is(at(img, px, x, y), c)).map(|(x, _)| x).min()
+}
+
+#[test]
+fn the_icon_is_px_by_px_rgba() {
+    for px in SIZES {
+        for b in [badge(0, false), badge(3, false), badge(12, true)] {
+            drawn(px, true, false, b);
+            drawn(px, false, true, b);
+        }
+    }
+}
+
+#[test]
+fn with_nothing_to_show_the_icon_is_the_bare_glyph_of_the_csharp_ico() {
+    for taskbar_dark in [true, false] {
+        for px in [16, 32] {
+            let want = visible(&ico_frame(taskbar_dark, px));
+            for window_dark in [true, false] {
+                let got = visible(&drawn(px, taskbar_dark, window_dark, badge(0, false)));
+                let first = got.iter().zip(&want).position(|(a, b)| a != b);
+                assert!(
+                    got == want,
+                    "px {px}, панель задач тёмная: {taskbar_dark}, окно тёмное: {window_dark} — кадр .ico как есть; первое расхождение в байте {first:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_size_between_the_frames_still_draws_the_glyph() {
+    for px in [20, 24] {
+        for taskbar_dark in [true, false] {
+            let img = drawn(px, taskbar_dark, false, badge(0, false));
+            let opaque = img.chunks(4).filter(|p| p[3] > 200).count();
+            assert!(opaque > 10, "px {px}: глиф масштабирован до размера значка, а не пусто (непрозрачных точек {opaque})");
+        }
+    }
+}
+
+#[test]
+fn the_glyph_follows_the_taskbar_not_the_window() {
+    let dark = drawn(16, true, false, badge(0, false));
+    let light = drawn(16, false, false, badge(0, false));
+    assert_ne!(visible(&dark), visible(&light), "белый глиф для тёмной панели задач и тёмный — для светлой");
+    assert_eq!(visible(&drawn(16, true, true, badge(0, false))), visible(&dark), "тема окна глиф не меняет");
+}
+
+#[test]
+fn nothing_to_show_means_no_accent_and_no_caution_pixel() {
+    for px in SIZES {
+        for (taskbar_dark, window_dark) in [(true, true), (true, false), (false, true), (false, false)] {
+            let img = drawn(px, taskbar_dark, window_dark, badge(0, false));
+            for y in 0..px {
+                for x in 0..px {
+                    let p = at(&img, px, x, y);
+                    for c in ACCENT.iter().chain(CAUTION.iter()) {
+                        assert!(
+                            p[..3] != c[..3] || p[3] == 0,
+                            "px {px}: пиксель ({x},{y}) цвета бейджа или точки, а показывать нечего: {p:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_badge_of_one_digit_is_a_circle_in_the_bottom_right_corner() {
+    for px in SIZES {
+        let (_, h) = geometry(px);
+        let y = px - h / 2;
+        for window_dark in [false, true] {
+            let img = drawn(px, true, window_dark, badge(3, false));
+            let w = window_dark as usize;
+            for x in px - h..px {
+                let p = at(&img, px, x, y);
+                assert!(
+                    is(p, ACCENT[w]) || is(p, ON_ACCENT[w]),
+                    "px {px}, окно тёмное: {window_dark}: ({x},{y}) бейджа — цвет плашки или цифры, а не {p:?}"
+                );
+            }
+            assert!(
+                !is(at(&img, px, px - h - 1, y), ACCENT[w]),
+                "px {px}: левее бейджа ({}, {y}) плашки нет — он не шире круга",
+                px - h - 1
+            );
+            assert!(!is(at(&img, px, px - 1, 0), ACCENT[w]), "px {px}: плашка — внизу, а не в правом верхнем углу");
+        }
+    }
+}
+
+#[test]
+fn every_digit_is_drawn_in_on_accent_and_each_looks_its_own() {
+    for px in SIZES {
+        let (_, h) = geometry(px);
+        for window_dark in [false, true] {
+            let w = window_dark as usize;
+            let mut all = Vec::new();
+            for n in 1..=9 {
+                let img = drawn(px, true, window_dark, badge(n, false));
+                // середина круга: квадрат со стороной h/3 вокруг центра целиком внутри плашки
+                let (c, r) = (px - h / 2, h / 3);
+                let ink = (c - r..c + r)
+                    .flat_map(|y| (c - r..c + r).map(move |x| (x, y)))
+                    .filter(|&(x, y)| is(at(&img, px, x, y), ON_ACCENT[w]))
+                    .count();
+                assert!(
+                    ink >= 3,
+                    "px {px}, цифра {n}, окно тёмное: {window_dark}: цифры цвета on-accent в середине бейджа нет ({ink} точек)"
+                );
+                assert!(!all.contains(&img), "px {px}: цифра {n} нарисована как одна из прежних");
+                all.push(img);
+            }
+        }
+    }
+}
+
+#[test]
+fn above_nine_the_badge_says_9_plus_and_is_wider_but_within_the_icon() {
+    for px in SIZES {
+        let (_, h) = geometry(px);
+        for window_dark in [false, true] {
+            let w = window_dark as usize;
+            let nine = drawn(px, true, window_dark, badge(9, false));
+            let ten = drawn(px, true, window_dark, badge(10, false));
+            assert_eq!(ten, drawn(px, true, window_dark, badge(12, false)), "px {px}: 10 и 12 — один и тот же «9+»");
+            assert_eq!(ten, drawn(px, true, window_dark, badge(999, false)), "px {px}: 10 и 999 — один и тот же «9+»");
+            assert_ne!(ten, nine, "px {px}: «9+» не то же, что «9»");
+            let (l9, l10) = (badge_left(&nine, px, h, ACCENT[w]).unwrap(), badge_left(&ten, px, h, ACCENT[w]).expect("у «9+» есть плашка"));
+            assert!(l10 < l9, "px {px}: плашка «9+» (с x = {l10}) шире плашки одной цифры (с x = {l9})");
+            let y = px - h / 2;
+            for x in l10..px {
+                let p = at(&ten, px, x, y);
+                assert!(is(p, ACCENT[w]) || is(p, ON_ACCENT[w]), "px {px}: ({x},{y}) внутри плашки «9+» — не её цвет: {p:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_badge_takes_the_accent_of_the_window_theme_not_of_the_taskbar() {
+    for taskbar_dark in [true, false] {
+        let (_, h) = geometry(16);
+        let light = drawn(16, taskbar_dark, false, badge(3, false));
+        let dark = drawn(16, taskbar_dark, true, badge(3, false));
+        assert!(is(at(&light, 16, 16 - h, 10), ACCENT[0]), "окно светлое — #0067c0 (панель задач тёмная: {taskbar_dark})");
+        assert!(is(at(&dark, 16, 16 - h, 10), ACCENT[1]), "окно тёмное — #4cc2ff (панель задач тёмная: {taskbar_dark})");
+    }
+}
+
+#[test]
+fn an_overload_dot_sits_in_the_top_right_corner_in_caution_fg() {
+    for px in SIZES {
+        let (k, _) = geometry(px);
+        let (cx, cy) = (px as f64 - 3.5 * k, 3.5 * k);
+        for window_dark in [false, true] {
+            for count in [0, 3] {
+                let img = drawn(px, true, window_dark, badge(count, true));
+                let p = at(&img, px, cx as u32, cy as u32);
+                assert!(
+                    is(p, CAUTION[window_dark as usize]),
+                    "px {px}, входящих {count}, окно тёмное: {window_dark}: в центре точки ({},{}) — caution-fg, а не {p:?}",
+                    cx as u32,
+                    cy as u32
+                );
+                let calm = drawn(px, true, window_dark, badge(count, false));
+                assert!(!is(at(&calm, px, cx as u32, cy as u32), CAUTION[window_dark as usize]), "px {px}: без перегруза точки нет");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_dot_has_a_transparent_ring_cut_out_of_the_glyph_and_the_badge() {
+    for px in SIZES {
+        let (k, _) = geometry(px);
+        let (r, cx, cy) = (3.5 * k, px as f64 - 3.5 * k, 3.5 * k);
+        // пиксели, чьи центры лежат в середине кольца шириной k вокруг точки
+        let ring: Vec<(u32, u32)> = (0..px)
+            .flat_map(|y| (0..px).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let d = ((x as f64 + 0.5 - cx).powi(2) + (y as f64 + 0.5 - cy).powi(2)).sqrt();
+                d >= r + 0.3 * k && d <= r + 0.7 * k
+            })
+            .collect();
+        for count in [0, 3] {
+            let calm = drawn(px, true, false, badge(count, false));
+            let over = drawn(px, true, false, badge(count, true));
+            let covered: Vec<_> = ring.iter().filter(|&&(x, y)| at(&calm, px, x, y)[3] >= 200).collect();
+            if count == 3 {
+                assert!(!covered.is_empty(), "px {px}: условие проверки — без перегруза кольцо чем-то закрыто (глиф и бейдж)");
+            }
+            for &&(x, y) in &covered {
+                let a = at(&over, px, x, y)[3];
+                assert!(a <= 80, "px {px}, входящих {count}: ({x},{y}) в зазоре вокруг точки должен быть прозрачным, а альфа {a}");
+            }
+        }
+    }
+}

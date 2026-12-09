@@ -64,3 +64,20 @@ pub fn http_note(has_client: bool, base_url: &str) -> Option<(String, String)> {
     (has_client && base_url.trim().to_lowercase().starts_with("http://"))
         .then(|| ("Интрасервис по http".to_string(), "Пароль передаётся открытым текстом. Лучше адрес https://".to_string()))
 }
+
+/// Что нарисовано на значке: число во «Входящих» (всех карточек) и перегружена ли «В работе» (всех карточек).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Badge {
+    pub inbox: usize,
+    pub overloaded: bool,
+}
+
+/// Подсказка значка (заглушка карточки В1-1: пустая строка).
+pub fn tip(_badge: Badge, _export: &str) -> String {
+    String::new()
+}
+
+/// Значок `px`×`px`, RGBA8 с прямой альфой (заглушка карточки В1-1: прозрачный квадрат).
+pub fn icon(px: u32, _taskbar_dark: bool, _window_dark: bool, _badge: Badge) -> Vec<u8> {
+    vec![0; (px * px * 4) as usize]
+}
