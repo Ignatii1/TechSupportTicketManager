@@ -13,8 +13,10 @@ When you finish a round, add a short entry at the top: date, what changed and wh
   ld из MinGW `.res` не берёт. Значок — копия C#-ного (`rust/ui/app.ico`; его кадр 256 px — это `ui/app.png` окна).
 - **Проверки (до кода).** `tests/winres.rs`: (1) `.res` из `ui/app.ico` байт в байт равен golden-файлу
   `tests/golden/app.res`, который сделал `llvm-rc` (оракул — компилятор ресурсов, не наш код); (2) `ui/app.ico` — те
-  же байты, что `TicketBoard/Assets/app.ico`. Вне cargo test: `lld-link` собирает из нашего `.res` DLL, `llvm-readobj
-  --coff-resources` видит 6 кадров и группу; exe из CI — то же.
+  же байты, что `TicketBoard/Assets/app.ico`; (3) только Windows MSVC (CI): `ExtractIconExW` видит в `TicketBoard.exe`
+  1 значок, а в exe самой проверки (собран без `.res`, как exe 1.0.0) — 0: контроль, что проба отличает «нет значка».
+  Вне cargo test: `lld-link` собирает из нашего `.res` DLL, `llvm-readobj --coff-resources` видит 6 кадров и группу.
+  Скачать exe из CI сюда нельзя (сеть контейнера не пускает к хранилищу артефактов) — поэтому (3).
 
 ### 2026-12-09 — 1.0: Rust-версия — основная → v1.0.0
 - **Постановка.** Пользователь, после В1: «вторая неделя… стоит ли проверять рисование трея два дня?» — не стоит.

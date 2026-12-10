@@ -163,7 +163,8 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   `TicketBoard/Assets/app.ico`) into a `.res` as `rc.exe` makes it of `1 ICON "app.ico"`; `build.rs` includes the file by
   `#[path]`, writes `OUT_DIR/app.res` and passes it with `cargo:rustc-link-arg-bins` — MSVC only (the release; MinGW's
   ld takes no `.res`). `tests/winres.rs`: byte-equal to the golden `tests/golden/app.res` made by `llvm-rc`, the copy
-  equal to C#'s. No `embed-resource`/`winresource` crate: the format is 30 lines.
+  equal to C#'s; on Windows MSVC (CI) `ExtractIconExW` finds 1 icon in the built exe and 0 in the test's own exe (the
+  control). No `embed-resource`/`winresource` crate: the format is 30 lines.
 
 ## Notes and gotchas
 
