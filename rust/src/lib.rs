@@ -32,5 +32,6 @@ pub mod startup;
 pub mod store;
 pub mod sync;
 pub mod tray;
+pub mod winres;
 
 slint::include_modules!();

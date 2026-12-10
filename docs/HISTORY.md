@@ -3,6 +3,19 @@
 Why things are the way they are. **Not needed for most tasks** — `PROGRESS.md` has the current state, git has the diffs.
 When you finish a round, add a short entry at the top: date, what changed and why, what was verified and how, what wasn't.
 
+### 2026-12-10 — 1.0.1: значок у TicketBoard.exe → v1.0.1
+- **Постановка.** Пользователь: у exe нет значка, а у C#-версии был. Причина: C# вшивал `Assets/app.ico`
+  (`<ApplicationIcon>`), сборка на Rust ресурсов не вшивает — окно и трей значок задают сами, а Проводнику, ярлыку и
+  закреплённой кнопке панели задач нужен ресурс в exe. «Свойства» файла значок exe не меняют (только у ярлыка).
+- **Решение.** `build.rs` пишет `.res` (`src/winres.rs`, `icon_res`: кадры ICO → RT_ICON 1..n и RT_GROUP_ICON 1, как
+  `rc.exe` из `1 ICON "app.ico"`) и отдаёт его компоновщику MSVC (`cargo:rustc-link-arg-bins`; link.exe берёт `.res`
+  сам). Без крейта (`embed-resource`, `winresource`): формат — 30 строк. ponytail: только MSVC (релиз собирается им);
+  ld из MinGW `.res` не берёт. Значок — копия C#-ного (`rust/ui/app.ico`; его кадр 256 px — это `ui/app.png` окна).
+- **Проверки (до кода).** `tests/winres.rs`: (1) `.res` из `ui/app.ico` байт в байт равен golden-файлу
+  `tests/golden/app.res`, который сделал `llvm-rc` (оракул — компилятор ресурсов, не наш код); (2) `ui/app.ico` — те
+  же байты, что `TicketBoard/Assets/app.ico`. Вне cargo test: `lld-link` собирает из нашего `.res` DLL, `llvm-readobj
+  --coff-resources` видит 6 кадров и группу; exe из CI — то же.
+
 ### 2026-12-09 — 1.0: Rust-версия — основная → v1.0.0
 - **Постановка.** Пользователь, после В1: «вторая неделя… стоит ли проверять рисование трея два дня?» — не стоит.
   Решение ведущего: В1 выпущен без мутантов (`docs/HISTORY.md` В1, «Мутанты — не доведены»), В2 — в отложенное

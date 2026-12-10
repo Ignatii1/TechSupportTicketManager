@@ -87,6 +87,8 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   — в `ui/board.slint` и `refresh_in`; клавиши списка окна поиска, пауза просмотра и кэш текстов — `src/app/finder.rs`
   (`list_key`, `use_preview_delay`). Проверки — `tests/tray.rs`, `tests/tray_board.rs`, `tests/board_window.rs`,
   `tests/capture.rs`, `tests/finder_rows.rs`, `tests/finder_copy.rs`.
+- С 1.0.1: значок exe — `ui/app.ico` (тот же, что у C#); `src/winres.rs` делает из него `.res`, как `rc.exe`, `build.rs`
+  отдаёт его компоновщику MSVC. Проверка — `tests/winres.rs` (golden `tests/golden/app.res` от `llvm-rc`).
 - `src/dpapi.rs` — пароль: DPAPI CurrentUser, без энтропии, base64.
 - `src/intraservice/` — клиент Интрасервиса (слой 1, перенос `HttpIntraserviceClient`): `mod.rs` — типы и запросы
   (карточка, страница истории, пользователь, статусы, «Проверить», список по отбору, «мои открытые»), журнал `Log`,

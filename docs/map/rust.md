@@ -158,6 +158,12 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   `board_window.rs`, `capture.rs`, `finder_rows.rs`, `finder_copy.rs`; `common::window::wait_posted` waits for a
   number of posts from threads, not for «the queue grew». Windows-only, unverified here: the real tray, the theme and
   DPI size, the hotkey, scrolling and focus on a real window.
+- 1.0.1 — the exe's icon (C#'s `<ApplicationIcon>`: Explorer, shortcuts, a pinned taskbar button read it from the exe's
+  resources; the window and the tray set theirs at run time). `src/winres.rs::icon_res` turns `ui/app.ico` (a copy of
+  `TicketBoard/Assets/app.ico`) into a `.res` as `rc.exe` makes it of `1 ICON "app.ico"`; `build.rs` includes the file by
+  `#[path]`, writes `OUT_DIR/app.res` and passes it with `cargo:rustc-link-arg-bins` — MSVC only (the release; MinGW's
+  ld takes no `.res`). `tests/winres.rs`: byte-equal to the golden `tests/golden/app.res` made by `llvm-rc`, the copy
+  equal to C#'s. No `embed-resource`/`winresource` crate: the format is 30 lines.
 
 ## Notes and gotchas
 
