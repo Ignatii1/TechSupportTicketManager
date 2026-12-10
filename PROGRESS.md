@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-10)
 
-- **1.0.1 — the exe's icon: `v1.0.1`** (exe SIZE). The Rust exe had no icon resource (C# embedded `app.ico` by
+- **1.0.1 — the exe's icon: `v1.0.1`** (full release, exe 14 407 680 bytes, +16 KB — the icon). The Rust exe had no icon resource (C# embedded `app.ico` by
   `<ApplicationIcon>`): `build.rs` now links `ui/app.ico` as a `.res` (`src/winres.rs`, byte-equal to `llvm-rc`'s,
   `tests/winres.rs`). Not verified on Windows: Explorer's icon cache after the exe is replaced in place.
 - **1.0 — the Rust app is the product: `v1.0.0`** (full release, exe 14 391 296 bytes, +3 KB). `TicketBoard.exe` from `rust/` replaces
