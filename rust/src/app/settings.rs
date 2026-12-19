@@ -178,7 +178,7 @@ fn show_in(w: &SettingsWindow, state: &Rc<RefCell<State>>) {
         fill(w, &st);
     }
     let _ = w.show();
-    w.set_repaint_epoch(w.get_repaint_epoch().wrapping_add(1)); // целиком (`repaint-epoch` в board.slint)
+    w.bump(); // целиком (`repaint.rs`)
     if fresh {
         w.invoke_focus_first();
     }

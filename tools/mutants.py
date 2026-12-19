@@ -58,6 +58,7 @@ CHECKS = {
     "src/app/ask.rs": ["panel_ask", "panel_export"],
     "src/app/apply.rs": ["capture", "settings_apply", "settings_window", "tray", "panel_files", "panel_files_save", "panel_export", "tray_board", "board_window"],
     "src/app/settings.rs": ["settings_window"],
+    "src/app/repaint.rs": ["shown_again"],
     "src/tray.rs": ["tray", "tray_board"],
     "src/autostart.rs": ["tray"],
     "src/search.rs": ["search", "finder_found", "finder_memory", "lib"],

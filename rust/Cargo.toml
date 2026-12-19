@@ -1,6 +1,6 @@
 [package]
 name = "ticketboard-rs"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2024"
 rust-version = "1.97"
 publish = false
@@ -19,7 +19,7 @@ name = "TicketBoard"
 path = "src/main.rs"
 
 [dependencies]
-slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "system-tray"] }
+slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "system-tray", "unstable-winit-030"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }

@@ -25,11 +25,13 @@ mod dialog;
 mod finder;
 mod panel;
 mod refresh;
+pub mod repaint;
 mod settings;
 use chrono::Local;
 use dialog::{Ask, Dialog};
 use panel::open_url;
 use refresh::Refreshed;
+use repaint::Epoch;
 use slint::{
     ComponentHandle, DataTransfer, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel,
 };
@@ -323,7 +325,7 @@ pub fn show_board(w: &MainWindow, show_only: bool) {
     } else {
         let _ = w.show();
         window.set_minimized(false);
-        w.set_repaint_epoch(w.get_repaint_epoch().wrapping_add(1)); // нарисовать целиком (`repaint-epoch` в board.slint)
+        w.bump(); // нарисовать целиком (`repaint.rs`)
     }
 }
 
@@ -439,6 +441,10 @@ impl App {
         let capture = CaptureWindow::new()?;
         let finder = SearchWindow::new()?;
         let settings_window = SettingsWindow::new()?;
+        repaint::redraw_after_restore(&window);
+        repaint::redraw_after_restore(&capture);
+        repaint::redraw_after_restore(&finder);
+        repaint::redraw_after_restore(&settings_window);
         let started = Instant::now();
         let store = Store::new(dir);
         let (board, loaded, unread) = match loaded {
@@ -840,7 +846,7 @@ impl App {
         }
         App::show_capture_in_window(capture, &state.borrow());
         let _ = capture.show();
-        capture.set_repaint_epoch(capture.get_repaint_epoch().wrapping_add(1)); // целиком (`repaint-epoch`)
+        capture.bump(); // целиком (`repaint.rs`)
         capture.invoke_focus_input();
     }
 

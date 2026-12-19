@@ -165,6 +165,14 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   ld takes no `.res`). `tests/winres.rs`: byte-equal to the golden `tests/golden/app.res` made by `llvm-rc`, the copy
   equal to C#'s; on Windows MSVC (CI) `ExtractIconExW` finds 1 icon in the built exe and 0 in the test's own exe (the
   control). No `embed-resource`/`winresource` crate: the format is 30 lines.
+- 1.0.2 — a window restored from the taskbar is drawn whole (`src/app/repaint.rs`). `Epoch::bump` = `repaint-epoch` + 1
+  (each window's background depends on it) — the next frame is whole; called when our code shows a window and by a winit
+  event filter (`slint::winit_030`, feature `unstable-winit-030`; `redraw_after_restore` on all four windows in
+  `App::open`) after every `Resized`. Why: winit 0.30 on Windows sends `Resized(0,0)` on minimize, the old size on
+  restore, never `Occluded`; Slint 1.18.1 drops its buffer on size 0, but a change while minimized draws a whole frame
+  into the minimized window (lost), and after the restore nothing is dirty — an empty frame, the window blank until
+  hovered. `tests/shown_again.rs` — the tray path and the taskbar path for each window (`repaint::on_event` with winit
+  events). On a Slint upgrade check `winit_030` still has `on_winit_window_event`.
 
 ## Notes and gotchas
 

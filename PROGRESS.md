@@ -3,8 +3,13 @@
 Read before starting, update before finishing. Code map: `docs/map/` (index and the rules for everyone: `AGENTS.md`). Past rounds and their reasons: `docs/HISTORY.md` —
 add a short entry there when you finish; don't read it unless you need the why.
 
-## Current state (2026-12-10)
+## Current state (2026-12-19)
 
+- **1.0.2 — a window restored from the taskbar is drawn whole: `v1.0.2`** (exe SIZE). The user: after a restore from
+  the taskbar the window sometimes stayed blank, elements appearing one by one under the mouse — A1's bug by another
+  path. `src/app/repaint.rs`: a winit event filter bumps `repaint-epoch` after every `Resized` (`tests/shown_again.rs`).
+  Not verified on Windows: the real minimize → restore. The user's other note — searching and downloading tickets
+  feels raw, wants it more automatic — open, asked what exactly (below, «Open work»).
 - **1.0.1 — the exe's icon: `v1.0.1`** (full release, exe 14 407 680 bytes, +16 KB — the icon). The Rust exe had no icon resource (C# embedded `app.ico` by
   `<ApplicationIcon>`): `build.rs` now links `ui/app.ico` as a `.res` (`src/winres.rs`, byte-equal to `llvm-rc`'s,
   `tests/winres.rs`). Not verified on Windows: Explorer's icon cache after the exe is replaced in place.
@@ -440,6 +445,9 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Open work
 
+- [ ] **Поиск и выгрузка заявок — «сыро», хочется автоматичнее** (пользователь, 2026-12-19, после 1.0.1). Что именно
+  мешает — не сказано; спрошено. Уже есть: автовыгрузка закрытых (мои / все закрытые / зеркало) и запомненный поиск.
+  Не начинать без ответа: это переделка окна поиска, а не правка.
 - [ ] **C#: повтор записи занятого файла не проверен** (найдено мутантами 4.2): `KnowledgeExport.WriteAtomic` повторяет
   запись временного и подмену после пауз `WriteRetryDelays`, но самопроверка ни разу не проходит по этой ветке (на
   Linux занятый файл не устроить). У Rust — шов `write_atomic_with` и шесть проверок; C# — тот же шов (запись и подмена
