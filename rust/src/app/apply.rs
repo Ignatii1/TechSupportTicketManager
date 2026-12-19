@@ -70,7 +70,9 @@ impl App {
             }
             // заход автовыгрузки, что ещё идёт, не нужен, если выгрузка не может идти или учётная запись или папка другие
             let moved = account_moved || !autoexport::same_folder(&old.knowledge_dir, &st.settings.knowledge_dir, &st.data_dir);
-            if moved || !export_can_run(st) {
+            let switched = (old.auto_export_closed, old.knowledge_open_tickets, old.knowledge_git_push)
+                != (st.settings.auto_export_closed, st.settings.knowledge_open_tickets, st.settings.knowledge_git_push);
+            if moved || switched || !export_can_run(st) {
                 st.export_stop.store(true, Ordering::SeqCst);
                 st.export_stop = Arc::default();
             }

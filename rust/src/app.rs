@@ -1254,7 +1254,8 @@ impl App {
                         return;
                     }
                     // `settings.json` пишет одно окно: заход отдал отметку сюда (`KeepMark`)
-                    if let Some(mark) = mark {
+                    // выгрузку закрытых выключили — отметка прежнего захода в настройки не возвращается
+                    if let Some(mark) = mark.filter(|_| st.settings.auto_export_closed) {
                         mark.put_into(&mut st.settings);
                         autosync::save_settings(&mut st);
                         // сохранение настроек за время захода пересоздало состояние — читает отметку из настроек уже оно

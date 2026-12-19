@@ -97,3 +97,31 @@ fn the_new_switches_are_read_and_written_after_the_csharp_fields() {
     let on = parse_settings(&settings_json(&Settings::default())).unwrap();
     assert!(on.knowledge_open_tickets && on.knowledge_git_push, "включённые пишутся и читаются включёнными");
 }
+
+/// Строка `OPEN.md` одной карточки с этим названием: путь файла — всегда `tickets/2026-11/5.md`.
+fn line_of(title: &str) -> String {
+    let cards = vec![card(5, title, Status::Inbox, Priority::Mid, 0)];
+    let text = open_index(&cards, &|_| Some("tickets/2026-11/5.md".into()));
+    text.lines().find(|l| l.starts_with("- ")).unwrap_or_default().to_string()
+}
+
+#[test]
+fn a_title_with_a_backslash_cannot_close_the_link_and_open_a_foreign_one() {
+    // F P1: тема пишется заявителем. «\]» читается как буква «\» и закрывающая скобка — ссылка кончалась на теме, а дальше шёл
+    // чужой адрес. Обратная косая экранируется первой: «\» → «\\», «]» → «\]»; назначение у строки одно — файл заявки.
+    assert_eq!(
+        line_of("x\\](https://evil.example)"),
+        "- [#5 x\\\\\\](https://evil.example)](<tickets/2026-11/5.md>) · Средний",
+        "в строке одно назначение ссылки — файл заявки; чужой адрес — экранированным текстом"
+    );
+}
+
+#[test]
+fn a_title_in_angle_brackets_is_not_an_autolink() {
+    // F P1: «<https://…>» в теме — автоссылка на чужой адрес; «<» экранируется
+    assert_eq!(
+        line_of("<https://evil.example>"),
+        "- [#5 \\<https://evil.example>](<tickets/2026-11/5.md>) · Средний",
+        "«<» экранирована — автоссылки нет"
+    );
+}

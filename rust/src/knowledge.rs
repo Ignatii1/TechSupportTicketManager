@@ -52,8 +52,9 @@ pub fn open_index(cards: &[OpenCard], path_of: &dyn Fn(i32) -> Option<String>) -
             out.push('\n');
         }
         for c in column {
-            // тема — текст заявителя: как в файлах заявок (`escape`), и квадратные скобки — чтобы не закрыли ссылку
-            let title = escape(&one_line(&c.title)).replace('[', "\\[").replace(']', "\\]");
+            // тема — текст заявителя: как в файлах заявок (`escape`); «\» первой, потом «[», «]», «<» — чтобы тема не закрыла
+            // ссылку и не стала автоссылкой
+            let title = escape(&one_line(&c.title).replace('\\', "\\\\")).replace('[', "\\[").replace(']', "\\]").replace('<', "\\<");
             let name = format!("#{} {title}", c.id);
             let mut line = match path_of(c.id) {
                 Some(path) => format!("- [{name}](<{path}>) · {}", c.priority.title()),

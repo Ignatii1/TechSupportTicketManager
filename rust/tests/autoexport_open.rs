@@ -46,11 +46,13 @@ struct T {
     changed: Date,
     /// Карточка отвечает этим кодом (0 — как обычно).
     card_fails: u16,
+    /// Вложения: номер, имя, байты.
+    files: Vec<(i32, &'static str, Vec<u8>)>,
 }
 
 impl T {
     fn new(id: i32) -> T {
-        T { id, changed: t0(), card_fails: 0 }
+        T { id, changed: t0(), card_fails: 0, files: Vec::new() }
     }
 
     fn created(&self) -> Date {
@@ -87,6 +89,14 @@ fn reply(state: &Mutex<State>, path: &str, raise: &Option<(i32, Arc<AtomicBool>)
     if path.starts_with("/api/user?") {
         return json(200, r#"{"Id":7,"Name":"Я Сам"}"#.into());
     }
+    if let Some(rest) = path.strip_prefix("/api/taskfile/") {
+        let id: i32 = rest.split('?').next().unwrap_or("").parse().unwrap_or(0);
+        let st = state.lock().unwrap();
+        return match st.tickets.iter().flat_map(|t| t.files.iter()).find(|f| f.0 == id) {
+            Some(f) => (200, String::from_utf8_lossy(&f.2).into_owned()),
+            None => json(404, r#"{"Message":"not found"}"#.into()),
+        };
+    }
     if path.starts_with("/api/tasklifetime?") {
         return json(200, r#"{"TaskLifetimes":[],"Statuses":[],"Paginator":{"Count":0,"Page":1,"PageCount":1}}"#.into());
     }
@@ -102,10 +112,16 @@ fn reply(state: &Mutex<State>, path: &str, raise: &Option<(i32, Arc<AtomicBool>)
         if t.card_fails != 0 {
             return json(t.card_fails, String::new());
         }
-        let task = serde_json::json!({
+        let mut task = serde_json::json!({
             "Id": t.id, "Name": t.found().name, "StatusName": "В работе", "StatusId": 32, "Creator": "Петрова А.",
             "Created": t.created().to_rfc3339(), "Changed": t.changed.to_rfc3339(), "Executors": "Я Сам",
         });
+        if !t.files.is_empty() {
+            let ids: Vec<String> = t.files.iter().map(|f| f.0.to_string()).collect();
+            let names: Vec<&str> = t.files.iter().map(|f| f.1).collect();
+            task["FileIds"] = ids.join(",").into();
+            task["FileNames"] = names.join("||").into();
+        }
         return json(200, serde_json::json!({ "Task": task }).to_string());
     }
     json(404, r#"{"Message":"not found"}"#.into())
@@ -804,4 +820,117 @@ fn the_tray_line_joins_the_closed_line_and_the_open_tail() {
         "закрытых нет — «база знаний: ЧЧ:мм, хвост» со временем захода"
     );
     assert_eq!(pass_line(None, None, now()), None, "нет ничего — нет строки");
+}
+
+// ---------- F-pass: находки ревью раунда ----------
+
+/// Стенд, у которого папка данных — `data` (внутри репозитория стенда), а база — `kb` или папка по умолчанию (`""`).
+fn env_at(tag: &str, tickets: Vec<T>, data: &Path, kb: Option<&Path>) -> Env {
+    let fake = Fake::new(tickets);
+    fs::create_dir_all(data).unwrap();
+    let mut env = Env::with(tag, fake);
+    env.data = Tmp(data.to_path_buf());
+    env.settings.knowledge_git_push = true;
+    match kb {
+        Some(kb) => {
+            env.kb = kb.to_path_buf();
+            env.settings.knowledge_dir = kb.display().to_string();
+        }
+        None => {
+            env.kb = data.join("knowledge");
+            env.settings.knowledge_dir = String::new();
+        }
+    }
+    env
+}
+
+#[test]
+fn p2_the_default_folder_inside_a_bigger_repository_is_not_pushed_but_a_chosen_one_is() {
+    // F P2: папка «knowledge» рядом с exe, а репозиторий начинается выше (исходники программы, чужой проект) — не отправляется:
+    // ни коммита, ни части про GitHub. Та же папка, названная в настройках явно (`KnowledgeDir`), — отправляется
+    let rig = Rig::new("p2-default");
+    let data = rig.work.join("app");
+    let env = env_at("p2-default", vec![T::new(1)], &data, None);
+    let mut ax = env.export();
+    assert_eq!(env.tail(&mut ax, &env.work(&[card(1, Status::InProgress)], &[1])), updated(1), "по умолчанию — без части про GitHub");
+    assert_eq!(rig.remote_count(), 1, "коммита нет");
+
+    let rig = Rig::new("p2-chosen");
+    let data = rig.work.join("app");
+    let kb = data.join("knowledge");
+    let env = env_at("p2-chosen", vec![T::new(1)], &data, Some(&kb));
+    let mut ax = env.export();
+    assert_eq!(env.tail(&mut ax, &env.work(&[card(1, Status::InProgress)], &[1])), format!("{}, {PUSHED}", updated(1)));
+    assert_eq!(rig.remote_count(), 2, "выбранную пользователем папку отправляют");
+}
+
+const INSIDE: &str = "папка базы содержит папку программы (settings.json, tickets.json) — не отправляю; выберите для базы другую папку";
+
+fn app_files_stay_out(rig: &Rig, env: &Env) {
+    let mut ax = env.export();
+    let work = env.work(&[card(1, Status::InProgress)], &[1]);
+    assert_eq!(env.tail(&mut ax, &work), format!("{}, {NOT_SENT}", updated(1)));
+    assert_eq!(env.tail(&mut ax, &work), format!("{FRESH}, {NOT_SENT}"), "и вторым заходом");
+    let told: Vec<String> = env.log().into_iter().filter(|l| l.starts_with(GIT_LOG)).collect();
+    assert_eq!(told, vec![format!("{GIT_LOG}{INSIDE}")], "причина — в лог один раз");
+    assert_eq!(rig.remote_count(), 1, "ничего не закоммичено и не отправлено");
+    let paths = rig.remote_paths();
+    assert!(!paths.iter().any(|p| p.ends_with("settings.json") || p.ends_with("tickets.json")), "настройки не ушли в GitHub: {paths:?}");
+}
+
+#[test]
+fn p3_a_data_folder_inside_the_knowledge_folder_is_never_sent() {
+    // F P3: база — папка, внутри которой лежат settings.json (логин, зашифрованный пароль) и tickets.json: не отправлять
+    let rig = Rig::new("p3-inside");
+    let data = rig.kb.join("app");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("settings.json"), r#"{"IntraserviceLogin":"me"}"#).unwrap();
+    fs::write(data.join("tickets.json"), "[]").unwrap();
+    let env = env_at("p3-inside", vec![T::new(1)], &data, Some(&rig.kb));
+    app_files_stay_out(&rig, &env);
+}
+
+#[test]
+fn p3_the_knowledge_folder_equal_to_the_data_folder_is_never_sent() {
+    let rig = Rig::new("p3-equal");
+    fs::write(rig.kb.join("settings.json"), r#"{"IntraserviceLogin":"me"}"#).unwrap();
+    fs::write(rig.kb.join("tickets.json"), "[]").unwrap();
+    let env = env_at("p3-equal", vec![T::new(1)], &rig.kb, Some(&rig.kb));
+    app_files_stay_out(&rig, &env);
+}
+
+#[test]
+fn p4_a_ticket_with_attachments_is_exported_and_rewritten_without_a_failure() {
+    // F P4: в `ExportResult.error` идут и справки («Вложения: уже были 2.», «скачано 1 (20 КБ)») — это не сбой: хвост «обновлено 1»
+    let mut ticket = T::new(1);
+    ticket.files.push((5, "a.txt", b"hello".to_vec()));
+    let mut env = Env::new("p4", vec![ticket]);
+    env.settings.knowledge_attachments = ticketboard::export::AttachmentScope::All;
+    let cards = [card(1, Status::InProgress)];
+    let mut ax = env.export();
+    assert_eq!(env.tail(&mut ax, &env.work(&cards, &[1])), updated(1), "первый заход: файл и вложение");
+    env.fake.edit(1, |t| t.changed = t0() + chrono::Duration::hours(2));
+    assert_eq!(env.tail(&mut ax, &env.work(&cards, &[1])), updated(1), "переписан после новой даты изменения");
+    let failures: Vec<String> = env.log().into_iter().filter(|l| l.starts_with("Открытые заявки:")).collect();
+    assert!(failures.is_empty(), "справки о вложениях в лог как сбой не идут: {failures:?}");
+}
+
+#[test]
+fn p5_a_stopped_pass_creates_no_folder_and_writes_no_gitignore() {
+    // F P5: `stop` уже поднят — до всего: ни папки базы, ни .gitignore в репозитории
+    let rig = Rig::new("p5");
+    let mut env = Env::new("p5", vec![T::new(1)]);
+    env.settings.knowledge_git_push = true;
+    let fresh = env.kb.clone();
+    let mut ax = env.export();
+    let stop = AtomicBool::new(true);
+    let line = ax.open_pass(&env.fake.client(), &env.work(&[card(1, Status::InProgress)], &[1]), now(), &stop, &fast());
+    assert_eq!(line, None);
+    assert!(!fresh.exists(), "папку базы остановленный заход не создаёт");
+    // в репозитории — ни .gitignore
+    let env = git_env("p5-repo", vec![T::new(1)], &rig);
+    let mut ax = env.export();
+    assert_eq!(ax.open_pass(&env.fake.client(), &env.work(&[card(1, Status::InProgress)], &[1]), now(), &stop, &fast()), None);
+    assert!(!rig.kb.join(".gitignore").exists(), "и .gitignore не пишет");
+    assert_eq!(env.fake.paths(), Vec::<String>::new(), "и сервер не спрошен");
 }

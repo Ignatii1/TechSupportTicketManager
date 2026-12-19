@@ -395,7 +395,7 @@ impl AutoExport {
     /// Вторая часть захода, после закрытых: открытые с доски — в базу, OPEN.md, затем git. Хвост строки трея (части через «, »)
     /// или None (ничего не включено, нельзя, остановили).
     pub fn open_pass(&mut self, client: &Client, work: &OpenWork, now: Date, stop: &AtomicBool, options: &Options) -> Option<String> {
-        if !self.open_can_run(true) {
+        if stop.load(Ordering::SeqCst) || !self.open_can_run(true) {
             return None;
         }
         let dir = self.settings.knowledge_path(&self.data_dir);
@@ -409,7 +409,17 @@ impl AutoExport {
         // ошибка открытой части отправку не отменяет: в папке могло измениться и другое
         if self.settings.knowledge_git_push {
             let message = format!("TicketBoard: база знаний {}", now.format("%d.%m.%Y %H:%M"));
-            match self.git.sync(&dir, &message, true) {
+            // папку по умолчанию отправляем, только если она сама корень репозитория; выбранная пользователем может быть подпапкой
+            let subfolder_ok = !self.settings.knowledge_dir.trim().is_empty();
+            let outcome = if contains_program_folder(&dir, &self.data_dir) {
+                GitOutcome::Failed(
+                    "папка базы содержит папку программы (settings.json, tickets.json) — не отправляю; выберите для базы другую папку"
+                        .into(),
+                )
+            } else {
+                self.git.sync(&dir, &message, subfolder_ok)
+            };
+            match outcome {
                 GitOutcome::Pushed { .. } | GitOutcome::Nothing => {
                     self.last_git_error.clear();
                     parts.push("в GitHub ✓".into());
@@ -479,8 +489,15 @@ impl AutoExport {
                 return None;
             }
             exported = result.created + result.updated;
-            if first_error.is_empty() {
-                first_error = if !result.error.is_empty() { result.error } else { result.first_error };
+            // сбой — как у `run_pass`: заявка, чей файл не стал актуальным; `result.error` несёт и справки («Вложения: уже были 2»)
+            if first_error.is_empty()
+                && let Some(row) = rows.iter().find(|r| !result.current.contains(&r.id))
+            {
+                first_error = match result.errors.get(&row.id) {
+                    Some(e) => format!("не выгружена #{}: {e}", row.id),
+                    None if result.error.is_empty() => format!("не выгружена #{}: файл не записан", row.id),
+                    None => format!("не выгружена #{}: {}", row.id, result.error),
+                };
             }
         }
         // OPEN.md — после выгрузки: ссылка только там, где файл заявки лежит
@@ -526,6 +543,12 @@ impl AutoExport {
     pub fn use_git(&mut self, git: Git) {
         self.git = git;
     }
+}
+
+/// Папка программы (`settings.json`, `tickets.json`) внутри папки базы или она сама: в GitHub ушли бы настройки и доска.
+fn contains_program_folder(kb: &Path, data: &Path) -> bool {
+    let full = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    full(data).starts_with(full(kb))
 }
 
 /// Строка трея всего захода: закрытые (их строка как есть) и хвост открытых через «, »; закрытых нет — «база знаний: HH:mm,
