@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-19)
 
-- **1.0.2 — a window restored from the taskbar is drawn whole: `v1.0.2`** (exe SIZE). The user: after a restore from
+- **1.0.2 — a window restored from the taskbar is drawn whole: `v1.0.2`** (full release, exe 14 412 288 bytes, +4.5 KB). The user: after a restore from
   the taskbar the window sometimes stayed blank, elements appearing one by one under the mouse — A1's bug by another
   path. `src/app/repaint.rs`: a winit event filter bumps `repaint-epoch` after every `Resized` (`tests/shown_again.rs`).
   Not verified on Windows: the real minimize → restore. The user's other note — searching and downloading tickets
