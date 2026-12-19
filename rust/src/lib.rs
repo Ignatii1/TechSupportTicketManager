@@ -15,6 +15,7 @@ pub mod conversation;
 pub mod disk;
 pub mod dpapi;
 pub mod export;
+pub mod git;
 pub mod hotkey;
 pub mod intraservice;
 pub mod journal;
