@@ -31,11 +31,12 @@ impl Default for Git {
     }
 }
 
-/// Итог одного запуска git: успех, stdout и stderr.
+/// Итог одного запуска git: успех, stdout и stderr; `killed` — убит по сроку (сколько секунд был срок).
 struct Run {
     ok: bool,
     out: String,
     err: String,
+    killed: Option<u64>,
 }
 
 impl Git {
@@ -60,8 +61,15 @@ impl Git {
         }
         let prefix = self.local(dir, &["rev-parse", "--show-prefix"], "git rev-parse")?.trim().to_string();
         // пусто — папка базы и есть корень репозитория
-        if !prefix.is_empty() && !(subfolder_ok && Path::new(top.out.trim()).join(".obsidian").is_dir()) {
-            return Ok(GitOutcome::NotRepo);
+        if !prefix.is_empty() && !subfolder_ok {
+            return Ok(GitOutcome::NotRepo); // папка по умолчанию внутри чужого репозитория — её никто не выбирал: молча
+        }
+        if !prefix.is_empty() && !Path::new(top.out.trim()).join(".obsidian").is_dir() {
+            return Err(format!(
+                "папка базы — внутри репозитория {}, но не его корень и не хранилище Obsidian: не отправляю. Сделайте папку \
+                 базы корнем своего репозитория или выключите «Отправлять базу в GitHub»",
+                top.out.trim()
+            ));
         }
         // `symbolic-ref`, а не `rev-parse --abbrev-ref`: у клона пустого репозитория ветка есть, а коммитов ещё нет
         let head = self.run(dir, &["symbolic-ref", "--short", "-q", "HEAD"])?;
@@ -71,8 +79,9 @@ impl Git {
         let branch = head.out.trim().to_string();
         if !self.local(dir, &["status", "--porcelain", "--", "."], "git status")?.trim().is_empty() {
             self.local(dir, &["add", "-A", "--", "."], "git add")?;
-            // `-- .` — только файлы папки базы, чужие правки в индексе остаются как были.
-            self.local(dir, &["commit", "-q", "-m", message, "--", "."], "git commit")?;
+            // `-- .` — только файлы папки базы, чужие правки в индексе остаются как были; без подписи: свой коммит из трея
+            // не должен ждать окно пароля GPG
+            self.local(dir, &["-c", "commit.gpgsign=false", "commit", "-q", "-m", message, "--", "."], "git commit")?;
         }
         let config = |key: String| self.run(dir, &["config", "--get", &key]).map(|r| r.out.trim().to_string());
         let (remote, merge) = (config(format!("branch.{branch}.remote"))?, config(format!("branch.{branch}.merge"))?);
@@ -100,6 +109,10 @@ impl Git {
         // подтянуть сервер — fetch (сеть: со сроком) и rebase (локально: без срока — убитый rebase сломал бы репозиторий)
         self.network(dir, &["fetch", "-q", &remote], "git fetch")?;
         let rebase = self.run(dir, &["rebase", "-q", "@{u}"])?;
+        if let Some(secs) = rebase.killed {
+            let _ = self.run(dir, &["rebase", "--abort"]); // убитый rebase оставил бы полу-rebase
+            return Err(format!("git не ответил за {secs} с — остановлен"));
+        }
         if !rebase.ok {
             if !self.rebase_stopped(dir)? {
                 return Err(format!("git rebase: {}", first_line(&rebase)));
@@ -123,7 +136,11 @@ impl Git {
                         отправьте сами: git push"
                 .to_string());
         }
-        self.run_for(dir, &["push", "-q", remote, &format!("HEAD:{merge}")], Some(self.timeout))
+        let push = self.run_for(dir, &["push", "-q", remote, &format!("HEAD:{merge}")], self.timeout)?;
+        match push.killed {
+            Some(secs) => Err(format!("git не ответил за {secs} с — остановлен")),
+            None => Ok(push),
+        }
     }
 
     /// Неотправленные коммиты: после серверной ветки, а если её на сервере ещё нет (первый push) — все.
@@ -153,26 +170,38 @@ impl Git {
         Ok(false)
     }
 
-    /// Локальный шаг: без срока, неудача — `Err` с подписью `what`; удача — stdout.
+    /// Локальный шаг: неудача — `Err` с подписью `what`; удача — stdout. Убит по сроку `add`/`commit` — замок индекса,
+    /// оставленный им, снимается (иначе каждый следующий заход и сам пользователь упрутся в `index.lock`).
     fn local(&self, dir: &Path, args: &[&str], what: &str) -> Result<String, String> {
         let run = self.run(dir, args)?;
+        if let Some(secs) = run.killed {
+            if args.contains(&"add") || args.contains(&"commit") {
+                let lock = self.run(dir, &["rev-parse", "--git-path", "index.lock"])?;
+                let _ = std::fs::remove_file(dir.join(lock.out.trim()));
+            }
+            return Err(format!("git не ответил за {secs} с — остановлен"));
+        }
         if run.ok { Ok(run.out) } else { Err(format!("{what}: {}", first_line(&run))) }
     }
 
     /// Сетевой шаг: со сроком `timeout` (сеть и вход в GitHub могут не ответить), неудача — `Err`.
     fn network(&self, dir: &Path, args: &[&str], what: &str) -> Result<String, String> {
-        let run = self.run_for(dir, args, Some(self.timeout))?;
+        let run = self.run_for(dir, args, self.timeout)?;
+        if let Some(secs) = run.killed {
+            return Err(format!("git не ответил за {secs} с — остановлен"));
+        }
         if run.ok { Ok(run.out) } else { Err(format!("{what}: {}", first_line(&run))) }
     }
 
-    /// Локальный запуск — без срока: убитый `add`/`commit`/`rebase` оставил бы `.git/index.lock` или полу-rebase.
+    /// Локальный запуск — со сроком в пять сетевых (10 мин): медленный `add` на большой базе дождётся, а зависший (хук,
+    /// окно пароля) не держит заход вечно. Убитый — `killed`; что он оставил, убирает вызывающий.
     fn run(&self, dir: &Path, args: &[&str]) -> Result<Run, String> {
-        self.run_for(dir, args, None)
+        self.run_for(dir, args, self.timeout * 5)
     }
 
     /// Один запуск git в `dir`: без запросов пароля, сообщения на английском; `limit` — срок (убит по нему).
     /// `Err` — git не запустился или не ответил вовремя (текст готов для показа).
-    fn run_for(&self, dir: &Path, args: &[&str], limit: Option<Duration>) -> Result<Run, String> {
+    fn run_for(&self, dir: &Path, args: &[&str], limit: Duration) -> Result<Run, String> {
         let mut cmd = Command::new(&self.program);
         cmd.args(args)
             .current_dir(dir)
@@ -200,17 +229,17 @@ impl Git {
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status,
-                Ok(None) if limit.is_some_and(|limit| started.elapsed() >= limit) => {
+                Ok(None) if started.elapsed() >= limit => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(format!("git не ответил за {} с — остановлен", self.timeout.as_secs()));
+                    return Ok(Run { ok: false, out: String::new(), err: String::new(), killed: Some(limit.as_secs()) });
                 }
                 Ok(None) => std::thread::sleep(Duration::from_millis(50)),
                 Err(e) => return Err(redact_urls(&format!("git: {e}"))),
             }
         };
         let text = |t: std::thread::JoinHandle<String>| t.join().unwrap_or_default();
-        Ok(Run { ok: status.success(), out: text(out), err: text(err) })
+        Ok(Run { ok: status.success(), out: text(out), err: text(err), killed: None })
     }
 }
 

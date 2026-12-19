@@ -186,23 +186,26 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   `tests/settings_write.rs` compares the C# part (`csharp_part`) and requires ours in that place.
 - git (`src/git.rs`, `tests/git_sync.rs` — real git in temp dirs, a bare repo as the server): `Git::sync(dir, message,
   subfolder_ok)` → `NotRepo` / `Nothing` / `Pushed { commits }` / `Failed(text)`. Which repo: the KB folder is its top
-  level, or — `subfolder_ok` (a folder the user chose) — a subfolder of an **Obsidian vault** (`.obsidian` at the top);
-  else NotRepo (a KB inside a company code repo is never pushed). Branch by `symbolic-ref` (works on a fresh clone of an
+  level, or — `subfolder_ok` (a folder the user chose) — a subfolder of an **Obsidian vault** (`.obsidian` at the top).
+  The default folder inside a bigger repo → NotRepo (quiet: nobody chose it); a chosen folder inside a non-vault repo
+  → Failed with what to do (a KB inside a company code repo is never pushed, and the user is told). Branch by `symbolic-ref` (works on a fresh clone of an
   empty repo; fails = detached HEAD → Failed, no commit). `status --porcelain -- .`, `add -A -- .`, `commit -m … -- .`
-  (only the folder's paths). Upstream from `branch.<b>.remote/merge`; missing → the `git push -u` hint on every pass.
+  (only the folder's paths; `-c commit.gpgsign=false` — an automated commit must not wait for a GPG window). Upstream from `branch.<b>.remote/merge`; missing → the `git push -u` hint on every pass.
   Unpushed = `@{u}..HEAD`, or all of `HEAD` when the server branch doesn't exist yet. Guard: `log -z --name-only
   --no-renames` of those commits — any path outside the folder → Failed, no push (a fetched upstream change isn't «own»;
   a move from outside shows its deletion). Push `HEAD:<merge>` to `<remote>` only. Rejected → the whole repo must be
   clean (untracked don't count) → `fetch` + local `rebase @{u}` → push again; a stopped rebase → `--abort` + conflict
   text, other failures → git's text. Never `--force`, never a stash. Processes: `GIT_TERMINAL_PROMPT=0`, `LC_ALL=C`, null
-  stdin, `CREATE_NO_WINDOW`; **only network steps (push, fetch) have the `timeout`** (120 s, killed) — a killed
-  add/commit/rebase would leave `.git/index.lock` or a half rebase. `scheme://userinfo@` → `scheme://***@`.
+  stdin, `CREATE_NO_WINDOW`. Limits: network steps (push, fetch) `timeout` (120 s); local steps 5× that (10 min — a slow
+  `add` on a big base is waited for, a hung hook or GPG window isn't forever); a killed `add`/`commit` → its
+  `index.lock` removed, a killed `rebase` → `--abort`. `scheme://userinfo@` → `scheme://***@`.
 - The pass (`AutoExport::open_pass`, `tests/autoexport_open.rs`): after the closed `pass`, on the same worker thread.
   `open_can_run` = (open || push) and minutes > 0, a client, a writable board; `any_can_run` = closed or that — the
   timer, `auto_export_now` and `export_can_run` use it. Open part: rows from `OpenWork.rows` (the window's
   `State.known_rows`, filled in `auto_synced` from the «my open» list and re-read tasks), else `get_task` (≤ `BUDGET`
-  per pass): a ticket's own error (`closed::of_ticket`: deleted, no access) → «не прочитано N» in the tail, logged once per
-  ticket, the rest goes on; an outage (5xx, network, 401) stops the reads and fails the part. `export_rows`
+  per pass): a ticket's own error (HTTP 404 deleted, 403 no access) → «не прочитано N» in the tail, logged once per
+  ticket, the rest goes on; anything else (5xx incl. 500, network, 401) is an outage: no more card reads (known rows
+  still collected, so OPEN.md keeps their links) and the part fails. `export_rows`
   (`listens: false` — only cost: no attachment-volume walk); a failure is a row not in `result.current` (as
   `run_pass`), never `result.error` (it carries notes). `OPEN.md` written atomically only when its text differs
   (`path_of` = `file_in_base` Present/Stale). Then git if push is on: `subfolder_ok` = `KnowledgeDir` set by the user;

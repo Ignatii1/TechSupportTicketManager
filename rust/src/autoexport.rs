@@ -469,7 +469,7 @@ impl AutoExport {
         for c in &work.cards {
             if let Some(row) = work.rows.iter().find(|r| r.id == c.id) {
                 rows.push(row.clone());
-            } else if reads < BUDGET {
+            } else if reads < BUDGET && first_error.is_empty() {
                 reads += 1;
                 let read = client.get_task(c.id);
                 if stop.load(Ordering::SeqCst) {
@@ -477,18 +477,17 @@ impl AutoExport {
                 }
                 match read {
                     Ok(task) => rows.push(crate::export::row_of(&task)),
-                    // заявки нет или нет к ней доступа (`of_ticket`) — её беда, не захода: остальные идут, в лог — раз
-                    Err(e) if crate::export::closed::of_ticket(&e) => {
+                    // заявки нет (404) или нет к ней доступа (403) — её беда, не захода: остальные идут, в лог — раз. 500 и
+                    // прочее — сбой сервера: иначе лежащий сервер выглядел бы списком «непрочитанных» заявок
+                    Err(e) if matches!(crate::intraservice::http_code(&e), Some(404 | 403)) => {
                         unreadable += 1;
                         if self.unreadable_logged.insert(c.id) {
                             self.log(&format!("Открытые заявки: #{} не прочитана — {e}", c.id));
                         }
                     }
-                    // сервер или сеть лежат: дальше спрашивать бесполезно — что прочитано, выгружается
-                    Err(e) => {
-                        first_error = e;
-                        break;
-                    }
+                    // сервер или сеть лежат: карточки больше не спрашиваем, но известные строки собираем дальше — иначе в OPEN.md
+                    // пропали бы их ссылки
+                    Err(e) => first_error = e,
                 }
             }
         }

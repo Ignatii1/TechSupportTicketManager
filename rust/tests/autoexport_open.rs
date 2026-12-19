@@ -519,6 +519,31 @@ fn a_deleted_ticket_on_the_board_is_not_read_but_the_rest_goes_on() {
 }
 
 #[test]
+fn after_an_outage_the_known_cards_keep_their_links_in_open_md() {
+    // сервер лёг на карточке без строки: чтения прекращены, но карточки с известной строкой и файлом — со ссылкой в OPEN.md
+    let mut down = T::new(1);
+    down.card_fails = 503;
+    let env = Env::new("outage-links", vec![down, T::new(2)]);
+    let mut ax = env.export();
+    let both = env.work(&[card(1, Status::Inbox), card(2, Status::InProgress)], &[2]);
+    let _ = env.tail(&mut ax, &env.work(&[card(2, Status::InProgress)], &[2])); // файл заявки 2 уже в базе
+    assert_eq!(env.tail(&mut ax, &both), OPEN_FAILED);
+    let open = fs::read_to_string(env.kb.join("OPEN.md")).unwrap();
+    let line = open.lines().find(|l| l.contains("#2 ")).unwrap_or_default().to_string();
+    assert!(line.contains("](<tickets/"), "заявка 2 — со ссылкой: {open}");
+}
+
+#[test]
+fn a_server_error_on_every_card_is_an_outage_not_a_list_of_unreadable_tickets() {
+    // 500 — сбой сервера, а не «заявки нет»: своими считаются только 404 и 403
+    let mut broken = T::new(1);
+    broken.card_fails = 500;
+    let env = Env::new("http500", vec![broken]);
+    let mut ax = env.export();
+    assert_eq!(env.tail(&mut ax, &env.work(&[card(1, Status::Inbox)], &[])), OPEN_FAILED);
+}
+
+#[test]
 fn a_server_that_stops_answering_stops_the_card_reads() {
     // 503 на первой карточке: сервер лежит — остальные карточки не спрашиваем (не 30 запросов в пустоту)
     let mut down = T::new(1);

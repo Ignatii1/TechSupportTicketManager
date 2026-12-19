@@ -554,6 +554,34 @@ fn g5_rev_list_that_does_not_answer_is_a_failure_never_nothing() {
 
 // ---- Финальная проверка ведущего (1.1.0) ----
 
+#[test]
+fn our_commits_are_not_signed_even_if_the_repository_asks_for_signing() {
+    // commit.gpgsign=true: подпись открыла бы окно пароля GPG из трея (или упала бы) — свои коммиты TicketBoard не подписывает
+    let rig = Rig::new("gpgsign");
+    git(&rig.work, &["config", "commit.gpgsign", "true"]);
+    git(&rig.work, &["config", "gpg.format", "openpgp"]); // не SSH-ключ из глобальных настроек машины
+    git(&rig.work, &["config", "gpg.program", "false"]);
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    assert_eq!(rig.sync("msg"), GitOutcome::Pushed { commits: 1 });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_local_step_that_never_returns_is_stopped_late_and_leaves_no_lock() {
+    // зависший коммит (хук, окно пароля) не держит заход вечно: срок локальных шагов — пять сетевых; после — замок снят
+    let rig = Rig::new("hungcommit");
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    // `commit` — где угодно среди аргументов: перед ним бывает `-c commit.gpgsign=false`
+    let body = "for a in \"$@\"; do\nif [ \"$a\" = commit ]; then\ntouch \"$(git rev-parse --git-path index.lock)\"\nexec sleep 60\nfi\ndone\nexec git \"$@\"";
+    let git_ = Git { program: fake_git(&rig.root, body), timeout: Duration::from_secs(1) };
+    let started = Instant::now();
+    let text = failed_text(git_.sync(&rig.kb, "msg", true));
+    let took = started.elapsed();
+    assert!(took >= Duration::from_secs(4) && took < Duration::from_secs(30), "локальный срок — 5 сетевых: {took:?}");
+    assert!(text.contains("не ответил"), "{text:?}");
+    assert!(!rig.work.join(".git/index.lock").exists(), "замок, оставленный убитым коммитом, снят");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_fetch_that_hangs_after_a_rejected_push_is_killed_by_the_time_limit() {
@@ -644,11 +672,12 @@ fn a_file_moved_into_the_folder_from_outside_is_not_pushed() {
 
 #[test]
 fn a_subfolder_of_a_repository_that_is_not_an_obsidian_vault_is_left_alone() {
-    // папка базы, выбранная внутри чужого репозитория (код компании): переписка туда не уходит
+    // папка базы, выбранная внутри чужого репозитория (код компании): переписка туда не уходит — и это сказано, а не молча
     let rig = Rig::new("notvault");
     fs::remove_dir_all(rig.work.join(".obsidian")).unwrap();
     fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
-    assert_eq!(rig.sync("msg"), GitOutcome::NotRepo);
+    let text = failed_text(rig.sync("msg"));
+    assert!(text.contains("Obsidian") && text.contains("корнем"), "что не так и что сделать: {text:?}");
     assert_eq!(rig.local_count(), "1", "ничего не закоммичено");
     assert_eq!(rig.remote_count(), 1);
 }
