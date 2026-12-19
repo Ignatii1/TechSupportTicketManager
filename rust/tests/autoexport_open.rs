@@ -620,6 +620,7 @@ impl Rig {
         git(&work, &["config", "user.name", "Тест"]);
         git(&work, &["config", "user.email", "test@example.invalid"]);
         git(&work, &["config", "http.proxy", ""]);
+        git(&work, &["config", "core.autocrlf", "false"]); // Git for Windows: иначе после checkout файлы — с CRLF
         git(&work, &["checkout", "-q", "-B", "main"]);
         let kb = work.join("kb");
         fs::create_dir_all(&kb).unwrap();

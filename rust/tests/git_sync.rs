@@ -56,6 +56,8 @@ impl Rig {
         git(repo, &["config", "user.email", "test@example.invalid"]);
         // Прокси окружения не должен подменять сеть (проверка с токеном в адресе).
         git(repo, &["config", "http.proxy", ""]);
+        // Git for Windows ставит core.autocrlf=true: после checkout/rebase файл — с CRLF, а проверки сравнивают байты
+        git(repo, &["config", "core.autocrlf", "false"]);
     }
 
     /// Чужая копия: кто-то другой уже отправил `file` с `text` в `main`.

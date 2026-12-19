@@ -61,7 +61,7 @@ fn push_switched_off_mid_pass_sends_nothing() {
     git(&dir, &["init", "-q", "--bare", "-b", "main", "remote.git"]);
     git(&dir, &["clone", "-q", "remote.git", "kb"]);
     let kb = dir.join("kb");
-    for (k, v) in [("user.name", "Тест"), ("user.email", "test@example.invalid"), ("http.proxy", "")] {
+    for (k, v) in [("user.name", "Тест"), ("user.email", "test@example.invalid"), ("http.proxy", ""), ("core.autocrlf", "false")] {
         git(&kb, &["config", k, v]);
     }
     fs::write(kb.join("seed.md"), "одна\n").unwrap();
