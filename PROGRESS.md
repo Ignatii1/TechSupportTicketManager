@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-19)
 
-- **1.1.0 — the knowledge base by itself: `v1.1.0`** (exe SIZE). Open board tickets go into the knowledge base every
+- **1.1.0 — the knowledge base by itself: `v1.1.0`** (full release, exe 14 495 232 bytes, +81 KB). Open board tickets go into the knowledge base every
   auto pass, `OPEN.md` lists them for the agent, and the base folder is committed and pushed by the user's git — both
   on by default (`KnowledgeOpenTickets`, `KnowledgeGitPush`; settings window). Git touches only the folder's files,
   pushes the current branch only when the unpushed commits are the folder's, never forces or stashes, pushes a subfolder
