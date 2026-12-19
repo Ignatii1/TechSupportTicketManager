@@ -555,6 +555,28 @@ fn g5_rev_list_that_does_not_answer_is_a_failure_never_nothing() {
 // ---- Финальная проверка ведущего (1.1.0) ----
 
 #[test]
+fn an_upstream_without_its_remote_is_named_as_missing() {
+    // настроена только ветка на сервере (merge), а remote нет — та же подсказка, а не push в пустоту
+    let rig = Rig::new("halfup");
+    git(&rig.work, &["config", "--unset", "branch.main.remote"]);
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    let text = failed_text(rig.sync("msg"));
+    assert!(text.contains("upstream") && text.contains("main"), "{text:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rebase_that_fails_without_stopping_is_reported_as_it_is() {
+    // rebase упал, но не остановился на конфликте: это не «на сервере свои правки», а ошибка git как есть, без --abort
+    let rig = Rig::new("rebasefail");
+    rig.someone_pushed("kb/theirs.md", "чужая\n");
+    fs::write(rig.kb.join("mine.md"), "моя\n").unwrap();
+    let body = "if [ \"$1\" = rebase ] && [ \"$2\" = -q ]; then\necho 'fatal: simulated rebase failure' >&2\nexit 1\nfi\nexec git \"$@\"";
+    let git_ = Git { program: fake_git(&rig.root, body), timeout: Duration::from_secs(20) };
+    assert_eq!(failed_text(git_.sync(&rig.kb, "msg", true)), "git rebase: fatal: simulated rebase failure");
+}
+
+#[test]
 fn a_clone_of_an_empty_github_repository_gets_its_first_push() {
     // самый естественный путь: пустой репозиторий на GitHub, клон — папка базы; ветка ещё «не родилась», @{u} нет
     let root = std::env::temp_dir().join(format!("tb-git-empty-{}", std::process::id()));
