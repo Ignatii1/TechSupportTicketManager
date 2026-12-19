@@ -5,6 +5,13 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-19)
 
+- **1.1.0 — the knowledge base by itself: `v1.1.0`** (exe SIZE). Open board tickets go into the knowledge base every
+  auto pass, `OPEN.md` lists them for the agent, and the base folder is committed and pushed by the user's git — both
+  on by default (`KnowledgeOpenTickets`, `KnowledgeGitPush`; settings window). Git touches only the folder's files,
+  pushes the current branch only when the unpushed commits are the folder's, never forces or stashes, pushes a subfolder
+  only of an Obsidian vault. Round with tester/builder/reviewers: 2 reviews (security 7, correctness 7 findings) and the
+  lead's `/code-review high` (6) — 16 accepted, each with a red check (`docs/HISTORY.md`, 2026-12-19 1.1.0). Not verified
+  on Windows: git and Credential Manager from the tray, `CREATE_NO_WINDOW`. **Next:** the search window, concept A.
 - **1.0.2 — a window restored from the taskbar is drawn whole: `v1.0.2`** (full release, exe 14 412 288 bytes, +4.5 KB). The user: after a restore from
   the taskbar the window sometimes stayed blank, elements appearing one by one under the mouse — A1's bug by another
   path. `src/app/repaint.rs`: a winit event filter bumps `repaint-epoch` after every `Resized` (`tests/shown_again.rs`).
@@ -449,13 +456,9 @@ add a short entry there when you finish; don't read it unless you need the why.
   раньше `PANEL_PAUSE` − 100 мс после чтения карточки»: под нагрузкой гейта (4 цели сразу) однажды 441 мс (2026-12-19,
   раздел «13. заход автообновления: новое вложение»); одна — 4 из 4 зелёные. Порог по часам — флейк на медленной машине.
   Починка: шов паузы панели (`App::use_panel_pause`), в этой проверке — секунды, и «сразу» от «после паузы» отличать с запасом.
-- [ ] **База знаний сама и новое окно поиска** (пользователь, 2026-12-19). Боль: агенту (Claude Code на репозитории базы)
-  нужны и открытые заявки, а сейчас их выгружают руками и руками же отправляют в GitHub. Предложено (холст концепций у
-  пользователя): (1) основа — открытые заявки с доски держатся в базе сами каждым автообновлением, `ОТКРЫТЫЕ.md` в
-  корне базы, git commit + push в папке базы сами (выключено по умолчанию, пароль — у git, не у нас); (2) окно поиска —
-  три концепции: А «как в почте» (строка с условиями-фишками, готовые отборы, таблица с «в базе», действия внизу —
-  рекомендовано), Б отдельное окно «База знаний», В Ctrl+K поверх доски (вместе с переделкой доски). Ждёт выбора.
-  Затем — вид доски (пользователь: у C# был лучше).
+- [ ] **Окно поиска — концепция «А»** (пользователь принял холст концепций, 2026-12-19): одна строка с условиями-фишками,
+  готовые отборы, таблица с «в базе», просмотр с вкладками, действия внизу при выборе. Основа (база знаний сама) —
+  сделана в 1.1.0. Затем — вид доски (пользователь: у C# был лучше); Ctrl+K поверх доски («В») — вместе с ней.
 - [ ] **C#: повтор записи занятого файла не проверен** (найдено мутантами 4.2): `KnowledgeExport.WriteAtomic` повторяет
   запись временного и подмену после пауз `WriteRetryDelays`, но самопроверка ни разу не проходит по этой ветке (на
   Linux занятый файл не устроить). У Rust — шов `write_atomic_with` и шесть проверок; C# — тот же шов (запись и подмена
