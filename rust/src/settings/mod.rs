@@ -40,6 +40,10 @@ const CS_ORDER: [&str; 25] = [
     "StatusOnMove",
 ];
 
+/// Свои поля (1.1.0), которых у C# нет: пишутся после его полей; C# читает мимо них, а записав файл, теряет — тогда снова
+/// «включено» (нет поля = включено).
+const OURS: [&str; 2] = ["KnowledgeOpenTickets", "KnowledgeGitPush"];
+
 /// Первые 20 полей CS_ORDER и `LastSearch` — их прототип понимает; остальное лежит в `Settings::kept`.
 const UNDERSTOOD: usize = 20;
 
@@ -95,6 +99,10 @@ pub struct Settings {
     pub auto_export_mark_reach: Option<crate::export::closed::ExportReach>,
     /// Условия последнего поиска человека (`LastSearch`); None — не запоминали.
     pub last_search: Option<crate::search::SearchFilter>,
+    /// Открытые заявки с доски — в базу знаний каждым заходом автовыгрузки (`KnowledgeOpenTickets`, своё); по умолчанию — да.
+    pub knowledge_open_tickets: bool,
+    /// После захода — git commit и push папки базы, если она в git-репозитории (`KnowledgeGitPush`, своё); по умолчанию — да.
+    pub knowledge_git_push: bool,
     /// Всё, что прототип не понимает, как прочитано: `ClaudeRelayEnabled`, `AllowIntraserviceWrite`,
     /// `AllowStatusWrite`, `StatusOnMove`, незнакомые поля; и null у `ClosedStatusNames`. Не трогать: пишется назад как есть.
     // ponytail: поля открытые, не приватные — `Settings { .., ..Settings::default() }` снаружи крейта иначе не собрать
@@ -127,6 +135,8 @@ impl Default for Settings {
             auto_export_dir: None,
             auto_export_mark_reach: None,
             last_search: None,
+            knowledge_open_tickets: true,
+            knowledge_git_push: true,
             kept: BTreeMap::new(),
             unread: Unread::default(),
         }
@@ -281,7 +291,14 @@ pub fn settings_json(s: &Settings) -> String {
         .zip(known)
         .map(|(k, v)| (k, if let ("LastSearch", Some(f)) = (k, &s.last_search) { Field::Search(f) } else { Field::Plain(v) }))
         .collect();
-    fields.extend(s.kept.iter().filter(|(k, _)| !CS_ORDER.contains(&k.as_str())).map(|(k, v)| (k.as_str(), Field::Plain(v.clone()))));
+    fields.push((OURS[0], Field::Plain(Value::from(s.knowledge_open_tickets))));
+    fields.push((OURS[1], Field::Plain(Value::from(s.knowledge_git_push))));
+    fields.extend(
+        s.kept
+            .iter()
+            .filter(|(k, _)| !CS_ORDER.contains(&k.as_str()) && !OURS.contains(&k.as_str()))
+            .map(|(k, v)| (k.as_str(), Field::Plain(v.clone()))),
+    );
     serde_json::to_string_pretty(&Ordered(fields)).expect("Value сериализуется")
 }
 
@@ -368,6 +385,9 @@ struct File {
     auto_export_mark_reach: Option<crate::export::closed::ExportReach>,
     #[serde(deserialize_with = "crate::search::last_search")]
     last_search: Option<crate::search::SearchFilter>,
+    /// Свои поля: не bool (null, текст) — как нет поля, включено; файл из-за них не «испорчен» — C# их и не читает
+    knowledge_open_tickets: Option<Value>,
+    knowledge_git_push: Option<Value>,
 }
 
 impl Default for File {
@@ -395,6 +415,8 @@ impl Default for File {
             auto_export_dir: None,
             auto_export_mark_reach: None,
             last_search: None,
+            knowledge_open_tickets: None,
+            knowledge_git_push: None,
         }
     }
 }
@@ -461,7 +483,7 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
     let f: File = serde_json::from_str(&serde_json::to_string(&fields).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let mut kept: BTreeMap<String, Value> = fields
         .iter()
-        .filter(|(k, _)| !CS_ORDER[..UNDERSTOOD].contains(&k.as_str()) && *k != "LastSearch")
+        .filter(|(k, _)| !CS_ORDER[..UNDERSTOOD].contains(&k.as_str()) && *k != "LastSearch" && !OURS.contains(&k.as_str()))
         .filter_map(|(k, v)| Some((k.clone(), serde_json::from_str(v.get()).ok()?)))
         .collect();
     if fields.get("ClosedStatusNames").is_some_and(|v| v.get() == "null") {
@@ -489,6 +511,8 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         auto_export_dir: f.auto_export_dir,
         auto_export_mark_reach: f.auto_export_mark_reach,
         last_search: f.last_search,
+        knowledge_open_tickets: f.knowledge_open_tickets.as_ref().and_then(Value::as_bool).unwrap_or(true),
+        knowledge_git_push: f.knowledge_git_push.as_ref().and_then(Value::as_bool).unwrap_or(true),
         kept,
         unread: Unread::default(),
     })

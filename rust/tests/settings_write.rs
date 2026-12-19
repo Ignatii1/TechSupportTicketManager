@@ -76,6 +76,15 @@ fn try_fields(text: &str) -> Result<Vec<(String, Value)>, String> {
     serde_json::from_str::<Ordered>(text).map(|o| o.0).map_err(|e| format!("не JSON-объект ({e}): {text:?}"))
 }
 
+/// Свои поля 1.1.0 (`KnowledgeOpenTickets`, `KnowledgeGitPush`): C# их не знает, Rust пишет сразу после 25 полей C#. Сверка
+/// с C# — по остальному: эта функция требует их ровно там и убирает.
+fn csharp_part(mut fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
+    let ours: Vec<&str> = fields.iter().skip(25).take(2).map(|(k, _)| k.as_str()).collect();
+    assert_eq!(ours, ["KnowledgeOpenTickets", "KnowledgeGitPush"], "свои поля — сразу после полей C#: {:?}", names(&fields));
+    fields.drain(25..27);
+    fields
+}
+
 fn names(fields: &[(String, Value)]) -> Vec<&str> {
     fields.iter().map(|(k, _)| k.as_str()).collect()
 }
@@ -125,7 +134,7 @@ fn rust_writes_the_same_json_values_and_field_order_as_csharp() {
     for (input, password, expected, line) in golden() {
         let written = settings_json(&from_input(&input, &password));
         let got = match try_fields(&written) {
-            Ok(got) => got,
+            Ok(got) => csharp_part(got),
             Err(e) => {
                 bad.push(format!("строка {line}: {e}"));
                 continue;
@@ -158,7 +167,9 @@ fn the_written_file_looks_like_csharp_pretty_json() {
         "  \"AutoSyncSkipIds\": null,",
         "  \"AutoExportSince\": null,",
         "  \"LastSearch\": null,",
-        "  \"StatusOnMove\": null",
+        "  \"StatusOnMove\": null,",
+        "  \"KnowledgeOpenTickets\": true,",
+        "  \"KnowledgeGitPush\": true",
         "    \"Закрыта\",",
     ] {
         assert!(text.lines().any(|l| l == line), "нет строки «{line}»:\n{text}");
@@ -184,7 +195,7 @@ fn reading_each_csharp_file_gives_the_same_values_and_nothing_is_lost_on_writing
         if known(&read) != known(&want) {
             bad.push(format!("строка {line}: прочитано\n   {}\n   ожидалось\n   {}", known(&read), known(&want)));
         }
-        let (back, orig) = (try_fields(&settings_json(&read)), fields(&expected));
+        let (back, orig) = (try_fields(&settings_json(&read)).map(csharp_part), fields(&expected));
         if back.as_ref().map(|b| names(b) != CS_ORDER || *b != orig) != Ok(false) {
             bad.push(format!("строка {line}: после чтения и записи файл другой:\n   {back:?}\n   {orig:?}"));
         }
@@ -218,7 +229,7 @@ fn a_csharp_file_loaded_and_saved_keeps_every_field_and_the_unknown_ones() {
         ",\n  \"FutureThing\": {\"a\": [1, 2, {\"b\": null}], \"я\": \"№\"}\n}",
         1,
     );
-    let saved = fields(&load_and_save(&dir, &file));
+    let saved = csharp_part(fields(&load_and_save(&dir, &file)));
     let orig = fields(&golden);
     // известные — на своих местах и в порядке C#, значения те же; незнакомые — после последнего поля C#
     assert_eq!(names(&saved)[..25], CS_ORDER, "порядок известных полей: {:?}", names(&saved));
@@ -269,7 +280,7 @@ fn a_missing_file_gives_defaults_and_a_defaults_file() {
     let written =
         fields(&fs::read_to_string(dir.join("settings.json")).expect("C# при отсутствии файла пишет файл с настройками по умолчанию"));
     let defaults = fields(&golden().into_iter().find(|(i, p, _, _)| i == "{}" && p.is_empty()).unwrap().2);
-    assert_eq!(written, defaults, "файл по умолчанию — как у C#");
+    assert_eq!(csharp_part(written), defaults, "файл по умолчанию — как у C#, и свои поля после его полей");
     fs::remove_dir_all(&dir).unwrap();
 }
 

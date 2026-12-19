@@ -19,6 +19,7 @@ pub mod hotkey;
 pub mod intraservice;
 pub mod journal;
 pub mod keys;
+pub mod knowledge;
 pub mod link;
 pub mod metrics;
 pub mod notify;
