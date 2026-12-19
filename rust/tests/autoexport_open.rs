@@ -530,6 +530,18 @@ fn a_server_that_stops_answering_stops_the_card_reads() {
 }
 
 #[test]
+fn a_ticket_that_fails_inside_the_export_fails_the_part() {
+    // строка известна (чтения карточки заходом нет), а выгрузка сама не прочитала заявку: файл не стал свежим — «не удалось»
+    let mut broken = T::new(4);
+    broken.card_fails = 503;
+    let env = Env::new("rowfail", vec![broken]);
+    let mut ax = env.export();
+    assert_eq!(env.tail(&mut ax, &env.work(&[card(4, Status::InProgress)], &[4])), OPEN_FAILED);
+    let log = env.log();
+    assert!(log.iter().any(|l| l.contains("не выгружена #4")), "в errors.log — какая заявка не выгружена: {log:?}");
+}
+
+#[test]
 fn an_export_error_is_reported_the_same_way() {
     // решение 4: ошибка выгрузки (папку базы не создать: на её месте файл) — та же часть «открытые: не удалось», запись в логе
     let env = Env::new("exportfail", vec![T::new(1)]);

@@ -209,7 +209,10 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   the data dir inside or equal to the KB folder → never pushed (settings.json), logged. Tray tail («открытых обновлено N» / «открытые свежие» /
   «открытых нет», «в GitHub ✓» / «GitHub: не отправлено — …»; `pass_line` joins it to the closed line); open-part and
   git errors logged once per distinct text. Settings window: two CheckBoxes + notes in the knowledge-base part
-  (`tests/settings_knowledge.rs`); `examples/shot.rs` writes `settings-full.png` (the whole window).
+  (`tests/settings_knowledge.rs`); `examples/shot.rs` writes `settings-full.png` (the whole window). App level:
+  `tests/open_app.rs` (an open card → its file, OPEN.md, the tray line), `tests/settings_knowledge_midpass.rs` and
+  `tests/settings_knowledge_midpush.rs` (a switch changed mid-pass stops the running pass: no mark back, no push).
+  `tests/settings_apply.rs` checks C#'s `ApplySettings` with the two Rust-only switches off.
 - Not verified here: git on Windows (Credential Manager prompts, `CREATE_NO_WINDOW`), the real user repo.
 
 ## Notes and gotchas

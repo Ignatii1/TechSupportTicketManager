@@ -554,6 +554,32 @@ fn g5_rev_list_that_does_not_answer_is_a_failure_never_nothing() {
 
 // ---- Финальная проверка ведущего (1.1.0) ----
 
+#[cfg(unix)]
+#[test]
+fn a_fetch_that_hangs_after_a_rejected_push_is_killed_by_the_time_limit() {
+    // fetch — сетевой шаг: висит (нет сети, ждёт вход) — убит по сроку, заход не держит очередь вечно
+    let rig = Rig::new("fetchhang");
+    rig.someone_pushed("kb/theirs.md", "чужая\n");
+    fs::write(rig.kb.join("mine.md"), "моя\n").unwrap();
+    let git_ = Git { program: wrapper_git(&rig.root, "fetch", "exec sleep 30"), timeout: Duration::from_secs(1) };
+    let started = Instant::now();
+    let text = failed_text(git_.sync(&rig.kb, "msg", true));
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    assert!(text.contains("не ответил"), "{text:?}");
+}
+
+#[test]
+fn a_local_branch_named_otherwise_pushes_to_its_own_server_branch() {
+    // локальная `kb` следит за `origin/main`: push идёт в main, а не создаёт на сервере ветку kb
+    let rig = Rig::new("othername");
+    git(&rig.work, &["checkout", "-q", "-b", "kb", "--track", "origin/main"]);
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    assert_eq!(rig.sync("msg"), GitOutcome::Pushed { commits: 1 });
+    assert_eq!(rig.remote_file("kb/new.md"), "новая", "ушло в main");
+    let branches = git(&rig.remote, &["branch", "--list"]);
+    assert!(!branches.contains("kb"), "ветка kb на сервере не появилась: {branches:?}");
+}
+
 #[test]
 fn an_upstream_without_its_remote_is_named_as_missing() {
     // настроена только ветка на сервере (merge), а remote нет — та же подсказка, а не push в пустоту
