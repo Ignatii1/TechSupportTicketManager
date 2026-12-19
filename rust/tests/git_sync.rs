@@ -86,7 +86,7 @@ impl Rig {
     }
 
     fn sync(&self, message: &str) -> GitOutcome {
-        Git::default().sync(&self.kb, message)
+        Git::default().sync(&self.kb, message, true)
     }
 }
 
@@ -111,7 +111,7 @@ fn folder_outside_a_repository_is_not_repo_and_gets_no_dot_git() {
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("a.md"), "x").unwrap();
-    let outcome = Git::default().sync(&root, "msg");
+    let outcome = Git::default().sync(&root, "msg", true);
     let has_git = root.join(".git").exists();
     let _ = fs::remove_dir_all(&root);
     assert_eq!(outcome, GitOutcome::NotRepo, "папка не в git — ничего не делаем");
@@ -121,7 +121,7 @@ fn folder_outside_a_repository_is_not_repo_and_gets_no_dot_git() {
 #[test]
 fn missing_folder_is_not_repo() {
     let missing = std::env::temp_dir().join(format!("tb-git-missing-{}", std::process::id())).join("kb");
-    assert_eq!(Git::default().sync(&missing, "msg"), GitOutcome::NotRepo, "нет папки — не репозиторий");
+    assert_eq!(Git::default().sync(&missing, "msg", true), GitOutcome::NotRepo, "нет папки — не репозиторий");
     assert!(!missing.exists(), "папку никто не создаёт");
 }
 
@@ -221,22 +221,16 @@ fn pushed_counts_the_left_over_commit_and_the_new_one() {
 // 4. Сервер ушёл вперёд.
 
 #[test]
-fn rejected_push_is_rebased_with_autostash_and_pushed_again_without_force() {
+fn rejected_push_is_rebased_and_pushed_again_without_force() {
     let rig = Rig::new("rebase");
     rig.someone_pushed("kb/theirs.md", "чужая\n");
     fs::write(rig.kb.join("mine.md"), "моя\n").unwrap();
-    fs::write(rig.work.join("outside.txt"), "правка вне базы\n").unwrap(); // без autostash pull --rebase откажет
     let outcome = rig.sync("msg");
     assert!(matches!(outcome, GitOutcome::Pushed { .. }), "после pull --rebase отправлено: {outcome:?}");
     assert_eq!(rig.remote_count(), 3, "init + чужой + наш, чужой не потерян");
     assert_eq!(rig.remote_file("kb/theirs.md"), "чужая");
     assert_eq!(rig.remote_file("kb/mine.md"), "моя");
     assert_eq!(git(&rig.remote, &["rev-list", "--merges", "--count", "main"]), "0", "история линейная (rebase)");
-    assert_eq!(
-        fs::read_to_string(rig.work.join("outside.txt")).unwrap(),
-        "правка вне базы\n",
-        "несохранённая правка вне базы вернулась после autostash"
-    );
 }
 
 #[test]
@@ -274,7 +268,7 @@ fn missing_git_program_is_reported_in_russian() {
     let rig = Rig::new("nogit");
     fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
     let git = Git { program: rig.root.join("no-such-git"), timeout: Duration::from_secs(5) };
-    let text = failed_text(git.sync(&rig.kb, "msg"));
+    let text = failed_text(git.sync(&rig.kb, "msg", true));
     assert!(text.starts_with("git не найден"), "ждали «git не найден …», получили {text:?}");
 }
 
@@ -294,7 +288,7 @@ fn git_that_runs_longer_than_the_timeout_is_killed_and_reported() {
     let program = fake_git(&rig.root, "exec sleep 30");
     let git = Git { program, timeout: Duration::from_secs(1) };
     let started = Instant::now();
-    let outcome = git.sync(&rig.kb, "msg");
+    let outcome = git.sync(&rig.kb, "msg", true);
     assert!(started.elapsed() < Duration::from_secs(10), "ждать 30 с нельзя: {:?}", started.elapsed());
     let text = failed_text(outcome);
     assert!(text.contains("git") && text.contains('1'), "«git не ответил за 1 с»: {text:?}");
@@ -310,7 +304,7 @@ fn every_git_process_gets_no_prompt_english_messages_and_null_stdin() {
         log.display()
     );
     let git = Git { program: fake_git(&rig.root, &body), timeout: Duration::from_secs(5) };
-    let _ = git.sync(&rig.kb, "msg");
+    let _ = git.sync(&rig.kb, "msg", true);
     let text = fs::read_to_string(&log).unwrap_or_default();
     assert!(text.contains("ARGS="), "git вообще был запущен: {text:?}");
     let runs = text.matches("ARGS=").count();
@@ -337,4 +331,181 @@ fn credentials_user_and_password_in_the_url_never_reach_the_failure_text() {
 #[test]
 fn credentials_token_only_in_the_url_never_reach_the_failure_text() {
     push_failure_with_remote_url("cred2", "https://s3cret-token2@127.0.0.1:9/x.git", "s3cret-token2");
+}
+
+// ---- Раунд 1.1.0, исправления по ревью (карта F-git) ----
+
+impl Rig {
+    fn sync_with(&self, dir: &Path, subfolder_ok: bool) -> GitOutcome {
+        Git::default().sync(dir, "msg", subfolder_ok)
+    }
+
+    fn local_count(&self) -> String {
+        git(&self.work, &["rev-list", "--count", "HEAD"])
+    }
+}
+
+/// Поддельный git: на команду `sub` делает `body`, остальное отдаёт настоящему git.
+#[cfg(unix)]
+fn wrapper_git(dir: &Path, sub: &str, body: &str) -> PathBuf {
+    fake_git(dir, &format!("if [ \"$1\" = {sub} ]; then\n{body}\nfi\nexec git \"$@\""))
+}
+
+// G1. Папка базы — подпапка репозитория, а настройка этого не разрешает.
+
+#[test]
+fn g1_subfolder_is_not_repo_when_the_setting_does_not_allow_it_and_nothing_is_committed() {
+    let rig = Rig::new("g1sub");
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    assert_eq!(rig.sync_with(&rig.kb, false), GitOutcome::NotRepo, "подпапка чужого репозитория — не наш репозиторий");
+    assert_eq!(rig.local_count(), "1", "ничего не закоммичено");
+    assert!(git(&rig.work, &["status", "--porcelain"]).contains("kb/"), "файл остался неотслеживаемым");
+}
+
+#[test]
+fn g1_repository_top_level_works_when_the_setting_does_not_allow_subfolders() {
+    let rig = Rig::new("g1top");
+    fs::write(rig.work.join("top.md"), "верхняя\n").unwrap();
+    assert_eq!(rig.sync_with(&rig.work, false), GitOutcome::Pushed { commits: 1 });
+    assert_eq!(rig.remote_file("top.md"), "верхняя");
+}
+
+// G2. Не отправляем чужие неотправленные коммиты.
+
+#[test]
+fn g2_own_unpushed_commit_outside_the_folder_blocks_the_push() {
+    let rig = Rig::new("g2own");
+    fs::write(rig.work.join("outside.txt"), "личная правка\n").unwrap();
+    git(&rig.work, &["commit", "-q", "-am", "личный коммит"]);
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    let text = failed_text(rig.sync("msg"));
+    assert!(text.contains("вне папки базы"), "объясняем, почему не отправили: {text:?}");
+    assert_eq!(rig.remote_count(), 1, "личный коммит на сервер не попал");
+    assert_eq!(rig.remote_file("outside.txt"), "вне базы");
+}
+
+#[test]
+fn g2_own_unpushed_commit_outside_the_folder_blocks_the_push_even_with_nothing_new() {
+    let rig = Rig::new("g2idle");
+    fs::write(rig.work.join("outside.txt"), "личная правка\n").unwrap();
+    git(&rig.work, &["commit", "-q", "-am", "личный коммит"]);
+    let text = failed_text(rig.sync("msg"));
+    assert!(text.contains("вне папки базы"), "{text:?}");
+    assert_eq!(rig.remote_count(), 1);
+}
+
+#[test]
+fn g2_push_default_matching_does_not_push_other_branches() {
+    let rig = Rig::new("g2match");
+    git(&rig.work, &["checkout", "-q", "-b", "side"]);
+    git(&rig.work, &["push", "-q", "-u", "origin", "side"]);
+    fs::write(rig.work.join("outside.txt"), "в другой ветке\n").unwrap();
+    git(&rig.work, &["commit", "-q", "-am", "в side"]);
+    git(&rig.work, &["checkout", "-q", "main"]);
+    git(&rig.work, &["config", "push.default", "matching"]);
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    assert_eq!(rig.sync("msg"), GitOutcome::Pushed { commits: 1 });
+    assert_eq!(rig.remote_file("kb/new.md"), "новая");
+    assert_eq!(git(&rig.remote, &["rev-list", "--count", "side"]), "1", "ветка side не отправлена");
+}
+
+// G3. Сервер новее, а в репозитории есть чужие несохранённые правки.
+
+#[test]
+fn g3_rejected_push_with_a_modified_file_outside_is_not_pulled_and_the_file_is_untouched() {
+    let rig = Rig::new("g3mod");
+    rig.someone_pushed("kb/theirs.md", "чужая\n");
+    fs::write(rig.kb.join("mine.md"), "моя\n").unwrap();
+    fs::write(rig.work.join("outside.txt"), "правка вне базы\n").unwrap();
+    let text = failed_text(rig.sync("msg"));
+    assert!(text.contains("несохранённые правки"), "{text:?}");
+    assert_eq!(git(&rig.work, &["stash", "list"]), "", "stash не создаётся");
+    // без `git()`: он обрезает края, а пробел в начале строки статуса — смысловой (« M» — изменён, не в индексе)
+    let out = Command::new("git").args(["status", "--porcelain"]).current_dir(&rig.work).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), " M outside.txt\n", "файл как был");
+    assert_eq!(fs::read_to_string(rig.work.join("outside.txt")).unwrap(), "правка вне базы\n");
+    assert!(!rig.kb.join("theirs.md").exists(), "pull не делали");
+    assert_eq!(rig.remote_count(), 2, "наш коммит на сервер не ушёл");
+}
+
+#[test]
+fn g3_rejected_push_with_a_staged_file_outside_is_not_pulled_and_stays_staged() {
+    let rig = Rig::new("g3staged");
+    rig.someone_pushed("kb/theirs.md", "чужая\n");
+    fs::write(rig.kb.join("mine.md"), "моя\n").unwrap();
+    fs::write(rig.work.join("staged.txt"), "в индексе\n").unwrap();
+    git(&rig.work, &["add", "staged.txt"]);
+    let text = failed_text(rig.sync("msg"));
+    assert!(text.contains("несохранённые правки"), "{text:?}");
+    assert_eq!(git(&rig.work, &["stash", "list"]), "");
+    assert_eq!(git(&rig.work, &["status", "--porcelain"]), "M  staged.txt", "остался в индексе");
+    assert!(!rig.kb.join("theirs.md").exists(), "pull не делали");
+}
+
+#[test]
+fn g3_an_untracked_file_outside_does_not_block_the_pull_and_stays() {
+    // `pull --rebase` неотслеживаемые файлы не трогает: в хранилище Obsidian их бывает много, отправку они не держат
+    let rig = Rig::new("g3untracked");
+    rig.someone_pushed("kb/theirs.md", "чужая\n");
+    fs::write(rig.kb.join("mine.md"), "моя\n").unwrap();
+    fs::write(rig.work.join("draft.txt"), "черновик вне базы\n").unwrap();
+    assert!(matches!(rig.sync("msg"), GitOutcome::Pushed { .. }), "неотслеживаемый файл вне базы — не помеха");
+    assert!(rig.kb.join("theirs.md").exists(), "pull сделан");
+    assert_eq!(fs::read_to_string(rig.work.join("draft.txt")).unwrap(), "черновик вне базы\n", "файл на месте, как был");
+    assert_eq!(rig.remote_count(), 3, "чужой и наш коммиты на сервере");
+}
+
+// G4. Pull упал без конфликта.
+
+#[cfg(unix)]
+#[test]
+fn g4_pull_failing_without_a_conflict_is_reported_as_git_pull_failure() {
+    let rig = Rig::new("g4net");
+    rig.someone_pushed("kb/theirs.md", "чужая\n");
+    fs::write(rig.kb.join("mine.md"), "моя\n").unwrap();
+    let program = wrapper_git(&rig.root, "pull", "echo 'fatal: simulated network failure' >&2\nexit 1");
+    let git_ = Git { program, timeout: Duration::from_secs(20) };
+    let text = failed_text(git_.sync(&rig.kb, "msg", true));
+    assert!(text.starts_with("git pull:"), "ждали «git pull: …», получили {text:?}");
+    assert!(text.contains("simulated network failure"), "{text:?}");
+    let gitdir = rig.work.join(".git");
+    assert!(!gitdir.join("rebase-merge").exists() && !gitdir.join("rebase-apply").exists());
+    assert_eq!(rig.local_count(), "2", "наш коммит на месте");
+}
+
+// G5. «Нечего отправлять» не прячет то, что отправлять некуда или git не ответил.
+
+#[test]
+fn g5_no_upstream_with_nothing_new_is_still_a_failure_on_every_pass() {
+    let rig = Rig::new("g5noup");
+    git(&rig.work, &["checkout", "-q", "-b", "feature"]);
+    for pass in 1..=2 {
+        let text = failed_text(rig.sync("msg"));
+        assert!(text.contains("upstream"), "проход {pass}: {text:?}");
+        assert!(text.contains("feature"), "проход {pass}: текст называет ветку: {text:?}");
+    }
+}
+
+#[test]
+fn g5_detached_head_with_a_change_is_a_failure_and_nothing_is_committed() {
+    let rig = Rig::new("g5detached");
+    git(&rig.work, &["checkout", "-q", "--detach"]);
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    let text = failed_text(rig.sync("msg"));
+    assert!(text.contains("detached HEAD"), "{text:?}");
+    assert_eq!(rig.local_count(), "1", "коммит на оторванной HEAD не создан");
+    assert!(git(&rig.work, &["status", "--porcelain"]).contains("kb/"), "файл остался неотслеживаемым");
+}
+
+#[cfg(unix)]
+#[test]
+fn g5_rev_list_that_does_not_answer_is_a_failure_never_nothing() {
+    let rig = Rig::new("g5revlist");
+    let program = wrapper_git(&rig.root, "rev-list", "exec sleep 30");
+    let git_ = Git { program, timeout: Duration::from_secs(1) };
+    let started = Instant::now();
+    let outcome = git_.sync(&rig.kb, "msg", true);
+    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+    let text = failed_text(outcome);
+    assert!(text.contains("git") && text.contains('1'), "{text:?}");
 }

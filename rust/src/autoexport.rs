@@ -409,7 +409,7 @@ impl AutoExport {
         // ошибка открытой части отправку не отменяет: в папке могло измениться и другое
         if self.settings.knowledge_git_push {
             let message = format!("TicketBoard: база знаний {}", now.format("%d.%m.%Y %H:%M"));
-            match self.git.sync(&dir, &message) {
+            match self.git.sync(&dir, &message, true) {
                 GitOutcome::Pushed { .. } | GitOutcome::Nothing => {
                     self.last_git_error.clear();
                     parts.push("в GitHub ✓".into());
