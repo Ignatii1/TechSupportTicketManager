@@ -20,8 +20,9 @@ C# exe in the same folder; full releases `v1.*` from `rust.yml`; the user's reas
 C# 0.26.1 does **without the writes to Intraservice and the Claude relay**; their settings stay in `settings.json`
 untouched. **The C# app (`TicketBoard/`) is frozen at v0.26.1 and stays the oracle**: no new features there; a change to a
 rule the two share keeps the C# behaviour rule by rule, and its answers come from the parity tables and SelfCheck. The
-Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every field kept) and the knowledge base's files
-(the C# export's layout) only while it holds the single-instance mutex (held → it exits quietly; a broken
+Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every field kept, plus its own fields after them)
+and the knowledge base's files (the C# export's layout; since 1.1.0 also the board's open tickets and `OPEN.md`, and a
+`git commit` + `git push` of that folder by the user's own git — `docs/map/rust.md` § 1.1.0) only while it holds the single-instance mutex (held → it exits quietly; a broken
 `tickets.json` is set aside, an unreadable one is a message and an exit — as C#), and never writes Intraservice
 (`docs/map/rust.md`, `rust/README.md`). **One app at a time**: both apps share the files in turn, never at once.
 
@@ -42,7 +43,8 @@ Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every fi
 
 - **No API key, ever**: the user has claude.ai Pro only. Nothing here may call a model API or need a key.
 - Intraservice is written only by the two switches above. The Rust app doesn't write it at all, and writes
-  nothing anywhere while read-only.
+  nothing anywhere while read-only. Its one outward write is the knowledge-base folder's `git push` (`KnowledgeGitPush`):
+  only that folder's files, never `--force`, the password stays with git.
 - Credentials: the password stays DPAPI-encrypted; anything that can carry server text, a header or a URL goes through
   `Redact` / `redact` before it reaches a message, a log or a file. Contacts are never exported.
 - Committed samples are anonymized: no real logins, passwords, names or server addresses.

@@ -174,6 +174,35 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   hovered. `tests/shown_again.rs` — the tray path and the taskbar path for each window (`repaint::on_event` with winit
   events). On a Slint upgrade check `winit_030` still has `on_winit_window_event`.
 
+## 1.1.0: the knowledge base by itself — open tickets, OPEN.md, git push (`src/knowledge.rs`, `src/git.rs`, `AutoExport::open_pass`)
+
+- Rules (`src/knowledge.rs`, `tests/knowledge_open.rs`): `open_cards(&Board)` — cards not in «Готово» with an
+  Intraservice number, board order; `open_index(cards, path_of)` — the text of `OPEN.md` (golden
+  `tests/golden/open.md`): a section per column (all three, empty too), a line per ticket — number and title (requester
+  text: `export::escape` + `[`/`]` escaped) linking to its file (`<path>` destination), priority, unread comments; no
+  time in it, so an unchanged board doesn't make a commit every pass.
+- Settings `KnowledgeOpenTickets`, `KnowledgeGitPush` (`settings/mod.rs` `OURS`): Rust-only, written right after
+  C#'s 25 fields; absent, null or not a bool = **on**; C# reads past them and drops them on its own save (then on again).
+  `tests/settings_write.rs` compares the C# part (`csharp_part`) and requires ours in that place.
+- git (`src/git.rs`, `tests/git_sync.rs` — real git in temp dirs, a bare repo as the server): `Git::sync(dir, message)`
+  → `NotRepo` / `Nothing` / `Pushed { commits }` / `Failed(text)`. `status --porcelain -- .`, `add -A -- .`,
+  `commit -m … -- .` from the KB folder (only its paths; other staged work stays), push when ahead of `@{u}`; rejected →
+  `pull --rebase --autostash` and push once more; a failed pull → `rebase --abort` and the «server has its own changes»
+  text; no upstream (and a new commit) → the `git push -u` hint; never `--force`. Every process: `GIT_TERMINAL_PROMPT=0`,
+  `LC_ALL=C`, null stdin, `CREATE_NO_WINDOW` on Windows, `timeout` (120 s) then killed; `scheme://userinfo@` in git's
+  output → `scheme://***@`. Ceilings (ponytail): other steps' failures are git's English first line; a pull failing for
+  a network reason gets the conflict text.
+- The pass (`AutoExport::open_pass`, `tests/autoexport_open.rs`): after the closed `pass`, on the same worker thread.
+  `open_can_run` = (open || push) and minutes > 0, a client, a writable board; `any_can_run` = closed or that — the
+  timer, `auto_export_now` and `export_can_run` use it. Open part: rows from `OpenWork.rows` (the window's
+  `State.known_rows`, filled in `auto_synced` from the «my open» list and re-read tasks), else `get_task` (≤ `BUDGET`
+  per pass); `export_rows` (`listens: false`); `OPEN.md` written atomically only when its text differs (`path_of` =
+  `file_in_base` Present/Stale). Then git if push is on. Tray tail («открытых обновлено N» / «открытые свежие» /
+  «открытых нет», «в GitHub ✓» / «GitHub: не отправлено — …»; `pass_line` joins it to the closed line); open-part and
+  git errors logged once per distinct text. Settings window: two CheckBoxes + notes in the knowledge-base part
+  (`tests/settings_knowledge.rs`); `examples/shot.rs` writes `settings-full.png` (the whole window).
+- Not verified here: git on Windows (Credential Manager prompts, `CREATE_NO_WINDOW`), the real user repo.
+
 ## Notes and gotchas
 
 - **Keys under the Russian layout** (0.9.1, `src/keys.rs`, `tests/keys.rs`): Slint matches Ctrl+V/C/X/A/Z/Y by the key's

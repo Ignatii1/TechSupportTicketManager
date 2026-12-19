@@ -89,6 +89,10 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   `tests/capture.rs`, `tests/finder_rows.rs`, `tests/finder_copy.rs`.
 - С 1.0.1: значок exe — `ui/app.ico` (тот же, что у C#); `src/winres.rs` делает из него `.res`, как `rc.exe`, `build.rs`
   отдаёт его компоновщику MSVC. Проверка — `tests/winres.rs` (golden `tests/golden/app.res` от `llvm-rc`).
+- С 1.1.0: база знаний сама — `src/knowledge.rs` (какие карточки открыты, текст `OPEN.md`), `src/git.rs` (commit и push
+  папки базы git'ом пользователя), `AutoExport::open_pass` в `src/autoexport.rs` (открытые — в базу, `OPEN.md`, git после
+  каждого захода); выключатели `KnowledgeOpenTickets`, `KnowledgeGitPush` (включены по умолчанию). Проверки —
+  `tests/knowledge_open.rs`, `tests/git_sync.rs`, `tests/autoexport_open.rs`, `tests/settings_knowledge.rs`.
 - С 1.0.2: `src/app/repaint.rs` — кадр целиком: `Epoch::bump` (`repaint-epoch` + 1) при показе окна нашим путём и
   фильтр событий winit (`slint::winit_030`) — после каждого `Resized`, чтобы окно, развёрнутое из панели задач, не
   оставалось пустым. Проверка — `tests/shown_again.rs`.

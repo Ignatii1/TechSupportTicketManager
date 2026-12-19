@@ -306,8 +306,10 @@ impl Env {
         } else {
             ""
         };
+        // свои выключатели 1.1.0 (открытые в базу, git) — выключены: здесь сверяется `ApplySettings` C#, у которого их нет;
+        // заход по открытым проверяют tests/autoexport_open.rs и tests/settings_knowledge.rs
         let settings = format!(
-            r#"{{"AutoSyncMinutes":{},"IntraserviceBaseUrl":"{url}","IntraserviceLogin":"me","IntraservicePasswordProtected":"AQAA"{export}{skip}{mark}{last}}}"#,
+            r#"{{"AutoSyncMinutes":{},"IntraserviceBaseUrl":"{url}","IntraserviceLogin":"me","IntraservicePasswordProtected":"AQAA","KnowledgeOpenTickets":false,"KnowledgeGitPush":false{export}{skip}{mark}{last}}}"#,
             o.minutes.unwrap_or(5)
         );
         fs::write(dir.join("settings.json"), settings).unwrap();
