@@ -2,12 +2,15 @@
 //! Сам заход — `export::pass::run_pass`, правила — `export::closed`; окно только зовёт `AutoExport::pass` в потоке и показывает
 //! строку итога в подсказке трея (`app.rs`).
 
+use crate::export::ask::{Place, file_in_base};
 use crate::export::closed::{BUDGET, ExportFailures, ExportMark, ExportReach, ExportScope, due, mark_serves, took};
 use crate::export::files::ignore_temps_in_git;
 use crate::export::pass::run_pass;
-use crate::export::run::Options;
-use crate::intraservice::{Client, Date, User};
+use crate::export::run::{Options, export_rows};
+use crate::git::{Git, GitOutcome};
+use crate::intraservice::{Client, Date, Found, User};
 use crate::journal;
+use crate::knowledge::{self, OPEN_FILE};
 use crate::settings::Settings;
 pub use crate::settings::account_key; // одна функция на всех (`settings/mod.rs`); путь `autoexport::` остаётся для вызывающих
 use chrono::DateTime;
@@ -130,6 +133,11 @@ pub struct AutoExport {
     last_error: String,
     /// Ошибки .gitignore, что лог уже знает (`_gitignoreLogged`), в нижнем регистре.
     gitignore_logged: HashSet<String>,
+    /// Свой git (шов проверок) и его прежняя ошибка — в лог только новая, как `last_error`.
+    git: Git,
+    last_git_error: String,
+    /// То же для открытой части захода.
+    last_open_error: String,
 }
 
 impl AutoExport {
@@ -160,6 +168,9 @@ impl AutoExport {
             me: None,
             last_error: String::new(),
             gitignore_logged: HashSet::new(),
+            git: Git::default(),
+            last_git_error: String::new(),
+            last_open_error: String::new(),
         }
     }
 
@@ -353,5 +364,177 @@ impl AutoExport {
         if let Some(dir) = &self.journal {
             journal::append(dir, text);
         }
+    }
+}
+
+/// Снимок окна для захода: открытые карточки доски и строки, что про них уже знает автообновление
+/// (список «моих открытых» и перечитанные заявки последнего захода) — по ним свежий файл не стоит запроса.
+#[derive(Clone, Debug, Default)]
+pub struct OpenWork {
+    pub cards: Vec<crate::knowledge::OpenCard>,
+    pub rows: Vec<Found>,
+}
+
+const OPEN_FAILED: &str = "открытые: не удалось — подробности в errors.log";
+
+impl AutoExport {
+    /// Открытые/отправка могут идти: (knowledge_open_tickets || knowledge_git_push), автообновление не на нуле, сервер задан,
+    /// доска пишется (journal есть).
+    pub fn open_can_run(&self, has_client: bool) -> bool {
+        (self.settings.knowledge_open_tickets || self.settings.knowledge_git_push)
+            && self.settings.auto_sync_minutes > 0
+            && has_client
+            && self.journal.is_some()
+    }
+
+    /// Заход вообще нужен: закрытые (`can_run`) или `open_can_run`.
+    pub fn any_can_run(&self, has_client: bool) -> bool {
+        self.can_run(has_client) || self.open_can_run(has_client)
+    }
+
+    /// Вторая часть захода, после закрытых: открытые с доски — в базу, OPEN.md, затем git. Хвост строки трея (части через «, »)
+    /// или None (ничего не включено, нельзя, остановили).
+    pub fn open_pass(&mut self, client: &Client, work: &OpenWork, now: Date, stop: &AtomicBool, options: &Options) -> Option<String> {
+        if !self.open_can_run(true) {
+            return None;
+        }
+        let dir = self.settings.knowledge_path(&self.data_dir);
+        let mut parts = Vec::new();
+        if self.settings.knowledge_open_tickets {
+            parts.push(self.open_part(client, work, &dir, stop, options)?);
+        }
+        if stop.load(Ordering::SeqCst) {
+            return None;
+        }
+        // ошибка открытой части отправку не отменяет: в папке могло измениться и другое
+        if self.settings.knowledge_git_push {
+            let message = format!("TicketBoard: база знаний {}", now.format("%d.%m.%Y %H:%M"));
+            match self.git.sync(&dir, &message) {
+                GitOutcome::Pushed { .. } | GitOutcome::Nothing => {
+                    self.last_git_error.clear();
+                    parts.push("в GitHub ✓".into());
+                }
+                GitOutcome::NotRepo => {}
+                GitOutcome::Failed(text) => {
+                    if text != self.last_git_error {
+                        self.log(&format!("Отправка базы в GitHub: {text}"));
+                        self.last_git_error = text;
+                    }
+                    parts.push("GitHub: не отправлено — подробности в errors.log".into());
+                }
+            }
+        }
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
+    /// Открытая часть: текст для трея или None, если остановили.
+    fn open_part(&mut self, client: &Client, work: &OpenWork, dir: &Path, stop: &AtomicBool, options: &Options) -> Option<String> {
+        let settings = self.settings.clone();
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            return self.open_failed(format!("{}: {e}", dir.display()), stop);
+        }
+        self.keep_temp_files_out_of_git(dir);
+        if stop.load(Ordering::SeqCst) {
+            return None;
+        }
+        let me = match &self.me {
+            Some(me) => me.clone(),
+            None => match client.get_current_user() {
+                Ok(me) => self.me.insert(me).clone(),
+                Err(e) => return self.open_failed(e, stop),
+            },
+        };
+        if stop.load(Ordering::SeqCst) {
+            return None;
+        }
+        // ponytail: автообновление (`recheck_queue`) со временем заполняет известные строки, так что чтение карточек (до 30 за заход) —
+        // запасной путь; потолок — больше 30 чужих карточек доски без строки читались бы в том же порядке каждым заходом
+        let mut rows = Vec::new();
+        let mut first_error = String::new();
+        let mut reads = 0;
+        for c in &work.cards {
+            if let Some(row) = work.rows.iter().find(|r| r.id == c.id) {
+                rows.push(row.clone());
+            } else if reads < BUDGET {
+                reads += 1;
+                let read = client.get_task(c.id);
+                if stop.load(Ordering::SeqCst) {
+                    return None;
+                }
+                match read {
+                    Ok(task) => rows.push(crate::export::row_of(&task)),
+                    Err(e) if first_error.is_empty() => first_error = e,
+                    Err(_) => {}
+                }
+            }
+        }
+        let mut exported = 0;
+        if !rows.is_empty() {
+            let context =
+                crate::export::Context { me: Some(me), closed: settings.closed_names(), attachments: settings.knowledge_attachments };
+            let url = |id: i32| settings.ticket_url(id);
+            let options = Options { listens: false, ..options.clone() };
+            let result = export_rows(client, &rows, dir, &url, &context, &|_| {}, stop, &options);
+            if stop.load(Ordering::SeqCst) {
+                return None;
+            }
+            exported = result.created + result.updated;
+            if first_error.is_empty() {
+                first_error = if !result.error.is_empty() { result.error } else { result.first_error };
+            }
+        }
+        // OPEN.md — после выгрузки: ссылка только там, где файл заявки лежит
+        let path_of = |id: i32| {
+            let row = rows.iter().find(|r| r.id == id)?;
+            let (path, place) = file_in_base(dir, row);
+            matches!(place, Place::Present | Place::Stale).then_some(path)
+        };
+        let text = knowledge::open_index(&work.cards, &path_of);
+        let file = dir.join(OPEN_FILE);
+        if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str())
+            && let Err(e) = crate::disk::write_atomic(&file, &text)
+            && first_error.is_empty()
+        {
+            first_error = format!("{}: {e}", file.display());
+        }
+        if !first_error.is_empty() {
+            return self.open_failed(first_error, stop);
+        }
+        self.last_open_error.clear();
+        Some(if work.cards.is_empty() {
+            "открытых нет".into()
+        } else if exported > 0 {
+            format!("открытых обновлено {exported}")
+        } else {
+            "открытые свежие".into()
+        })
+    }
+
+    /// Ошибка открытой части: в лог — только новая; остановленный заход молчит.
+    fn open_failed(&mut self, error: String, stop: &AtomicBool) -> Option<String> {
+        if stop.load(Ordering::SeqCst) {
+            return None;
+        }
+        if error != self.last_open_error {
+            self.log(&format!("Открытые заявки: {error}"));
+            self.last_open_error = error;
+        }
+        Some(OPEN_FAILED.into())
+    }
+
+    /// Шов проверок: свой git (программа, срок). По умолчанию `Git::default()`.
+    pub fn use_git(&mut self, git: Git) {
+        self.git = git;
+    }
+}
+
+/// Строка трея всего захода: закрытые (их строка как есть) и хвост открытых через «, »; закрытых нет — «база знаний: HH:mm,
+/// <хвост>»; нет ничего — None.
+pub fn pass_line(closed: Option<String>, open: Option<String>, at: Date) -> Option<String> {
+    match (closed, open) {
+        (Some(closed), Some(open)) => Some(format!("{closed}, {open}")),
+        (Some(closed), None) => Some(closed),
+        (None, Some(open)) => Some(format!("база знаний: {}, {open}", at.format("%H:%M"))),
+        (None, None) => None,
     }
 }

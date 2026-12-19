@@ -2885,6 +2885,8 @@ export component SettingsWindow inherits Window {
     in-out property <string> password;
     in-out property <string> auto-sync-minutes;
     in-out property <bool> auto-export-closed;
+    in-out property <bool> knowledge-open-tickets;
+    in-out property <bool> knowledge-git-push;
     // «Какие»: 0 — мои закрытые, 1 — все закрытые, 2 — все заявки; «Вложения»: 0 — моих, 1 — всех выгружаемых, 2 — не скачивать
     in-out property <int> reach-index;
     in-out property <int> attachments-index;
@@ -3117,6 +3119,30 @@ export component SettingsWindow inherits Window {
 
                     FieldNote {
                         text: "Скриншоты и документы заявок — при автовыгрузке и выгрузке из «Поиска заявок», в папку files рядом с tickets; файлы от 50 МБ — в files-lfs через Git LFS (в папке хранилища один раз выполните git lfs install). «Моих» — где вы исполнитель, инициатор, участник или наблюдатель. Зеркало (все закрытые, все заявки) качает только ваши, даже со «Всех выгружаемых». Скачанное повторно не качается.";
+                    }
+
+                    // база знаний сама (1.1.0): короткие подписи — CheckBox не переносит строку, подробности — пояснением
+                    VerticalLayout {
+                        padding-top: 12px;
+                        CheckBox {
+                            text: "Открытые заявки с доски — в базу знаний сами";
+                            checked <=> root.knowledge-open-tickets;
+                            toggled => { root.edited(); }
+                        }
+                    }
+                    FieldNote {
+                        text: "Каждым автообновлением: «Входящие», «В работе», «Ждёт ответа». В корне базы — OPEN.md, их список для агента.";
+                    }
+                    VerticalLayout {
+                        padding-top: 8px;
+                        CheckBox {
+                            text: "Отправлять базу в GitHub сами";
+                            checked <=> root.knowledge-git-push;
+                            toggled => { root.edited(); }
+                        }
+                    }
+                    FieldNote {
+                        text: "После захода — git commit и push папки базы, если она в git-репозитории. Пароль GitHub хранит git, не TicketBoard.";
                     }
                 }
             }

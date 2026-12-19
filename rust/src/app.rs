@@ -3,7 +3,7 @@
 //! собираются 600 мс и пишутся разом, как `_saveTimer`. Сеть — в потоках; их ответы идут в очередь (`Message`), окно
 //! забирает их в своём потоке (`deliver`) — состояние доски живёт только там.
 
-use crate::autoexport::{self, AutoExport};
+use crate::autoexport::{self, AutoExport, OpenWork};
 use crate::board::{AgeState, Board, Date, Filter, Priority, Status, Ticket, delete_question, now, one_line, plural};
 use crate::capture::{self, Capture};
 use crate::keys;
@@ -243,6 +243,8 @@ struct State {
     export_options: crate::export::run::Options,
     /// Итог последнего захода — вторая строка подсказки трея.
     export_line: String,
+    /// Что автообновление знает про заявки (список «моих открытых» и перечитанные): по ним открытая часть захода не читает карточки.
+    known_rows: HashMap<i32, intraservice::Found>,
     /// Куда отдать новую подсказку трея: трей создаёт main.rs.
     tray_sink: Option<TraySink>,
     /// Куда отдать новый значок трея (число во «Входящих», перегруз).
@@ -492,6 +494,7 @@ impl App {
             export_busy: Arc::default(),
             export_options: crate::export::run::Options::default(),
             export_line: String::new(),
+            known_rows: HashMap::new(),
             tray_sink: None,
             badge_sink: None,
             journal,
@@ -574,7 +577,7 @@ impl App {
     /// у main.rs — `auto_every`/`auto_tick`; этот шов — для проверок.
     pub fn auto_export_every(&self) -> Option<Duration> {
         let st = self.state.borrow();
-        let can = st.export.lock().unwrap_or_else(|e| e.into_inner()).can_run(st.client.is_ok());
+        let can = st.export.lock().unwrap_or_else(|e| e.into_inner()).any_can_run(st.client.is_ok());
         can.then(|| autoexport::next_pass_in(st.settings.auto_sync_minutes))
     }
 
@@ -587,13 +590,15 @@ impl App {
 
     /// Начать заход автовыгрузки (`auto_export_now`, `auto_tick` после захода автообновления).
     fn start_auto_export(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) -> bool {
-        let (client, export, stop, options, busy) = {
+        let (client, export, stop, options, busy, work) = {
             let st = state.borrow();
             let Ok(client) = st.client.clone() else { return false };
             if st.export_busy.load(Ordering::SeqCst) {
                 return false;
             }
-            (client, st.export.clone(), st.export_stop.clone(), st.export_options.clone(), st.export_busy.clone())
+            let cards = crate::knowledge::open_cards(&st.board);
+            let rows = cards.iter().filter_map(|c| st.known_rows.get(&c.id).cloned()).collect();
+            (client, st.export.clone(), st.export_stop.clone(), st.export_options.clone(), st.export_busy.clone(), OpenWork { cards, rows })
         };
         let began = {
             let st = state.borrow();
@@ -626,8 +631,10 @@ impl App {
                     return;
                 }
             };
-            let _ = started.send(export.can_run(true));
-            let line = export.pass(&client, now(), &stop, &options);
+            let _ = started.send(export.any_can_run(true));
+            let closed = export.pass(&client, now(), &stop, &options);
+            let open = export.open_pass(&client, &work, now(), &stop, &options);
+            let line = autoexport::pass_line(closed, open, now());
             let mark = export.take_unsent();
             drop(export);
             if line.is_some() || mark.is_some() {
@@ -1469,9 +1476,12 @@ fn still_exporting(st: &State, started: &ExportStart) -> bool {
         && autoexport::same_folder(st.settings.knowledge_dir.trim(), &started.folder, &st.data_dir)
 }
 
-/// Автовыгрузка может идти (`ExportCanRun`): включена, автообновление не на нуле, клиент есть, доска пишется.
+/// Автовыгрузка может идти (`ExportCanRun`): включена (закрытые, открытые или отправка в GitHub), автообновление не на нуле, клиент есть, доска пишется.
 fn export_can_run(st: &State) -> bool {
-    st.settings.auto_export_closed && st.settings.auto_sync_minutes > 0 && st.client.is_ok() && st.journal.is_some()
+    (st.settings.auto_export_closed || st.settings.knowledge_open_tickets || st.settings.knowledge_git_push)
+        && st.settings.auto_sync_minutes > 0
+        && st.client.is_ok()
+        && st.journal.is_some()
 }
 
 /// Клиент Интрасервиса из настроек: пароль расшифровывается DPAPI; не настроен или не расшифровался — почему. Ответы,

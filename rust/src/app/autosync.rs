@@ -78,7 +78,7 @@ impl App {
     /// чтения, автовыгрузка выключена) — таймер не нужен.
     pub fn auto_every(&self) -> Option<Duration> {
         let st = self.state.borrow();
-        let export = st.export.lock().unwrap_or_else(|e| e.into_inner()).can_run(st.client.is_ok());
+        let export = st.export.lock().unwrap_or_else(|e| e.into_inner()).any_can_run(st.client.is_ok());
         (can_sync(&st) || export).then(|| autoexport::next_pass_in(st.settings.auto_sync_minutes))
     }
 
@@ -171,6 +171,15 @@ impl App {
         let (applied, note, reread) = {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
+            // строки для открытой части захода автовыгрузки: apply отдаст `fetched` целиком, а они ещё нужны
+            for row in &fetched.mine.rows {
+                st.known_rows.insert(row.id, row.clone());
+            }
+            for (_, task) in &fetched.rechecked {
+                if let Ok(task) = task {
+                    st.known_rows.insert(task.id, crate::export::row_of(task));
+                }
+            }
             let closed = fetched.mine.closed.clone();
             let me = fetched.mine.me.clone(); // «кто я» самого захода: сохранение настроек посреди него память сбросило (`mine.Me`)
             let ctx = Context {

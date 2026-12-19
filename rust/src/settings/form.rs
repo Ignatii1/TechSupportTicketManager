@@ -24,6 +24,8 @@ pub struct Form {
     pub auto_export_closed: bool,
     pub auto_export_reach: ExportReach,
     pub knowledge_attachments: AttachmentScope,
+    pub knowledge_open_tickets: bool,
+    pub knowledge_git_push: bool,
 }
 
 impl Form {
@@ -48,6 +50,8 @@ impl Form {
                 AttachmentScope::Other(_) => AttachmentScope::Mine,
                 a => a,
             },
+            knowledge_open_tickets: s.knowledge_open_tickets,
+            knowledge_git_push: s.knowledge_git_push,
         }
     }
 }
@@ -178,6 +182,8 @@ pub fn apply(s: &Settings, form: &Form, protect: &dyn Fn(&str) -> Result<String,
     n.auto_export_closed = form.auto_export_closed;
     n.auto_export_reach = form.auto_export_reach;
     n.knowledge_attachments = form.knowledge_attachments;
+    n.knowledge_open_tickets = form.knowledge_open_tickets;
+    n.knowledge_git_push = form.knowledge_git_push;
     if !form.password.is_empty() {
         n.password_protected = protect(&form.password)?;
     }

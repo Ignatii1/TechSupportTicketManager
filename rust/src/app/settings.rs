@@ -101,6 +101,8 @@ fn read_form(w: &SettingsWindow) -> Form {
         auto_export_closed: w.get_auto_export_closed(),
         auto_export_reach: reach_of(w.get_reach_index()),
         knowledge_attachments: attachments_of(w.get_attachments_index()),
+        knowledge_open_tickets: w.get_knowledge_open_tickets(),
+        knowledge_git_push: w.get_knowledge_git_push(),
     }
 }
 
@@ -161,6 +163,8 @@ fn fill(w: &SettingsWindow, st: &State) {
     w.set_auto_export_closed(f.auto_export_closed);
     w.set_reach_index(reach_index(f.auto_export_reach));
     w.set_attachments_index(attachments_index(f.knowledge_attachments));
+    w.set_knowledge_open_tickets(f.knowledge_open_tickets);
+    w.set_knowledge_git_push(f.knowledge_git_push);
     let stored = !st.settings.password_protected.is_empty();
     w.set_password_placeholder(if stored { "сохранён — пусто, чтобы не менять" } else { "Пароль" }.into());
     w.set_check_result("".into());

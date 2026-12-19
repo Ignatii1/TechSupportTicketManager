@@ -1,5 +1,5 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -275,6 +275,12 @@ fn main() {
     app.settings.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
     settle();
     save(&settings, tall, &out.join("settings-dark.png"));
+    // всё окно настроек целиком, без прокрутки: нижние разделы (база знаний, 1.1.0) иначе на снимке не видны
+    app.settings.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Light);
+    let full = PhysicalSize::new(560 * 2, 1300 * 2);
+    settings.set_size(full);
+    settle();
+    save(&settings, full, &out.join("settings-full.png"));
 
     // пустая доска: подсказка с клавишей из настроек (второе приложение в другой папке — окна встают в список следом)
     let empty_dir = std::env::temp_dir().join(format!("tb-rs-shot-empty-{}", std::process::id()));

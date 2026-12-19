@@ -1593,7 +1593,7 @@ fn window_env_every(tag: &str, owner: bool, on: bool, minutes: i32, fake: &Fake)
     fs::write(
         dir.join("settings.json"),
         format!(
-            r#"{{"WipLimit": 0, "KnowledgeDir": {out}, "AutoExportClosed": {on}, "AutoSyncMinutes": {minutes}, "IntraserviceBaseUrl": "{}", "IntraserviceLogin": "me", "IntraservicePasswordProtected": "AQAA"}}"#,
+            r#"{{"WipLimit": 0, "KnowledgeDir": {out}, "AutoExportClosed": {on}, "KnowledgeOpenTickets": false, "KnowledgeGitPush": false, "AutoSyncMinutes": {minutes}, "IntraserviceBaseUrl": "{}", "IntraserviceLogin": "me", "IntraservicePasswordProtected": "AQAA"}}"#,
             fake.url
         ),
     )
