@@ -491,16 +491,42 @@ fn the_folder_is_created_and_a_git_folder_gets_tmp_in_its_gitignore() {
 // ---------- 4. ошибки открытой части ----------
 
 #[test]
-fn an_unreadable_card_says_so_once_in_the_log_and_the_tail() {
-    // решение 4: карточку без строки не прочитали — «открытые: не удалось …», в errors.log по разу на одинаковый текст
+fn a_card_the_server_cant_answer_fails_the_part_once_in_the_log() {
+    // решение 4: сервер не отвечает (503 — сбой сервера, не заявки) — «открытые: не удалось …», в errors.log по разу на текст
     let mut broken = T::new(9);
-    broken.card_fails = 404;
+    broken.card_fails = 503;
     let env = Env::new("cardfail", vec![broken]);
     let work = env.work(&[card(9, Status::InProgress)], &[]);
     let mut ax = env.export();
     assert_eq!(env.tail(&mut ax, &work), OPEN_FAILED);
     assert_eq!(env.tail(&mut ax, &work), OPEN_FAILED, "и второй заход");
     assert_eq!(env.log().len(), 1, "одна и та же ошибка — одна запись: {:?}", env.log());
+}
+
+#[test]
+fn a_deleted_ticket_on_the_board_is_not_read_but_the_rest_goes_on() {
+    // заявку удалили на сервере (404 — ошибка самой заявки): остальные выгружаются, в хвосте «не прочитано», лог — раз на заявку
+    let mut gone = T::new(9);
+    gone.card_fails = 404;
+    let env = Env::new("gone", vec![gone, T::new(1)]);
+    let work = env.work(&[card(9, Status::Inbox), card(1, Status::InProgress)], &[]);
+    let mut ax = env.export();
+    assert_eq!(env.tail(&mut ax, &work), "открытых обновлено 1, не прочитано 1 — подробности в errors.log");
+    assert_eq!(env.tail(&mut ax, &work), "открытые свежие, не прочитано 1 — подробности в errors.log", "и дальше");
+    let log = env.log();
+    assert_eq!(log.len(), 1, "про удалённую — одна запись за два захода: {log:?}");
+    assert!(log[0].contains("#9"), "{log:?}");
+}
+
+#[test]
+fn a_server_that_stops_answering_stops_the_card_reads() {
+    // 503 на первой карточке: сервер лежит — остальные карточки не спрашиваем (не 30 запросов в пустоту)
+    let mut down = T::new(1);
+    down.card_fails = 503;
+    let env = Env::new("down", vec![down, T::new(2)]);
+    let mut ax = env.export();
+    assert_eq!(env.tail(&mut ax, &env.work(&[card(1, Status::Inbox), card(2, Status::Inbox)], &[])), OPEN_FAILED);
+    assert_eq!(env.fake.count("/api/task/2?"), 0, "вторую карточку не спрашивали");
 }
 
 #[test]
@@ -519,7 +545,7 @@ fn git_still_runs_after_an_open_part_error() {
     // решение 3–4: ошибка открытой части не отменяет отправку: изменение в папке базы уходит в GitHub
     let rig = Rig::new("after-error");
     let mut broken = T::new(9);
-    broken.card_fails = 404;
+    broken.card_fails = 503;
     let mut env = Env::new("after-error", vec![broken]).in_folder(&rig.kb);
     env.settings.knowledge_git_push = true;
     fs::write(rig.kb.join("seed.md"), "изменённая\n").unwrap();
@@ -560,6 +586,8 @@ impl Rig {
         git(&work, &["checkout", "-q", "-B", "main"]);
         let kb = work.join("kb");
         fs::create_dir_all(&kb).unwrap();
+        // база — подпапка хранилища Obsidian: подпапку TicketBoard отправляет, только когда корень — хранилище
+        fs::create_dir_all(work.join(".obsidian")).unwrap();
         fs::write(kb.join("seed.md"), "одна\n").unwrap();
         git(&work, &["add", "-A"]);
         git(&work, &["commit", "-q", "-m", "init"]);
@@ -689,7 +717,7 @@ fn a_stopped_pass_returns_nothing_and_logs_nothing() {
     // решение 5: остановили (посреди захода — сервер поднимает флаг, когда у него просят карточку 1, у которой строки нет) — None, лога нет, git не идёт
     // для сравнения: тот же заход без остановки сообщает об ошибке карточки
     let mut broken = T::new(1);
-    broken.card_fails = 404;
+    broken.card_fails = 503;
     let rig = Rig::new("stop");
     let control = Env::new("stop-control", vec![broken.clone()]);
     let mut ax = control.export();

@@ -184,20 +184,29 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
 - Settings `KnowledgeOpenTickets`, `KnowledgeGitPush` (`settings/mod.rs` `OURS`): Rust-only, written right after
   C#'s 25 fields; absent, null or not a bool = **on**; C# reads past them and drops them on its own save (then on again).
   `tests/settings_write.rs` compares the C# part (`csharp_part`) and requires ours in that place.
-- git (`src/git.rs`, `tests/git_sync.rs` — real git in temp dirs, a bare repo as the server): `Git::sync(dir, message)`
-  → `NotRepo` / `Nothing` / `Pushed { commits }` / `Failed(text)`. `status --porcelain -- .`, `add -A -- .`,
-  `commit -m … -- .` from the KB folder (only its paths; other staged work stays), push when ahead of `@{u}`; rejected →
-  `pull --rebase --autostash` and push once more; a failed pull → `rebase --abort` and the «server has its own changes»
-  text; no upstream (and a new commit) → the `git push -u` hint; never `--force`. Every process: `GIT_TERMINAL_PROMPT=0`,
-  `LC_ALL=C`, null stdin, `CREATE_NO_WINDOW` on Windows, `timeout` (120 s) then killed; `scheme://userinfo@` in git's
-  output → `scheme://***@`. Ceilings (ponytail): other steps' failures are git's English first line; a pull failing for
-  a network reason gets the conflict text.
+- git (`src/git.rs`, `tests/git_sync.rs` — real git in temp dirs, a bare repo as the server): `Git::sync(dir, message,
+  subfolder_ok)` → `NotRepo` / `Nothing` / `Pushed { commits }` / `Failed(text)`. Which repo: the KB folder is its top
+  level, or — `subfolder_ok` (a folder the user chose) — a subfolder of an **Obsidian vault** (`.obsidian` at the top);
+  else NotRepo (a KB inside a company code repo is never pushed). Branch by `symbolic-ref` (works on a fresh clone of an
+  empty repo; fails = detached HEAD → Failed, no commit). `status --porcelain -- .`, `add -A -- .`, `commit -m … -- .`
+  (only the folder's paths). Upstream from `branch.<b>.remote/merge`; missing → the `git push -u` hint on every pass.
+  Unpushed = `@{u}..HEAD`, or all of `HEAD` when the server branch doesn't exist yet. Guard: `log -z --name-only
+  --no-renames` of those commits — any path outside the folder → Failed, no push (a fetched upstream change isn't «own»;
+  a move from outside shows its deletion). Push `HEAD:<merge>` to `<remote>` only. Rejected → the whole repo must be
+  clean (untracked don't count) → `fetch` + local `rebase @{u}` → push again; a stopped rebase → `--abort` + conflict
+  text, other failures → git's text. Never `--force`, never a stash. Processes: `GIT_TERMINAL_PROMPT=0`, `LC_ALL=C`, null
+  stdin, `CREATE_NO_WINDOW`; **only network steps (push, fetch) have the `timeout`** (120 s, killed) — a killed
+  add/commit/rebase would leave `.git/index.lock` or a half rebase. `scheme://userinfo@` → `scheme://***@`.
 - The pass (`AutoExport::open_pass`, `tests/autoexport_open.rs`): after the closed `pass`, on the same worker thread.
   `open_can_run` = (open || push) and minutes > 0, a client, a writable board; `any_can_run` = closed or that — the
   timer, `auto_export_now` and `export_can_run` use it. Open part: rows from `OpenWork.rows` (the window's
   `State.known_rows`, filled in `auto_synced` from the «my open» list and re-read tasks), else `get_task` (≤ `BUDGET`
-  per pass); `export_rows` (`listens: false`); `OPEN.md` written atomically only when its text differs (`path_of` =
-  `file_in_base` Present/Stale). Then git if push is on. Tray tail («открытых обновлено N» / «открытые свежие» /
+  per pass): a ticket's own error (`closed::of_ticket`: deleted, no access) → «не прочитано N» in the tail, logged once per
+  ticket, the rest goes on; an outage (5xx, network, 401) stops the reads and fails the part. `export_rows`
+  (`listens: false` — only cost: no attachment-volume walk); a failure is a row not in `result.current` (as
+  `run_pass`), never `result.error` (it carries notes). `OPEN.md` written atomically only when its text differs
+  (`path_of` = `file_in_base` Present/Stale). Then git if push is on: `subfolder_ok` = `KnowledgeDir` set by the user;
+  the data dir inside or equal to the KB folder → never pushed (settings.json), logged. Tray tail («открытых обновлено N» / «открытые свежие» /
   «открытых нет», «в GitHub ✓» / «GitHub: не отправлено — …»; `pass_line` joins it to the closed line); open-part and
   git errors logged once per distinct text. Settings window: two CheckBoxes + notes in the knowledge-base part
   (`tests/settings_knowledge.rs`); `examples/shot.rs` writes `settings-full.png` (the whole window).

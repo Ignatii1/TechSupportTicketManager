@@ -21,6 +21,7 @@ pub enum GitOutcome {
 
 pub struct Git {
     pub program: PathBuf,
+    /// Срок сетевых шагов (push, fetch): сеть и вход в GitHub могут не ответить. Локальные шаги — без срока.
     pub timeout: Duration,
 }
 
@@ -37,18 +38,10 @@ struct Run {
     err: String,
 }
 
-/// Сколько коммитов ветка впереди своей серверной.
-enum Ahead {
-    Count(u32),
-    /// У ветки не настроена серверная ветка.
-    NoUpstream,
-    /// git ответил ошибкой по другой причине (текст готов для показа).
-    Other(String),
-}
-
 impl Git {
     /// Изменения в папке `dir` (только её файлы) — коммит с сообщением `message`; ветка впереди — push.
-    /// `subfolder_ok == false`: папка базы обязана быть корнем репозитория, подпапка чужого — не наш репозиторий.
+    /// Папка базы — корень репозитория; подпапка — только при `subfolder_ok` и если корень — хранилище Obsidian
+    /// (`.obsidian`): папка, выбранная внутри чужого репозитория (кода компании), переписку туда не отправляет.
     pub fn sync(&self, dir: &Path, message: &str, subfolder_ok: bool) -> GitOutcome {
         match self.try_sync(dir, message, subfolder_ok) {
             Ok(outcome) => outcome,
@@ -61,132 +54,125 @@ impl Git {
         if !dir.is_dir() {
             return Ok(GitOutcome::NotRepo);
         }
-        let inside = self.run(dir, &["rev-parse", "--is-inside-work-tree"])?;
-        if !inside.ok || inside.out.trim() != "true" {
+        let top = self.run(dir, &["rev-parse", "--show-toplevel"])?;
+        if !top.ok {
             return Ok(GitOutcome::NotRepo);
         }
-        let prefix = self.run(dir, &["rev-parse", "--show-prefix"])?;
-        if !prefix.ok {
-            return Err(format!("git rev-parse: {}", first_line(&prefix)));
-        }
-        let prefix = prefix.out.trim().to_string(); // пусто — папка базы и есть корень репозитория
-        if !subfolder_ok && !prefix.is_empty() {
+        let prefix = self.local(dir, &["rev-parse", "--show-prefix"], "git rev-parse")?.trim().to_string();
+        // пусто — папка базы и есть корень репозитория
+        if !prefix.is_empty() && !(subfolder_ok && Path::new(top.out.trim()).join(".obsidian").is_dir()) {
             return Ok(GitOutcome::NotRepo);
         }
-        let head = self.run(dir, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+        // `symbolic-ref`, а не `rev-parse --abbrev-ref`: у клона пустого репозитория ветка есть, а коммитов ещё нет
+        let head = self.run(dir, &["symbolic-ref", "--short", "-q", "HEAD"])?;
         if !head.ok {
-            return Err(format!("git rev-parse: {}", first_line(&head)));
-        }
-        let branch = head.out.trim().to_string();
-        if branch == "HEAD" {
             return Err("не выбрана ветка (detached HEAD) — выберите ветку в папке базы: git switch <ветка>".to_string());
         }
-        let status = self.run(dir, &["status", "--porcelain", "--", "."])?;
-        if !status.ok {
-            return Err(format!("git status: {}", first_line(&status)));
-        }
-        if !status.out.trim().is_empty() {
-            let add = self.run(dir, &["add", "-A", "--", "."])?;
-            if !add.ok {
-                return Err(format!("git add: {}", first_line(&add)));
-            }
+        let branch = head.out.trim().to_string();
+        if !self.local(dir, &["status", "--porcelain", "--", "."], "git status")?.trim().is_empty() {
+            self.local(dir, &["add", "-A", "--", "."], "git add")?;
             // `-- .` — только файлы папки базы, чужие правки в индексе остаются как были.
-            let commit = self.run(dir, &["commit", "-q", "-m", message, "--", "."])?;
-            if !commit.ok {
-                return Err(format!("git commit: {}", first_line(&commit)));
-            }
+            self.local(dir, &["commit", "-q", "-m", message, "--", "."], "git commit")?;
         }
-        let ahead = match self.ahead(dir)? {
-            Ahead::Count(n) => n,
-            Ahead::NoUpstream => {
-                return Err(format!("у ветки нет ветки на сервере (upstream): один раз git push -u origin {branch}"));
-            }
-            Ahead::Other(text) => return Err(text),
-        };
+        let config = |key: String| self.run(dir, &["config", "--get", &key]).map(|r| r.out.trim().to_string());
+        let (remote, merge) = (config(format!("branch.{branch}.remote"))?, config(format!("branch.{branch}.merge"))?);
+        if remote.is_empty() || merge.is_empty() {
+            return Err(format!("у ветки нет ветки на сервере (upstream): один раз git push -u origin {branch}"));
+        }
+        let ahead = self.ahead(dir)?;
         if ahead == 0 {
             return Ok(GitOutcome::Nothing);
         }
-        let push = self.guarded_push(dir, &prefix, &branch)?;
+        let push = self.guarded_push(dir, &prefix, &remote, &merge)?;
         if push.ok {
             return Ok(GitOutcome::Pushed { commits: ahead });
         }
-        let low = push.err.to_lowercase();
-        if !(low.contains("rejected") || low.contains("non-fast-forward") || low.contains("fetch first")) {
+        if !push.err.contains("rejected") {
             return Err(format!("git push: {}", first_line(&push)));
         }
         // Сервер ушёл вперёд. Чужие несохранённые правки не трогаем (ни stash, ни pull): пусть пользователь сам.
-        // неотслеживаемые не в счёт: `pull --rebase` их не трогает (а заденет — откажет сам, ничего не испортив)
-        let dirty = self.run(dir, &["status", "--porcelain", "--untracked-files=no"])?;
-        if !dirty.out.trim().is_empty() {
+        // Неотслеживаемые не в счёт: rebase их не трогает (а заденет — откажет сам, ничего не испортив).
+        if !self.local(dir, &["status", "--porcelain", "--untracked-files=no"], "git status")?.trim().is_empty() {
             return Err("на сервере новее, а в репозитории есть несохранённые правки вне базы — TicketBoard их не \
                         трогает; отправьте сами: git pull, git push"
                 .to_string());
         }
-        let pull = self.run(dir, &["pull", "-q", "--rebase"])?;
-        if !pull.ok {
+        // подтянуть сервер — fetch (сеть: со сроком) и rebase (локально: без срока — убитый rebase сломал бы репозиторий)
+        self.network(dir, &["fetch", "-q", &remote], "git fetch")?;
+        let rebase = self.run(dir, &["rebase", "-q", "@{u}"])?;
+        if !rebase.ok {
             if !self.rebase_stopped(dir)? {
-                return Err(format!("git pull: {}", first_line(&pull)));
+                return Err(format!("git rebase: {}", first_line(&rebase)));
             }
             let _ = self.run(dir, &["rebase", "--abort"]);
             return Err("на сервере свои правки тех же файлов — git не свёл их сам; разберите в папке базы: git pull".to_string());
         }
-        let commits = match self.ahead(dir)? {
-            Ahead::Count(n) => n,
-            _ => ahead,
-        };
-        let again = self.guarded_push(dir, &prefix, &branch)?;
+        let commits = self.ahead(dir)?;
+        let again = self.guarded_push(dir, &prefix, &remote, &merge)?;
         if again.ok { Ok(GitOutcome::Pushed { commits }) } else { Err(format!("git push: {}", first_line(&again))) }
     }
 
-    /// Push только текущей ветки и только если в неотправленных коммитах нет файлов вне папки базы.
-    /// Неудача «вне папки» — сам `Run` с `ok == false` и пустым stderr быть не может, поэтому отдаём её как `Err`.
-    fn guarded_push(&self, dir: &Path, prefix: &str, branch: &str) -> Result<Run, String> {
-        let diff = self.run(dir, &["diff", "--name-only", "-z", "@{u}..HEAD"])?;
-        if !diff.ok {
-            return Err(format!("git diff: {}", first_line(&diff)));
-        }
-        if diff.out.split('\0').any(|path| !path.is_empty() && !path.starts_with(prefix)) {
+    /// Push только текущей ветки (`HEAD:<её ветка на сервере>`) и только если неотправленные коммиты не трогают файлов вне
+    /// папки базы. Список — по самим коммитам (`log`), а не сравнением деревьев: подтянутое с сервера чужое — не «ваше»;
+    /// `--no-renames` — перенос снаружи внутрь виден как удаление снаружи.
+    fn guarded_push(&self, dir: &Path, prefix: &str, remote: &str, merge: &str) -> Result<Run, String> {
+        let range = self.range(dir)?;
+        let paths = self.local(dir, &["log", "-z", "--format=", "--name-only", "--no-renames", &range], "git log")?;
+        if paths.split(['\0', '\n']).any(|path| !path.is_empty() && !path.starts_with(prefix)) {
             return Err("в ветке есть ваши неотправленные коммиты вне папки базы — TicketBoard их не отправляет; \
                         отправьте сами: git push"
                 .to_string());
         }
-        let config = |key: String| -> Result<String, String> {
-            let run = self.run(dir, &["config", "--get", &key])?;
-            let value = run.out.trim().to_string();
-            if run.ok && !value.is_empty() { Ok(value) } else { Err(format!("git config: нет {key}")) }
-        };
-        let remote = config(format!("branch.{branch}.remote"))?;
-        let merge = config(format!("branch.{branch}.merge"))?;
-        self.run(dir, &["push", "-q", &remote, &format!("HEAD:{merge}")])
+        self.run_for(dir, &["push", "-q", remote, &format!("HEAD:{merge}")], Some(self.timeout))
     }
 
-    /// Остановился ли rebase на самом деле (а не pull упал по сети и т. п.).
+    /// Неотправленные коммиты: после серверной ветки, а если её на сервере ещё нет (первый push) — все.
+    fn range(&self, dir: &Path) -> Result<String, String> {
+        let upstream = self.run(dir, &["rev-parse", "-q", "--verify", "@{u}"])?;
+        Ok(if upstream.ok { "@{u}..HEAD".to_string() } else { "HEAD".to_string() })
+    }
+
+    /// Сколько коммитов впереди серверной ветки; ни одного коммита ещё нет — 0.
+    fn ahead(&self, dir: &Path) -> Result<u32, String> {
+        if !self.run(dir, &["rev-parse", "-q", "--verify", "HEAD"])?.ok {
+            return Ok(0);
+        }
+        let range = self.range(dir)?;
+        let count = self.local(dir, &["rev-list", "--count", &range], "git rev-list")?;
+        count.trim().parse().map_err(|_| format!("git rev-list: странный ответ «{}»", count.trim()))
+    }
+
+    /// Остановился ли rebase на самом деле (а не упал по другой причине).
     fn rebase_stopped(&self, dir: &Path) -> Result<bool, String> {
         for name in ["rebase-merge", "rebase-apply"] {
             let run = self.run(dir, &["rev-parse", "--git-path", name])?;
-            let path = PathBuf::from(run.out.trim());
-            if run.ok && dir.join(path).exists() {
+            if run.ok && dir.join(PathBuf::from(run.out.trim())).exists() {
                 return Ok(true);
             }
         }
         Ok(false)
     }
 
-    /// Сколько коммитов ветка впереди своей серверной; `Err` — git не запустился или не ответил вовремя.
-    fn ahead(&self, dir: &Path) -> Result<Ahead, String> {
-        let run = self.run(dir, &["rev-list", "--count", "@{u}..HEAD"])?;
-        if run.ok {
-            return Ok(run.out.trim().parse().map_or_else(|_| Ahead::Other("git rev-list: странный ответ".to_string()), Ahead::Count));
-        }
-        if run.err.to_lowercase().contains("no upstream") {
-            return Ok(Ahead::NoUpstream);
-        }
-        Ok(Ahead::Other(format!("git rev-list: {}", first_line(&run))))
+    /// Локальный шаг: без срока, неудача — `Err` с подписью `what`; удача — stdout.
+    fn local(&self, dir: &Path, args: &[&str], what: &str) -> Result<String, String> {
+        let run = self.run(dir, args)?;
+        if run.ok { Ok(run.out) } else { Err(format!("{what}: {}", first_line(&run))) }
     }
 
-    /// Один запуск git в `dir`: без запросов пароля, сообщения на английском, не дольше `timeout`.
-    /// `Err` — git не запустился или не ответил вовремя (текст готов для показа).
+    /// Сетевой шаг: со сроком `timeout` (сеть и вход в GitHub могут не ответить), неудача — `Err`.
+    fn network(&self, dir: &Path, args: &[&str], what: &str) -> Result<String, String> {
+        let run = self.run_for(dir, args, Some(self.timeout))?;
+        if run.ok { Ok(run.out) } else { Err(format!("{what}: {}", first_line(&run))) }
+    }
+
+    /// Локальный запуск — без срока: убитый `add`/`commit`/`rebase` оставил бы `.git/index.lock` или полу-rebase.
     fn run(&self, dir: &Path, args: &[&str]) -> Result<Run, String> {
+        self.run_for(dir, args, None)
+    }
+
+    /// Один запуск git в `dir`: без запросов пароля, сообщения на английском; `limit` — срок (убит по нему).
+    /// `Err` — git не запустился или не ответил вовремя (текст готов для показа).
+    fn run_for(&self, dir: &Path, args: &[&str], limit: Option<Duration>) -> Result<Run, String> {
         let mut cmd = Command::new(&self.program);
         cmd.args(args)
             .current_dir(dir)
@@ -214,7 +200,7 @@ impl Git {
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status,
-                Ok(None) if started.elapsed() >= self.timeout => {
+                Ok(None) if limit.is_some_and(|limit| started.elapsed() >= limit) => {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(format!("git не ответил за {} с — остановлен", self.timeout.as_secs()));

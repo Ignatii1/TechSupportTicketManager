@@ -138,6 +138,8 @@ pub struct AutoExport {
     last_git_error: String,
     /// То же для открытой части захода.
     last_open_error: String,
+    /// Открытые заявки, что сервер не отдаёт по своей причине (удалена, нет доступа): в лог — по разу на заявку.
+    unreadable_logged: HashSet<i32>,
 }
 
 impl AutoExport {
@@ -171,6 +173,7 @@ impl AutoExport {
             git: Git::default(),
             last_git_error: String::new(),
             last_open_error: String::new(),
+            unreadable_logged: HashSet::new(),
         }
     }
 
@@ -461,6 +464,7 @@ impl AutoExport {
         // запасной путь; потолок — больше 30 чужих карточек доски без строки читались бы в том же порядке каждым заходом
         let mut rows = Vec::new();
         let mut first_error = String::new();
+        let mut unreadable = 0;
         let mut reads = 0;
         for c in &work.cards {
             if let Some(row) = work.rows.iter().find(|r| r.id == c.id) {
@@ -473,8 +477,18 @@ impl AutoExport {
                 }
                 match read {
                     Ok(task) => rows.push(crate::export::row_of(&task)),
-                    Err(e) if first_error.is_empty() => first_error = e,
-                    Err(_) => {}
+                    // заявки нет или нет к ней доступа (`of_ticket`) — её беда, не захода: остальные идут, в лог — раз
+                    Err(e) if crate::export::closed::of_ticket(&e) => {
+                        unreadable += 1;
+                        if self.unreadable_logged.insert(c.id) {
+                            self.log(&format!("Открытые заявки: #{} не прочитана — {e}", c.id));
+                        }
+                    }
+                    // сервер или сеть лежат: дальше спрашивать бесполезно — что прочитано, выгружается
+                    Err(e) => {
+                        first_error = e;
+                        break;
+                    }
                 }
             }
         }
@@ -493,11 +507,8 @@ impl AutoExport {
             if first_error.is_empty()
                 && let Some(row) = rows.iter().find(|r| !result.current.contains(&r.id))
             {
-                first_error = match result.errors.get(&row.id) {
-                    Some(e) => format!("не выгружена #{}: {e}", row.id),
-                    None if result.error.is_empty() => format!("не выгружена #{}: файл не записан", row.id),
-                    None => format!("не выгружена #{}: {}", row.id, result.error),
-                };
+                let why = result.errors.get(&row.id).map_or("файл не записан", String::as_str);
+                first_error = format!("не выгружена #{}: {why}", row.id);
             }
         }
         // OPEN.md — после выгрузки: ссылка только там, где файл заявки лежит
@@ -518,12 +529,17 @@ impl AutoExport {
             return self.open_failed(first_error, stop);
         }
         self.last_open_error.clear();
-        Some(if work.cards.is_empty() {
-            "открытых нет".into()
+        let done = if work.cards.is_empty() {
+            "открытых нет".to_string()
         } else if exported > 0 {
             format!("открытых обновлено {exported}")
         } else {
-            "открытые свежие".into()
+            "открытые свежие".to_string()
+        };
+        Some(if unreadable > 0 {
+            format!("{done}, не прочитано {unreadable} — подробности в errors.log")
+        } else {
+            done
         })
     }
 

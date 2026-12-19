@@ -39,6 +39,8 @@ impl Rig {
         git(&work, &["checkout", "-q", "-B", "main"]);
         let kb = work.join("kb");
         fs::create_dir_all(&kb).unwrap();
+        // база — подпапка хранилища Obsidian: подпапку TicketBoard отправляет, только когда корень — хранилище
+        fs::create_dir_all(work.join(".obsidian")).unwrap();
         fs::write(kb.join("seed.md"), "одна\nвторая\nтретья\n").unwrap();
         fs::write(kb.join("gone.md"), "удалим\n").unwrap();
         fs::write(work.join("outside.txt"), "вне базы\n").unwrap();
@@ -284,14 +286,56 @@ fn fake_git(dir: &Path, body: &str) -> PathBuf {
 #[cfg(unix)]
 #[test]
 fn git_that_runs_longer_than_the_timeout_is_killed_and_reported() {
+    // срок — у сетевых шагов (push): они ждут сеть и пароль; локальные коммит и индекс не убиваются никогда
     let rig = Rig::new("timeout");
-    let program = fake_git(&rig.root, "exec sleep 30");
-    let git = Git { program, timeout: Duration::from_secs(1) };
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    let program = wrapper_git(&rig.root, "push", "exec sleep 30");
+    let git_ = Git { program, timeout: Duration::from_secs(1) };
     let started = Instant::now();
-    let outcome = git.sync(&rig.kb, "msg", true);
+    let outcome = git_.sync(&rig.kb, "msg", true);
     assert!(started.elapsed() < Duration::from_secs(10), "ждать 30 с нельзя: {:?}", started.elapsed());
     let text = failed_text(outcome);
     assert!(text.contains("git") && text.contains('1'), "«git не ответил за 1 с»: {text:?}");
+    assert_eq!(git(&rig.work, &["rev-list", "--count", "HEAD"]), "2", "коммит сделан до push и остался");
+    assert!(!rig.work.join(".git/index.lock").exists(), "индекс не заперт");
+}
+
+#[cfg(unix)]
+#[test]
+fn local_steps_have_no_time_limit_so_the_index_is_never_left_locked() {
+    // `git add` на большой базе (антивирус, LFS) идёт дольше срока — его не убивают: иначе остался бы .git/index.lock
+    let rig = Rig::new("slowadd");
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    let program = wrapper_git(&rig.root, "add", "sleep 2");
+    let git = Git { program, timeout: Duration::from_secs(1) };
+    assert_eq!(git.sync(&rig.kb, "msg", true), GitOutcome::Pushed { commits: 1 }, "медленный add дождались");
+    assert!(!rig.work.join(".git/index.lock").exists());
+    assert_eq!(rig.remote_file("kb/new.md"), "новая");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_url_with_credentials_in_git_output_is_masked_up_to_the_at_sign() {
+    // настоящий git 2.43 сам прячет пароль в адресе, но старый или чужой (LFS, помощник) может напечатать как есть
+    let rig = Rig::new("mask");
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    let say = "fatal: unable to access 'https://user:s3cret@example.invalid/x.git/' and ssh://tok3n@host.invalid:22/r";
+    let program = wrapper_git(&rig.root, "push", &format!("echo \"{say}\" >&2\nexit 1"));
+    let git_ = Git { program, timeout: Duration::from_secs(20) };
+    assert_eq!(
+        failed_text(git_.sync(&rig.kb, "msg", true)),
+        "git push: fatal: unable to access 'https://***@example.invalid/x.git/' and ssh://***@host.invalid:22/r"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_failure_text_skips_git_hints_and_takes_the_real_error() {
+    let rig = Rig::new("hint");
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    let program = wrapper_git(&rig.root, "push", "printf 'hint: подсказка\\nerror: real failure\\n' >&2\nexit 1");
+    let git = Git { program, timeout: Duration::from_secs(20) };
+    assert_eq!(failed_text(git.sync(&rig.kb, "msg", true)), "git push: error: real failure");
 }
 
 #[cfg(target_os = "linux")]
@@ -460,13 +504,14 @@ fn g3_an_untracked_file_outside_does_not_block_the_pull_and_stays() {
 #[cfg(unix)]
 #[test]
 fn g4_pull_failing_without_a_conflict_is_reported_as_git_pull_failure() {
+    // подтянуть сервер — fetch (сеть, со сроком) и rebase (локально, без срока): упал fetch — так и сказано
     let rig = Rig::new("g4net");
     rig.someone_pushed("kb/theirs.md", "чужая\n");
     fs::write(rig.kb.join("mine.md"), "моя\n").unwrap();
-    let program = wrapper_git(&rig.root, "pull", "echo 'fatal: simulated network failure' >&2\nexit 1");
+    let program = wrapper_git(&rig.root, "fetch", "echo 'fatal: simulated network failure' >&2\nexit 1");
     let git_ = Git { program, timeout: Duration::from_secs(20) };
     let text = failed_text(git_.sync(&rig.kb, "msg", true));
-    assert!(text.starts_with("git pull:"), "ждали «git pull: …», получили {text:?}");
+    assert!(text.starts_with("git fetch:"), "ждали «git fetch: …», получили {text:?}");
     assert!(text.contains("simulated network failure"), "{text:?}");
     let gitdir = rig.work.join(".git");
     assert!(!gitdir.join("rebase-merge").exists() && !gitdir.join("rebase-apply").exists());
@@ -501,11 +546,61 @@ fn g5_detached_head_with_a_change_is_a_failure_and_nothing_is_committed() {
 #[test]
 fn g5_rev_list_that_does_not_answer_is_a_failure_never_nothing() {
     let rig = Rig::new("g5revlist");
-    let program = wrapper_git(&rig.root, "rev-list", "exec sleep 30");
-    let git_ = Git { program, timeout: Duration::from_secs(1) };
-    let started = Instant::now();
-    let outcome = git_.sync(&rig.kb, "msg", true);
-    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
-    let text = failed_text(outcome);
-    assert!(text.contains("git") && text.contains('1'), "{text:?}");
+    let program = wrapper_git(&rig.root, "rev-list", "echo 'fatal: broken repository' >&2\nexit 1");
+    let git_ = Git { program, timeout: Duration::from_secs(20) };
+    let text = failed_text(git_.sync(&rig.kb, "msg", true));
+    assert!(text.contains("broken repository"), "{text:?}");
+}
+
+// ---- Финальная проверка ведущего (1.1.0) ----
+
+#[test]
+fn a_clone_of_an_empty_github_repository_gets_its_first_push() {
+    // самый естественный путь: пустой репозиторий на GitHub, клон — папка базы; ветка ещё «не родилась», @{u} нет
+    let root = std::env::temp_dir().join(format!("tb-git-empty-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "--bare", "-b", "main", "remote.git"]);
+    git(&root, &["clone", "-q", "remote.git", "work"]);
+    let work = root.join("work");
+    Rig::identify(&work);
+    fs::write(work.join("OPEN.md"), "# Открытые\n").unwrap();
+    assert_eq!(Git::default().sync(&work, "первая", false), GitOutcome::Pushed { commits: 1 });
+    assert_eq!(git(&root.join("remote.git"), &["show", "main:OPEN.md"]), "# Открытые");
+    assert_eq!(Git::default().sync(&work, "вторая", false), GitOutcome::Nothing, "дальше — как обычно");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn upstream_files_fetched_by_someone_else_are_not_taken_for_own_commits() {
+    // IDE подтянула чужой коммит вне базы (origin/main впереди): это не «ваши неотправленные коммиты»
+    let rig = Rig::new("fetchedahead");
+    rig.someone_pushed("CLAUDE.md", "агент\n");
+    git(&rig.work, &["fetch", "-q"]);
+    fs::write(rig.kb.join("mine.md"), "моя\n").unwrap();
+    assert!(matches!(rig.sync("msg"), GitOutcome::Pushed { .. }), "подтянули и отправили");
+    assert_eq!(rig.remote_file("kb/mine.md"), "моя");
+    assert_eq!(rig.remote_file("CLAUDE.md"), "агент");
+}
+
+#[test]
+fn a_file_moved_into_the_folder_from_outside_is_not_pushed() {
+    // переименование показывает только новый путь (внутри базы), а удаление снаружи ушло бы на сервер
+    let rig = Rig::new("renamein");
+    git(&rig.work, &["mv", "outside.txt", "kb/outside.txt"]);
+    git(&rig.work, &["commit", "-q", "-m", "своё: перенёс"]);
+    let text = failed_text(rig.sync("msg"));
+    assert!(text.contains("вне папки базы"), "{text:?}");
+    assert_eq!(rig.remote_count(), 1, "ничего не отправлено");
+}
+
+#[test]
+fn a_subfolder_of_a_repository_that_is_not_an_obsidian_vault_is_left_alone() {
+    // папка базы, выбранная внутри чужого репозитория (код компании): переписка туда не уходит
+    let rig = Rig::new("notvault");
+    fs::remove_dir_all(rig.work.join(".obsidian")).unwrap();
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    assert_eq!(rig.sync("msg"), GitOutcome::NotRepo);
+    assert_eq!(rig.local_count(), "1", "ничего не закоммичено");
+    assert_eq!(rig.remote_count(), 1);
 }
