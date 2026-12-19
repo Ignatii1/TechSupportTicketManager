@@ -964,7 +964,12 @@ fn an_export_pass_is_dropped_when_the_sync_went_to_zero(jobs: &Jobs) {
 }
 
 /// Закрытая заявка в ответе на список: заход, дойди он до списка, спросил бы её историю.
-const CLOSED_TICKET: &str = r#"{"Id":700001,"Name":"Принтер","StatusId":28,"Changed":"2026-12-05T10:00:00"}"#;
+/// Закрытая заявка, изменённая вчера: первый заход выгрузки смотрит на неделю назад от сейчас (`ExportMark::since`).
+/// Дата гвоздём однажды выпала из окна (2026-12-19: «2026-12-05» старше недели) — и проверка покраснела сама.
+fn closed_ticket() -> String {
+    let yesterday = chrono::Local::now() - chrono::Duration::days(1);
+    format!(r#"{{"Id":700001,"Name":"Принтер","StatusId":28,"Changed":"{}"}}"#, yesterday.format("%Y-%m-%dT%H:%M:%S"))
+}
 
 /// Запросы списка закрытых (`/api/task?StatusIds=…`) и истории заявки: их делает выгрузка после справочника статусов.
 fn export_reads(env: &Env) -> usize {
@@ -975,7 +980,7 @@ fn an_export_pass_is_dropped_when_the_account_changed(jobs: &Jobs) {
     // `_settings.AccountKey == account`; C# проверяет это и сразу после справочника статусов (`StillExporting` перед
     // `ClosedExport.RunAsync`): заход прежней учётной записи дальше статусов ничего не спрашивает и ничего не пишет
     let (env, gate) = export_pass_in_flight("drop-export-account", jobs);
-    env.with(|w| w.changed = CLOSED_TICKET.into());
+    env.with(|w| w.changed = closed_ticket());
     env.apply(|s| s.login = "другой".into());
     let _next = let_the_old_export_pass_end(&env, &gate, |_| {});
     assert_eq!(env.app.tray_tip(), "Заявки — входящих нет", "итог выгрузки прежней учётной записи в подсказку не попал");
@@ -985,7 +990,7 @@ fn an_export_pass_is_dropped_when_the_account_changed(jobs: &Jobs) {
 fn an_export_pass_is_dropped_when_the_folder_changed(jobs: &Jobs) {
     // `AppSettings.SameFolder(FolderSetting, folder, DataDir)`; и сразу после статусов — в прежнюю папку выгрузка не идёт
     let (env, gate) = export_pass_in_flight("drop-export-folder", jobs);
-    env.with(|w| w.changed = CLOSED_TICKET.into());
+    env.with(|w| w.changed = closed_ticket());
     let elsewhere = env.dir.join("kb-elsewhere").display().to_string();
     env.apply(|s| s.knowledge_dir = elsewhere.clone());
     let _next = let_the_old_export_pass_end(&env, &gate, |_| {});
@@ -1053,7 +1058,7 @@ fn a_pass_across_a_same_account_save_does_not_name_me_among_the_new_executors(jo
 fn an_export_pass_survives_a_save_that_changes_nothing_of_its_own(jobs: &Jobs) {
     // обратная сторона: лимит «В работе» — выгрузка та же, её итог нужен
     let (env, gate) = export_pass_in_flight("keep-export", jobs);
-    env.with(|w| w.changed = CLOSED_TICKET.into());
+    env.with(|w| w.changed = closed_ticket());
     env.apply(|s| s.wip_limit = 9);
     gate.release.store(true, SeqCst);
     until(jobs, "строка итога автовыгрузки", || !env.export_line().is_empty());
@@ -1072,6 +1077,7 @@ fn the_next_export_pass_starts_from_the_mark_a_pass_saved_across_a_save(jobs: &J
     let gate = Arc::new(Gate::default());
     // закрытая заявка, изменённая 5 декабря: отметка m1 = её время (после неё список приходит тот же — заход идёт «с m1»)
     env.with(|w| {
+        // дата гвоздём — здесь можно: заход идёт с отметки m0 (20 ноября), не с «недели назад»
         w.changed = r#"{"Id":700001,"Name":"Принтер","StatusId":28,"Changed":"2026-12-05T10:00:00"}"#.into();
         w.hold_status = Some(gate.clone());
     });
