@@ -39,7 +39,7 @@ CHECKS = {
     "src/autosync/apply.rs": ["autosync_apply", "autosync_app"],
     "src/autosync/news.rs": ["autosync_news", "autosync_app"],
     "src/autosync/skip.rs": ["autosync_skip", "autosync_app"],
-    "src/autoexport.rs": ["autoexport_app", "autosync_app"],
+    "src/autoexport.rs": ["autoexport_app", "autosync_app", "autoexport_open", "settings_knowledge_midpass"],
     "src/keys.rs": ["keys", "lib"],
     "src/board.rs": ["board", "board_window"],
     "src/store.rs": ["store", "startup", "ui", "readonly_corrupt", "startup_once"],
