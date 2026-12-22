@@ -749,7 +749,7 @@ export component SearchWindow inherits Window {
                                 clicked => { root.more(); }
                             }
 
-                            ComboBox {
+                            if root.rows.length > 0: ComboBox {
                                 width: 190px;
                                 model: ["Сначала изменённые", "Сначала новые", "Сначала старые"];
                                 current-index <=> root.sort-index;
