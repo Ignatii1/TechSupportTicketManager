@@ -1,10 +1,10 @@
-// Доска прототипа: четыре колонки, карточки как в TicketCard (MainWindow.xaml), перенос — DragArea → DropArea, справа —
-// панель выбранной карточки (как TicketPanel.xaml), поверх — вопрос или отчёт, отдельным окном — быстрое добавление; в
-// самом низу — цифры. Цвета — из Themes/Tokens.Light/Dark.xaml (там #AARRGGBB, здесь #RRGGBBAA). Данные и правила — в
-// Rust (src/app.rs); здесь только вид и клавиши.
+// Доска: четыре колонки, карточки как в TicketCard (MainWindow.xaml), перенос — DragArea → DropArea, справа — панель выбранной
+// карточки (как TicketPanel.xaml; в узком окне — поверх доски), поверх — вопрос или отчёт, отдельным окном — быстрое добавление.
+// Размеры и отступы — из XAML и Themes/Styles.xaml, цвета — из Tokens.Light/Dark.xaml (там #AARRGGBB, здесь #RRGGBBAA). Данные и
+// правила — в Rust (src/app.rs); здесь только вид и клавиши.
 
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, TextEdit, Palette } from "std-widgets.slint";
-import { AttachmentData, Badge, CommentData, Counter, Kbd, Theme, Toggle } from "common.slint";
+import { AttachmentData, Badge, CommentData, Counter, IconButton, Kbd, SearchField, SmallButton, Theme, Toggle } from "common.slint";
 
 // окно «Поиск заявок» — в своём файле
 export * from "search.slint";
@@ -15,7 +15,9 @@ export { Palette }
 
 export struct CardData {
     key: string,
+    // «#702180», а без него — «без номера» (в имени карточки для чтеца его тогда нет)
     number: string,
+    has-number: bool,
     title: string,
     context: string,
     priority: string,
@@ -70,6 +72,12 @@ component Card inherits Rectangle {
     in property <CardData> card;
     in property <bool> selected;
     in property <image> drag-image;
+    // узкая карточка: ноль заметок места не занимает; совсем узкая — при новых комментариях счётчиков нет вовсе (не обрезок значка)
+    in property <bool> tight;
+    in property <bool> cramped;
+    property <bool> room: !root.cramped || root.card.unread == 0;
+    // высота двух строк названия: её меряет колонка (высоту строки шрифта заранее не знаем)
+    in property <length> two-lines;
     pure callback payload(string) -> data-transfer;
     callback clicked;
     // двойной щелчок — заявка в браузере (`OnCardDoubleClick`); первый щелчок её уже выбрал
@@ -83,12 +91,50 @@ component Card inherits Rectangle {
     callback delete-card();
     // ↗ справа в строке 3: ссылка ЭТОЙ карточки (`OpenTicketLinkCommand`), а не выбранной
     callback open-url();
+    // несомую карточку отпустили над этой: 0 — положить перед ней, 1 — за ней
+    callback dropped(data-transfer, int);
+    out property <bool> has-drag: over.has-drag;
+    // выбрана клавишей — колонке подвести её под глаза: от какой высоты до какой. Таймером, а не сразу: после переноса карточка
+    // создаётся заново, и места у неё ещё нет
+    in property <bool> reveal;
+    callback revealed(length, length);
+    Timer {
+        running: root.reveal && root.selected;
+        interval: 1ms;
+        triggered => {
+            root.revealed(root.y, root.y + root.height);
+        }
+    }
 
+
+    accessible-role: list-item;
+    accessible-label: root.card.has-number ? root.card.number + " " + root.card.title : root.card.title;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
     border-radius: 8px;
-    background: Theme.layer;
-    border-width: root.selected ? 2px : 1px;
-    border-color: root.selected ? Theme.accent : Theme.card-stroke;
+    background: root.selected ? Theme.layer : touch.has-hover ? Theme.card-hover : Theme.card;
+    border-width: 1px;
+    // «застряла» — красная рамка, но у выбранной — акцент (порядок триггеров TicketCardItem)
+    border-color: root.selected ? Theme.accent : root.card.age-state == 2 ? Theme.critical-fg : Theme.card-stroke;
     opacity: drag.dragging ? 0.4 : 1.0;
+
+    // место под мышью: верхняя половина — перед этой карточкой, нижняя — за ней; просвет между карточками — тоже их, пополам
+    over := DropArea {
+        property <int> after;
+        y: -4px;
+        height: parent.height + 8px;
+        can-drop(event) => {
+            self.after = event.position.y < self.height / 2 ? 0 : 1;
+            return DragAction.move;
+        }
+        dropped(event) => {
+            root.dropped(event.data, event.position.y < self.height / 2 ? 0 : 1);
+            return DragAction.move;
+        }
+    }
 
     drag := DragArea {
         allow-move: true;
@@ -152,8 +198,7 @@ component Card inherits Rectangle {
                 }
             }
 
-            TouchArea {
-                mouse-cursor: pointer;
+            touch := TouchArea {
                 clicked => {
                     root.clicked();
                 }
@@ -170,12 +215,28 @@ component Card inherits Rectangle {
         }
     }
 
+    // метка выбранной (Indicator у TicketCardItem)
+    if root.selected: Rectangle {
+        x: 0px;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+
+    // линия вставки: сюда встанет карточка
+    if over.has-drag && !drag.dragging: Rectangle {
+        y: over.after == 0 ? -5px : root.height + 3px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+
     VerticalLayout {
         padding-left: 12px;
         padding-right: 12px;
         padding-top: 8px;
         padding-bottom: 8px;
-        spacing: 6px;
 
         // строка 1: номер · возраст
         HorizontalLayout {
@@ -186,9 +247,10 @@ component Card inherits Rectangle {
                 font-size: 12px;
                 color: Theme.text-secondary;
                 vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+                accessible-role: none;
             }
-
-            Rectangle { }
 
             Badge {
                 text: root.card.age;
@@ -197,37 +259,46 @@ component Card inherits Rectangle {
             }
         }
 
-        // строка 2: название, до двух строк
-        Text {
-            text: root.card.title;
-            font-size: 14px;
-            color: Theme.text-primary;
-            wrap: word-wrap;
-            overflow: elide;
-            max-height: 40px;
+        // строка 2: название, не больше двух строк — целиком оно в панели
+        VerticalLayout {
+            padding-top: 6px;
+            title := Text {
+                text: root.card.title;
+                font-size: 14px;
+                color: Theme.text-primary;
+                wrap: word-wrap;
+                overflow: elide;
+                height: min(self.preferred-height, root.two-lines);
+                accessible-role: none;
+            }
         }
 
         // строка 2б: сервис · организация
-        if root.card.context != "": Text {
-            text: root.card.context;
-            font-size: 12px;
-            color: Theme.text-tertiary;
-            overflow: elide;
+        if root.card.context != "": VerticalLayout {
+            padding-top: 4px;
+            Text {
+                text: root.card.context;
+                font-size: 12px;
+                color: Theme.text-tertiary;
+                overflow: elide;
+            }
         }
 
         // строка 3: приоритет · заметки · вложения · непрочитанные · ↗
         HorizontalLayout {
-            height: 18px;
+            padding-top: 6px;
+            height: 26px;
             spacing: 8px;
-            // левая группа занимает остаток и обрезается им (DockPanel у C#); ↗ — у правого края, внутри полей карточки
+            // левая группа занимает остаток и обрезается им (DockPanel у C#); ↗ — у правого края
             Rectangle {
                 clip: true;
                 min-width: 0px;
                 horizontal-stretch: 1;
                 HorizontalLayout {
-                    spacing: 8px;
+                    spacing: root.tight ? 6px : 8px;
                     alignment: start;
                     Badge {
+                        y: 1px;
                         height: 18px;
                         radius: 4px;
                         text: root.card.priority;
@@ -235,24 +306,16 @@ component Card inherits Rectangle {
                         bg: root.card.priority-level == 2 ? Theme.critical-bg : root.card.priority-level == 1 ? Theme.caution-bg : Theme.subtle-fill;
                     }
 
-                    // заметки — всегда, и 0 (как у C#)
-                    Counter {
-                        icon: @image-url("icons/note.svg");
-                        count: root.card.notes;
-                    }
-                    if root.card.files > 0: Counter {
-                        icon: @image-url("icons/attach.svg");
-                        count: root.card.files;
-                    }
-                    // новые чужие комментарии в Интрасервисе
+                    // новые чужие комментарии в Интрасервисе — первыми: в узкой колонке обрезаются счётчики за ними, а не они
                     if root.card.unread > 0: Rectangle {
                         height: 16px;
-                        width: unread.preferred-width + 11px;
-                        y: 1px;
+                        width: unread.preferred-width;
+                        y: 2px;
                         border-radius: 8px;
                         background: Theme.accent;
                         unread := HorizontalLayout {
                             padding-left: 5px;
+                            padding-right: 6px;
                             spacing: 3px;
                             Image {
                                 source: @image-url("icons/comment.svg");
@@ -260,6 +323,7 @@ component Card inherits Rectangle {
                                 width: 12px;
                                 height: 12px;
                                 y: 2px;
+                                accessible-role: none;
                             }
 
                             Text {
@@ -270,24 +334,30 @@ component Card inherits Rectangle {
                             }
                         }
                     }
+                    // заметки — и 0 (как у C#), а в тесной карточке — только когда есть
+                    if root.room && (root.card.notes > 0 || !root.tight): Counter {
+                        icon: @image-url("icons/note.svg");
+                        count: root.card.notes;
+                    }
+                    if root.room && root.card.files > 0: Counter {
+                        icon: @image-url("icons/attach.svg");
+                        count: root.card.files;
+                    }
                 }
             }
 
             if root.card.has-link: Rectangle {
-                width: 22px;
-                height: 18px;
-                border-radius: 4px;
-                background: open.has-hover ? Theme.subtle-fill : transparent;
-                Text {
-                    text: "↗";
-                    font-size: 14px;
-                    color: Theme.text-secondary;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                open := TouchArea {
-                    mouse-cursor: pointer;
+                width: 18px;
+                IconButton {
+                    x: 0px;
+                    y: -2px;
+                    width: 24px;
+                    height: 24px;
+                    icon-size: 14px;
+                    icon: @image-url("icons/open.svg");
+                    tint: Theme.text-secondary;
+                    hover-tint: Theme.accent;
+                    label: "Открыть в Интрасервисе";
                     clicked => {
                         root.open-url();
                     }
@@ -298,18 +368,20 @@ component Card inherits Rectangle {
 }
 
 component Column inherits Rectangle {
-    // колонки — поровну: ширину делит растяжение, а не длина названий на карточках
-    min-width: 140px;
-    preferred-width: 140px;
     in property <ColumnData> column;
     in property <string> selected-key;
     in property <image> drag-image;
     // подпись — переключатель («Готово»: скрыты старые или показаны все)
     in property <bool> hint-toggles;
+    // просвет до соседней колонки: полоса прокрутки — в нём, а не на карточках
+    in property <length> gap;
+    // выбрали клавишей — карточку подвести под глаза; подвели — снять
+    in-out property <bool> reveal;
     pure callback payload(string) -> data-transfer;
     callback select(string);
     callback open-card(string);
-    callback dropped(data-transfer);
+    // карточку отпустили: какую и на какое место среди видимых
+    callback dropped(data-transfer, int);
     callback hint-clicked();
     // меню карточки — дальше окну
     callback move-to(int);
@@ -318,29 +390,46 @@ component Column inherits Rectangle {
     callback sync();
     callback delete-card();
 
-    border-radius: 8px;
-    background: drop.has-drag ? Theme.accent-fill : Theme.column;
-    border-width: drop.has-drag ? 2px : 0px;
-    border-color: Theme.accent;
+    property <bool> hint-hover;
+    // над какой карточкой несут (-1 — ни над какой): подсветка — у всей колонки
+    property <int> over: -1;
+    // тесная колонка: «перегруз» и лимит — одним значком
+    property <bool> tight: self.width < 220px;
+
+    accessible-role: list;
+    accessible-label: root.column.title;
+
+    // подсветка — шире колонки на 4 px, как у C#
+    Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        visible: drop.has-drag || root.over >= 0;
+        border-radius: 8px;
+        background: Theme.accent-tint;
+        border-width: 1px;
+        border-color: Theme.accent;
+    }
 
     drop := DropArea {
+        // над карточкой место назначает она сама (`Card.over`); мимо них — над списком первой, под ним — последней
         can-drop(event) => {
             return DragAction.move;
         }
         dropped(event) => {
-            root.dropped(event.data);
+            root.dropped(event.data, event.position.y < shelf.y ? 0 : root.column.cards.length);
             return DragAction.move;
         }
 
         VerticalLayout {
-            padding: 8px;
-            spacing: 8px;
-
+            // шапка 32 px: название, счётчик в пилюле, «перегруз», подпись
             HorizontalLayout {
+                height: 32px;
                 padding-left: 4px;
                 padding-right: 4px;
-                height: 24px;
-                spacing: 6px;
+                padding-bottom: 8px;
+                spacing: 8px;
                 Text {
                     text: root.column.title;
                     font-size: 14px;
@@ -349,23 +438,33 @@ component Column inherits Rectangle {
                     vertical-alignment: center;
                 }
 
-                Text {
-                    text: root.column.count;
-                    font-size: 14px;
-                    color: Theme.text-tertiary;
-                    vertical-alignment: center;
+                Rectangle {
+                    y: 2px;
+                    height: 20px;
+                    width: max(20px, count.preferred-width + 12px);
+                    border-radius: 10px;
+                    background: root.column.overloaded ? Theme.caution-bg : Theme.subtle-fill;
+                    count := Text {
+                        text: root.column.count;
+                        font-size: 12px;
+                        color: root.column.overloaded ? Theme.caution-fg : Theme.text-secondary;
+                    }
                 }
 
                 if root.column.overloaded: HorizontalLayout {
                     spacing: 4px;
-                    Image {
-                        source: @image-url("icons/warning.svg");
-                        colorize: Theme.caution-fg;
+                    Rectangle {
                         width: 12px;
-                        height: 12px;
+                        Image {
+                            source: @image-url("icons/warning.svg");
+                            colorize: Theme.caution-fg;
+                            width: 12px;
+                            height: 12px;
+                            accessible-label: "перегруз";
+                        }
                     }
 
-                    Text {
+                    if !root.tight: Text {
                         text: "перегруз";
                         font-size: 12px;
                         color: Theme.caution-fg;
@@ -373,19 +472,43 @@ component Column inherits Rectangle {
                     }
                 }
 
-                Rectangle { }
-
-                Text {
-                    text: root.column.hint;
+                // лимит — подписью, пока есть место; у «Готово» подпись — переключатель, в тесной колонке — глазом
+                if !root.tight || !root.hint-toggles: Text {
+                    text: root.tight ? "" : root.column.hint;
                     font-size: 12px;
-                    color: root.hint-toggles && toggle.has-hover ? Theme.accent : Theme.text-tertiary;
+                    color: root.hint-hover ? Theme.accent : Theme.text-tertiary;
                     vertical-alignment: center;
                     horizontal-alignment: right;
                     overflow: elide;
                     min-width: 0px;
-                    toggle := TouchArea {
-                        enabled: root.hint-toggles;
-                        mouse-cursor: root.hint-toggles ? MouseCursor.pointer : MouseCursor.default;
+                    horizontal-stretch: 1;
+                    if root.hint-toggles: TouchArea {
+                        mouse-cursor: pointer;
+                        accessible-role: button;
+                        accessible-label: root.column.hint;
+                        accessible-action-default => {
+                            root.hint-clicked();
+                        }
+                        changed has-hover => {
+                            root.hint-hover = self.has-hover;
+                        }
+                        clicked => {
+                            root.hint-clicked();
+                        }
+                    }
+                }
+
+                if root.tight && root.hint-toggles: Rectangle {
+                    horizontal-stretch: 1;
+                    IconButton {
+                        x: parent.width - self.width + 4px;
+                        width: 24px;
+                        height: 24px;
+                        icon-size: 14px;
+                        icon: @image-url("icons/eye.svg");
+                        tint: Theme.text-tertiary;
+                        hover-tint: Theme.accent;
+                        label: root.column.hint;
                         clicked => {
                             root.hint-clicked();
                         }
@@ -394,79 +517,119 @@ component Column inherits Rectangle {
             }
 
             // «Входящих нет — всё в работе» (у C# рамка пунктирная — у Slint штриха нет, рамка сплошная)
-            if root.column.empty-hint: Rectangle {
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: Theme.card-stroke;
-                VerticalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    padding-top: 16px;
-                    padding-bottom: 16px;
-                    spacing: 4px;
-                    Text {
-                        text: "Входящих нет — всё в работе.";
-                        font-size: 12px;
-                        color: Theme.text-tertiary;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
-                    }
-
-                    HorizontalLayout {
-                        alignment: center;
+            if root.column.empty-hint: VerticalLayout {
+                padding-bottom: 8px;
+                Rectangle {
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.control-stroke;
+                    VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 16px;
+                        padding-bottom: 16px;
                         spacing: 4px;
                         Text {
-                            text: "Новая заявка:";
+                            text: "Входящих нет — всё в работе.";
                             font-size: 12px;
-                            color: Theme.text-tertiary;
-                            vertical-alignment: center;
+                            color: Theme.text-secondary;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
                         }
 
-                        Kbd {
-                            text: "N";
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text {
+                                text: "Новая заявка:";
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                            }
+
+                            Kbd {
+                                text: "N";
+                            }
                         }
                     }
                 }
             }
 
-            // ширина содержимого — ширина колонки: карточки переносят текст, а не уезжают вбок
-            cards := ScrollView {
-                content-width: self.visible-width;
-                VerticalLayout {
-                    // справа — место под полосу прокрутки: она ложится поверх содержимого
-                    padding-right: 10px;
-                    spacing: 8px;
-                    alignment: start;
-                    for card in root.column.cards: Card {
-                        card: card;
-                        selected: card.key == root.selected-key;
-                        drag-image: root.drag-image;
-                        payload(key) => {
-                            return root.payload(key);
-                        }
-                        clicked => {
-                            root.select(card.key);
-                        }
-                        double-clicked => {
-                            root.open-card(card.key);
-                        }
-                        move-to(column) => {
-                            root.move-to(column);
-                        }
-                        open-link => {
-                            root.open-link();
-                        }
-                        copy-link => {
-                            root.copy-link();
-                        }
-                        sync => {
-                            root.sync();
-                        }
-                        delete-card => {
-                            root.delete-card();
-                        }
-                        open-url => {
-                            root.open-card(card.key);
+            shelf := Rectangle {
+                vertical-stretch: 1;
+                // высота двух строк шрифта карточки
+                lines := Text {
+                    visible: false;
+                    text: "Ёу\nЁу";
+                    font-size: 14px;
+                    accessible-role: none;
+                }
+
+                cards := ScrollView {
+                    x: 0px;
+                    width: parent.width + root.gap;
+                    content-width: self.visible-width;
+                    VerticalLayout {
+                        // ширина карточек — колонки, остальное — просвет с полосой прокрутки
+                        padding-right: root.gap;
+                        // снизу — место под линию вставки за последней карточкой
+                        padding-bottom: 8px;
+                        spacing: 8px;
+                        alignment: start;
+                        for card[index] in root.column.cards: Card {
+                            card: card;
+                            selected: card.key == root.selected-key;
+                            drag-image: root.drag-image;
+                            two-lines: lines.preferred-height;
+                            tight: root.tight;
+                            cramped: root.width < 190px;
+                            payload(key) => {
+                                return root.payload(key);
+                            }
+                            clicked => {
+                                root.select(card.key);
+                            }
+                            double-clicked => {
+                                root.open-card(card.key);
+                            }
+                            move-to(column) => {
+                                root.move-to(column);
+                            }
+                            open-link => {
+                                root.open-link();
+                            }
+                            copy-link => {
+                                root.copy-link();
+                            }
+                            sync => {
+                                root.sync();
+                            }
+                            delete-card => {
+                                root.delete-card();
+                            }
+                            open-url => {
+                                root.open-card(card.key);
+                            }
+                            dropped(data, after) => {
+                                root.over = -1;
+                                root.dropped(data, index + after);
+                            }
+                            changed has-drag => {
+                                if self.has-drag {
+                                    root.over = index;
+                                } else if root.over == index {
+                                    root.over = -1;
+                                }
+                            }
+                            reveal: root.reveal;
+                            revealed(top, bottom) => {
+                                root.reveal = false;
+                                if top < -cards.content-y {
+                                    cards.content-y = -top;
+                                } else if bottom > cards.visible-height - cards.content-y {
+                                    cards.content-y = min(0px, cards.visible-height - bottom);
+                                }
+                            }
                         }
                     }
                 }
@@ -475,29 +638,58 @@ component Column inherits Rectangle {
     }
 }
 
-// подпись и значение в панели
+// подпись слева в панели (96 px, CaptionTertiary)
+component RowLabel inherits Text {
+    width: 96px;
+    font-size: 12px;
+    color: Theme.text-tertiary;
+}
+
+// значение, которое можно выделить и скопировать (SelectableBody / SelectableText у C#)
+component Selectable inherits TextInput {
+    read-only: true;
+    wrap: word-wrap;
+    single-line: false;
+    font-size: 14px;
+    color: Theme.text-primary;
+}
+
+// подпись и значение в панели; второй строкой — пояснение к нему помельче
 component Field inherits HorizontalLayout {
     in property <string> label;
     in property <string> value;
-    spacing: 8px;
-    Text {
-        width: 96px;
-        text: root.label;
-        font-size: 12px;
-        color: Theme.text-tertiary;
+    in property <string> note;
+    in property <string> note2;
+    VerticalLayout {
+        // подпись мельче значения: опустить её на ту же базовую линию
+        padding-top: 2px;
+        alignment: start;
+        RowLabel {
+            text: root.label;
+        }
     }
 
-    TextInput {
-        text: root.value == "" ? "—" : root.value;
-        read-only: true;
-        wrap: word-wrap;
-        font-size: 13px;
-        color: Theme.text-primary;
-        single-line: false;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 1px;
+        Selectable {
+            text: root.value == "" ? "—" : root.value;
+        }
+
+        if root.note != "": Selectable {
+            text: root.note;
+            font-size: 12px;
+            color: Theme.text-tertiary;
+        }
+        if root.note2 != "": Selectable {
+            text: root.note2;
+            font-size: 12px;
+            color: Theme.text-tertiary;
+        }
     }
 }
 
-// поле без рамки, как `GhostTextBox` у C#: читается как текст, рамка — в фокусе; растёт по тексту (своей прокрутки нет —
+// поле без рамки, как `GhostTextBox` у C#: читается как текст, под мышью и в фокусе — рамка; растёт по тексту (своей прокрутки нет —
 // прокручивается вся панель). `multiline` — Enter добавляет строку (описание); нет — Enter ничего не делает (название, ссылка)
 component Ghost inherits Rectangle {
     in-out property <string> text;
@@ -505,18 +697,28 @@ component Ghost inherits Rectangle {
     in property <length> font-size: 14px;
     in property <int> font-weight: 400;
     in property <color> text-color: Theme.text-primary;
-    in property <TextWrap> wrap: TextWrap.word-wrap;
+    // одной строкой: длинная ссылка не переносится, а уезжает за край (в фокусе — за курсором)
+    in property <bool> one-line;
     in property <bool> multiline;
     in property <bool> read-only;
     callback edited(string);
     // где курсор (от верха поля): панель прокручивается за ним — у поля своей прокрутки нет
     callback caret-moved(length);
 
-    min-height: input.preferred-height + 8px;
-    border-radius: 4px;
-    background: input.has-focus ? Theme.layer : transparent;
-    border-width: 1px;
-    border-color: input.has-focus ? Theme.accent : transparent;
+    min-height: input.preferred-height + 4px;
+    min-width: 0px;
+    // рамка — на 4 px шире места поля: текст в нём стоит вровень с подписями
+    Rectangle {
+        x: -4px;
+        width: parent.width + 8px;
+        border-radius: 4px;
+        background: input.has-focus ? Theme.layer : hover.has-hover && !root.read-only ? Theme.subtle-fill : transparent;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent : hover.has-hover && !root.read-only ? Theme.card-stroke : transparent;
+    }
+
+    hover := TouchArea { }
+
     FocusScope {
         capture-key-pressed(event) => {
             if !root.multiline && event.text == Key.Return {
@@ -525,12 +727,13 @@ component Ghost inherits Rectangle {
             reject
         }
         input := TextInput {
-            x: 4px;
-            y: 4px;
-            width: parent.width - 8px;
+            property <length> shift;
+            x: root.one-line && self.has-focus ? min(0px, max(root.width - self.width, self.shift)) : 0px;
+            y: 2px;
+            width: root.one-line ? max(root.width, self.preferred-width + self.text-cursor-width) : root.width;
             text <=> root.text;
             single-line: false;
-            wrap: root.wrap;
+            wrap: root.one-line ? TextWrap.no-wrap : TextWrap.word-wrap;
             font-size: root.font-size;
             font-weight: root.font-weight;
             color: root.text-color;
@@ -540,17 +743,204 @@ component Ghost inherits Rectangle {
             }
             cursor-position-changed(pos) => {
                 root.caret-moved(self.y + pos.y);
+                if pos.x + self.shift < 16px {
+                    self.shift = 16px - pos.x;
+                } else if pos.x + self.shift > root.width - 16px {
+                    self.shift = root.width - pos.x - 16px;
+                }
             }
         }
     }
 
     if root.text == "": Text {
-        x: 4px;
-        y: 4px;
+        x: 0px;
+        y: 2px;
         text: root.placeholder;
         font-size: root.font-size;
         color: Theme.text-tertiary;
     }
+}
+
+// сегмент приоритета (PrioSegBase): выбранный — в цвет своего приоритета, как чип на карточке
+component Segment inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    in property <color> fg;
+    in property <color> bg;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 26px;
+    width: label.preferred-width + 18px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: root.checked ? root.fg : Theme.control-stroke;
+    background: root.checked ? root.bg : touch.has-hover ? Theme.subtle-fill : transparent;
+    opacity: root.enabled ? 1.0 : 0.5;
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+    label := Text {
+        text: root.text;
+        font-size: 12px;
+        color: root.checked ? root.fg : Theme.text-secondary;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// метка в строке переписки (Chip у C#): со своей заливкой — лежит поверх заливки строки
+component RowChip inherits Rectangle {
+    in property <string> text;
+    in property <color> fg: Theme.text-secondary;
+    height: 18px;
+    width: min(140px, label.preferred-width + 12px);
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.control-stroke;
+    background: Theme.layer;
+    label := Text {
+        x: 6px;
+        width: parent.width - 12px;
+        text: root.text;
+        font-size: 11px;
+        color: root.fg;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
+// заголовок раздела панели с числом
+component SectionHead inherits HorizontalLayout {
+    in property <string> text;
+    in property <int> count;
+    spacing: 8px;
+    alignment: start;
+    Text {
+        text: root.text;
+        font-size: 14px;
+        font-weight: 600;
+        color: Theme.text-primary;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: root.count;
+        font-size: 12px;
+        color: Theme.text-tertiary;
+        vertical-alignment: center;
+    }
+}
+
+// главная кнопка панели кнопок: «+ Заявка» и клавиша N
+component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <string> key;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 32px;
+    width: line.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: 4px;
+    background: Theme.accent;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.text-primary;
+    opacity: root.enabled ? 1.0 : 0.4;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+    Rectangle {
+        border-radius: 4px;
+        background: touch.pressed ? #ffffff33 : touch.has-hover && root.enabled ? #ffffff1a : transparent;
+    }
+
+    line := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 6px;
+        Rectangle {
+            width: 16px;
+            Image {
+                source: @image-url("icons/add.svg");
+                colorize: Theme.on-accent;
+                width: 16px;
+                height: 16px;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            text: root.text;
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.on-accent;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 16px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: Theme.on-accent;
+                opacity: 0.7;
+                Text {
+                    text: root.key;
+                    font-size: 11px;
+                    color: Theme.on-accent;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    focus := FocusScope {
+        x: 0;
+        width: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+component Line inherits Rectangle {
+    height: 1px;
+    background: Theme.divider;
 }
 
 component Panel inherits Rectangle {
@@ -594,82 +984,106 @@ component Panel inherits Rectangle {
     callback open-attachment(int);
     callback save-attachment(int);
 
-    background: Theme.layer;
-    border-radius: 8px;
-    border-width: 1px;
-    border-color: Theme.card-stroke;
+    accessible-role: complementary;
+    accessible-label: "Заявка";
+    background: Theme.card;
+
+    // щелчок по пустому месту панели — ей, а не доске под ней (узкое окно: панель поверх доски)
+    TouchArea { }
+
     VerticalLayout {
-        padding-bottom: 12px;
-        spacing: 8px;
-        scroll := ScrollView {
-            content-width: self.visible-width;
+        // шапка на месте, пока остальное прокручивается: название (переносится, Enter строки не добавляет — `one_line`), номер и ссылка
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 12px;
+            padding-top: 12px;
+            padding-bottom: 8px;
+            spacing: 8px;
             VerticalLayout {
-                padding: 12px;
-                spacing: 8px;
-                alignment: start;
-                // шапка как у C#: название (переносится, Enter строки не добавляет — `one_line`), под ним номер и ссылка; справа «×»
+                horizontal-stretch: 1;
+                spacing: 4px;
+                Ghost {
+                    text <=> root.title-text;
+                    placeholder: "Название";
+                    font-size: 20px;
+                    font-weight: 600;
+                    read-only: !root.writable;
+                    edited(text) => {
+                        root.edit-title(text);
+                    }
+                }
+
                 HorizontalLayout {
-                    spacing: 8px;
+                    spacing: 10px;
+                    if root.panel.number != "": Text {
+                        text: root.panel.number;
+                        font-family: "Consolas";
+                        font-size: 12px;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+
                     VerticalLayout {
-                        spacing: 2px;
+                        alignment: center;
+                        horizontal-stretch: 1;
                         Ghost {
-                            text <=> root.title-text;
-                            placeholder: "Название";
-                            font-size: 18px;
-                            font-weight: 600;
+                            text <=> root.url-text;
+                            placeholder: "добавить ссылку на заявку";
+                            font-size: 12px;
+                            text-color: Theme.accent;
+                            one-line: true;
                             read-only: !root.writable;
                             edited(text) => {
-                                root.edit-title(text);
-                            }
-                        }
-
-                        HorizontalLayout {
-                            spacing: 4px;
-                            Text {
-                                text: root.panel.number;
-                                font-family: "Consolas";
-                                font-size: 12px;
-                                color: Theme.accent;
-                                vertical-alignment: center;
-                            }
-
-                            Ghost {
-                                text <=> root.url-text;
-                                placeholder: "· добавить ссылку на заявку";
-                                font-size: 12px;
-                                text-color: Theme.accent;
-                                wrap: TextWrap.char-wrap;
-                                read-only: !root.writable;
-                                edited(text) => {
-                                    root.edit-url(text);
-                                }
-                            }
-
-                            if root.url-text != "": Toggle {
-                                text: "↗";
-                                clicked => {
-                                    root.open-link();
-                                }
+                                root.edit-url(text);
                             }
                         }
                     }
 
-                    VerticalLayout {
-                        alignment: start;
-                        Button {
-                            text: "×";
+                    if root.url-text != "": VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            width: 24px;
+                            height: 24px;
+                            icon-size: 14px;
+                            icon: @image-url("icons/open.svg");
+                            tint: Theme.accent;
+                            label: "Открыть заявку в браузере";
                             clicked => {
-                                root.close();
+                                root.open-link();
                             }
                         }
                     }
                 }
+            }
+
+            VerticalLayout {
+                alignment: start;
+                IconButton {
+                    icon: @image-url("icons/dismiss.svg");
+                    icon-size: 12px;
+                    label: "Закрыть панель";
+                    clicked => {
+                        root.close();
+                    }
+                }
+            }
+        }
+
+        scroll := ScrollView {
+            content-width: self.visible-width;
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-bottom: 16px;
+                spacing: 12px;
+                alignment: start;
 
                 // описание — целиком, по тексту: читается сразу, прокручивается вся панель, а не поле в пять строк
                 Ghost {
                     text <=> root.description-text;
                     placeholder: "Описание";
                     font-size: 14px;
+                    text-color: Theme.text-secondary;
                     multiline: true;
                     read-only: !root.writable;
                     edited(text) => {
@@ -685,378 +1099,403 @@ component Panel inherits Rectangle {
                     }
                 }
 
-                HorizontalLayout {
+                VerticalLayout {
                     spacing: 8px;
-                    Text {
-                        width: 96px;
-                        text: "Статус";
-                        font-size: 12px;
-                        color: Theme.text-tertiary;
-                        vertical-alignment: center;
-                    }
-
-                    ComboBox {
-                        model: ["Входящие", "В работе", "Ждёт ответа", "Готово"];
-                        current-index <=> root.status-index;
-                        enabled: root.writable;
-                        selected(value) => {
-                            root.move-to(self.current-index);
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        width: 96px;
-                        text: "Приоритет";
-                        font-size: 12px;
-                        color: Theme.text-tertiary;
-                        vertical-alignment: center;
-                    }
-
                     HorizontalLayout {
-                        spacing: 4px;
                         alignment: start;
-                        for name[i] in ["Низкий", "Средний", "Высокий"]: Toggle {
-                            text: name;
-                            checked: root.panel.priority-level == i;
+                        RowLabel {
+                            text: "Статус";
+                            vertical-alignment: center;
+                        }
+
+                        ComboBox {
+                            width: 160px;
+                            model: ["Входящие", "В работе", "Ждёт ответа", "Готово"];
+                            current-index <=> root.status-index;
                             enabled: root.writable;
-                            clicked => {
-                                root.set-priority(i);
+                            selected(value) => {
+                                root.move-to(self.current-index);
                             }
                         }
                     }
-                }
 
-                Field {
-                    label: "Добавлена";
-                    value: root.panel.created;
-                }
-
-                Field {
-                    label: "В колонке";
-                    value: root.panel.age;
-                }
-
-                // статус в Интрасервисе, под ним — «Обновить» и что с ним (в колонке значений, как значок в той же строке у C#);
-                // у карточки без номера строки нет совсем (`TicketPanel.xaml`)
-                if root.panel.has-number: HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        width: 96px;
-                        text: "Интрасервис";
-                        font-size: 12px;
-                        color: Theme.text-tertiary;
-                    }
-
-                    VerticalLayout {
-                        spacing: 6px;
-                        TextInput {
-                            text: root.panel.external-status == "" ? root.panel.synced : root.panel.external-status + " · " + root.panel.synced;
-                            read-only: true;
-                            wrap: word-wrap;
-                            font-size: 13px;
-                            color: Theme.text-primary;
-                            single-line: false;
+                    HorizontalLayout {
+                        alignment: start;
+                        RowLabel {
+                            text: "Приоритет";
+                            vertical-alignment: center;
                         }
 
                         HorizontalLayout {
+                            spacing: 4px;
+                            for name[i] in ["Низкий", "Средний", "Высокий"]: Segment {
+                                text: name;
+                                checked: root.panel.priority-level == i;
+                                fg: i == 2 ? Theme.critical-fg : i == 1 ? Theme.caution-fg : Theme.text-secondary;
+                                bg: i == 2 ? Theme.critical-bg : i == 1 ? Theme.caution-bg : Theme.subtle-fill;
+                                enabled: root.writable;
+                                clicked => {
+                                    root.set-priority(i);
+                                }
+                            }
+                        }
+                    }
+
+                    Field {
+                        label: "Добавлена";
+                        value: root.panel.created;
+                    }
+
+                    Field {
+                        label: "В колонке";
+                        value: root.panel.age;
+                    }
+
+                    // статус в Интрасервисе и что с ним; у карточки без номера строки нет совсем (`TicketPanel.xaml`)
+                    if root.panel.has-number: HorizontalLayout {
+                        VerticalLayout {
+                            padding-top: 2px;
                             alignment: start;
-                            spacing: 6px;
-                            Button {
-                                text: root.syncing ? "Обновляю…" : "⟳ Обновить";
-                                enabled: root.can-sync && !root.syncing;
-                                clicked => {
-                                    root.sync();
-                                }
-                            }
-
-                            if root.panel.has-number: Button {
-                                text: "В базу знаний";
-                                enabled: !root.exporting-to-base;
-                                clicked => {
-                                    root.export-to-base();
-                                }
+                            RowLabel {
+                                text: "Интрасервис";
                             }
                         }
 
-                        // три кнопки в одну строку в панель не входят (переносящей раскладки у Slint 1.18 нет) — «Спросить» ниже
-                        if root.panel.has-number: HorizontalLayout {
-                            alignment: start;
-                            Button {
-                                text: "Спросить базу знаний";
-                                enabled: !root.asking-base;
-                                clicked => {
-                                    root.ask-base();
-                                }
-                            }
-                        }
-
-                        if root.sync-message != "": TextInput {
-                            text: root.sync-message;
-                            read-only: true;
-                            wrap: word-wrap;
-                            font-size: 12px;
-                            color: Theme.text-tertiary;
-                            single-line: false;
-                        }
-                    }
-                }
-
-                Field {
-                    label: "Инициатор";
-                    value: root.panel.creator;
-                }
-
-                if root.panel.creator-role != "": Field {
-                    label: "";
-                    value: root.panel.creator-role;
-                }
-
-                if root.panel.creator-contacts != "": Field {
-                    label: "";
-                    value: root.panel.creator-contacts;
-                }
-
-                Field {
-                    label: "Исполнители";
-                    value: root.panel.executors;
-                }
-
-                if root.panel.executor-group != "": Field {
-                    label: "";
-                    value: "группа: " + root.panel.executor-group;
-                }
-
-                Field {
-                    label: "Сервис";
-                    value: root.panel.service;
-                }
-
-                Field {
-                    label: "Категории";
-                    value: root.panel.categories;
-                }
-
-                Field {
-                    label: "Оборудование";
-                    value: root.panel.assets;
-                }
-
-                // вложения; занятую строку кнопки не блокируют — щелчок по ней игнорирует Rust (как у C#)
-                // заголовок с числом — как у колонок («Входящие 3»)
-                if root.attachments.length > 0: HorizontalLayout {
-                    spacing: 6px;
-                    alignment: start;
-                    Text {
-                        text: "Вложения";
-                        font-size: 14px;
-                        font-weight: 600;
-                        color: Theme.text-primary;
-                    }
-
-                    Text {
-                        text: root.attachments.length;
-                        font-size: 14px;
-                        color: Theme.text-tertiary;
-                    }
-                }
-
-                // строка и её состояние — одной группой: отступ снизу отделяет её от следующей
-                for a[i] in root.attachments: VerticalLayout {
-                    spacing: 2px;
-                    padding-bottom: 4px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: a.name;
-                            font-size: 13px;
-                            color: Theme.text-primary;
-                            wrap: word-wrap;
-                            vertical-alignment: center;
+                        VerticalLayout {
                             horizontal-stretch: 1;
-                        }
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 1px;
+                                    if root.panel.external-status != "": Selectable {
+                                        text: root.panel.external-status;
+                                    }
+                                    Selectable {
+                                        text: root.syncing ? "обновляю…" : root.panel.synced;
+                                        font-size: 12px;
+                                        color: Theme.text-tertiary;
+                                    }
+                                }
 
-                        Text {
-                            text: a.size;
-                            font-size: 12px;
-                            color: Theme.text-tertiary;
-                            vertical-alignment: center;
-                        }
-
-                        Toggle {
-                            text: "Открыть";
-                            clicked => {
-                                root.open-attachment(i);
+                                VerticalLayout {
+                                    alignment: start;
+                                    IconButton {
+                                        width: 24px;
+                                        height: 24px;
+                                        icon-size: 14px;
+                                        icon: @image-url("icons/sync.svg");
+                                        tint: Theme.text-secondary;
+                                        hover-tint: Theme.accent;
+                                        label: "Обновить из Интрасервиса";
+                                        enabled: root.can-sync && !root.syncing;
+                                        clicked => {
+                                            root.sync();
+                                        }
+                                    }
+                                }
                             }
-                        }
 
-                        Toggle {
-                            text: "Сохранить…";
-                            clicked => {
-                                root.save-attachment(i);
+                            if root.sync-message != "": Selectable {
+                                text: root.sync-message;
+                                font-size: 12px;
+                                color: Theme.text-tertiary;
                             }
                         }
                     }
 
-                    if a.status != "": Text {
-                        text: a.status;
-                        font-size: 12px;
-                        color: Theme.text-secondary;
-                        wrap: word-wrap;
+                    if root.panel.creator != "": Field {
+                        label: "Инициатор";
+                        value: root.panel.creator;
+                        note: root.panel.creator-role;
+                        note2: root.panel.creator-contacts;
+                    }
+
+                    if root.panel.has-number: Field {
+                        label: "Исполнители";
+                        value: root.panel.executors;
+                        note: root.panel.executor-group == "" ? "" : "группа: " + root.panel.executor-group;
+                    }
+
+                    if root.panel.service != "": Field {
+                        label: "Сервис";
+                        value: root.panel.service;
+                    }
+
+                    if root.panel.categories != "": Field {
+                        label: "Категории";
+                        value: root.panel.categories;
+                    }
+
+                    if root.panel.assets != "": Field {
+                        label: "Оборудование";
+                        value: root.panel.assets;
+                    }
+
+                    // заявка и база знаний: файл в базу сейчас, запрос агенту — в буфер
+                    if root.panel.has-number: FlexboxLayout {
+                        padding-top: 4px;
+                        spacing: 6px;
+                        SmallButton {
+                            text: "В базу знаний";
+                            enabled: !root.exporting-to-base;
+                            clicked => {
+                                root.export-to-base();
+                            }
+                        }
+
+                        SmallButton {
+                            text: "Спросить базу знаний";
+                            enabled: !root.asking-base;
+                            clicked => {
+                                root.ask-base();
+                            }
+                        }
                     }
                 }
+
+                Line { }
+
+                // вложения; занятую строку кнопки не блокируют — щелчок по ней игнорирует Rust (как у C#); нет вложений — раздела нет
+                if root.attachments.length > 0: VerticalLayout {
+                    spacing: 4px;
+                    SectionHead {
+                        text: "Вложения";
+                        count: root.attachments.length;
+                    }
+
+                    for a[i] in root.attachments: VerticalLayout {
+                        HorizontalLayout {
+                            height: 24px;
+                            spacing: 4px;
+                            Text {
+                                text: a.name;
+                                font-size: 14px;
+                                color: Theme.text-primary;
+                                overflow: elide;
+                                min-width: 0px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+
+                            Rectangle {
+                                width: 4px;
+                            }
+
+                            Text {
+                                text: a.size;
+                                font-size: 12px;
+                                color: Theme.text-tertiary;
+                                vertical-alignment: center;
+                            }
+
+                            IconButton {
+                                width: 24px;
+                                height: 24px;
+                                icon-size: 14px;
+                                icon: @image-url("icons/open.svg");
+                                tint: Theme.text-secondary;
+                                hover-tint: Theme.accent;
+                                label: "Открыть: " + a.name;
+                                clicked => {
+                                    root.open-attachment(i);
+                                }
+                            }
+
+                            IconButton {
+                                width: 24px;
+                                height: 24px;
+                                icon-size: 14px;
+                                icon: @image-url("icons/import.svg");
+                                tint: Theme.text-secondary;
+                                hover-tint: Theme.accent;
+                                label: "Сохранить: " + a.name;
+                                clicked => {
+                                    root.save-attachment(i);
+                                }
+                            }
+                        }
+
+                        if a.status != "": Selectable {
+                            text: a.status;
+                            font-size: 12px;
+                            color: Theme.text-tertiary;
+                        }
+                    }
+                }
+
+                if root.attachments.length > 0: Line { }
 
                 // заметки: заголовок с числом и пояснением; поле ввода — внизу панели, под прокруткой
-                HorizontalLayout {
+                VerticalLayout {
                     spacing: 6px;
-                    alignment: start;
-                    Text {
-                        text: "Заметки";
-                        font-size: 14px;
-                        font-weight: 600;
-                        color: Theme.text-primary;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        SectionHead {
+                            text: "Заметки";
+                            count: root.notes.length;
+                        }
+
+                        Text {
+                            text: "· не уходят в Интрасервис";
+                            font-size: 12px;
+                            color: Theme.text-tertiary;
+                            vertical-alignment: center;
+                        }
                     }
 
-                    Text {
-                        text: root.notes.length;
-                        font-size: 14px;
-                        color: Theme.text-tertiary;
-                    }
+                    for n in root.notes: HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            padding-top: 2px;
+                            alignment: start;
+                            Text {
+                                width: 76px;
+                                text: n.when;
+                                font-family: "Consolas";
+                                font-size: 12px;
+                                color: Theme.text-tertiary;
+                            }
+                        }
 
-                    Text {
-                        text: "· не уходят в Интрасервис";
-                        font-size: 12px;
-                        color: Theme.text-tertiary;
-                        vertical-alignment: center;
-                    }
-                }
+                        Selectable {
+                            horizontal-stretch: 1;
+                            text: n.text;
+                        }
 
-                for n in root.notes: HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: n.when;
-                        font-size: 11px;
-                        color: Theme.text-tertiary;
-                        width: 72px;
-                    }
-
-                    TextInput {
-                        text: n.text;
-                        read-only: true;
-                        wrap: word-wrap;
-                        font-size: 13px;
-                        color: Theme.text-primary;
-                        single-line: false;
-                    }
-
-                    if root.writable: Toggle {
-                        text: "×";
-                        clicked => {
-                            root.delete-note(n.id);
+                        if root.writable: VerticalLayout {
+                            alignment: start;
+                            IconButton {
+                                width: 22px;
+                                height: 22px;
+                                icon-size: 10px;
+                                icon: @image-url("icons/dismiss.svg");
+                                tint: Theme.text-tertiary;
+                                hover-tint: Theme.critical-fg;
+                                label: "Удалить заметку";
+                                clicked => {
+                                    root.delete-note(n.id);
+                                }
+                            }
                         }
                     }
                 }
+
+                Line { }
 
                 // переписка: заголовок с числом видимых строк, ⟳ и глаз, строка про состояние, строки, «последние 50»
-                HorizontalLayout {
+                VerticalLayout {
                     spacing: 6px;
-                    alignment: start;
-                    Text {
-                        text: "Переписка";
-                        font-size: 14px;
-                        font-weight: 600;
-                        color: Theme.text-primary;
+                    HorizontalLayout {
+                        spacing: 2px;
+                        SectionHead {
+                            horizontal-stretch: 1;
+                            text: "Переписка";
+                            count: root.comments.length;
+                        }
+
+                        IconButton {
+                            width: 24px;
+                            height: 24px;
+                            icon-size: 14px;
+                            icon: @image-url("icons/sync.svg");
+                            tint: Theme.text-secondary;
+                            hover-tint: Theme.accent;
+                            label: "Обновить переписку";
+                            enabled: root.can-sync;
+                            clicked => {
+                                root.refresh-comments();
+                            }
+                        }
+
+                        if root.hidden-events > 0 || root.show-all-events: IconButton {
+                            width: 24px;
+                            height: 24px;
+                            icon-size: 14px;
+                            icon: @image-url("icons/eye.svg");
+                            tint: Theme.text-secondary;
+                            checked: root.show-all-events;
+                            label: root.show-all-events ? "Скрыть записи без комментария" : "Показать все события (" + root.hidden-events + ")";
+                            clicked => {
+                                root.toggle-all-events();
+                            }
+                        }
                     }
 
-                    Text {
-                        text: root.comments.length;
-                        font-size: 14px;
+                    if root.comments-message != "": Selectable {
+                        text: root.comments-message;
+                        font-size: 12px;
+                        color: Theme.text-tertiary;
+                    }
+
+                    // запись: рельс слева и заливка акцентом — чужие слова видны с одного взгляда; голая смена статуса — один рельс
+                    for c in root.comments: Rectangle {
+                        border-radius: 4px;
+                        background: c.text == "" ? transparent : Theme.accent-tint;
+                        clip: true;
+                        Rectangle {
+                            x: 0px;
+                            width: 3px;
+                            background: Theme.accent;
+                        }
+
+                        VerticalLayout {
+                            padding-left: 11px;
+                            padding-right: 8px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                height: 18px;
+                                spacing: 6px;
+                                Text {
+                                    text: c.when;
+                                    font-family: "Consolas";
+                                    font-size: 12px;
+                                    color: Theme.text-tertiary;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    text: c.author;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: Theme.text-secondary;
+                                    overflow: elide;
+                                    min-width: 0px;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+
+                                if c.internal: RowChip {
+                                    text: "внутр.";
+                                    fg: Theme.caution-fg;
+                                }
+                                if c.status != "": RowChip {
+                                    text: c.status;
+                                }
+                            }
+
+                            if c.text != "": Selectable {
+                                text: c.text;
+                            }
+                        }
+                    }
+
+                    if root.comments-truncated: Text {
+                        text: "показаны последние 50 записей";
+                        font-size: 12px;
                         color: Theme.text-tertiary;
                     }
                 }
 
                 HorizontalLayout {
-                    spacing: 4px;
                     alignment: start;
-                    Button {
-                        text: "⟳ Обновить переписку";
-                        enabled: root.can-sync;
-                        clicked => {
-                            root.refresh-comments();
-                        }
-                    }
-
-                    if root.hidden-events > 0 || root.show-all-events: Toggle {
-                        text: root.show-all-events ? "Скрыть записи без комментария" : "Показать все события (" + root.hidden-events + ")";
-                        checked: root.show-all-events;
-                        clicked => {
-                            root.toggle-all-events();
-                        }
-                    }
-                }
-
-                if root.comments-message != "": Text {
-                    text: root.comments-message;
-                    font-size: 12px;
-                    color: Theme.text-tertiary;
-                    wrap: word-wrap;
-                }
-
-                for c in root.comments: VerticalLayout {
-                    spacing: 2px;
-                    padding-bottom: 6px;
-                    HorizontalLayout {
-                        spacing: 6px;
-                        alignment: start;
-                        Text {
-                            text: c.when;
-                            font-size: 11px;
-                            color: Theme.text-tertiary;
-                        }
-
-                        Text {
-                            text: c.author;
-                            font-size: 12px;
-                            font-weight: 600;
-                            color: Theme.text-primary;
-                        }
-
-                        if c.internal: Text {
-                            text: "внутр.";
-                            font-size: 11px;
-                            color: Theme.text-tertiary;
-                        }
-
-                        if c.status != "": Text {
-                            text: c.status;
-                            font-size: 11px;
-                            color: Theme.accent;
-                        }
-                    }
-
-                    if c.text != "": TextInput {
-                        text: c.text;
-                        read-only: true;
-                        wrap: word-wrap;
-                        font-size: 12px;
-                        color: Theme.text-secondary;
-                        single-line: false;
-                    }
-                }
-
-                if root.comments-truncated: Text {
-                    text: "показаны последние 50 записей";
-                    font-size: 11px;
-                    color: Theme.text-tertiary;
-                }
-
-                HorizontalLayout {
-                    alignment: start;
-                    padding-top: 8px;
-                    Button {
+                    SmallButton {
                         text: "Удалить с доски";
+                        fg: Theme.critical-fg;
                         enabled: root.writable;
                         clicked => {
                             root.delete-card();
@@ -1066,18 +1505,28 @@ component Panel inherits Rectangle {
             }
         }
 
+        if root.writable: Line { }
+
         if root.writable: HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 8px;
+            padding-bottom: 16px;
             LineEdit {
                 placeholder-text: "Что сделано — Enter добавит запись";
-                font-size: 13px;
+                font-size: 14px;
                 accepted(text) => {
                     root.add-note(text);
                     self.text = "";
                 }
             }
         }
+    }
+
+    Rectangle {
+        x: 0px;
+        width: 1px;
+        background: Theme.divider;
     }
 }
 
@@ -1088,11 +1537,10 @@ export component MainWindow inherits Window {
     // строка автообновления (`AutoSyncState`): «обновлено 12:05 · закрыты в Интрасервисе: 2 — F5», «не удалось обновить»
     in property <string> sync-state;
     icon: @image-url("app.png");
-    preferred-width: 1100px;
-    preferred-height: 720px;
-    // не уже шапки и доски с открытой панелью (четыре колонки по 140 px и панель 380 px): иначе край уходит за окно; с
-    // кнопкой «Поиск заявок» (3.2) шапка шире — поле поиска при 1020 px сжалось бы меньше своих 140 px
-    min-width: 1040px;
+    // размеры C#; ниже — под ноутбук 1366×768 на 150%
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 960px;
     min-height: 480px;
     // окно снова показано — +1, и Slint рисует его целиком: на Windows он выводит на экран только изменившееся, а картинку
     // скрытого окна Windows теряет — без этого элементы проявлялись по одному при наведении (tests/shown_again.rs);
@@ -1146,9 +1594,9 @@ export component MainWindow inherits Window {
     // идут импорт и F5 — их кнопки недоступны, в шапке сказано
     in property <bool> importing;
     in property <bool> refreshing;
-    // строки внизу: цифры и что с данными
-    in property <string> metrics;
+    // что с данными; строка внизу видна, только когда есть что сказать (доска только для чтения, сбой записи)
     in property <string> notice;
+    in property <bool> notice-shown;
     // в строке состояния — сбой (запись не удалась): красным, а не серым, как обычное «Доска — …»
     in property <bool> notice-problem;
     pure callback payload(string) -> data-transfer;
@@ -1166,13 +1614,23 @@ export component MainWindow inherits Window {
             root.panel-opened();
         }
     }
-    callback drop-card(data-transfer, int);
+    // карточку отпустили: колонка и место среди её видимых карточек
+    callback drop-card(data-transfer, int, int);
+    // ↑/↓, Home/End: 0 — вверх, 1 — вниз, 2 — первая, 3 — последняя
+    callback walk(int);
+    // выбрали клавишей — карточку подвести под глаза
+    in-out property <bool> reveal;
     // отбор доски: слова, приоритет (0 — все, 1 — высокий, 2 — средний, 3 — низкий), старые «Готово»
     callback filter-text(string);
     callback filter-priority(int);
     callback toggle-old-done();
     callback new-ticket();
     callback shift(int);
+
+    // панель: треть окна, 380–560 px (описание читается, а не листается); окно узкое (`OverlayBreakpoint`) — она поверх доски
+    property <bool> panel-shown: root.panel-open && root.selected-key != "";
+    property <bool> overlay: root.width < 1100px;
+    property <length> panel-width: min(560px, max(380px, root.width * 0.3));
     callback set-priority(int);
     callback move-to(int);
     callback edit-title(string);
@@ -1274,6 +1732,12 @@ export component MainWindow inherits Window {
                     }
                     return accept;
                 }
+                // стрелки — по карточкам, когда фокус на доске: в полях они ходят по тексту
+                if keys.has-focus && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift
+                        && (event.text == Key.UpArrow || event.text == Key.DownArrow || event.text == Key.Home || event.text == Key.End) {
+                    root.walk(event.text == Key.UpArrow ? 0 : event.text == Key.DownArrow ? 1 : event.text == Key.Home ? 2 : 3);
+                    return accept;
+                }
                 if root.selected-key != "" {
                     if event.text == Key.LeftArrow {
                         root.shift(-1);
@@ -1304,100 +1768,123 @@ export component MainWindow inherits Window {
             }
 
             VerticalLayout {
-                padding: 12px;
-                spacing: 10px;
-                // шапка как у C#: поиск по доске, приоритет, «+ Заявка»; кнопки — по ширине подписи
-                HorizontalLayout {
-                    spacing: 8px;
-                    height: 32px;
-                    Text {
-                        text: "Заявки";
-                        font-size: 20px;
-                        font-weight: 600;
-                        color: Theme.text-primary;
-                        vertical-alignment: center;
-                    }
-
+                // панель кнопок: как шапка окна у C# — поиск, приоритет, «+ Заявка», «Поиск заявок», значки
+                Rectangle {
+                    // на целых пикселях экрана: иначе перерисовка доски под ней стирает линию (docs/map/rust.md → «Repaint in place»)
+                    height: Math.ceil(48px / 1phx) * 1phx;
+                    accessible-role: navigation;
+                    accessible-label: "Панель кнопок";
                     Rectangle {
-                        width: 4px;
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.divider;
                     }
 
-                    search := LineEdit {
-                        min-width: 140px;
-                        preferred-width: 260px;
-                        horizontal-stretch: 0;
-                        text <=> root.search-text;
-                        placeholder-text: "Поиск по номеру или названию  /";
-                        font-size: 14px;
-                        edited(text) => {
-                            root.filter-text(text);
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 12px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 8px;
+                        search := SearchField {
+                            min-width: 160px;
+                            preferred-width: 280px;
+                            max-width: 280px;
+                            text <=> root.search-text;
+                            placeholder: "Номер или название";
+                            label: "Поиск по доске";
+                            key: "/";
+                            edited(text) => {
+                                root.filter-text(text);
+                            }
+                            // Enter — те же слова в Интрасервисе (`ServerSearchRequested`)
+                            accepted(text) => {
+                                root.server-search(text);
+                            }
                         }
-                        // Enter — те же слова в Интрасервисе (`ServerSearchRequested`)
-                        accepted(text) => {
-                            root.server-search(text);
+
+                        ComboBox {
+                            width: 160px;
+                            accessible-label: "Приоритет на доске";
+                            model: ["Все приоритеты", "Высокий", "Средний", "Низкий"];
+                            selected(value) => {
+                                root.filter-priority(self.current-index);
+                            }
                         }
-                    }
 
-                    ComboBox {
-                        width: 150px;
-                        model: ["Все приоритеты", "Высокий", "Средний", "Низкий"];
-                        selected(value) => {
-                            root.filter-priority(self.current-index);
+                        Rectangle {
+                            horizontal-stretch: 1;
                         }
-                    }
 
-                    Rectangle {
-                        horizontal-stretch: 1;
-                    }
-
-                    Button {
-                        text: "+ Заявка";
-                        primary: true;
-                        enabled: root.writable;
-                        clicked => {
-                            root.new-ticket();
+                        PrimaryButton {
+                            text: "Заявка";
+                            key: "N";
+                            label: "Новая заявка";
+                            enabled: root.writable;
+                            clicked => {
+                                root.new-ticket();
+                            }
                         }
-                    }
 
-                    Button {
-                        text: root.importing ? "Импорт…" : "Импорт моих";
-                        enabled: root.writable && !root.importing;
-                        clicked => {
-                            root.import-mine();
+                        // окно поиска в Интрасервисе; доступно и с доской только для чтения. С подписью: это главное окно работы
+                        Button {
+                            text: "Поиск заявок";
+                            icon: @image-url("icons/ticket-search.svg");
+                            icon-size: 16px;
+                            colorize-icon: true;
+                            clicked => {
+                                root.open-search();
+                            }
                         }
-                    }
 
-                    Button {
-                        text: root.refreshing ? "Обновляю…" : "Обновить (F5)";
-                        enabled: root.writable && !root.refreshing;
-                        clicked => {
-                            root.refresh-all();
-                        }
-                    }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            IconButton {
+                                icon: @image-url("icons/import.svg");
+                                label: "Импорт моих заявок";
+                                enabled: root.writable && !root.importing;
+                                clicked => {
+                                    root.import-mine();
+                                }
+                            }
 
-                    // окно поиска в Интрасервисе (C#: кнопка «Поиск заявок» на доске); доступно и с доской только для чтения
-                    Button {
-                        text: "Поиск заявок";
-                        clicked => {
-                            root.open-search();
-                        }
-                    }
+                            IconButton {
+                                icon: @image-url("icons/sync.svg");
+                                label: "Обновить статусы (F5)";
+                                enabled: root.writable && !root.refreshing;
+                                clicked => {
+                                    root.refresh-all();
+                                }
+                            }
 
-                    Button {
-                        text: "Настройки";
-                        clicked => {
-                            root.open-settings();
+                            IconButton {
+                                icon: @image-url("icons/settings.svg");
+                                label: "Настройки";
+                                clicked => {
+                                    root.open-settings();
+                                }
+                            }
                         }
                     }
                 }
 
-                Rectangle {
-                    HorizontalLayout {
-                        spacing: 12px;
+                area := Rectangle {
+                    vertical-stretch: 1;
+                    // доска: поля 16, между колонками 12; колонки поровну и на целых пикселях экрана — рамки карточек не мажутся
+                    // (не раскладкой: от ширины колонки зависит её шапка, а для раскладки это кольцо)
+                    board := Rectangle {
+                        property <length> column-width: Math.floor((self.width - 32px - 3 * 12px) / 4 / 1phx) * 1phx;
+                        x: 0px;
+                        width: parent.width - (root.panel-shown && !root.overlay ? root.panel-width : 0px);
                         for column[index] in root.columns: Column {
-                            horizontal-stretch: 1;
+                            x: Math.round((16px + index * (board.column-width + 12px)) / 1phx) * 1phx;
+                            y: 12px;
+                            width: board.column-width;
+                            height: board.height - 24px;
                             // пустая доска — колонки бледнее, поверх них подсказка
                             opacity: root.board-empty ? 0.35 : 1.0;
+                            gap: 12px;
+                            reveal <=> root.reveal;
                             column: column;
                             hint-toggles: index == 3;
                             hint-clicked => {
@@ -1430,87 +1917,8 @@ export component MainWindow inherits Window {
                             delete-card => {
                                 root.delete-card();
                             }
-                            dropped(data) => {
-                                root.drop-card(data, index);
-                            }
-                        }
-
-                        // на широком экране — шире: описание читается, а не листается (380 px — как у C#, до 560 px); лишнее место панель
-                        // делит с колонками
-                        if root.panel-open && root.selected-key != "": Panel {
-                            min-width: 380px;
-                            preferred-width: 380px;
-                            max-width: 560px;
-                            horizontal-stretch: 1.2;
-                            panel: root.panel;
-                            writable: root.writable;
-                            can-sync: root.can-sync;
-                            syncing: root.syncing;
-                            sync-message: root.sync-message;
-                            comments: root.comments;
-                            hidden-events: root.hidden-events;
-                            show-all-events: root.show-all-events;
-                            comments-message: root.comments-message;
-                            comments-truncated: root.comments-truncated;
-                            refresh-comments => {
-                                root.refresh-comments();
-                            }
-                            toggle-all-events => {
-                                root.toggle-all-events();
-                            }
-                            export-to-base => {
-                                root.export-to-base();
-                            }
-                            ask-base => {
-                                root.ask-base();
-                            }
-                            exporting-to-base: root.exporting-to-base;
-                            asking-base: root.asking-base;
-                            notes: root.notes;
-                            attachments: root.attachments;
-                            title-text <=> root.title-text;
-                            url-text <=> root.url-text;
-                            description-text <=> root.description-text;
-                            status-index <=> root.panel-status;
-                            close => {
-                                root.panel-open = false;
-                                keys.focus();
-                            }
-                            edit-title(text) => {
-                                root.edit-title(text);
-                            }
-                            edit-url(text) => {
-                                root.edit-url(text);
-                            }
-                            edit-description(text) => {
-                                root.edit-description(text);
-                            }
-                            move-to(i) => {
-                                root.move-to(i);
-                            }
-                            set-priority(i) => {
-                                root.set-priority(i);
-                            }
-                            sync => {
-                                root.sync();
-                            }
-                            open-link => {
-                                root.open-link();
-                            }
-                            add-note(text) => {
-                                root.add-note(text);
-                            }
-                            delete-note(id) => {
-                                root.delete-note(id);
-                            }
-                            delete-card => {
-                                root.delete-card();
-                            }
-                            open-attachment(i) => {
-                                root.open-attachment(i);
-                            }
-                            save-attachment(i) => {
-                                root.save-attachment(i);
+                            dropped(data, place) => {
+                                root.drop-card(data, index, place);
                             }
                         }
                     }
@@ -1593,27 +2001,110 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
+
+                    // узкое окно: доска под панелью затемнена, щелчок по ней панель закрывает (карточка остаётся выбранной)
+                    if root.panel-shown && root.overlay: Rectangle {
+                        background: Theme.scrim;
+                        TouchArea {
+                            clicked => {
+                                root.panel-open = false;
+                                keys.focus();
+                            }
+                        }
+                    }
+
+                    if root.panel-shown: Panel {
+                        x: parent.width - self.width;
+                        width: root.panel-width;
+                        panel: root.panel;
+                        writable: root.writable;
+                        can-sync: root.can-sync;
+                        syncing: root.syncing;
+                        sync-message: root.sync-message;
+                        comments: root.comments;
+                        hidden-events: root.hidden-events;
+                        show-all-events: root.show-all-events;
+                        comments-message: root.comments-message;
+                        comments-truncated: root.comments-truncated;
+                        refresh-comments => {
+                            root.refresh-comments();
+                        }
+                        toggle-all-events => {
+                            root.toggle-all-events();
+                        }
+                        export-to-base => {
+                            root.export-to-base();
+                        }
+                        ask-base => {
+                            root.ask-base();
+                        }
+                        exporting-to-base: root.exporting-to-base;
+                        asking-base: root.asking-base;
+                        notes: root.notes;
+                        attachments: root.attachments;
+                        title-text <=> root.title-text;
+                        url-text <=> root.url-text;
+                        description-text <=> root.description-text;
+                        status-index <=> root.panel-status;
+                        close => {
+                            root.panel-open = false;
+                            keys.focus();
+                        }
+                        edit-title(text) => {
+                            root.edit-title(text);
+                        }
+                        edit-url(text) => {
+                            root.edit-url(text);
+                        }
+                        edit-description(text) => {
+                            root.edit-description(text);
+                        }
+                        move-to(i) => {
+                            root.move-to(i);
+                        }
+                        set-priority(i) => {
+                            root.set-priority(i);
+                        }
+                        sync => {
+                            root.sync();
+                        }
+                        open-link => {
+                            root.open-link();
+                        }
+                        add-note(text) => {
+                            root.add-note(text);
+                        }
+                        delete-note(id) => {
+                            root.delete-note(id);
+                        }
+                        delete-card => {
+                            root.delete-card();
+                        }
+                        open-attachment(i) => {
+                            root.open-attachment(i);
+                        }
+                        save-attachment(i) => {
+                            root.save-attachment(i);
+                        }
+                    }
                 }
 
-                // строка состояния: откуда доска и что с ней (только чтение, сбой записи), потом цифры
-                HorizontalLayout {
-                    spacing: 12px;
+                // что с данными: доска только для чтения, сбой записи — красным
+                if root.notice-shown: Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+
+                if root.notice-shown: HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 6px;
+                    padding-bottom: 8px;
                     Text {
                         text: root.notice;
                         font-size: 12px;
                         color: root.notice-problem ? Theme.critical-fg : Theme.text-secondary;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        horizontal-stretch: 1;
-                        min-width: 120px;
-                    }
-
-                    TextInput {
-                        text: root.metrics;
-                        read-only: true;
-                        font-size: 12px;
-                        color: Theme.text-tertiary;
-                        horizontal-stretch: 0;
+                        wrap: word-wrap;
                     }
                 }
             }
@@ -1980,6 +2471,8 @@ export component SettingsWindow inherits Window {
     in property <bool> checking;
     in property <string> save-error;
     in property <string> auto-export-note;
+    // версия и цифры (exe, память, запуск) — строкой внизу
+    in property <string> about;
     callback edited();
     callback save();
     callback cancel();
@@ -2243,6 +2736,13 @@ export component SettingsWindow inherits Window {
                     Text {
                         text: "Применяется сразу после сохранения.";
                         font-size: 12px;
+                        color: Theme.text-tertiary;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: root.about;
+                        font-size: 11px;
                         color: Theme.text-tertiary;
                         wrap: word-wrap;
                     }

@@ -224,12 +224,12 @@ fn the_panel_hands_its_calls_to_the_window_by_the_same_names() {
 
 #[test]
 fn the_attachment_row_buttons_call_their_own_callbacks_with_the_row_number() {
-    // Panel: «Открыть» → open-attachment(i), «Сохранить…» → save-attachment(i); i — номер строки в `for a[i] in …`
+    // Panel: «Открыть: имя» → open-attachment(i), «Сохранить: имя» → save-attachment(i); i — номер строки в `for a[i] in …`
     let source = board_source();
     let panel = component_body(&source, "component Panel inherits");
     assert!(panel.contains("for a[i] in root.attachments"), "строки вложений нумеруются как i");
-    for (title, call) in [("Открыть", "open-attachment(i)"), ("Сохранить…", "save-attachment(i)")] {
-        let at = panel.find(&format!("text: \"{title}\";")).unwrap_or_else(|| panic!("в панели нет кнопки «{title}»"));
+    for (title, call) in [("Открыть", "open-attachment(i)"), ("Сохранить", "save-attachment(i)")] {
+        let at = panel.find(&format!("label: \"{title}: \" + a.name;")).unwrap_or_else(|| panic!("в панели нет кнопки «{title}»"));
         let (_, got) = handler(&panel[at..], "clicked").expect("у кнопки есть clicked");
         assert_eq!(got, call, "кнопка «{title}» в строке вложения");
     }

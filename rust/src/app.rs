@@ -4,7 +4,7 @@
 //! забирает их в своём потоке (`deliver`) — состояние доски живёт только там.
 
 use crate::autoexport::{self, AutoExport, OpenWork};
-use crate::board::{AgeState, Board, Date, Filter, Priority, Status, Ticket, delete_question, now, one_line, plural};
+use crate::board::{AgeState, Board, Date, Filter, Priority, Status, Step, Ticket, delete_question, now, one_line, plural};
 use crate::capture::{self, Capture};
 use crate::keys;
 use crate::link::LinkParser;
@@ -230,6 +230,8 @@ struct State {
     card_read: HashMap<String, Instant>,
     /// Шапка: откуда доска и что с ней; не записалось — почему, впереди.
     notice: String,
+    /// Сказать о данных нечего: доска своя, всё прочиталось — строка внизу видна только при сбое записи.
+    usual: bool,
     save_problem: String,
     /// Что сказала загрузка настроек (пусто — всё прочитано): main.rs показывает это уведомлением у значка.
     settings_problem: String,
@@ -361,6 +363,7 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> CardD
     CardData {
         key: t.id.as_str().into(),
         number: t.number().into(),
+        has_number: t.intraservice_id.is_some(),
         title: (if t.title.trim().is_empty() { "без названия" } else { t.title.as_str() }).into(),
         context: t.context().into(),
         priority: t.priority.title().into(),
@@ -480,6 +483,9 @@ impl App {
         window.set_drag_image_dark(drag_image((0x4c, 0xc2, 0xff)));
         let notice = notice(dir, &problem, writable, unread.as_deref());
         window.set_notice(notice.as_str().into());
+        // всё как всегда — строки внизу нет: место доске
+        let usual = problem.is_empty() && writable && unread.is_none();
+        window.set_notice_shown(!usual);
         window.set_writable(writable);
         window.set_hotkey_text(settings.hotkey.as_str().into());
         let parser = LinkParser::new(&settings.id_pattern);
@@ -505,6 +511,7 @@ impl App {
             store: writable.then_some(store),
             client,
             loaded,
+            usual,
             shown_after: None,
             stages: Vec::new(),
             filter: Filter::default(),
@@ -780,10 +787,10 @@ impl App {
         self.update_metrics();
     }
 
-    /// Строка цифр: размер exe, память, запуск, чтение доски.
+    /// Внизу «Настроек»: версия и цифры — размер exe, память, запуск, чтение доски.
     pub fn update_metrics(&self) {
         let st = self.state.borrow();
-        let mut parts = Vec::new();
+        let mut parts = vec![concat!("TicketBoard ", env!("CARGO_PKG_VERSION")).to_string()];
         if let Some(size) = st.exe_bytes {
             parts.push(format!("exe {}", metrics::megabytes(size)));
         }
@@ -794,7 +801,7 @@ impl App {
             parts.push(metrics::startup_text(d, &st.stages));
         }
         parts.push(st.loaded.clone());
-        self.window.set_metrics(parts.join(" · ").into());
+        self.settings.set_about(parts.join(" · ").into());
     }
 
     /// Отметка этапа запуска (main.rs): сколько прошло от создания процесса к его концу. Нет данных — нет отметки.
@@ -1019,6 +1026,22 @@ impl App {
             let to = state.borrow().board.find(&key).and_then(|t| Board::shifted(t.status, delta));
             if let Some(to) = to {
                 App::move_by_hand(&w, &state, &timer, &key, to);
+                w.set_reveal(true);
+            }
+        });
+
+        // ↑/↓, Home/End — к соседней карточке: тем же путём, что щелчок по ней
+        let (weak, state) = (self.window.as_weak(), self.state.clone());
+        self.window.on_walk(move |step| {
+            let Some(w) = weak.upgrade() else { return };
+            let step = [Step::Up, Step::Down, Step::First, Step::Last][step.clamp(0, 3) as usize];
+            let to = {
+                let st = state.borrow();
+                st.board.neighbour(&w.get_selected_key(), step, now(), st.settings.rules(), &st.filter)
+            };
+            if let Some(key) = to {
+                w.invoke_select(key.as_str().into());
+                w.set_reveal(true);
             }
         });
         // приоритет — доска целиком: при отборе по приоритету карточка может уйти с неё (`RefreshFilters` у C#)
@@ -1028,11 +1051,18 @@ impl App {
         }));
 
         let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
-        self.window.on_drop_card(move |data, column| {
+        self.window.on_drop_card(move |data, column, place| {
             let Some(w) = weak.upgrade() else { return };
             let Some(key) = data.user_data().and_then(|d| d.downcast::<String>().ok()) else { return };
             let Some(to) = Status::from_index(column as usize) else { return };
-            App::move_by_hand(&w, &state, &timer, &key, to);
+            let moved = {
+                let mut guard = state.borrow_mut();
+                let st = &mut *guard;
+                st.store.is_some() && st.board.place(&key, to, place.max(0) as usize, now(), st.settings.rules(), &st.filter)
+            };
+            if moved {
+                App::changed(&w, &state, &timer, Scope::Board, &key);
+            }
         });
 
         let (weak, state) = (self.window.as_weak(), self.state.clone());
@@ -1422,6 +1452,7 @@ impl App {
         let text = if st.save_problem.is_empty() { st.notice.clone() } else { format!("{}. {}", st.save_problem, st.notice) };
         w.set_notice(text.into());
         w.set_notice_problem(!st.save_problem.is_empty());
+        w.set_notice_shown(!st.usual || !st.save_problem.is_empty());
     }
 
     fn refresh(&self) {

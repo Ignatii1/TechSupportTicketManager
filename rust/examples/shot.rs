@@ -127,20 +127,20 @@ fn main() {
     app.window.show().unwrap();
     app.mark_shown();
     // цифры здесь — отладочной сборки под Linux: на снимке их нет, настоящие покажет окно на Windows
-    app.window.set_metrics("exe … · память … · окно на экране через … — цифры покажет окно на Windows".into());
+    app.settings.set_about("exe … · память … · окно на экране через … — цифры покажет окно на Windows".into());
     let w = app.window.window();
 
-    // перенос в процессе: карточка из «В работе» над «Ждёт ответа» (панель закрыта)
-    mouse(w, 370.0, 110.0, Some(true));
-    for (x, y) in [(380.0, 115.0), (450.0, 160.0), (560.0, 220.0), (640.0, 260.0)] {
+    // перенос в процессе: карточка из «В работе» между первой и второй в «Ждёт ответа» (панель закрыта) — видна линия вставки
+    mouse(w, 370.0, 130.0, Some(true));
+    for (x, y) in [(380.0, 135.0), (450.0, 160.0), (560.0, 200.0), (640.0, 205.0)] {
         mouse(w, x, y, None);
     }
     save(&window, size, &out.join("drag.png"));
-    mouse(w, 640.0, 260.0, Some(false));
+    mouse(w, 640.0, 205.0, Some(false));
 
     // выбранная карточка — панель справа; переписка — как её собирает app.rs (люди и номера выдуманы)
-    mouse(w, 100.0, 110.0, Some(true));
-    mouse(w, 100.0, 110.0, Some(false));
+    mouse(w, 100.0, 130.0, Some(true));
+    mouse(w, 100.0, 130.0, Some(false));
     let comment = |when: &str, author: &str, text: &str, internal: bool, status: &str| ticketboard::CommentData {
         when: when.into(),
         author: author.into(),
@@ -177,6 +177,18 @@ fn main() {
     settle();
     save(&window, size, &out.join("board-dark.png"));
     app.window.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Light);
+
+    // панель целиком, без прокрутки, и доска при размерах окна по умолчанию (1280)
+    let tall = PhysicalSize::new(1280 * 2, 1240 * 2);
+    window.set_size(tall);
+    settle();
+    save(&window, tall, &out.join("board-tall.png"));
+    // узкое окно: панель поверх доски
+    let narrow = PhysicalSize::new(1000 * 2, 720 * 2);
+    window.set_size(narrow);
+    settle();
+    save(&window, narrow, &out.join("board-narrow.png"));
+    window.set_size(size);
 
     // широкое окно (как у пользователя, ~1900 px): панель шире, длинное описание — целиком
     let wide = PhysicalSize::new(1900, 1000);

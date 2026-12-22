@@ -665,18 +665,28 @@ fn home_and_end_bring_the_card_into_view(_: &Jobs) {
     let cards: Vec<String> = (1..=30).map(|n| card(n, &format!("Заявка {n}"), "Inbox", "")).collect();
     let k = open("walk-scroll", &json(&cards), None);
     k.focus_board();
+    // уехавшую за край карточку поиск по именам не отдаёт совсем
     let inside = |label: &str| {
-        let (col, c) = (k.col("Входящие"), k.card(label));
-        c.y >= col.y + 24.0 && c.bottom() <= col.bottom() + 0.5
+        let col = k.col("Входящие");
+        find(&k.app.window, label, Role::ListItem).iter().map(rect).any(|c| c.y >= col.y + 24.0 && c.bottom() <= col.bottom() + 0.5)
+    };
+    // колонка прокручивается следующим шагом цикла событий
+    let brought = |label: &str| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !inside(label) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            slint::platform::update_timers_and_animations();
+        }
+        inside(label)
     };
     assert!(!inside("Заявка 30"), "проверка сама: последняя карточка ниже видимого");
     k.select(&id(1));
     k.key(Key::End);
     assert_eq!(k.selected(), id(30));
-    assert!(inside("Заявка 30"), "End: последняя карточка подведена под глаза: {:?} в {:?}", k.card("Заявка 30"), k.col("Входящие"));
+    assert!(brought("Заявка 30"), "End: последняя карточка подведена под глаза");
     k.key(Key::Home);
     assert_eq!(k.selected(), id(1));
-    assert!(inside("Заявка 1"), "Home: первая снова видна: {:?}", k.card("Заявка 1"));
+    assert!(brought("Заявка 1"), "Home: первая снова видна");
 }
 
 const ARROWS: [Key; 4] = [Key::DownArrow, Key::UpArrow, Key::Home, Key::End];

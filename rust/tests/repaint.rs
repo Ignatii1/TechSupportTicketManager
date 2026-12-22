@@ -147,7 +147,7 @@ fn the_board_is_repainted_where_it_stands(windows: &common::window::Windows) {
             Run { app, search, mode, screens: vec![Vec::new(); count], fresh: vec![true; count], frame: 0 }
         })
         .collect();
-    for scale in [1.25f32, 1.5, 1.75] {
+    for scale in [1.1f32, 1.25, 1.5, 1.75] {
         let size = PhysicalSize::new((1100.0 * scale) as u32, (720.0 * scale) as u32);
         for r in &mut runs {
             r.search.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
@@ -182,6 +182,18 @@ fn the_board_is_repainted_where_it_stands(windows: &common::window::Windows) {
             }
             slint::platform::update_timers_and_animations();
             same_everywhere(&mut runs, size, &format!("доска, масштаб {scale}, выбрана карточка {i}"));
+        }
+        // панель: мышь по её полям и прокрутка — линии над полем заметки и слева от панели на месте
+        let panel = look::place(&runs[0].app.window, "Заявка", look::Role::Complementary);
+        let (x, y) = panel.centre();
+        for (step, dy) in [-13.0f32, -37.0, -41.0, 29.0].into_iter().enumerate() {
+            move_to(&runs, (x, y + 20.0 * step as f32));
+            for r in &runs {
+                let position = LogicalPosition::new(x, y);
+                r.search.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: dy });
+            }
+            slint::platform::update_timers_and_animations();
+            same_everywhere(&mut runs, size, &format!("доска, масштаб {scale}, прокрутка панели, шаг {step}"));
         }
         for r in &runs {
             r.app.window.set_panel_open(false);
