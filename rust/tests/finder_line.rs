@@ -322,6 +322,8 @@ fn forgetting_a_search(jobs: &Jobs) {
     e.done();
     f.invoke_forget_ready(0);
     assert_eq!((presets(&e).len(), f.get_ready().row_count()), (1, 4), "готовый забыть нельзя");
+    f.invoke_forget_ready(4);
+    assert_eq!((presets(&e).len(), f.get_ready().row_count()), (1, 4), "такого нет — забывать нечего");
     f.invoke_forget_ready(3);
     assert!(presets(&e).is_empty(), "свой убран из settings.json: {:?}", presets(&e));
     assert_eq!(ready_names(&e).len(), 3, "и из списка");

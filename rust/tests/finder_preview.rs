@@ -103,6 +103,19 @@ fn one_read_fills_all_three_tabs(jobs: &Jobs) {
     assert!(!f.get_preview_failed());
 }
 
+/// Пока показана та же заявка, строки переписки не пересоздаются: иначе окно теряет прокрутку и выделенный текст.
+fn the_conversation_stays_as_it_was(jobs: &Jobs) {
+    let e = shown("p1-same", jobs, Opts { board: vec![(901, "Inbox")], ..Opts::default() });
+    let f = &e.app.finder;
+    let before = f.get_preview_comments();
+    assert!(before.row_count() > 0);
+    f.invoke_toggle(1, false);
+    f.invoke_toggle(2, false);
+    f.invoke_add_picked(); // окно показано заново целиком
+    assert!(f.get_work_message().contains("На доску"), "{}", f.get_work_message());
+    assert!(f.get_preview_comments() == before, "те же строки, а не такие же");
+}
+
 fn an_unreadable_ticket_says_why(jobs: &Jobs) {
     let e = shown("p2", jobs, Opts::default());
     let f = &e.app.finder;
@@ -164,7 +177,7 @@ fn a_read_only_board_refuses_in_the_row(jobs: &Jobs) {
 }
 
 fn a_ticket_on_the_board_opens_there(jobs: &Jobs) {
-    let e = shown("p5", jobs, Opts { board: vec![(900, "InProgress")], ..Opts::default() });
+    let e = shown("p5", jobs, Opts { board: vec![(998, "Inbox"), (900, "InProgress"), (999, "Inbox")], ..Opts::default() });
     let f = &e.app.finder;
     assert!(f.get_preview_on_board(), "показанная — на доске");
     assert_eq!(e.app.window.get_selected_key(), "");
@@ -195,6 +208,7 @@ fn finder_preview() {
         ("P3 другая строка", another_row_clears_the_old_one_at_once),
         ("P4 вложения", opening_and_saving_an_attachment),
         ("P4 только чтение", a_read_only_board_refuses_in_the_row),
+        ("P1 переписка на месте", the_conversation_stays_as_it_was),
         ("P5 на доске", a_ticket_on_the_board_opens_there),
         ("P6 убрать итог", the_work_line_can_be_dismissed),
     ]);

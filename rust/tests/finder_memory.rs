@@ -497,6 +497,11 @@ fn board_enter_is_not_remembered(jobs: &Jobs) {
     e.app.window.invoke_server_search("слово".into());
     e.wait("список быстрого поиска", || f.get_rows().row_count() == 2 && !f.get_busy());
     assert_eq!(e.saved(), before, "поиск по Enter на доске в LastSearch не пишется");
+    f.set_sort_index(1);
+    f.invoke_sort_changed();
+    e.wait("тот же список в другом порядке", || f.get_rows().row_count() == 2 && !f.get_busy());
+    assert_eq!(e.saved(), before, "и от другого порядка он «последним» не становится");
+    f.set_sort_index(0);
     e.plain_form("принтер");
     f.set_limit("500".into());
     e.search();

@@ -236,6 +236,8 @@ fn can_add_is_false_when_all_are_on_the_board(jobs: &Jobs) {
     f.invoke_toggle(0, false);
     f.invoke_toggle(1, false);
     assert!(!f.get_can_add(), "все уже на доске");
+    f.invoke_add_picked();
+    assert_eq!(f.get_work_message(), "Все отмеченные уже на доске");
     f.invoke_toggle(2, false);
     assert!(f.get_can_add(), "есть новая — можно");
 }
@@ -253,6 +255,22 @@ fn show_more_keeps_ticks_and_the_shown_row(jobs: &Jobs) {
     assert_eq!((e.ticks(), shown(&e), f.get_ticked()), (vec![1], 3, 1), "галочки и строка на месте");
 }
 
+/// Галочка у строки, которой нет (список сменился под щелчком), не отмечает ничего.
+fn a_tick_past_the_list_marks_nothing(jobs: &Jobs) {
+    let e = Env::new("t-past", jobs, Opts::default());
+    e.listed("принтер", 5);
+    e.app.finder.invoke_toggle(5, false);
+    assert_eq!((e.ticks(), e.app.finder.get_ticked()), (vec![], 0));
+}
+
+/// Дата в строке — день изменения; сервер её не прислал — пусто.
+fn a_row_shows_the_day_it_changed(jobs: &Jobs) {
+    let e = Env::new("t-changed", jobs, Opts::default());
+    e.world.rows.lock().unwrap()[1].changed = "2026-11-03T09:00:00+03:00".into();
+    e.listed("принтер", 5);
+    assert_eq!(e.rows()[1].changed, "03.11.2026");
+}
+
 /// Цвет статуса: открыта, ждёт, закрыта — по признаку справочника, хоть названия и нет в настройках.
 fn a_row_says_what_kind_its_status_is(jobs: &Jobs) {
     let e = Env::new("t-kind", jobs, Opts { settings: json!({"ClosedStatusNames": ["Отменена"]}), ..Opts::default() });
@@ -267,12 +285,14 @@ fn a_row_says_what_kind_its_status_is(jobs: &Jobs) {
 fn finder_ticks() {
     run(&[
         ("Р вид статуса", a_row_says_what_kind_its_status_is),
+        ("Р дата строки", a_row_shows_the_day_it_changed),
         ("T1 щелчок", a_click_shows_and_keeps_ticks),
         ("T2 без галочек", without_ticks_the_shown_row_is_acted_on),
         ("T2 с галочками", with_ticks_exactly_the_ticked_in_tick_order),
         ("T3 галочка без просмотра", the_tick_leaves_the_preview_alone),
         ("T3 Shift на галочке", shift_on_the_tick_marks_from_the_last_one),
         ("T3 все, ни одной, снять", all_then_none_then_untick),
+        ("T3 галочка мимо списка", a_tick_past_the_list_marks_nothing),
         ("T4 Ctrl", ctrl_click_starts_with_the_shown_row),
         ("T5 Shift-диапазон", shift_click_replaces_its_own_range),
         ("T6 пробел и Ctrl+A", space_and_all_keys),
