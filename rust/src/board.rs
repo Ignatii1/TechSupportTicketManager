@@ -623,6 +623,47 @@ impl Board {
         Some(from)
     }
 
+    /// Положить карточку мышью на место `at` среди видимых карточек колонки (она сама там тоже считается: пока её несут, она видна) —
+    /// как `DefaultDropHandler` у C#. Своё место — ничего не меняется (false). Спрятанные отбором остаются, где были: карточка встаёт
+    /// перед видимой, на место которой её положили, а в конце — за последней видимой.
+    pub fn place(&mut self, key: &str, to: Status, at: usize, now: Date, rules: Rules, filter: &Filter) -> bool {
+        let Some(from) = self.find(key).map(|t| t.status) else { return false };
+        let shown: Vec<String> = self.visible(to, now, rules, filter).iter().map(|t| t.id.clone()).collect();
+        let at = at.min(shown.len());
+        let own = |i: usize| shown.get(i).is_some_and(|k| k == key);
+        if own(at) || at > 0 && own(at - 1) {
+            return false;
+        }
+        let Some(mut t) = self.remove(key) else { return false };
+        if from != to {
+            t.move_to(to, now);
+        }
+        let column = &mut self.columns[to.index()];
+        let place = |k: &String| column.iter().position(|t| t.id == *k);
+        let i = match shown.get(at) {
+            Some(next) => place(next),
+            None => shown.last().and_then(place).map(|i| i + 1),
+        };
+        column.insert(i.unwrap_or(0), t);
+        true
+    }
+
+    /// Карточка, на которую ведёт стрелка от `key`: видимые его колонки, у края — None (остаться). Выбора нет или он спрятан отбором —
+    /// первая видимая доски: стрелки начинают с неё.
+    pub fn neighbour(&self, key: &str, step: Step, now: Date, rules: Rules, filter: &Filter) -> Option<String> {
+        let columns = Status::ALL.map(|s| self.visible(s, now, rules, filter));
+        let Some((column, i)) = columns.iter().find_map(|c| Some((c, c.iter().position(|t| t.id == key)?))) else {
+            return columns.iter().flatten().next().map(|t| t.id.clone());
+        };
+        let to = match step {
+            Step::Up => i.saturating_sub(1),
+            Step::Down => (i + 1).min(column.len() - 1),
+            Step::First => 0,
+            Step::Last => column.len() - 1,
+        };
+        (to != i).then(|| column[to].id.clone())
+    }
+
     /// ←/→ (`MoveSelected`): на delta колонок, у края — дальше некуда.
     pub fn shift(&mut self, key: &str, delta: i32, now: Date) -> bool {
         let Some(to) = self.find(key).and_then(|t| Board::shifted(t.status, delta)) else { return false };
@@ -675,6 +716,15 @@ impl Board {
             _ => String::new(),
         }
     }
+}
+
+/// Шаг стрелок по карточкам колонки.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Up,
+    Down,
+    First,
+    Last,
 }
 
 /// Форма слова при числе — как `Ticket.Plural`: 1 день, 2 дня, 5 дней, 11 дней, 21 день.

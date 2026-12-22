@@ -421,3 +421,126 @@ fn move_card_answers_the_column_it_left() {
     assert!(board.shift(&g(1), 1, now));
     assert_eq!(board.find(&g(1)).map(|t| (t.status, t.status_changed_at)), Some((Status::Waiting, now)));
 }
+
+/// Доска из видимых и спрятанных карточек: буквы — ключи, «!» после буквы — названа «прочее» (отбор по слову «дело» её прячет).
+fn lettered(columns: [&str; 4]) -> Board {
+    let mut tickets = Vec::new();
+    for (status, letters) in Status::ALL.into_iter().zip(columns) {
+        let mut chars = letters.chars().peekable();
+        while let Some(c) = chars.next() {
+            let title = if chars.next_if_eq(&'!').is_some() { "прочее" } else { "дело" };
+            let mut t = card(&format!(r#"{{"Id": "{}", "Title": "{title}", "StatusChangedAt": "2026-11-01T10:00:00+03:00"}}"#, k(c)));
+            t.status = status;
+            tickets.push(t);
+        }
+    }
+    Board::new(tickets)
+}
+
+/// Буква карточки — её ключом (ключ — Guid) и обратно.
+fn k(c: char) -> String {
+    g(c as u32)
+}
+
+fn letter(key: &str) -> char {
+    char::from_u32(key[24..].parse().unwrap()).unwrap()
+}
+
+fn order(board: &Board, status: Status) -> String {
+    board.all().filter(|t| t.status == status).map(|t| letter(&t.id)).collect()
+}
+
+fn shown_only() -> Filter {
+    Filter { text: "дело".into(), ..Filter::default() }
+}
+
+/// Перенос мышью: карточка встаёт на место под курсором (`at` — место среди видимых), а не наверх.
+#[test]
+fn a_dropped_card_takes_the_place_it_was_dropped_at() {
+    let now = at("2026-11-20T10:00:00+03:00");
+    // (куда, место, что вышло во «В работе»); «Входящие» — «a», спрятанные — «x», «y»
+    for (work, place, expected) in [
+        ("bcd", 0, "abcd"),
+        ("bcd", 1, "bacd"),
+        ("bcd", 3, "bcda"),
+        ("bcd", 9, "bcda"),
+        ("", 0, "a"),
+        // перед видимой — вплотную к ней: спрятанные остаются, где были
+        ("bx!c", 1, "bxac"),
+        ("x!bc", 0, "xabc"),
+        // в конец — за последней видимой, спрятанные ниже неё
+        ("bcx!y!", 2, "bcaxy"),
+        ("x!y!", 0, "axy"),
+    ] {
+        let mut b = lettered(["a", work, "", ""]);
+        assert!(b.place(&k('a'), Status::InProgress, place, now, rules(), &shown_only()), "«{work}», место {place}");
+        assert_eq!(order(&b, Status::InProgress), expected, "«{work}», место {place}");
+        assert_eq!(order(&b, Status::Inbox), "");
+        let t = b.find(&k('a')).unwrap();
+        assert_eq!((t.status, t.status_changed_at), (Status::InProgress, now), "другая колонка — возраст заново");
+    }
+}
+
+#[test]
+fn a_card_dropped_in_its_own_column_changes_places_and_keeps_its_age() {
+    let now = at("2026-11-20T10:00:00+03:00");
+    // место считается вместе с самой карточкой: её и видят в колонке, пока несут
+    for (column, key, place, expected, changed) in [
+        ("abcd", 'c', 0, "cabd", true),
+        ("abcd", 'c', 1, "acbd", true),
+        ("abcd", 'a', 2, "bacd", true),
+        ("abcd", 'a', 4, "bcda", true),
+        // на себя и сразу за собой — то же место
+        ("abcd", 'b', 1, "abcd", false),
+        ("abcd", 'b', 2, "abcd", false),
+        ("abcd", 'd', 4, "abcd", false),
+        ("abcd", 'd', 9, "abcd", false),
+        ("a", 'a', 0, "a", false),
+        ("a", 'a', 1, "a", false),
+        // спрятанная между видимыми: «b» ниже «c» — за ней, «x» не двигается
+        ("ax!bc", 'b', 3, "axcb", true),
+        ("ax!bc", 'c', 0, "caxb", true),
+        ("abx!", 'a', 2, "bax", true),
+    ] {
+        let mut b = lettered(["", column, "", ""]);
+        assert_eq!(b.place(&k(key), Status::InProgress, place, now, rules(), &shown_only()), changed, "«{column}»: {key} на {place}");
+        assert_eq!(order(&b, Status::InProgress), expected, "«{column}»: {key} на {place}");
+        assert_eq!(b.find(&k(key)).unwrap().status_changed_at, at("2026-11-01T10:00:00+03:00"), "возраст прежний");
+    }
+}
+
+#[test]
+fn placing_an_unknown_card_changes_nothing() {
+    let mut b = lettered(["a", "b", "", ""]);
+    assert!(!b.place(&k('z'), Status::InProgress, 0, at("2026-11-20T10:00:00+03:00"), rules(), &shown_only()));
+    assert_eq!((order(&b, Status::Inbox), order(&b, Status::InProgress)), ("a".into(), "b".into()));
+}
+
+/// ↑/↓, Home/End — по видимым карточкам колонки; у края — остаться; выбора нет (или он спрятан отбором) — первая видимая доски.
+#[test]
+fn arrows_walk_the_visible_cards_of_the_column() {
+    let now = at("2026-11-20T10:00:00+03:00");
+    let b = lettered(["x!", "ay!bcz!", "d", ""]);
+    for (key, step, expected) in [
+        (k('a'), Step::Down, Some('b')),
+        (k('b'), Step::Down, Some('c')),
+        (k('c'), Step::Down, None),
+        (k('c'), Step::Up, Some('b')),
+        (k('a'), Step::Up, None),
+        (k('c'), Step::First, Some('a')),
+        (k('a'), Step::First, None),
+        (k('a'), Step::Last, Some('c')),
+        (k('c'), Step::Last, None),
+        (k('d'), Step::Down, None),
+        (String::new(), Step::Down, Some('a')),
+        (String::new(), Step::Up, Some('a')),
+        (String::new(), Step::Last, Some('a')),
+        (k('y'), Step::Down, Some('a')),
+        ("нет такой".into(), Step::Up, Some('a')),
+    ] {
+        assert_eq!(b.neighbour(&key, step, now, rules(), &shown_only()).map(|n| letter(&n)), expected, "{key:?} {step:?}");
+    }
+    let empty = lettered(["x!", "", "", ""]);
+    assert_eq!(empty.neighbour("", Step::Down, now, rules(), &shown_only()), None, "видимых нет");
+    assert_eq!(lettered(["", "", "", ""]).neighbour("", Step::Down, now, rules(), &Filter::default()), None, "доска пуста");
+}
