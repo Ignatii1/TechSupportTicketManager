@@ -125,7 +125,7 @@ fn open_board(windows: &common::window::Windows, n: usize) -> (App, Rc<MinimalSo
             let status = if i <= 9 { "Inbox" } else { "InProgress" };
             let old = if i == 2 { r#", "StatusChangedAt": "2025-01-01T09:00:00+03:00""# } else { "" };
             // у десятой — номер, ссылка и длинное описание: панель есть куда прокрутить
-            let text = "Не печатает с утра, перезагрузка не помогла. ".repeat(30);
+            let text = "Не печатает с утра, перезагрузка не помогла. ".repeat(12);
             let full = if i == 10 { format!(r#", "IntraserviceId": 702180, "Url": "https://hd.example/1", "Description": "{text}""#) } else { String::new() };
             format!(r#"{{"Id": "00000000-0000-4000-8000-{i:012}", "Title": "Заявка {i}: принтер не печатает", "Status": "{status}"{old}{full}}}"#)
         })
@@ -167,7 +167,10 @@ fn the_board_is_repainted_where_it_stands(windows: &common::window::Windows) {
                 r.draw(size);
             }
         }
-        let card = |i: usize| look::place(&runs[0].app.window, &format!("Заявка {i}: принтер не печатает"), look::Role::ListItem);
+        let card = |i: usize| {
+            let number = if i == 10 { "#702180 " } else { "" };
+            look::place(&runs[0].app.window, &format!("{number}Заявка {i}: принтер не печатает"), look::Role::ListItem)
+        };
         let cards = [card(1), card(2), card(3), card(10), card(2), card(1)];
         let move_to = |runs: &[Run], (x, y): (f32, f32)| {
             for r in runs {
@@ -189,7 +192,7 @@ fn the_board_is_repainted_where_it_stands(windows: &common::window::Windows) {
         // панель: мышь по её полям и прокрутка — линии над полем заметки и слева от панели на месте
         let panel = look::place(&runs[0].app.window, "Заявка", look::Role::Complementary);
         let (x, y) = panel.centre();
-        let label = |runs: &[Run]| look::place(&runs[0].app.window, "Приоритет", look::Role::Text).y;
+        let label = |runs: &[Run]| look::place(&runs[0].app.window, "Статус", look::Role::Text).y;
         let before = label(&runs);
         for (step, dy) in [-13.0f32, -37.0, -41.0, 29.0].into_iter().enumerate() {
             move_to(&runs, (x, y + 20.0 * step as f32));
