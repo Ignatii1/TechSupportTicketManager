@@ -1,5 +1,8 @@
 # The search window
 
+**This file is the C# window** (the oracle for what a search asks and exports). The Rust window looks and is driven differently since
+1.2.0: `docs/map/rust.md` § 1.2.0.
+
 `Views/SearchWindow.xaml(.cs)`, `ViewModels/SearchViewModel.cs`, `Services/TaskQuery.cs`, `Services/TicketSearch.cs`.
 Checks: areas `search`, `query`, `resolve`.
 

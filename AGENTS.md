@@ -183,7 +183,7 @@ pin them. They are long on purpose — read the section you need (`grep -n '^## 
 | `docs/map/autoexport.md` | auto-export of closed tickets, the mirror, the mark |
 | `docs/map/ui.md` | windows, card look, colors, fonts, keys, dialogs; what can be checked without running the UI; WPF gotchas |
 | `docs/map/app.md` | tray, hotkey, autostart, saving and backups, settings and the password, error log, packaging, the Claude relay |
-| `docs/map/rust.md` | the Rust prototype file by file, its mutant runner |
+| `docs/map/rust.md` | the Rust app file by file (the search window since 1.2.0 — § 1.2.0), its mutant runner |
 | `docs/map/selfcheck.md` | what `TicketBoard.SelfCheck` compiles and what each check file drives, the fake server, the C# mutant runner and its history, coverage |
 
 ## Gotchas that bite everywhere

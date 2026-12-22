@@ -218,6 +218,42 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   `tests/settings_apply.rs` checks C#'s `ApplySettings` with the two Rust-only switches off.
 - Not verified here: git on Windows (Credential Manager prompts, `CREATE_NO_WINDOW`), the real user repo.
 
+## 1.2.0: the search window — «search like in mail» (`src/conditions.rs`, `src/app/finder*`, `ui/search.slint`)
+
+New behaviour, no C# counterpart: the oracle is `docs/HISTORY.md` 2026-12-22. The sections «Layer 3.2» … «4.2» below still hold
+for what the search asks and how it is exported; what changed on top:
+- Files: `ui/search.slint` — the window (markup and keys only); `ui/common.slint` — `Theme`, `Badge`, `Kbd`, `Counter`, `Toggle`,
+  the comment and attachment rows, shared with `ui/board.slint`. `src/conditions.rs` — pure rules: `chips`, `without`, `typed`
+  (the line → the form), `number_of`, `ready` / `Ready`, `suggested_name`, `kind_of` (`tests/conditions.rs`).
+  `src/app/finder.rs` — the window's state, search, preview, ticks, actions; `finder/line.rs` — typed conditions, chips, ready
+  searches, sort; `finder/base.rs` — the «База знаний» column, the folder, the header line, «Спросить».
+- **What is searched = `wanted_of`**, not the visible choice (`form_of`): a remembered or saved id the lists haven't shown yet (or
+  don't have) stays a condition, its chip says «№N». By `form_of` a saved search clicked while the services were loading searched
+  all services (`tests/finder_memory.rs`). Chips, ready searches, «условия изменены» and LastSearch compare the same.
+- Typed conditions (`take_typed`): parsed at «Найти» only; go into the form, words stay; not understood → the message, no request,
+  the list stays. `с:` / `по:` without a date are words. A number alone (`number_of`) → `get_task`, one row, shown; not a remembered
+  search, `resolved` stays None, so «Всё найденное» is off (a default query would be «everything on the server»). 404/403 → the
+  number as words. `"702180"` in quotes → words (`resolve` drops the quotes).
+- **Ticks ≠ the shown row** (`Selection`, `selected`): a click and the arrows show; a tick, Space, Ctrl, Shift, Ctrl+A tick. Shift
+  replaces only the range the previous Shift added (`span`). Actions: `Finder::acting` — the ticked in ticking order, else the shown.
+- The list's order (`line::SORTS`) goes to the page requests only (`line::sorted`); `Resolved.query` keeps the default, because
+  `export_found` with a limit takes the freshest by it.
+- «База знаний» column: `places_in_base` (one listing per month folder, same answer as `file_in_base`) in a thread, by
+  `base_generation`; reread after a page, an export, a folder change and an auto pass (`App::base_changed`). A row's `base`: 0 not
+  known yet, 1 fresh, 2 stale, 3 none, 4 can't check.
+- The preview is one read (`TextJob::page` → `Page`): the agent's text, description, comment rows, files; the cache holds pages.
+  Attachments open and save through the panel's machinery (`attachments.rs`, by `RowKey`; `redraw_attachments` refreshes both).
+- The folder is remembered when chosen (`choose_folder` → `remember_folder`): auto-sync writes there. An export still remembers its
+  folder at `Started`, unless another was chosen meanwhile (`export_dir` empty).
+- `SearchPresets` (`settings/mod.rs`): `[{Name, Filter}]` after `KnowledgeGitPush`, written when not empty; a broken element is
+  skipped. An account change zeroes the ids in them.
+- Slint: `narrow` is set by `changed width`, not bound (a binding on the window's width that changes a width inside is a binding
+  loop); `FlexboxLayout` wraps the ready searches; the row height (52px) is checked by `tests/repaint.rs`, which now ignores
+  differences up to 8 of 255 (a rounded corner cut by the redraw border). The table's rows go to the panel's very edge for the same
+  reason. Geometry in a headless check: dispatch a mouse move first, `if` elements appear in the layout only then.
+- Checks: `tests/finder_line.rs`, `finder_ticks.rs`, `finder_base.rs`, `finder_preview.rs` (new) and the older `finder*.rs`. Pictures:
+  `cargo run --example shot -- <dir>` (`search*.png`). Not verified here: rendering, focus and the folder dialog on Windows.
+
 ## Notes and gotchas
 
 - **Keys under the Russian layout** (0.9.1, `src/keys.rs`, `tests/keys.rs`): Slint matches Ctrl+V/C/X/A/Z/Y by the key's

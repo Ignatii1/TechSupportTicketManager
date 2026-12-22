@@ -89,6 +89,9 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   `tests/capture.rs`, `tests/finder_rows.rs`, `tests/finder_copy.rs`.
 - С 1.0.1: значок exe — `ui/app.ico` (тот же, что у C#); `src/winres.rs` делает из него `.res`, как `rc.exe`, `build.rs`
   отдаёт его компоновщику MSVC. Проверка — `tests/winres.rs` (golden `tests/golden/app.res` от `llvm-rc`).
+- С 1.2.0: окно поиска «как в почте» — `ui/search.slint` (общее с доской — `ui/common.slint`), правила строки и фишек —
+  `src/conditions.rs`, окно — `src/app/finder.rs`, `src/app/finder/line.rs`, `src/app/finder/base.rs`; проверки —
+  `tests/conditions.rs`, `tests/finder_{line,ticks,base,preview}.rs`, `tests/settings_presets.rs`.
 - С 1.1.0: база знаний сама — `src/knowledge.rs` (какие карточки открыты, текст `OPEN.md`), `src/git.rs` (commit и push
   папки базы git'ом пользователя), `AutoExport::open_pass` в `src/autoexport.rs` (открытые — в базу, `OPEN.md`, git после
   каждого захода); выключатели `KnowledgeOpenTickets`, `KnowledgeGitPush` (включены по умолчанию). Проверки —
