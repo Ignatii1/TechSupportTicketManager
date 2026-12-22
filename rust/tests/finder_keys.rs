@@ -8,7 +8,7 @@ mod world;
 
 use common::window::{Jobs, clipboard};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, SharedString};
+use slint::{ComponentHandle, LogicalPosition, PhysicalSize, SharedString};
 use std::time::Duration;
 use ticketboard::intraservice::Client;
 use world::{Env, Opts, run};
