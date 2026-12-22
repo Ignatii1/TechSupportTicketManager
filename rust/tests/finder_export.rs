@@ -347,45 +347,48 @@ type Scenario<'a> = (&'a str, fn(&Jobs));
 
 // ---------- сценарии ----------
 
-/// 1. Выбор строк: один щелчок, Ctrl добавляет и снимает, Shift — подряд; просмотр и подписи следуют за выбором.
+/// 1. Галочки и показанная строка (1.2.0): щелчок показывает и галочек не трогает, Ctrl добавляет и снимает, Shift — подряд; действия —
+/// над отмеченными, а без галочек — над показанной.
 fn picking_rows(jobs: &Jobs) {
     let e = env("pick", jobs, 3, true, true);
     let f = &e.app.finder;
     e.find();
     assert_eq!(e.picked(), vec![false; 3], "до щелчков не выбрано ничего");
-    assert_eq!((f.get_copy_label().as_str(), f.get_export_label().as_str()), ("Копировать", "Выгрузить выбранные"), "подписи без выбора");
+    assert_eq!(f.get_picked_label().as_str(), "", "действовать не над чем");
     assert!(!f.get_can_export(), "ничего не выбрано — выгружать нечего");
 
     e.pick(0, false, false);
-    assert_eq!(e.picked(), vec![true, false, false], "щелчок — выбрана одна строка");
+    assert_eq!((e.picked(), f.get_selected()), (vec![false; 3], 0), "щелчок показал строку, галочек не поставил");
     assert!(e.title_has(900), "просмотр — выбранная: {}", f.get_preview_title());
-    assert_eq!((f.get_copy_label().as_str(), f.get_export_label().as_str()), ("Копировать", "Выгрузить выбранные (1)"));
-    assert!(f.get_can_export() && f.get_can_copy(), "выбрана — можно копировать и выгружать");
+    assert_eq!(f.get_picked_label().as_str(), "#900", "без галочек действия — над показанной");
+    assert!(f.get_can_export() && f.get_can_copy(), "показана — можно копировать и выгружать");
 
     e.pick(2, true, false);
-    assert_eq!(e.picked(), vec![true, false, true], "Ctrl — строка добавлена");
+    assert_eq!(e.picked(), vec![true, false, true], "первый Ctrl — отмечены и показанная, и эта");
     assert!(e.title_has(902), "просмотр — только что добавленная: {}", f.get_preview_title());
-    assert_eq!((f.get_copy_label().as_str(), f.get_export_label().as_str()), ("Копировать (2)", "Выгрузить выбранные (2)"));
+    assert_eq!((f.get_picked_label().as_str(), f.get_ticked()), ("Выбрано: 2", 2));
 
     e.pick(2, true, false);
     assert_eq!(e.picked(), vec![true, false, false], "Ctrl по выбранной — снята");
     assert!(e.title_has(900), "снята — просмотр последней из оставшихся: {}", f.get_preview_title());
-    assert_eq!(f.get_copy_label().as_str(), "Копировать");
+    assert_eq!(f.get_picked_label().as_str(), "Выбрано: 1");
 
     e.pick(0, true, false);
     assert_eq!(e.picked(), vec![false; 3], "снята последняя — выбора нет");
     assert_eq!(f.get_preview_title().as_str(), "", "выбора нет — просмотр пуст");
     assert!(!f.get_can_copy() && !f.get_can_export(), "выбора нет — кнопки недоступны");
-    assert_eq!(f.get_export_label().as_str(), "Выгрузить выбранные");
+    assert_eq!(f.get_picked_label().as_str(), "");
 
     e.pick(0, false, false);
     e.pick(2, false, true);
     assert_eq!(e.picked(), vec![true; 3], "Shift — подряд от прежней вниз");
     assert!(e.title_has(902), "просмотр при Shift — строка, по которой щёлкнули: {}", f.get_preview_title());
-    assert_eq!(f.get_export_label().as_str(), "Выгрузить выбранные (3)");
+    assert_eq!(f.get_picked_label().as_str(), "Выбрано: 3");
 
     e.pick(1, false, false);
-    assert_eq!(e.picked(), vec![false, true, false], "обычный щелчок оставляет одну");
+    assert_eq!((e.picked(), f.get_selected()), (vec![true; 3], 1), "щелчок показывает другую строку, а отмеченные целы");
+    f.invoke_untick();
+    assert_eq!((e.picked(), f.get_selected()), (vec![false; 3], 1), "«Снять выбор» — галочек нет, показанная та же");
     e.pick(2, false, false);
     e.pick(0, false, true);
     assert_eq!(e.picked(), vec![true; 3], "Shift — подряд от прежней вверх");
@@ -420,7 +423,7 @@ fn copy_refuses_more_than_thirty(jobs: &Jobs) {
     e.pick(0, false, false);
     e.pick(30, false, true);
     assert_eq!(e.picked(), vec![true; 31], "выбрано 31");
-    assert_eq!(e.app.finder.get_copy_label().as_str(), "Копировать (31)");
+    assert_eq!(e.app.finder.get_picked_label().as_str(), "Выбрано: 31");
     e.app.finder.invoke_copy();
     assert_eq!(e.message(), "В буфер — не больше 30 заявок за раз: в чат больше не поместится. Для большего — выгрузка файлами.");
     assert!(!e.app.finder.get_working(), "отказ — работа не началась");
@@ -555,7 +558,7 @@ fn ctrl_shift_adds_the_range(jobs: &Jobs) {
     e.pick(4, true, true);
     assert_eq!(e.picked(), vec![true, false, true, true, true], "Ctrl+Shift: диапазон 2..4 добавлен, нулевая осталась");
     assert!(e.title_has(904), "просмотр — строка, по которой щёлкнули: {}", e.app.finder.get_preview_title());
-    assert_eq!(e.app.finder.get_export_label().as_str(), "Выгрузить выбранные (4)");
+    assert_eq!(e.app.finder.get_picked_label().as_str(), "Выбрано: 4");
 }
 
 /// 9. Ctrl снимает из трёх выбранных одну за другой: просмотр — последняя из оставшихся.

@@ -424,8 +424,16 @@ export component SearchWindow inherits Window {
     property <length> status-width: root.narrow ? 104px : 124px;
 
     function find() {
-        root.form-open = false;
+        root.close-form();
         root.search();
+    }
+
+    // поле под фокусом уходит вместе с панелью — фокус обратно в строку
+    function close-form() {
+        if root.form-open {
+            root.form-open = false;
+            words-box.focus();
+        }
     }
 
     function dark-bar() -> bool {
@@ -712,7 +720,10 @@ export component SearchWindow inherits Window {
                     border-color: Theme.card-stroke;
                     clip: true;
                     VerticalLayout {
-                        padding: 1px;
+                        // по бокам строки — от самого края: с отступом в точку граница перерисовки строк резала бы скруглённый угол
+                        // строки поиска над ними (tests/repaint.rs)
+                        padding-top: 1px;
+                        padding-bottom: 1px;
                         HorizontalLayout {
                             padding-left: 16px;
                             padding-right: 12px;
@@ -1348,7 +1359,7 @@ export component SearchWindow inherits Window {
         // ---------- панель «Условия» ----------
         if root.form-open: TouchArea {
             // щелчок мимо панели закрывает её и дальше не идёт
-            clicked => { root.form-open = false; }
+            clicked => { root.close-form(); }
         }
 
         if root.form-open: Rectangle {
@@ -1363,6 +1374,8 @@ export component SearchWindow inherits Window {
             drop-shadow-blur: 24px;
             drop-shadow-offset-y: 8px;
             drop-shadow-color: #00000033;
+            // раскрыли — печатать и ходить по Tab можно сразу в ней
+            init => { mine-box.focus(); }
             TouchArea { }
 
             VerticalLayout {
@@ -1394,7 +1407,7 @@ export component SearchWindow inherits Window {
                                 horizontal-stretch: 1;
                                 Labeled {
                                     label: "Исполнитель";
-                                    CheckBox {
+                                    mine-box := CheckBox {
                                         text: "Я";
                                         checked <=> root.mine;
                                         toggled => { root.edited(); }

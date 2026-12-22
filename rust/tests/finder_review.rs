@@ -142,7 +142,8 @@ fn the_search_window_review() {
     // 1. Поля дат: после набора текста «Сбросить» очищает поле на экране, а не только свойство
     app.window.invoke_open_search();
     assert!(search.is_visible());
-    app.finder.invoke_focus_words();
+    app.finder.set_form_open(true); // поля дат — в панели «Условия» (1.2.0): раскрытая берёт фокус
+    search.dispatch_event(slint::platform::WindowEvent::PointerMoved { position: slint::LogicalPosition::new(1.0, 1.0) });
     let mut found = false;
     for _ in 0..16 {
         key(search, Key::Tab);

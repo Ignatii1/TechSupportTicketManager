@@ -154,10 +154,7 @@ fn the_search_window() {
     assert!(!app.finder.get_busy() && !app.finder.get_has_more());
     let found = rows(&app);
     assert_eq!((found[0].number.as_str(), found[0].title.as_str()), ("#700001", "Принтер не печатает"));
-    assert_eq!(
-        (found[0].status.as_str(), found[0].service.as_str(), found[0].details.as_str()),
-        ("Закрыта", "Печать", "автор: Петрова А.")
-    );
+    assert_eq!((found[0].status.as_str(), found[0].meta.as_str()), ("Закрыта", "Печать · Петрова А."));
     assert!(!found[0].on_board && found[1].on_board, "заявка с доски приглушена");
     assert!(app.finder.get_writable(), "доска своя — «+ На доску» есть");
     // справочники окно читает при показе, в фоне (3.3): статусы — один раз, поиск «любого» статуса их не ждёт и сам не просит
@@ -380,15 +377,17 @@ fn the_search_window() {
     search.set_size(slint::PhysicalSize::new(1120, 740));
     app.finder.set_mine(true);
     app.finder.set_observer_mine(false);
-    // рукой, но не щелчком по точке: раскладка формы зависит от шрифтов (на Windows точка попала мимо) — Tab от «Слов»:
-    // «Я» исполнителя, исполнитель, заявитель, «Я» наблюдателя; пробел ставит галочку
-    app.finder.invoke_focus_words();
-    for _ in 0..4 {
+    // рукой, но не щелчком по точке: раскладка формы зависит от шрифтов (на Windows точка попала мимо) — раскрытая панель «Условия»
+    // (1.2.0) берёт фокус на «Я» исполнителя, дальше Tab: исполнитель, заявитель, «Я» наблюдателя; пробел ставит галочку
+    app.finder.set_form_open(true);
+    app.finder.window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position: slint::LogicalPosition::new(1.0, 1.0) });
+    for _ in 0..3 {
         type_text(search.as_ref(), SharedString::from(Key::Tab).as_str());
     }
     type_text(search.as_ref(), " ");
     assert!(app.finder.get_observer_mine(), "Tab привёл к «Я» наблюдателя, пробел её поставил");
     assert!(!app.finder.get_mine(), "«Я» у наблюдателя сняло «Я» у исполнителя");
+    app.finder.set_form_open(false);
     // карточка не прочиталась — переписку не спрашиваем (как ⟳ на доске)
     app.finder.set_observer_mine(false);
     app.finder.set_status_index(0);

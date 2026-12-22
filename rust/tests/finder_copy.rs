@@ -873,6 +873,7 @@ fn after_ctrl_a_the_preview_goes_to_the_last_of_the_order(jobs: &Jobs) {
 
 /// Выбрать подряд строки `from..=to` (щелчок и Shift+щелчок).
 fn pick_range(e: &Env, from: i32, to: i32) {
+    e.app.finder.invoke_untick(); // прежние галочки щелчок не сбрасывает
     e.app.finder.invoke_pick(from, false, false);
     e.app.finder.invoke_pick(to, false, true);
 }

@@ -717,7 +717,11 @@ fn picker_starts_in_the_field_folder(jobs: &Jobs) {
     f.invoke_choose_folder();
     assert_eq!(*asked.borrow(), vec![here.display().to_string()], "начало — папка из поля, как есть");
     assert_eq!(f.get_folder().as_str(), chosen, "выбранная папка — в поле");
-    assert_eq!(e.folder_saved(), json!(""), "выбор папки ничего не пишет: запоминает выгрузка");
+    assert_eq!(
+        e.folder_saved(),
+        json!(chosen),
+        "выбранная папка — и есть база: в settings.json сразу, туда же пишет автообновление (1.2.0)"
+    );
 }
 
 /// 21. Папки из поля нет (нет такой, это файл, пусто) — выбор начинается с папки данных.

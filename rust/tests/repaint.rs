@@ -57,15 +57,24 @@ impl Run {
     }
 }
 
+/// Сколько ступеней цвета (из 255) не считаем разницей: скруглённый угол, который разрезала граница перерисовки, Slint сглаживает
+/// чуть иначе (до 7 ступеней на 8 точек у кнопок готовых поисков, 1.2.0) — глазом не видно. Забытая линия и старая заливка
+/// строки — это от двадцати.
+const SAME: u8 = 8;
+
+fn other(x: &PremultipliedRgbaColor, y: &PremultipliedRgbaColor) -> bool {
+    [(x.red, y.red), (x.green, y.green), (x.blue, y.blue), (x.alpha, y.alpha)].iter().any(|(a, b)| a.abs_diff(*b) > SAME)
+}
+
 fn differ(a: &Screen, b: &Screen) -> usize {
-    a.iter().zip(b).filter(|(x, y)| (x.red, x.green, x.blue, x.alpha) != (y.red, y.green, y.blue, y.alpha)).count()
+    a.iter().zip(b).filter(|(x, y)| other(x, y)).count()
 }
 
 /// Где картинки разошлись: (x0, y0, x1, y1) в пикселях окна — в сообщении проверки (на CI картинок не посмотреть).
 fn where_differ(a: &Screen, b: &Screen, width: usize) -> Option<(usize, usize, usize, usize)> {
     let mut boxed: Option<(usize, usize, usize, usize)> = None;
     for (i, (x, y)) in a.iter().zip(b).enumerate() {
-        if (x.red, x.green, x.blue, x.alpha) != (y.red, y.green, y.blue, y.alpha) {
+        if other(x, y) {
             let (px, py) = (i % width, i / width);
             boxed = Some(boxed.map_or((px, py, px, py), |(x0, y0, x1, y1)| (x0.min(px), y0.min(py), x1.max(px), y1.max(py))));
         }

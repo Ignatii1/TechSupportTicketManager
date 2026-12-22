@@ -2158,41 +2158,60 @@ mod tests {
     }
 
     #[test]
-    fn a_click_picks_one_and_ctrl_toggles() {
+    fn a_click_only_shows_and_ctrl_ticks() {
         let mut s = Selection::default();
-        assert_eq!(s.choose(2, false, false), Some(2));
-        assert_eq!(s.choose(4, true, false), Some(4));
-        assert_eq!(picked(&s), [2, 4]);
-        assert_eq!(s.choose(4, true, false), Some(2), "убрали только что выбранную — в просмотре последняя из оставшихся");
-        assert_eq!(s.choose(2, true, false), None, "не осталось ни одной");
+        assert_eq!((s.choose(2, false, false, None), s.is_empty()), (Some(2), true), "щелчок показывает, галочек не ставит");
+        assert_eq!(s.choose(4, true, false, Some(2)), Some(4));
+        assert_eq!(picked(&s), [2, 4], "первый Ctrl — вместе с показанной");
+        assert_eq!(s.choose(1, false, false, Some(4)), Some(1));
+        assert_eq!(picked(&s), [2, 4], "щелчок отмеченных не трогает");
+        assert_eq!(s.choose(4, true, false, Some(1)), Some(2), "сняли — в просмотре последняя из оставшихся");
+        assert_eq!(s.choose(2, true, false, Some(2)), None, "не осталось ни одной");
         assert!(s.is_empty() && !s.contains(2));
-        assert_eq!(s.choose(1, false, false), Some(1));
-        assert_eq!(s.choose(3, false, false), Some(3));
-        assert_eq!((picked(&s), s.len()), (vec![3], 1), "щелчок заменяет выбор");
+        assert_eq!(s.choose(3, true, false, Some(3)), Some(3));
+        assert_eq!((picked(&s), s.len()), (vec![3], 1), "Ctrl по самой показанной — она одна");
     }
 
     #[test]
-    fn shift_picks_a_range_from_the_anchor() {
+    fn shift_ticks_a_range_and_the_next_shift_replaces_it() {
         let mut s = Selection::default();
-        assert_eq!(s.choose(5, false, true), Some(5), "без якоря — одна строка");
+        assert_eq!(s.choose(5, false, true, None), Some(5), "без якоря — одна строка");
         assert_eq!(picked(&s), [5]);
-        s.choose(1, false, false);
-        assert_eq!(s.choose(3, false, true), Some(3));
-        assert_eq!(picked(&s), [1, 2, 3]);
-        assert_eq!(s.choose(0, false, true), Some(0), "якорь не сдвинулся, диапазон — в обе стороны");
-        assert_eq!(picked(&s), [0, 1]);
-        assert!(s.contains(1) && !s.contains(3), "множество следует за порядком");
+        s.choose(1, false, false, None);
+        assert_eq!(s.choose(3, false, true, Some(1)), Some(3));
+        assert_eq!(picked(&s), [5, 1, 2, 3], "отмеченная раньше цела");
+        assert_eq!(s.choose(2, false, true, Some(3)), Some(2));
+        assert_eq!(picked(&s), [5, 1, 2], "диапазон сузился");
+        s.choose(0, false, true, Some(2));
+        assert_eq!(picked(&s), [5, 0, 1], "якорь не сдвинулся, диапазон — в обе стороны");
+        s.choose(6, false, true, Some(0));
+        assert_eq!(picked(&s), [5, 1, 2, 3, 4, 6], "5 была отмечена до диапазона — и не повторена");
+        s.choose(1, false, true, Some(6));
+        assert_eq!(picked(&s), [5, 1], "и с ним не снята");
     }
 
     #[test]
-    fn ctrl_shift_adds_the_range_in_order_without_repeats() {
+    fn ctrl_shift_adds_to_the_former_range() {
         let mut s = Selection::default();
-        s.choose(4, false, false);
-        assert_eq!(s.choose(2, true, true), Some(2));
-        assert_eq!(picked(&s), [4, 2, 3], "прежняя первой, новые по возрастанию, 4 не повторена");
-        s.choose(1, true, false);
-        assert_eq!(s.choose(0, true, true), Some(0));
-        assert_eq!(picked(&s), [4, 2, 3, 1, 0]);
-        assert_eq!(s.len(), 5);
+        s.choose(4, false, false, None);
+        s.choose(5, false, true, Some(4));
+        assert_eq!(s.choose(2, true, true, Some(5)), Some(2));
+        assert_eq!(picked(&s), [4, 5, 2, 3], "прежний диапазон цел, новые — по возрастанию, 4 не повторена");
+    }
+
+    #[test]
+    fn a_tick_is_its_own_row_and_the_header_ticks_all_or_none() {
+        let mut s = Selection::default();
+        s.tick(3, false);
+        s.tick(1, false);
+        assert_eq!(picked(&s), [3, 1], "в порядке, в каком отмечали");
+        s.tick(3, false);
+        assert_eq!(picked(&s), [1], "второй раз — снята");
+        s.tick(5, true);
+        assert_eq!(picked(&s), [1, 3, 4, 5], "Shift — от последней тронутой (3) до этой");
+        s.tick_all(6);
+        assert_eq!(picked(&s), [1, 3, 4, 5, 0, 2], "шапка — все, прежний порядок цел");
+        s.tick_all(6);
+        assert!(s.is_empty(), "отмечены все — ни одной");
     }
 }
