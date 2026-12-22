@@ -3,20 +3,29 @@
 Read before starting, update before finishing. Code map: `docs/map/` (index and the rules for everyone: `AGENTS.md`). Past rounds and their reasons: `docs/HISTORY.md` —
 add a short entry there when you finish; don't read it unless you need the why.
 
-## Current state (2026-12-19)
+## Current state (2026-12-22)
 
+- **1.2.0 — the search window «как в почте» (concept A): not released yet** (the last mutants and the full gate are running; the CI exe is
+  15 610 880 bytes, +1.1 MB — the generated code of the new window, no new dependencies). One line with the conditions as chips and typed keys (`исп:`,
+  `статус:`, …), a bare number opens the ticket, ready searches and «Запомнить этот поиск» (`SearchPresets`), a table
+  with the base column (fresh / stale / missing), ticks apart from the shown row, a preview with tabs (conversation, what
+  the agent sees, attachments), the actions below. `ui/search.slint`, `src/conditions.rs`, `src/app/finder/{line,base}.rs`
+  (`docs/map/rust.md` § 1.2.0). Reviews: tests 12, correctness 6, the lead's `/code-review high` 4 — all fixed, each with
+  a red check; lines that vanished at 125 % are kept (Slint's partial repaint). Not verified on Windows: rendering, focus
+  and keys, the folder dialog, a custom scale such as 110 %. **Next:** the board's look (C#'s was better, says the user)
+  together with concept C (Ctrl+K).
 - **1.1.0 — the knowledge base by itself: `v1.1.0`** (full release, exe 14 495 232 bytes, +81 KB). Open board tickets go into the knowledge base every
   auto pass, `OPEN.md` lists them for the agent, and the base folder is committed and pushed by the user's git — both
   on by default (`KnowledgeOpenTickets`, `KnowledgeGitPush`; settings window). Git touches only the folder's files,
   pushes the current branch only when the unpushed commits are the folder's, never forces or stashes, pushes a subfolder
   only of an Obsidian vault. Round with tester/builder/reviewers: 2 reviews (security 7, correctness 7 findings) and the
   lead's `/code-review high` (6) — 16 accepted, each with a red check (`docs/HISTORY.md`, 2026-12-19 1.1.0). Not verified
-  on Windows: git and Credential Manager from the tray, `CREATE_NO_WINDOW`. **Next:** the search window, concept A.
+  on Windows: git and Credential Manager from the tray, `CREATE_NO_WINDOW`.
 - **1.0.2 — a window restored from the taskbar is drawn whole: `v1.0.2`** (full release, exe 14 412 288 bytes, +4.5 KB). The user: after a restore from
   the taskbar the window sometimes stayed blank, elements appearing one by one under the mouse — A1's bug by another
   path. `src/app/repaint.rs`: a winit event filter bumps `repaint-epoch` after every `Resized` (`tests/shown_again.rs`).
   Not verified on Windows: the real minimize → restore. The user's other note — searching and downloading tickets
-  feels raw, wants it more automatic — open, asked what exactly (below, «Open work»).
+  feels raw — became 1.1.0 and 1.2.0.
 - **1.0.1 — the exe's icon: `v1.0.1`** (full release, exe 14 407 680 bytes, +16 KB — the icon). The Rust exe had no icon resource (C# embedded `app.ico` by
   `<ApplicationIcon>`): `build.rs` now links `ui/app.ico` as a `.res` (`src/winres.rs`, byte-equal to `llvm-rc`'s,
   `tests/winres.rs`). Not verified on Windows: Explorer's icon cache after the exe is replaced in place.
@@ -456,9 +465,12 @@ add a short entry there when you finish; don't read it unless you need the why.
   раньше `PANEL_PAUSE` − 100 мс после чтения карточки»: под нагрузкой гейта (4 цели сразу) однажды 441 мс (2026-12-19,
   раздел «13. заход автообновления: новое вложение»); одна — 4 из 4 зелёные. Порог по часам — флейк на медленной машине.
   Починка: шов паузы панели (`App::use_panel_pause`), в этой проверке — секунды, и «сразу» от «после паузы» отличать с запасом.
-- [ ] **Окно поиска — концепция «А»** (пользователь принял холст концепций, 2026-12-19): одна строка с условиями-фишками,
-  готовые отборы, таблица с «в базе», просмотр с вкладками, действия внизу при выборе. Основа (база знаний сама) —
-  сделана в 1.1.0. Затем — вид доски (пользователь: у C# был лучше); Ctrl+K поверх доски («В») — вместе с ней.
+- [ ] **1.2.0 на рабочем ПК** — 0ц. (1) «Поиск заявок»: строки, линии и фишки не пропадают под мышью и при прокрутке, на
+  своём масштабе экрана. (2) `исп: я статус: открытые принтер` + Enter — две фишки и слово; × на фишке — новый поиск;
+  номер заявки + Enter — сама заявка. (3) «Мои открытые», «Запомнить этот поиск», перезапуск — он на месте. (4) Галочки:
+  щелчок по строке их не трогает, пробел и Shift отмечают; «В базу знаний» и «На доску» — по отмеченным. (5) Вкладка
+  «Вложения» — открыть и сохранить. (6) «Сменить…» — выбор папки. **Прислать:** снимок окна, если что-то выглядит не так.
+- [ ] **Вид доски** (пользователь, 2026-12-19: у C# был лучше) и Ctrl+K поверх доски (концепция «В») — следующий раунд.
 - [ ] **C#: повтор записи занятого файла не проверен** (найдено мутантами 4.2): `KnowledgeExport.WriteAtomic` повторяет
   запись временного и подмену после пауз `WriteRetryDelays`, но самопроверка ни разу не проходит по этой ветке (на
   Linux занятый файл не устроить). У Rust — шов `write_atomic_with` и шесть проверок; C# — тот же шов (запись и подмена

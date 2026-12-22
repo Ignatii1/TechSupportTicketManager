@@ -85,7 +85,7 @@ python3 tools/gate.py                          # everything mechanical for the s
                                                # cargo test, dotnet build -c Release, SelfCheck
 python3 tools/gate.py --quick --rust --tests board ui     # the loop while working: only these cargo test targets
 python3 tools/gate.py --quick --cs --areas board card     # … only these SelfCheck areas (names: Program.cs)
-python3 tools/mutants.py --since <base>                   # Rust: planted bugs in the lines changed since <base>
+python3 tools/mutants.py --since <base> --warm -j 3       # Rust: planted bugs in the lines changed since <base>
 python3 TicketBoard.SelfCheck/mutants/mutate.py board -j 3   # C#: planted bugs, a list per area (mutants/*.py)
 python3 TicketBoard.SelfCheck/coverage.py MainViewModel      # C#: lines no check executes
 python3 TicketBoard.SelfCheck/xamlcheck.py <file.xaml> <ViewModelClass> [<RowClass>]   # resource keys and bindings

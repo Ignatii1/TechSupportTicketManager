@@ -287,7 +287,10 @@ for what the search asks and how it is exported; what changed on top:
   long ones faster. Don't edit `rust/` while a run is going: each run copies the tree at its start, and a version bump
   mid-run made 60 of 62 mutants «unviable». `debug = 0` and the dependencies' opt-level live in `rust/Cargo.toml`; a
   per-call override builds a second set of everything (it grew `rust/target` to 21 GB, later 42 GB, and a mutant run
-  died of «No space left on device»). The window tests set `App::use_export_options` (no 3 s «files still there?» wait).
+  died of «No space left on device»). **`--warm`** (1.2.0) skips those 5 minutes per file: `tools/mutants.py` makes `-j`
+  copies of `rust/` with the built `target` itself, keeping the files' times (cargo-mutants' own `--copy-target` loses
+  them, so cargo rebuilds everything), and runs a shard in place in each: `finder/base.rs` 16 min → 3. Build the checks
+  first (`cargo test --no-run`), have `-j` × the size of `target` free, no `--iterate` with it. The window tests set `App::use_export_options` (no 3 s «files still there?» wait).
 
 ## Layer 3.2: the search window (`src/search.rs`, `src/app/finder.rs`, `SearchWindow` in `ui/board.slint`)
 

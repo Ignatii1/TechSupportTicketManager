@@ -5,6 +5,8 @@
     python3 tools/mutants.py --since <ref> --list     # только сосчитать
     python3 tools/mutants.py --since <ref> --file src/board.rs --iterate   # один файл; только выжившие в прошлый раз
 
+    python3 tools/mutants.py --since <ref> --warm -j 3   # с собранными зависимостями: каждый файл на пять минут быстрее
+
 cargo-mutants работает в копиях дерева (рабочее не трогает), но копию снимает в начале прогона - пока он идёт,
 rust/ не править. Новый файл, ещё не добавленный в git, проверяется целиком. Выживший - это недостающая проверка
 (отдать тестировщику) или равнозначный мутант (сказать почему в docs/HISTORY.md; обычно такую ветку кода можно
@@ -14,6 +16,7 @@ rust/ не править. Новый файл, ещё не добавленны
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -108,6 +111,15 @@ def lines(path):
     return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.exists() else []
 
 
+def warm_copy(to):
+    """Копия rust/ вместе с собранным target. Время файлов сохраняется - по нему cargo и видит, что зависимости собраны;
+    у самого cargo-mutants (--copy-target) оно теряется, и всё собирается заново."""
+    shutil.rmtree(to, ignore_errors=True)
+    shutil.copytree(RUST, to, symlinks=True, ignore=shutil.ignore_patterns("incremental", "examples", "x86_64-pc-windows-gnu", "mutants.out*"))
+    shutil.copytree(RUST / "examples", to / "examples")
+    return to
+
+
 def main():
     p = argparse.ArgumentParser(description="Mutants for the changed lines of rust/src.")
     p.add_argument("--since", required=True, help="the commit the round started from")
@@ -117,9 +129,14 @@ def main():
     p.add_argument("-j", type=int, default=4, help="copies in parallel (default 4)")
     p.add_argument("--out", help="where cargo-mutants keeps its results (default: a new temp folder)")
     p.add_argument("--timeout", type=int, help="seconds a mutant's checks may run (a mutant that loops costs this much)")
+    p.add_argument("--warm", action="store_true",
+                   help="own copies with the built rust/target, a shard in each: no rebuild of the dependencies (5 min a file); "
+                        "build the checks first (cargo test --no-run); needs -j times the size of rust/target on disk")
     p.add_argument("--checks", nargs="+", default=[], metavar="T",
                    help="extra cargo test targets for every file (when a file's checks live elsewhere too; lib = unit tests in src)")
     a = p.parse_args()
+    if a.warm and a.iterate:
+        p.error("--warm runs shards, and a shard doesn't know what another one caught: no --iterate with it")
 
     # пошаговая сборка включена: после первой сборки копии мутант пересобирает только свою библиотеку (4 с вместо 15-19 с)
     env = dict(os.environ, CARGO_PROFILE_DEV_DEBUG="0", CARGO_TERM_COLOR="never")
@@ -144,6 +161,7 @@ def main():
     patch = out / "round.diff"
     patch.write_text(diff, encoding="utf-8")
 
+    trees = [] if a.list or not a.warm else [warm_copy(out / f"tree-{k}") for k in range(a.j)]
     missed_total, rows = [], []
     for source in sources:
         if source in SKIPPED:
@@ -157,27 +175,33 @@ def main():
             continue
         where = out / source.replace("/", "_")
         only = [arg for t in checks_of(source, a.checks) for arg in (("-C=--lib",) if t == "lib" else ("-C=--test", f"-C={t}"))]
-        command = [*base, "-j", str(a.j), *only, "-o", str(where), *(["--iterate"] if a.iterate else []),
-                   *(["--timeout", str(a.timeout)] if a.timeout else [])]
+        command = [*base, *only, *(["--timeout", str(a.timeout)] if a.timeout else [])]
         print(f"... {source}{whole} against {' '.join(checks_of(source, a.checks)) or 'all checks'}", flush=True)
-        run = subprocess.run(command, cwd=RUST, env=env, capture_output=True, text=True)
+        # (где идёт, что добавлено к команде, куда пишет): прогон один — или по одному на копию, каждой своя доля мутантов
+        parts = ([(tree, ["--in-place", "--shard", f"{k}/{len(trees)}"], where / str(k)) for k, tree in enumerate(trees)]
+                 or [(RUST, ["-j", str(a.j), *(["--iterate"] if a.iterate else [])], where)])
         log = out / (source.replace("/", "_") + ".log")
-        log.write_text(run.stdout + run.stderr, encoding="utf-8")
-        results = where / "mutants.out"
-        if run.returncode == 0 and not results.exists():
+        where.mkdir(exist_ok=True)
+        with log.open("w", encoding="utf-8") as told:
+            runs = [subprocess.Popen([*command, *extra, "-o", str(to)], cwd=tree, env=env, stdout=told, stderr=subprocess.STDOUT) for tree, extra, to in parts]
+        codes = [run.wait() for run in runs]
+        results = [to / "mutants.out" for _, _, to in parts if (to / "mutants.out").exists()]
+        if not any(codes) and not results:
             # в изменённых строках нечего подменять (комментарий, use, константа) - cargo-mutants ничего не запускает
             rows.append((source, "no mutants in the changed lines"))
             continue
-        if run.returncode not in (0, 2, 3) or not results.exists():
+        if any(code not in (0, 2, 3) for code in codes) or not results:
             # 2 - есть выжившие, 3 - зависшие; прочее - прогон, который ничего не проверил (сломанная основа, нет места)
-            rows.append((source, f"RUN FAILED (exit {run.returncode}) - see {log}"))
+            rows.append((source, f"RUN FAILED (exit {', '.join(map(str, codes))}) - see {log}"))
             missed_total.append(f"{source}: the run failed")
             continue
-        caught, missed, timeout, unviable = (lines(results / f"{kind}.txt") for kind in ("caught", "missed", "timeout", "unviable"))
+        caught, missed, timeout, unviable = ([m for r in results for m in lines(r / f"{kind}.txt")] for kind in ("caught", "missed", "timeout", "unviable"))
         # зависший мутант считается пойманным (проверка заметила тем, что не кончилась) - как у прогона C#
         rows.append((source, f"{len(caught) + len(timeout)} of {len(caught) + len(timeout) + len(missed)} caught" + (f", {len(unviable)} don't build" if unviable else "")))
         missed_total += missed
 
+    for tree in trees:
+        shutil.rmtree(tree, ignore_errors=True)
     for source, text in rows:
         print(f"{source:34} {text}")
     for m in missed_total:
