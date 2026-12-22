@@ -5,13 +5,14 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-22)
 
-- **1.2.0 — the search window «как в почте» (concept A): not released yet** (the last mutants and the full gate are running; the CI exe is
-  15 610 880 bytes, +1.1 MB — the generated code of the new window, no new dependencies). One line with the conditions as chips and typed keys (`исп:`,
+- **1.2.0 — the search window «как в почте» (concept A): `v1.2.0`** (full release, exe 15 610 880 bytes,
+  +1.1 MB — the generated code of the new window, no new dependencies). One line with the conditions as chips and typed keys (`исп:`,
   `статус:`, …), a bare number opens the ticket, ready searches and «Запомнить этот поиск» (`SearchPresets`), a table
   with the base column (fresh / stale / missing), ticks apart from the shown row, a preview with tabs (conversation, what
   the agent sees, attachments), the actions below. `ui/search.slint`, `src/conditions.rs`, `src/app/finder/{line,base}.rs`
   (`docs/map/rust.md` § 1.2.0). Reviews: tests 12, correctness 6, the lead's `/code-review high` 4 — all fixed, each with
-  a red check; lines that vanished at 125 % are kept (Slint's partial repaint). Not verified on Windows: rendering, focus
+  a red check; mutants: 12 of 344 survived, 11 got checks, one is equivalent; lines that vanished at 125 % are kept
+  (Slint's partial repaint). Not verified on Windows: rendering, focus
   and keys, the folder dialog, a custom scale such as 110 %. **Next:** the board's look (C#'s was better, says the user)
   together with concept C (Ctrl+K).
 - **1.1.0 — the knowledge base by itself: `v1.1.0`** (full release, exe 14 495 232 bytes, +81 KB). Open board tickets go into the knowledge base every
