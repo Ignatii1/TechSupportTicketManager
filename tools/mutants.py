@@ -28,7 +28,7 @@ CHECKS = {
     "src/app.rs": ["ui", "capture", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "shown_again", "startup_once",
                    "readonly_corrupt", "settings_readonly", "settings_apply", "settings_window", "tray", "finder_memory", "panel_files", "panel_files_save", "card_menu", "panel_conversation", "panel_ask", "panel_export", "tray_board", "board_window",
                    "open_app", "settings_knowledge", "settings_knowledge_midpass"],
-    "src/app/panel.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "panel_files", "panel_files_save", "panel_conversation", "panel_ask", "panel_export"],
+    "src/app/panel.rs": ["ui", "finder_ticks", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "panel_files", "panel_files_save", "panel_conversation", "panel_ask", "panel_export"],
     "src/app/attachments.rs": ["panel_files", "panel_files_save", "finder_preview"],
     "src/shell.rs": ["panel_files", "panel_files_save"],
     "src/app/refresh.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message"],
@@ -46,7 +46,7 @@ CHECKS = {
     "src/store.rs": ["store", "startup", "ui", "readonly_corrupt", "startup_once"],
     "src/startup.rs": ["startup", "startup_once", "tray"],
     "src/single.rs": ["startup", "single"],
-    "src/app/finder.rs": ["finder", "finder_line", "finder_ticks", "finder_base", "finder_preview", "finder_review", "finder_lists", "finder_copy", "finder_export", "finder_found", "finder_open", "finder_rows", "finder_memory", "settings_apply", "lib", "panel_conversation"],
+    "src/app/finder.rs": ["finder", "finder_line", "finder_ticks", "finder_base", "finder_preview", "finder_keys", "finder_review", "finder_lists", "finder_copy", "finder_export", "finder_found", "finder_open", "finder_rows", "finder_memory", "settings_apply", "lib", "panel_conversation"],
     # with_flagged зовут F5 и автообновление — его держат их проверки, не tests/rules.rs
     "src/rules.rs": ["rules", "lib", "sync", "refresh", "autosync_apply", "autosync_read"],
     "src/intraservice/mod.rs": ["intraservice", "download", "directories", "search", "export_read", "export_found", "autoexport_pass", "lib"],

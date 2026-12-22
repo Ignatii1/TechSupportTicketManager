@@ -60,13 +60,16 @@ impl App {
         };
         // окно выбора идёт своим циклом сообщений: состояние за это время свободно
         let Some(dir) = pick(&start) else { return };
+        // негодная — не база: на экране остаётся прежняя, та же, что в настройках
+        if let Some(part) = export::files::bad_folder_part(Path::new(&dir)) {
+            state.borrow_mut().finder.work_message = export::files::bad_folder_message(&part);
+            return App::show_finder_state(s, &state.borrow());
+        }
         s.set_folder(dir.as_str().into());
         {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
-            if let Some(part) = export::files::bad_folder_part(Path::new(&dir)) {
-                st.finder.work_message = export::files::bad_folder_message(&part);
-            } else if st.store.is_some() {
+            if st.store.is_some() {
                 st.finder.export_dir.clear(); // идущая выгрузка прежнюю папку назад не вернёт
                 let note = remember_folder(st, &dir);
                 if !note.is_empty() {

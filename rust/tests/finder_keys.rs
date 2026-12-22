@@ -9,6 +9,8 @@ mod world;
 use common::window::{Jobs, clipboard};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, SharedString};
+use std::time::Duration;
+use ticketboard::intraservice::Client;
 use world::{Env, Opts, run};
 
 fn env(name: &str, jobs: &Jobs) -> Env {
@@ -243,6 +245,39 @@ fn after_a_button_goes_keys_are_heard(jobs: &Jobs) {
     hears_keys(&e, "после «+ На доску»");
 }
 
+/// Сменили учётную запись: просмотр (и вопрос) опустел вместе с фокусом.
+fn after_another_account_keys_are_heard(jobs: &Jobs) {
+    let e = env("k-account", jobs);
+    let f = &e.app.finder;
+    let other = || e.app.use_client(Some(Client::new(&e.url, "other", "p", Duration::from_secs(20))));
+    e.listed("принтер", 5);
+    f.invoke_pick(0, false, false);
+    e.previewed();
+    layout(&e);
+    let in_text = (0..60).any(|i| {
+        common::window::set_clipboard("");
+        click(&e, f.get_list_left() + 1200.0 * 0.62, f.get_list_top() + i as f32 * 5.0);
+        ctrl(&e, "a");
+        ctrl(&e, "c");
+        clipboard().is_some_and(|t| t.starts_with("Описание заявки"))
+    });
+    assert!(in_text, "проверка сама: фокус в описании");
+    other();
+    layout(&e);
+    hears_keys(&e, "просмотр опустел");
+
+    *e.world.total.lock().unwrap() = Some(1000);
+    e.find("принтер");
+    f.set_limit("0".into());
+    f.invoke_export_found();
+    layout(&e);
+    assert!(f.get_asking(), "проверка сама: вопрос на экране");
+    other();
+    layout(&e);
+    assert!(!f.get_asking(), "вопрос был о прежнем списке");
+    hears_keys(&e, "вопрос ушёл");
+}
+
 #[test]
 fn finder_keys() {
     run(&[
@@ -253,5 +288,6 @@ fn finder_keys() {
         ("фокус после смены порядка", after_the_order_changes_keys_are_heard),
         ("фокус после просмотра", after_the_preview_goes_keys_are_heard),
         ("фокус после кнопки", after_a_button_goes_keys_are_heard),
+        ("фокус после смены учётной записи", after_another_account_keys_are_heard),
     ]);
 }

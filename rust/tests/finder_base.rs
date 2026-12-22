@@ -202,8 +202,9 @@ fn a_read_only_board_keeps_the_folder_to_itself(jobs: &Jobs) {
 
 fn a_bad_folder_name_is_told_and_not_saved(jobs: &Jobs) {
     let e = env("b4-bad", jobs);
-    let saved = saved_dir(&e);
+    let (saved, field) = (saved_dir(&e), e.app.finder.get_folder());
     pick_folder(&e, Some(e.dir.join("плохая ")));
+    assert_eq!(e.app.finder.get_folder(), field, "база на экране — прежняя, как и в настройках");
     assert!(!e.app.finder.get_work_message().is_empty(), "сказано, что не так с именем");
     assert_eq!(saved_dir(&e), saved, "не сохранена");
 }

@@ -382,6 +382,13 @@ impl Finder {
         self.asking = None; // вопрос был о прежнем списке
     }
 
+    /// Условия правят, пока поиск ждёт справочник: он был о прежних — отменён, искать снова — «Найти».
+    fn stop_waiting(&mut self) {
+        if self.waiting.take().is_some() {
+            self.busy = false;
+        }
+    }
+
     /// Текст строки из кэша: заявка не менялась (без «изменена» в строке — не доказать) и текст не старше срока.
     fn cached(&self, row: &intraservice::Found) -> Option<Page> {
         let ttl = self.text_ttl.unwrap_or(TEXT_TTL);
@@ -1850,6 +1857,7 @@ impl App {
             s.set_limit(search::DEFAULT_LIMIT.into());
             {
                 let mut st = state.borrow_mut();
+                st.finder.stop_waiting();
                 st.finder.show_services("", 0);
                 show_choices(&s, &st.finder);
                 set_form(&s, &SearchFilter::default(), &st.finder);
@@ -1865,6 +1873,7 @@ impl App {
             {
                 let mut st = state.borrow_mut();
                 let f = &mut st.finder;
+                f.stop_waiting();
                 f.stale = true;
                 // выбрали другое — запомненное, чего в списке не было, ушло: возврат на «любой» его не вернёт
                 f.wanted = wanted_of(&s, f);
@@ -2109,6 +2118,10 @@ impl App {
         let wanted = form_of(&self.finder, &st.finder);
         show_choices(&self.finder, &st.finder);
         set_form(&self.finder, &wanted, &st.finder);
+        // просмотр и вопрос сейчас уйдут, фокус мог стоять в них — окно перестало бы слышать клавиши
+        if self.finder.window().is_visible() {
+            self.finder.invoke_focus_words();
+        }
         App::show_finder_in(&self.finder, &st);
     }
 }

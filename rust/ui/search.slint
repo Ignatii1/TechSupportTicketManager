@@ -335,8 +335,8 @@ export component SearchWindow inherits Window {
     // клавиша списка: "down", "up", "home", "end", "all", "space"; с Shift ли
     callback list-key(string, bool);
     // высота строки списка — одна для всех (названия и сведения обрезаются): высота слоя с повторителем из слоя не читается, а
-    // ScrollView нужна высота всех строк. ponytail: значение проверяет tests/repaint.rs (на иных масштабах Slint оставляет
-    // линию на границе перерисованной строки) — менять только вместе с ним
+    // ScrollView нужна высота всех строк. ponytail: кратна 4 — на масштабах Windows (1.25, 1.5, 1.75) это целые пиксели экрана, и
+    // границы строк на них же (обёртка списка ниже); свой масштаб вроде 110% такого не обещает. Проверка — tests/repaint.rs
     property <length> row-height: 52px;
     // положение списка (ScrollView) — клавиши подводят его к текущей строке; проверки читают его (`tests/finder_rows.rs`)
     in-out property <length> list-viewport-y <=> list-scroll.content-y;
@@ -827,8 +827,10 @@ export component SearchWindow inherits Window {
                                 Text { text: "База знаний"; width: 88px; font-size: 12px; color: Theme.text-tertiary; vertical-alignment: center; }
                             }
 
+                            // не вплотную к списку: Slint округляет перерисованное до целых пикселей наружу, а соседа, которого оно лишь
+                            // задело, не рисует — на 125% линия пропадала, стоило провести мышью по первой строке (tests/repaint.rs)
                             Rectangle {
-                                y: parent.height - 1px;
+                                y: parent.height - 2px;
                                 height: 1px;
                                 background: Theme.divider;
                             }
@@ -861,10 +863,12 @@ export component SearchWindow inherits Window {
                                 content-width: self.visible-width;
                                 // высота содержимого — все строки: обёртка ниже прячет её от ScrollView
                                 content-height: root.rows.length * root.row-height;
-                                // ponytail: строки правятся на месте (одна модель на список); без этой обёртки Slint 1.18 на
-                                // дробном масштабе (1.25, 1.5) оставлял на границе перерисованной строки старую линию в пиксель
-                                // (tests/repaint.rs). Почему обёртка помогает — не разобрано, найдено опытом
+                                // строки правятся на месте (одна модель на список), и граница перерисованной строки должна попадать на
+                                // целый пиксель экрана: на дробном масштабе (1.25, 1.5) Slint 1.18 оставлял на ней старую линию
+                                // (tests/repaint.rs). Поэтому обёртка сдвинута на долю пикселя — до целого, где бы ни стоял список
                                 Rectangle {
+                                    property <length> at: list-scroll.absolute-position.y + list-scroll.content-y;
+                                    y: Math.round(self.at / 1phx) * 1phx - self.at;
                                     VerticalLayout {
                                         alignment: start;
                                         for row[i] in root.rows: Rectangle {

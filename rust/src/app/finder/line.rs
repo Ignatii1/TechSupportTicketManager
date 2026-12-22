@@ -127,10 +127,13 @@ impl App {
             };
             let own = &mut st.settings.search_presets;
             match own.iter_mut().find(|r| crate::rules::fold(&r.name) == crate::rules::fold(&name)) {
-                Some(same) => *same = Ready { name, filter },
-                None => own.push(Ready { name, filter }),
+                Some(same) => *same = Ready { name: name.clone(), filter },
+                None => own.push(Ready { name: name.clone(), filter }),
             }
-            autosync::save_settings(st);
+            if !autosync::save_settings(st) {
+                st.finder.work_message =
+                    format!("Поиск «{name}» запомнен только до выхода: настройки не сохранились (подробности — в errors.log)");
+            }
         }
         App::show_finder_state(s, &state.borrow());
     }
@@ -145,8 +148,11 @@ impl App {
             if st.store.is_none() {
                 return;
             }
-            st.settings.search_presets.remove(own);
-            autosync::save_settings(st);
+            let name = st.settings.search_presets.remove(own).name;
+            if !autosync::save_settings(st) {
+                st.finder.work_message =
+                    format!("Поиск «{name}» забыт только до выхода: настройки не сохранились (подробности — в errors.log)");
+            }
         }
         App::show_finder_state(s, &state.borrow());
     }

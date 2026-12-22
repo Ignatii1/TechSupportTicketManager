@@ -533,6 +533,55 @@ fn a_condition_waits_for_its_list(jobs: &Jobs) {
     assert_eq!((e.lists().len(), f.get_words().as_str()), (lists, "сканер"), "{:?}", e.lists());
 }
 
+/// Пока поиск ждал справочник, условия сбросили или правят — отложенный поиск отменён: с пустой формой он спросил бы все заявки.
+fn a_waiting_search_is_cancelled_by_a_change(jobs: &Jobs) {
+    let e = env("l-wait-off", jobs);
+    let f = &e.app.finder;
+    for (what, change) in [("сброс", true), ("правка", false)] {
+        e.world.holds.lock().unwrap().push("/api/service".into());
+        e.app.use_client(Some(Client::new(&e.url, "me", "p", Duration::from_secs(20))));
+        let (lists, asked) = (e.lists().len(), e.count("/api/service?"));
+        e.app.window.invoke_server_search("сервис: Печать принтер".into());
+        e.wait("сервисы спрошены", || e.count("/api/service?") > asked);
+        assert!(f.get_busy(), "{what}: проверка сама — поиск ждёт");
+        if change {
+            f.invoke_clear();
+        } else {
+            f.set_words("сервис: Печать прин".into());
+            f.invoke_edited();
+        }
+        assert!(!f.get_busy(), "{what}: больше не ждёт");
+        e.world.holds.lock().unwrap().clear();
+        e.wait("сервисы пришли", || f.get_service_choices().row_count() > 1);
+        assert!(!f.get_busy(), "{what}: и не начался, когда список пришёл");
+        e.fence();
+        assert_eq!(e.lists().len(), lists, "{what}: {:?}", e.lists());
+    }
+}
+
+/// settings.json не записать — окно говорит, что запомнено (забыто) только до выхода, а не молчит.
+fn a_search_that_was_not_written_is_told(jobs: &Jobs) {
+    let e = env("l-unsaved", jobs);
+    let f = &e.app.finder;
+    f.set_words("vpn".into());
+    f.invoke_edited();
+    f.invoke_save_ready("Первый".into());
+    assert_eq!(f.get_work_message(), "", "записалось — сказать нечего");
+    // на месте файла — непустая папка: замена файла не выйдет
+    let file = e.dir.join("settings.json");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir_all(file.join("x")).unwrap();
+    f.set_words("сканер".into());
+    f.invoke_edited();
+    f.invoke_save_ready("Второй".into());
+    let said = f.get_work_message();
+    assert!(said.contains("Второй") && said.contains("до выхода"), "запомнить: {said:?}");
+    let first = ready_names(&e).iter().position(|(n, _)| n == "Первый").expect("свой поиск на месте");
+    f.invoke_forget_ready(first as i32);
+    let said = f.get_work_message();
+    assert!(said.contains("Первый") && said.contains("до выхода"), "забыть: {said:?}");
+}
+
 #[test]
 fn finder_line() {
     run(&[
@@ -542,6 +591,8 @@ fn finder_line() {
         ("Р нет такого номера", a_missing_number_is_searched_as_the_number),
         ("Р поздняя заявка по номеру", a_late_ticket_does_not_get_into_another_search),
         ("Р условие ждёт справочник", a_condition_waits_for_its_list),
+        ("отложенный поиск и правка", a_waiting_search_is_cancelled_by_a_change),
+        ("свой поиск не записался", a_search_that_was_not_written_is_told),
         ("L1 исполнитель из строки", typed_executor_goes_into_the_request_and_a_chip),
         ("L2 сервис из строки", typed_service_goes_to_the_list),
         ("L2 статус и тип из строки", typed_status_and_type_go_to_the_lists),

@@ -235,8 +235,11 @@ fn starts_condition(s: &str) -> bool {
     key_at(s).is_some_and(|(key, after)| !key.wants_date() || is_date(value_at(after).0))
 }
 
+/// Слова строки и её условия со значениями.
+type Scanned<'a> = (Vec<&'a str>, Vec<(Typed, &'a str)>);
+
 /// Строка по частям: условия «ключ: значение» (один ключ дважды — действует последний) и слова. Err — у условия нет значения.
-fn scan(line: &str) -> Result<(Vec<&str>, Vec<(Typed, &str)>), String> {
+fn scan(line: &str) -> Result<Scanned<'_>, String> {
     let mut words = Vec::new();
     let mut given: Vec<(Typed, &str)> = Vec::new();
     let mut rest = line.trim_start();

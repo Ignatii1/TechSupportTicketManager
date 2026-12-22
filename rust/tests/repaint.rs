@@ -9,7 +9,7 @@ mod common;
 use common::window::{install, pump_until};
 use slint::platform::WindowEvent;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
-use slint::{Model, PhysicalSize};
+use slint::{LogicalPosition, Model, PhysicalSize};
 use std::rc::Rc;
 use std::time::Duration;
 use ticketboard::app::App;
@@ -95,6 +95,23 @@ fn open(windows: &common::window::Windows, url: &str, n: usize) -> (App, Rc<Mini
     (app, search)
 }
 
+/// Нарисованное на месте — то же, что с нуля.
+#[track_caller]
+fn same_everywhere(runs: &mut [Run], size: PhysicalSize, at: &str) {
+    let reference = runs[0].draw(size).clone();
+    for (i, name) in [(1, "на месте"), (2, "два буфера")] {
+        let screen = runs[i].draw(size);
+        assert_eq!(
+            differ(screen, &reference),
+            0,
+            "{at}: {name} нарисовано не то, что с нуля, место {:?} из {}×{}",
+            where_differ(screen, &reference, size.width as usize),
+            size.width,
+            size.height
+        );
+    }
+}
+
 #[test]
 fn picked_rows_are_repainted_where_they_stand() {
     let (windows, jobs) = install();
@@ -114,7 +131,8 @@ fn picked_rows_are_repainted_where_they_stand() {
         })
         .collect();
 
-    for scale in [1.0f32, 1.25, 1.5] {
+    // и со списком, прокрученным на дробное число точек: граница строки — всё равно на целом пикселе
+    for (scale, scroll) in [(1.0f32, 0.0f32), (1.25, 0.0), (1.5, 0.0), (1.75, 0.0), (1.25, -7.3), (1.5, -3.9)] {
         let size = PhysicalSize::new((1000.0 * scale) as u32, (700.0 * scale) as u32);
         for r in &mut runs {
             r.search.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
@@ -132,6 +150,7 @@ fn picked_rows_are_repainted_where_they_stand() {
             })
         });
         for r in &mut runs {
+            r.app.finder.set_list_viewport_y(scroll);
             r.search.request_redraw();
             r.draw(size);
             if r.screens.len() == 2 {
@@ -152,19 +171,20 @@ fn picked_rows_are_repainted_where_they_stand() {
             slint::platform::update_timers_and_animations();
             let labels: Vec<String> = runs.iter().map(|r| r.app.finder.get_picked_label().to_string()).collect();
             assert!(labels.iter().all(|l| *l == labels[0]), "подписи одинаковы у всех трёх: {labels:?}");
-            let reference = runs[0].draw(size).clone();
-            for (i, name) in [(1, "на месте"), (2, "два буфера")] {
-                let screen = runs[i].draw(size);
-                assert_eq!(
-                    differ(screen, &reference),
-                    0,
-                    "масштаб {scale}, шаг {step} ({}): {name} нарисовано не то, что с нуля, место {:?} из {}×{}",
-                    labels[0],
-                    where_differ(screen, &reference, size.width as usize),
-                    size.width,
-                    size.height
-                );
+            same_everywhere(&mut runs, size, &format!("масштаб {scale}, прокрутка {scroll}, шаг {step} ({})", labels[0]));
+        }
+        // мышь по строкам: перерисовывается ровно одна — и та, что над ней, и та, что под ней, остаются целы
+        let (top, left) = (runs[0].app.finder.get_list_top(), runs[0].app.finder.get_list_left());
+        let row = runs[0].app.finder.get_list_viewport_height() / 6.0;
+        for i in [0, 1, 2, 3, 4, 3, 1, 0] {
+            let position = LogicalPosition::new(left + 300.0, top + scroll + (i as f32 + 0.5) * row);
+            for r in &runs {
+                r.search.dispatch_event(WindowEvent::PointerMoved { position });
             }
+            same_everywhere(&mut runs, size, &format!("масштаб {scale}, прокрутка {scroll}, мышь на строке {i}"));
+        }
+        for r in &runs {
+            r.search.dispatch_event(WindowEvent::PointerExited);
         }
     }
 }
