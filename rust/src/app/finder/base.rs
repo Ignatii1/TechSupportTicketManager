@@ -69,13 +69,12 @@ impl App {
         {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
+            let mut note = String::new();
             if st.store.is_some() {
                 st.finder.export_dir.clear(); // идущая выгрузка прежнюю папку назад не вернёт
-                let note = remember_folder(st, &dir);
-                if !note.is_empty() {
-                    st.finder.work_message = note.trim().to_string();
-                }
+                note = remember_folder(st, &dir);
             }
+            st.finder.work_message = note.trim().to_string(); // и сказанное о прежней папке больше не к месту
         }
         App::show_finder_state(s, &state.borrow());
         App::read_bases(s, state, inbox);

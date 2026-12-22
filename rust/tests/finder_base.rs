@@ -209,6 +209,31 @@ fn a_bad_folder_name_is_told_and_not_saved(jobs: &Jobs) {
     assert_eq!(saved_dir(&e), saved, "не сохранена");
 }
 
+/// После негодной папки выбрали годную — о негодной больше не говорится.
+fn a_good_folder_takes_the_message_away(jobs: &Jobs) {
+    let e = env("b4-good", jobs);
+    pick_folder(&e, Some(e.dir.join("плохая ")));
+    assert!(!e.app.finder.get_work_message().is_empty(), "сказано, что не так с именем");
+    let other = e.dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    pick_folder(&e, Some(other));
+    assert_eq!(e.app.finder.get_work_message(), "", "папка выбрана — сказать нечего");
+}
+
+/// Папка выбрана, а настройки не записались: об этом сказано, иначе после перезапуска база молча окажется в прежней.
+fn a_folder_that_was_not_saved_is_told(jobs: &Jobs) {
+    let e = env("b4-unsaved", jobs);
+    // на месте файла — непустая папка: замена файла не выйдет
+    let file = e.dir.join("settings.json");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir_all(file.join("x")).unwrap();
+    let other = e.dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    pick_folder(&e, Some(other));
+    let said = e.app.finder.get_work_message();
+    assert!(said.contains("не сохран"), "сказано: {said:?}");
+}
+
 fn a_folder_chosen_during_an_export_wins(jobs: &Jobs) {
     let e = env("b4-race", jobs);
     e.listed("принтер", 3);
@@ -233,9 +258,10 @@ fn asking_puts_the_request_on_the_clipboard(jobs: &Jobs) {
     e.world.holds.lock().unwrap().push("/api/task/900".into());
     f.invoke_pick(0, false, false);
     assert!(!f.get_can_ask(), "пока заявка читается — нельзя");
+    f.invoke_ask_base();
     e.world.holds.lock().unwrap().clear();
     e.previewed();
-    assert!(f.get_can_ask(), "прочитана — можно");
+    assert!(f.get_can_ask() && e.clip.borrow().is_empty(), "прочитана — можно, а спрошенное раньше времени запроса не дало");
     let asked = e.paths().len();
     let since = posted();
     f.invoke_ask_base();
@@ -290,6 +316,8 @@ fn finder_base() {
         ("B4 отмена", a_cancelled_pick_changes_nothing),
         ("B4 только чтение", a_read_only_board_keeps_the_folder_to_itself),
         ("B4 плохое имя", a_bad_folder_name_is_told_and_not_saved),
+        ("B4 годная после негодной", a_good_folder_takes_the_message_away),
+        ("B4 папка не сохранилась", a_folder_that_was_not_saved_is_told),
         ("B4 выбор во время выгрузки", a_folder_chosen_during_an_export_wins),
         ("B5 запрос в буфер", asking_puts_the_request_on_the_clipboard),
         ("B5 заявка есть в базе", asking_says_the_ticket_is_in_the_base),

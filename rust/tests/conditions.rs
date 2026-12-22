@@ -663,7 +663,7 @@ fn a_part_of_several_statuses_or_of_none_is_an_error() {
     let w = World::new();
     let mut wrong = Vec::new();
     typed_fails(&mut wrong, "статус: ожид", &w.lists(), &["Ожидание ответа", "Ожидание согласования"]);
-    typed_fails(&mut wrong, "статус: зависла", &w.lists(), &["зависла"]);
+    typed_fails(&mut wrong, "статус: зависла", &w.lists(), &["зависла", "не найден"]);
     typed_fails(&mut wrong, "статус: работ", &Lists::default(), &["ещё не загрузился"]);
     report(wrong);
 }
@@ -705,7 +705,7 @@ fn several_or_no_services_are_an_error() {
     typed_fails(&mut wrong, "сервис: печать", &w.lists(), &["Склад: печать чеков", "Склад: печать этикеток"]);
     // одно собственное название у двух сервисов
     typed_fails(&mut wrong, "сервис: доступ", &w.lists(), &["Доступ"]);
-    typed_fails(&mut wrong, "сервис: бухгалтерия", &w.lists(), &["бухгалтерия"]);
+    typed_fails(&mut wrong, "сервис: бухгалтерия", &w.lists(), &["бухгалтерия", "не найден"]);
     typed_fails(&mut wrong, "сервис: принтеры", &Lists::default(), &["не загрузил"]);
     report(wrong);
 }
@@ -747,7 +747,7 @@ fn several_or_no_types_are_an_error() {
     let w = World::new();
     let mut wrong = Vec::new();
     typed_fails(&mut wrong, "тип: \"запрос на\"", &w.lists(), &["Запрос на обслуживание", "Запрос на доступ"]);
-    typed_fails(&mut wrong, "тип: авария", &w.lists(), &["авария"]);
+    typed_fails(&mut wrong, "тип: авария", &w.lists(), &["авария", "не найден"]);
     typed_fails(&mut wrong, "тип: инцидент", &Lists::default(), &["не загрузил"]);
     report(wrong);
 }
@@ -984,7 +984,7 @@ fn any_other_difference_makes_another_search() {
 fn the_suggested_name_is_the_words_and_the_values_of_the_chips() {
     let w = World::new();
     let mut wrong = Vec::new();
-    let cases: [(SearchFilter, &str); 6] = [
+    let cases: [(SearchFilter, &str); 8] = [
         (
             filter(|f| {
                 f.words = "  принтер ".into();
@@ -1003,6 +1003,14 @@ fn the_suggested_name_is_the_words_and_the_values_of_the_chips() {
         // «мои» — только у исполнителя
         (filter(|f| f.observer_mine = true), "я"),
         (filter(|f| f.executor = "Яковлев".into()), "Яковлев"),
+        (filter(|f| f.executor = "яковлев".into()), "яковлев"),
+        (
+            filter(|f| {
+                f.mine = true;
+                f.observer_mine = true;
+            }),
+            "мои · я",
+        ),
         (
             filter(|f| {
                 f.service_id = 870;
