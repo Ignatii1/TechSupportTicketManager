@@ -14,6 +14,8 @@
 //! называться так же, как обратный вызов окна (`move-to(1)`, `open-link()`, `copy-link()`, `sync()`, `delete-card()`).
 
 mod common;
+#[path = "common/look.rs"]
+mod look;
 
 use common::window::Jobs;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -277,6 +279,11 @@ impl Env {
         Env { app, dir, copied }
     }
 
+    /// Середина первой карточки «Входящих» («Принтер»).
+    fn first_card(&self) -> (f32, f32) {
+        look::place(&self.app.window, "Принтер", look::Role::ListItem).centre()
+    }
+
     fn column(&self, i: usize) -> Vec<String> {
         self.app.window.get_columns().row_data(i).unwrap().cards.iter().map(|c| c.key.to_string()).collect()
     }
@@ -344,7 +351,8 @@ fn the_right_press_selects_the_card_and_opens_the_panel(_: &Jobs) {
     let w = env.app.window.window();
     assert_eq!(env.app.window.get_selected_key(), "", "до нажатия ничего не выбрано");
     assert!(!env.app.window.get_panel_open());
-    press(w, 100.0, 110.0, PointerEventButton::Right); // первая карточка «Входящих» (как в `autosync_app.rs`)
+    let (x, y) = env.first_card();
+    press(w, x, y, PointerEventButton::Right);
     assert_eq!(env.app.window.get_selected_key(), id('a').as_str(), "правая кнопка выбрала карточку под указателем");
     assert!(env.app.window.get_panel_open(), "и открыла панель, как левый щелчок");
 }
@@ -360,7 +368,8 @@ fn move_from_the_menu_is_the_panels_move(_: &Jobs) {
 fn delete_from_the_menu_asks_the_same_as_the_key(_: &Jobs) {
     let env = Env::open("delete");
     let w = env.app.window.window();
-    press(w, 100.0, 110.0, PointerEventButton::Left); // выбрать первую карточку «Входящих» и отдать доске клавиши
+    let (x, y) = env.first_card();
+    press(w, x, y, PointerEventButton::Left); // выбрать первую карточку «Входящих» и отдать доске клавиши
     assert_eq!(env.app.window.get_selected_key(), id('a').as_str(), "карточка выбрана щелчком");
     key(w, Key::Delete, true);
     assert!(env.app.window.get_dialog_open(), "Ctrl+Delete спрашивает");

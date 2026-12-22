@@ -2,6 +2,8 @@
 //! один раз на процесс. Окно поиска — `tests/finder.rs`.
 
 mod common;
+#[path = "common/look.rs"]
+mod look;
 
 use common::window::{conversation_text, conversation_texts, pump_until, wait};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -38,6 +40,22 @@ fn snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {
         .filter(|e| e.path().is_file())
         .map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap()))
         .collect()
+}
+
+/// Середина карточки (по имени) — `part` от её высоты сверху.
+#[track_caller]
+fn card_at(app: &App, name: &str, part: f32) -> (f32, f32) {
+    let r = look::place(&app.window, name, look::Role::ListItem);
+    (r.x + r.w / 2.0, r.y + r.h * part)
+}
+
+/// Строка «TicketBoard <версия> … exe … память … запуск» внизу «Настроек».
+#[track_caller]
+fn about(app: &App) -> String {
+    app.window.invoke_open_settings();
+    let line = look::texts_starting(&app.settings, &format!("TicketBoard {}", env!("CARGO_PKG_VERSION")));
+    app.settings.window().hide().unwrap();
+    line.into_iter().next().expect("в «Настройках» есть строка с версией и цифрами")
 }
 
 fn keys(app: &App, column: usize) -> Vec<String> {
@@ -180,7 +198,8 @@ fn the_board_window() {
 
     // щелчок по карточке — выбор и панель
     let w = app.window.window();
-    mouse(w, &[(100.0, 110.0, Some(true)), (100.0, 110.0, Some(false))]);
+    let (x, y) = card_at(&app, "#702180 Принтер в 305 не печатает", 0.5);
+    mouse(w, &[(x, y, Some(true)), (x, y, Some(false))]);
     assert_eq!(app.window.get_selected_key(), id('a').as_str());
     assert!(app.window.get_panel_open(), "выбор открывает панель");
     let panel = app.window.get_panel();
@@ -214,18 +233,9 @@ fn the_board_window() {
     assert!(app.window.get_panel_open());
     key(w, Key::Escape, false);
 
-    // перетаскивание: из «Входящих» в «Ждёт ответа» — наверх колонки
-    mouse(
-        w,
-        &[
-            (100.0, 110.0, Some(true)),
-            (110.0, 115.0, None),
-            (200.0, 200.0, None),
-            (500.0, 250.0, None),
-            (680.0, 300.0, None),
-            (680.0, 300.0, Some(false)),
-        ],
-    );
+    // перетаскивание: из «Входящих» в «Ждёт ответа», на верхнюю половину тамошней карточки — перед ней
+    let from = card_at(&app, "#702180 Принтер в 305 — замятие", 0.5);
+    look::drag(w, from, card_at(&app, "#70119 Ждём ответа", 0.25));
     assert_eq!(keys(&app, 2), [id('a'), id('d')]);
     assert_eq!(counts(&app), [1, 1, 2, 0]);
     app.window.set_panel_open(false);
@@ -598,13 +608,13 @@ fn the_board_window() {
     assert_eq!(age(&app), "сегодня", "tick — по часам");
 
     // цифры внизу; запуск — по этапам (отметки — от создания процесса), без данных этапа нет
-    assert!(app.window.get_metrics().contains("exe"), "{}", app.window.get_metrics());
+    assert!(about(&app).contains("exe"), "{}", about(&app));
     app.startup_stage("до main", Some(Duration::from_millis(100)));
     app.startup_stage("доска и окна", Some(Duration::from_millis(300)));
     app.startup_stage("трей и клавиша", None);
     app.mark_shown();
-    assert!(app.window.get_metrics().contains("окно на экране через"), "{}", app.window.get_metrics());
-    assert!(app.window.get_metrics().contains(" мс (до main 100, доска и окна 200, первый кадр "), "{}", app.window.get_metrics());
+    assert!(about(&app).contains("окно на экране через"), "{}", about(&app));
+    assert!(about(&app).contains(" мс (до main 100, доска и окна 200, первый кадр "), "{}", about(&app));
     app.add_notice("Ctrl+Alt+Space не занять");
     assert!(app.window.get_notice().starts_with("Ctrl+Alt+Space не занять. Доска"), "{}", app.window.get_notice());
 

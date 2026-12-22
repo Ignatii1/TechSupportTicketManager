@@ -5,6 +5,8 @@
 //! вне этого FocusScope, например во всплывающем окне, перехвата не получит).
 
 mod common;
+#[path = "common/look.rs"]
+mod look;
 
 use common::window::{clipboard, install, set_clipboard};
 use slint::platform::{Key, WindowAdapter, WindowEvent};
@@ -57,7 +59,8 @@ fn russian_layout_shortcuts_work_in_every_window() {
 
     // доска: «/» — в поле поиска; Ctrl+«м» (клавиша V) — вставить
     board.set_size(slint::PhysicalSize::new(1100, 720));
-    click(w, 550.0, 400.0); // фокус — доске (щелчок по ней), потом «/»
+    let column = look::place(&app.window, "Входящие", look::Role::List);
+    click(w, column.x + column.w / 2.0, column.bottom() - 6.0); // фокус — доске (щелчок по ней), потом «/»
     plain(w, "/");
     set_clipboard("принтер");
     ctrl(w, "м", false);
@@ -96,7 +99,8 @@ fn russian_layout_shortcuts_work_in_every_window() {
     app.window.set_dialog_heading("Итог".into());
     app.window.set_dialog_text(report.as_str().into());
     app.window.set_dialog_open(true);
-    click(w, 550.0, 350.0);
+    let text = look::input_with(&app.window, &report);
+    click(w, text.x + 20.0, text.y + 8.0);
     set_clipboard("");
     ctrl(w, "ф", false);
     ctrl(w, "с", false);

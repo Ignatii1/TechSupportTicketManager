@@ -5,11 +5,14 @@
 //! каждого щелчка картинки равны. Одна проверка на процесс — платформа ставится раз.
 
 mod common;
+#[path = "common/look.rs"]
+mod look;
 
 use common::window::{install, pump_until};
 use slint::platform::WindowEvent;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
-use slint::{LogicalPosition, Model, PhysicalSize};
+use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::time::Duration;
 use ticketboard::app::App;
@@ -25,7 +28,7 @@ fn tasks(count: i32) -> common::Reply {
 
 type Screen = Vec<PremultipliedRgbaColor>;
 
-/// Одно приложение: окно поиска и его буфер(ы) — два, если буферы меняются по очереди. Тип отрисовки — на каждый кадр, как
+/// Одно приложение: окно (поиска или доски) и его буфер(ы) — два, если буферы меняются по очереди. Тип отрисовки — на каждый кадр, как
 /// у Slint на Windows (`i-slint-backend-winit` `renderer/sw.rs`: по возрасту буфера): новый буфер — с нуля, прежний — на
 /// месте (`mode`).
 struct Run {
@@ -112,9 +115,110 @@ fn same_everywhere(runs: &mut [Run], size: PhysicalSize, at: &str) {
     }
 }
 
+/// Доска: двенадцать карточек в двух колонках (во «Входящих» — девять, колонка прокручивается), одна просрочена.
+fn open_board(windows: &common::window::Windows, n: usize) -> (App, Rc<MinimalSoftwareWindow>) {
+    let dir = std::env::temp_dir().join(format!("tb-rs-repaint-board-{n}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cards: Vec<String> = (1..=12)
+        .map(|i| {
+            let status = if i <= 9 { "Inbox" } else { "InProgress" };
+            let old = if i == 2 { r#", "StatusChangedAt": "2025-01-01T09:00:00+03:00""# } else { "" };
+            format!(r#"{{"Id": "00000000-0000-4000-8000-{i:012}", "Title": "Заявка {i}: принтер не печатает", "Status": "{status}"{old}}}"#)
+        })
+        .collect();
+    std::fs::write(dir.join("tickets.json"), format!("[{}]", cards.join(","))).unwrap();
+    let at = windows.borrow().len();
+    let app = App::open(&dir, true).unwrap();
+    app.window.show().unwrap();
+    let window = windows.borrow()[at].clone();
+    (app, window)
+}
+
+/// Мышь по карточкам, выбор и прокрутка колонки колесом на дробных масштабах — как целый кадр.
+fn the_board_is_repainted_where_it_stands(windows: &common::window::Windows) {
+    use RepaintBufferType::*;
+    let mut runs: Vec<Run> = [NewBuffer, ReusedBuffer, SwappedBuffers]
+        .into_iter()
+        .enumerate()
+        .map(|(n, mode)| {
+            let (app, search) = open_board(windows, n);
+            let count = if mode == SwappedBuffers { 2 } else { 1 };
+            Run { app, search, mode, screens: vec![Vec::new(); count], fresh: vec![true; count], frame: 0 }
+        })
+        .collect();
+    for scale in [1.25f32, 1.5, 1.75] {
+        let size = PhysicalSize::new((1100.0 * scale) as u32, (720.0 * scale) as u32);
+        for r in &mut runs {
+            r.search.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+            r.search.set_size(size);
+            r.app.window.invoke_select("".into());
+            r.app.window.set_panel_open(false);
+        }
+        slint::platform::update_timers_and_animations();
+        for r in &mut runs {
+            r.search.request_redraw();
+            r.draw(size);
+            if r.screens.len() == 2 {
+                r.search.request_redraw();
+                r.draw(size);
+            }
+        }
+        let card = |i: usize| look::place(&runs[0].app.window, &format!("Заявка {i}: принтер не печатает"), look::Role::ListItem);
+        let cards = [card(1), card(2), card(3), card(10), card(2), card(1)];
+        let move_to = |runs: &[Run], (x, y): (f32, f32)| {
+            for r in runs {
+                r.search.dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
+            }
+            slint::platform::update_timers_and_animations();
+        };
+        for (i, c) in cards.iter().enumerate() {
+            move_to(&runs, c.centre());
+            same_everywhere(&mut runs, size, &format!("доска, масштаб {scale}, мышь на карточке, шаг {i}"));
+        }
+        for i in [3u32, 10] {
+            for r in &runs {
+                r.app.window.invoke_select(format!("00000000-0000-4000-8000-{i:012}").into());
+            }
+            slint::platform::update_timers_and_animations();
+            same_everywhere(&mut runs, size, &format!("доска, масштаб {scale}, выбрана карточка {i}"));
+        }
+        for r in &runs {
+            r.app.window.set_panel_open(false);
+        }
+        slint::platform::update_timers_and_animations();
+        same_everywhere(&mut runs, size, &format!("доска, масштаб {scale}, панель закрыта"));
+        let first = |runs: &[Run]| look::place(&runs[0].app.window, "Заявка 4: принтер не печатает", look::Role::ListItem);
+        let before = first(&runs);
+        let (x, y) = before.centre();
+        move_to(&runs, (x, y));
+        for step in 0..3 {
+            for r in &runs {
+                let position = LogicalPosition::new(x, y);
+                r.search.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -37.0 });
+            }
+            slint::platform::update_timers_and_animations();
+            same_everywhere(&mut runs, size, &format!("доска, масштаб {scale}, прокрутка колесом, шаг {step}"));
+        }
+        assert!(first(&runs).y < before.y - 30.0, "проверка сама: колесо прокрутило колонку");
+        for r in &runs {
+            let position = LogicalPosition::new(x, y);
+            r.search.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: 1000.0 });
+            r.search.dispatch_event(WindowEvent::PointerExited);
+        }
+        slint::platform::update_timers_and_animations();
+    }
+}
+
 #[test]
-fn picked_rows_are_repainted_where_they_stand() {
+fn the_windows_are_repainted_where_they_stand() {
     let (windows, jobs) = install();
+    let finder = catch_unwind(AssertUnwindSafe(|| picked_rows_are_repainted_where_they_stand(&windows, &jobs)));
+    let board = catch_unwind(AssertUnwindSafe(|| the_board_is_repainted_where_it_stands(&windows)));
+    assert!(finder.is_ok() && board.is_ok(), "перерисовка: окно поиска цело — {}, доска цела — {}", finder.is_ok(), board.is_ok());
+}
+
+fn picked_rows_are_repainted_where_they_stand(windows: &common::window::Windows, jobs: &common::window::Jobs) {
     use RepaintBufferType::*;
     // окна: доска, быстрое добавление, поиск — у каждого приложения по три
     let (url, _) = common::route(|p| match p {
@@ -125,7 +229,7 @@ fn picked_rows_are_repainted_where_they_stand() {
         .into_iter()
         .enumerate()
         .map(|(n, mode)| {
-            let (app, search) = open(&windows, &url, n);
+            let (app, search) = open(windows, &url, n);
             let count = if mode == SwappedBuffers { 2 } else { 1 };
             Run { app, search, mode, screens: vec![Vec::new(); count], fresh: vec![true; count], frame: 0 }
         })
@@ -141,7 +245,7 @@ fn picked_rows_are_repainted_where_they_stand() {
         }
         // и справочники (здесь — отказ, строка о нём над условиями): пришли бы посреди шагов — панель условий сменила бы
         // высоту, и сравнивался бы не перерисованный щелчок, а она (на Windows так и было)
-        pump_until(&jobs, || {
+        pump_until(jobs, || {
             runs.iter().all(|r| {
                 let f = &r.app.finder;
                 // и колонка «База знаний»: она приходит вторым ответом (1.2.0)
@@ -167,7 +271,7 @@ fn picked_rows_are_repainted_where_they_stand() {
             for r in &runs {
                 r.app.finder.invoke_pick(row, ctrl, shift);
             }
-            pump_until(&jobs, || runs.iter().all(|r| !r.app.finder.get_preview_busy()));
+            pump_until(jobs, || runs.iter().all(|r| !r.app.finder.get_preview_busy()));
             slint::platform::update_timers_and_animations();
             let labels: Vec<String> = runs.iter().map(|r| r.app.finder.get_picked_label().to_string()).collect();
             assert!(labels.iter().all(|l| *l == labels[0]), "подписи одинаковы у всех трёх: {labels:?}");

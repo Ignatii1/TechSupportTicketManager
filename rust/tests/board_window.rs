@@ -2,8 +2,11 @@
 //! карточке. Платформа Slint ставится раз на процесс — один `#[test]`, разделы: у каждого свои `App` и окно.
 
 mod common;
+#[path = "common/look.rs"]
+mod look;
 
 use common::window::Jobs;
+use look::{Role, find, input_with, named, place, rect};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, SharedString};
 use std::cell::RefCell;
@@ -70,14 +73,29 @@ impl Kit {
         slint::platform::update_timers_and_animations();
     }
 
-    /// Фокус — в поле названия панели (щелчок в него; поле Ghost у правого края окна 1100×720).
+    /// Фокус — в поле названия панели (щелчок в него; поле узнаётся по тексту названия).
     pub fn focus_title(&self) {
-        self.click(760.0, 80.0);
+        let (x, y) = input_with(&self.app.window, &self.app.window.get_title_text()).centre();
+        self.click(x, y);
     }
 
     /// Фокус — в поле поиска по доске.
     pub fn focus_search(&self) {
-        self.click(170.0, 28.0);
+        let (x, y) = place(&self.app.window, "Поиск по доске", Role::TextInput).centre();
+        self.click(x, y);
+    }
+
+    /// Щелчок в пустой низ колонки — фокус доске, ничего не выбирая.
+    pub fn click_aside(&self) {
+        let r = place(&self.app.window, "Ждёт ответа", Role::List);
+        self.click(r.x + r.w / 2.0, r.bottom() - 6.0);
+    }
+
+    /// Кнопки «Открыть в Интрасервисе» внутри карточки с этим именем: середины.
+    pub fn arrows_on(&self, card: &str) -> Vec<(f32, f32)> {
+        let r = place(&self.app.window, card, Role::ListItem);
+        let buttons = find(&self.app.window, "Открыть в Интрасервисе", Role::Button);
+        buttons.iter().map(|b| rect(b).centre()).filter(|&(x, y)| r.holds(x, y)).collect()
     }
 
     /// Клавиша: нажать и отпустить; `ctrl` — с зажатым Ctrl.
@@ -146,7 +164,7 @@ fn esc_in_the_search_box_clears_it_and_leaves_the_panel(_jobs: &Jobs) {
 fn esc_closes_the_panel_then_deselects(_jobs: &Jobs) {
     let k = open("esc-deselect", TWO, None);
     k.select(A);
-    k.click(550.0, 400.0); // фокус — доске, не полю
+    k.click_aside(); // фокус — доске, не полю
     k.esc();
     assert!(!k.app.window.get_panel_open(), "Esc на доске закрывает панель");
     assert_eq!(k.app.window.get_selected_key(), A, "выбор остаётся");
@@ -262,53 +280,23 @@ fn the_card_arrow_opens_its_own_link_not_the_selected_ones(_jobs: &Jobs) {
     let opened = Rc::new(RefCell::new(Vec::<String>::new()));
     let sink = opened.clone();
     k.app.use_opener(move |u| sink.borrow_mut().push(u.to_string()));
-    // где ↗ у карточки «Принтер» — ищем щелчками по её строке (шаг 12 px: ближе — Slint счёл бы щелчки двойным); панель закрыта —
-    // карточка шире. Выбор при этом уходит на неё: ниже выбирается «Папка»
-    let mut at = None;
-    'scan: for y in (95..200).step_by(12) {
-        for x in (20..280).step_by(12) {
-            k.app.window.set_panel_open(false);
-            k.click(x as f32, y as f32);
-            if !opened.borrow().is_empty() {
-                at = Some((x as f32, y as f32));
-                break 'scan;
-            }
-        }
-    }
-    let (x, y) = at.expect("у карточки со ссылкой есть ↗: щелчок по нему открывает ссылку");
+    k.app.window.set_panel_open(false);
+    let at = k.arrows_on("#702180 Принтер");
+    assert_eq!(at.len(), 1, "у карточки со ссылкой есть ↗");
+    k.click(at[0].0, at[0].1);
     assert_eq!(*opened.borrow(), ["https://hd.example/Task/View/702180"]);
 
     // выбрана ДРУГАЯ карточка — ↗ всё равно открывает ссылку своей
     opened.borrow_mut().clear();
     k.select(C);
     k.app.window.set_panel_open(false);
-    k.click(550.0, 500.0); // в сторону: следующий щелчок по ↗ не будет двойным
-    k.click(x, y);
+    k.click_aside(); // в сторону: следующий щелчок по ↗ не будет двойным
+    let at = k.arrows_on("#702180 Принтер");
+    k.click(at[0].0, at[0].1);
     assert_eq!(*opened.borrow(), ["https://hd.example/Task/View/702180"], "ссылка — карточки «Принтер», не выбранной «Папки»");
 }
 
-/// «Заявки без номера нет в Интрасервисе» — строки «Интрасервис» в панели у неё нет (`TicketPanel.xaml`: строка с номером). Смотрим на
-/// нарисованное: подписи полей панели («Добавлена», «В колонке», «Инициатор»…) идут столбиком через одинаковый шаг; у карточки с номером
-/// между «В колонке» и «Инициатором» ещё строка «Интрасервис» с кнопками — шаг там неравный. Окно 1100×720, подписи — в полосе x 700..790.
-fn label_tops(k: &Kit, from_y: usize, to_y: usize) -> Vec<usize> {
-    use slint::platform::software_renderer::PremultipliedRgbaColor;
-    let (w, h) = (1100usize, 720usize);
-    let mut px = vec![PremultipliedRgbaColor::default(); w * h];
-    let window = WINDOWS.with(|ws| ws.borrow().as_ref().unwrap().borrow()[k.at].clone());
-    window.request_redraw();
-    window.draw_if_needed(|r| {
-        r.render(&mut px, w);
-    });
-    let inked = |y: usize| {
-        (700..790).any(|x| {
-            let p = px[y * w + x];
-            (255 - p.red as i32) + (255 - p.green as i32) + (255 - p.blue as i32) > 90
-        })
-    };
-    // начало каждой строки текста: чернила есть, а строкой выше их нет
-    (from_y..to_y).filter(|&y| inked(y) && !inked(y - 1)).collect()
-}
-
+/// «Заявки без номера нет в Интрасервисе» — строки «Интрасервис» в панели у неё нет (`TicketPanel.xaml`: строка с номером).
 fn the_panel_has_no_intraservice_row_for_a_card_without_a_number(_jobs: &Jobs) {
     const WITH: &str =
         r#"[{"Id": "00000000-0000-4000-8000-00000000000a", "Title": "Принтер", "Status": "Inbox", "IntraserviceId": 702180}]"#;
@@ -317,48 +305,25 @@ fn the_panel_has_no_intraservice_row_for_a_card_without_a_number(_jobs: &Jobs) {
     with.select(A);
     let without = open("row-without", WITHOUT, None);
     without.select(A);
-    let (y0, y1) = (232, 405);
-    let (tops_with, tops_without) = (label_tops(&with, y0, y1), label_tops(&without, y0, y1));
-    let even = |t: &[usize]| t.windows(2).all(|p| p[1] - p[0] == t[1] - t[0]);
-    assert!(
-        !even(&tops_with) || tops_with.len() < 7,
-        "проверка сама: у карточки с номером в панели есть строка «Интрасервис» с кнопками — подписи идут неравным шагом: {tops_with:?}"
-    );
-    // сколько подписей уместится в полосе — зависит от шрифта (на Windows строки ниже: восемь, под Linux — семь); правило — шаг
-    assert!(tops_without.len() >= 6, "у карточки без номера подписи полей в полосе есть (Добавлена … Оборудование): {tops_without:?}");
-    assert!(even(&tops_without), "у карточки без номера строки «Интрасервис» нет — подписи идут одним шагом: {tops_without:?}");
-}
-
-/// Слева, где «Добавить заявку» на пустой доске: щёлкаем по сетке шагом 12 px (ближе — двойной щелчок) в области доски под шапкой;
-/// быстрое добавление открылось — кнопка нажата по-настоящему.
-fn add_button_opens_capture(k: &Kit) -> Option<(f32, f32)> {
-    for y in (100..650).step_by(12) {
-        for x in (20..1080).step_by(12) {
-            k.app.capture.window().hide().unwrap();
-            k.click(x as f32, y as f32);
-            if k.app.capture.window().is_visible() {
-                k.app.capture.window().hide().unwrap();
-                return Some((x as f32, y as f32));
-            }
-        }
-    }
-    None
+    let rows = |k: &Kit| find(&k.app.window, "Интрасервис", Role::Text).len();
+    assert_eq!(rows(&with), 1, "проверка сама: у карточки с номером в панели есть строка «Интрасервис»");
+    assert_eq!(rows(&without), 0, "у карточки без номера строки «Интрасервис» нет");
 }
 
 fn the_add_button_of_an_empty_board_is_pressed_for_real(_jobs: &Jobs) {
     let k = open("empty-click", "[]", None);
     assert!(k.app.window.get_board_empty(), "проверка сама: доска пуста");
-    assert!(add_button_opens_capture(&k).is_some(), "щелчок по «Добавить заявку» на пустой доске открывает быстрое добавление");
+    assert!(!k.app.capture.window().is_visible());
+    let (x, y) = place(&k.app.window, "Добавить заявку", Role::Button).centre();
+    k.click(x, y);
+    assert!(k.app.capture.window().is_visible(), "щелчок по «Добавить заявку» на пустой доске открывает быстрое добавление");
 }
 
 fn an_empty_board_overlay_is_not_over_a_board_with_cards(_jobs: &Jobs) {
     let k = open("nonempty-click", TWO, None);
     assert!(!k.app.window.get_board_empty(), "проверка сама: на доске есть карточки");
-    assert_eq!(
-        add_button_opens_capture(&k),
-        None,
-        "на доске с карточками «Добавить заявку» нет — щелчки по доске быстрого добавления не открывают"
-    );
+    place(&k.app.window, "Новая заявка", Role::Button); // проверка сама: элементы доски по именам находятся
+    assert!(named(&k.app.window, "Добавить заявку").is_empty(), "на доске с карточками «Добавить заявку» нет");
 }
 
 /// Щелчок по телу карточки («Принтер», у неё есть ссылка) выбирает её и ничего не открывает; по месту ↗ у карточки без ссылки — тоже.
@@ -367,32 +332,21 @@ fn only_the_arrow_of_a_linked_card_opens_a_link(_jobs: &Jobs) {
     let opened = Rc::new(RefCell::new(Vec::<String>::new()));
     let sink = opened.clone();
     k.app.use_opener(move |u| sink.borrow_mut().push(u.to_string()));
-    // тело карточки «Принтер» (название), панель закрыта
+    // тело карточки «Принтер», панель закрыта
     k.app.window.set_panel_open(false);
-    k.click(60.0, 135.0);
-    assert_eq!(k.app.window.get_selected_key(), A, "проверка сама: щелчок по названию попал в карточку «Принтер»");
+    let body = place(&k.app.window, "#702180 Принтер", Role::ListItem);
+    k.click(body.centre().0, body.centre().1);
+    assert_eq!(k.app.window.get_selected_key(), A, "щелчок по карточке «Принтер» выбрал её");
     assert!(opened.borrow().is_empty(), "щелчок по телу карточки выбирает её, ссылку не открывает: {:?}", opened.borrow());
-    // ↗ у «Принтера» — найти; у «Своей задачи» без ссылки на том же месте ничего нет
-    let mut at = None;
-    'scan: for y in (95..200).step_by(12) {
-        for x in (20..280).step_by(12) {
-            k.app.window.set_panel_open(false);
-            k.click(x as f32, y as f32);
-            if !opened.borrow().is_empty() {
-                at = Some((x as f32, y as f32));
-                break 'scan;
-            }
-        }
-    }
-    let (x, y) = at.expect("у карточки со ссылкой есть ↗");
-    opened.borrow_mut().clear();
-    k.click(550.0, 500.0);
-    for dy in [-24.0f32, -12.0, 0.0, 12.0, 24.0] {
-        for dx in [-12.0f32, 0.0, 12.0] {
-            k.app.window.set_panel_open(false);
-            k.click(x + dx, y + 88.0 + dy);
-        }
-    }
+    // у «Своей задачи» без ссылки там, где у «Принтера» ↗, ничего нет
+    k.app.window.set_panel_open(false);
+    let at = k.arrows_on("#702180 Принтер");
+    assert_eq!(at.len(), 1, "у карточки со ссылкой есть ↗");
+    assert!(k.arrows_on("Своя задача").is_empty(), "у карточки без ссылки ↗ нет");
+    let (linked, own) = (place(&k.app.window, "#702180 Принтер", Role::ListItem), place(&k.app.window, "Своя задача", Role::ListItem));
+    k.click_aside();
+    k.app.window.set_panel_open(false);
+    k.click(own.x + (at[0].0 - linked.x), own.bottom() - (linked.bottom() - at[0].1));
     assert!(
         opened.borrow().is_empty(),
         "у карточки «Своя задача» без ссылки там, где был бы ↗, ничего не открывается: {:?}",
