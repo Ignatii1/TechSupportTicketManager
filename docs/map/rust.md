@@ -277,13 +277,21 @@ purpose is listed in `docs/HISTORY.md` 2026-12-22 1.3.0.
   visible cards, the carried one included → `Board::place`; its own place changes nothing and saves nothing.
 - **Arrows** (`walk`): only while the board itself has the focus; the pick goes through `invoke_select`, as a click. `reveal` asks the
   column to scroll to the picked card; a timer does it — after a move the card is a new element without a place yet.
+  A card held near the edge of a long column scrolls it (a timer in `Column`).
+- **The board must always have the focus somewhere**: with no focused element Slint gives the window no keys at all, Esc included. So
+  `forward-focus: keys` (keys from the very start), and the focus returns to `keys` when the panel or the question goes, when a note is
+  deleted (`leave-field`) and on a click on the panel's empty place. For the same reason — and for the selected text — models are updated
+  in place (`put` in `src/app.rs`), never by `set_vec`: that recreates every row on every auto-sync.
+- Under a question Enter is its main button, Esc — «Отмена»; opening it takes the focus from a field.
 - Icon buttons, `SmallButton`, `PrimaryButton`, `Segment` are our own: a name for the screen reader (= the tooltip), Tab, Space, Enter.
+  The card's ↗ is not a tab stop: Tab would walk through every card.
 - **Finding things in window checks**: `tests/common/look.rs` over `i-slint-backend-testing` (`ElementHandle` by accessible name and
   role → place and size). It needs the names Slint drops by default: `build.rs` keeps them in debug builds only. An element scrolled
   out of view is not found.
 - The line at the bottom shows only when there is something to say (`notice-shown`); version and numbers — `SettingsWindow.about`.
-- Checks: `tests/board_look.rs`, `tests/board.rs` (last four), `tests/repaint.rs` (the board at 110–175 %). Colours, hover, the insertion
-  line, tooltips: by eye — `examples/shot.rs` (`board-*.png`, `drag.png`). No animations and no shadows: the software renderer draws
+- Checks: `tests/board_look.rs` (places and sizes), `tests/board_panel.rs` (what fields, lists, colours and drops do), `tests/board.rs`
+  (last four), `tests/repaint.rs` (the board at 110–175 %). **`tools/mutants.py` plants mistakes in Rust only**: for markup plant them by
+  hand and look at these two. Hover and tooltips: by eye — `examples/shot.rs` (`board-*.png`, `drag.png`). No animations and no shadows: the software renderer draws
   no shadows, and an animated panel would redraw the whole window every step.
 
 ## Notes and gotchas
@@ -301,7 +309,8 @@ purpose is listed in `docs/HISTORY.md` 2026-12-22 1.3.0.
   Why lines vanish at 125 % (1.2.0): Slint widens the changed area to whole pixels and clears it, but draws only the items the
   *unwidened* area touches — a neighbour less than a pixel away is wiped. So the list's rows start on whole pixels (the wrapper
   in `ui/search.slint`, a row height that is a multiple of 4) and the line above the list keeps 1 px off it. The mouse moving over
-  the rows shows it every time; clicks only sometimes. Not covered: a custom scale such as 110 %.
+  the rows shows it every time; clicks only sometimes. Not covered for the search window: a custom scale such as 110 %.
+  The board (1.3.0): the toolbar's height is rounded up to a whole pixel, a line under anything that scrolls or repaints keeps 1 px off.
 - **The folder field** (`files::bad_folder_part`): a part ending in a space or a dot is refused by name — Windows trims
   them only from the last part of a path, so `create_dir_all` makes «папка» and then can't find «папка \внутри»
   (os error 3; `tests/export_rows.rs`, Windows only).

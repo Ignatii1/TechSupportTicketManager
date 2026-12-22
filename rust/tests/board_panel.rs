@@ -290,6 +290,28 @@ fn enter_and_esc_answer_the_question(_: &Jobs) {
     }
 }
 
+/// Под вопросом поле, где был курсор, букв не получает; «Отмена» с клавиатуры — и доска снова слышит клавиши.
+fn a_question_takes_the_keys_and_gives_them_back(_: &Jobs) {
+    let k = open("under", &json(&[full("")]), None);
+    k.select(&id(1));
+    let (x, y) = input_with(&k.app.window, "Не печатает с утра").centre();
+    click_at(k.w(), x, y);
+    k.app.window.invoke_delete_card();
+    settle();
+    k.key("щ");
+    assert_eq!(k.app.window.get_description_text(), "Не печатает с утра", "под вопросом в поле не печатается");
+    let cancel = || find(&k.app.window, "Отмена", Role::Button);
+    assert_eq!(cancel().len(), 1, "проверка сама: вопрос на экране");
+    // Tab — по кнопкам, пока Enter не ответит «Отмена»: вопрос закрыт, карточка на месте
+    k.key(Key::Tab);
+    k.key(Key::Tab);
+    k.key(Key::Return);
+    settle();
+    assert!(!k.app.window.get_dialog_open(), "кнопка с клавиатуры нажата");
+    k.key("n");
+    assert!(k.app.capture.window().is_visible(), "N после ответа с клавиатуры");
+}
+
 /// ↗ на карточке — для мыши: Tab из панели кнопок не идёт через сотню карточек.
 fn tab_does_not_walk_through_the_cards(_: &Jobs) {
     let cards: Vec<String> = (1..=5).map(|n| card(n, &format!("Заявка {n}"), "Inbox", &format!(r#", "Url": "{URL}""#))).collect();
@@ -632,6 +654,7 @@ fn what_the_board_and_its_panel_do() {
         ("щелчок по пустому месту панели", a_click_on_the_empty_panel_leaves_the_field),
         ("клавиши после ушедшей кнопки", keys_live_on_after_the_pressed_button_is_gone),
         ("Enter и Esc под вопросом", enter_and_esc_answer_the_question),
+        ("вопрос берёт и возвращает клавиши", a_question_takes_the_keys_and_gives_them_back),
         ("Tab мимо карточек", tab_does_not_walk_through_the_cards),
         ("длинная ссылка", a_long_link_stays_in_its_field),
         ("клавиши после закрытия панели", keys_live_on_after_the_panel_is_gone),
