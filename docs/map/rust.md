@@ -153,7 +153,7 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
   settings window. Quick capture: the hotkey toggles it (`toggle_capture_of`), fixed width 480. Search list:
   `list_key` (↓↑ Home End, Shift ranges, Ctrl+A keeps the picking order), the preview's 250 ms pause and the text cache
   (id + `changed`, 3 min, 60 entries; filled by the preview and «Копировать», emptied by `use_client`), the list scrolls
-  (`content-height` = rows × a fixed `row-height` — titles elide; the height is tuned against `tests/repaint.rs`).
+  (`content-height` = rows × a fixed `row-height` — titles elide; why it is a multiple of 4 — «Repaint in place» below).
   Tests: `tray.rs` (the .ico oracle copied to `tests/parity/`, a guard compares it with C#'s), `tray_board.rs`,
   `board_window.rs`, `capture.rs`, `finder_rows.rs`, `finder_copy.rs`; `common::window::wait_posted` waits for a
   number of posts from threads, not for «the queue grew». Windows-only, unverified here: the real tray, the theme and
@@ -233,7 +233,13 @@ for what the search asks and how it is exported; what changed on top:
 - Typed conditions (`take_typed`): parsed at «Найти» only; go into the form, words stay; not understood → the message, no request,
   the list stays. `с:` / `по:` without a date are words. A number alone (`number_of`) → `get_task`, one row, shown; not a remembered
   search, `resolved` stays None, so «Всё найденное» is off (a default query would be «everything on the server»). 404/403 → the
-  number as words. `"702180"` in quotes → words (`resolve` drops the quotes).
+  number as words. `"702180"` in quotes → words (`resolve` drops the quotes); a number left beside typed conditions gets the
+  quotes itself, or the next «Найти» would open a ticket.
+- **A search may wait** (`Finder::waiting`, `line::waits`): a condition by a list that is still loading (Enter on the board right
+  after start) starts when the `References` answer comes (`resume`). A new search, clearing or editing the form cancels it
+  (`stop_waiting`) — an emptied form would search every ticket on the server.
+- **Focus**: an element that disappears with the focus leaves the window deaf, Esc included. Before anything goes (a panel, the
+  preview, the question, an account change) the focus moves to the line or the list (`tests/finder_keys.rs`, real key events).
 - **Ticks ≠ the shown row** (`Selection`, `selected`): a click and the arrows show; a tick, Space, Ctrl, Shift, Ctrl+A tick. Shift
   replaces only the range the previous Shift added (`span`). Actions: `Finder::acting` — the ticked in ticking order, else the shown.
 - The list's order (`line::SORTS`) goes to the page requests only (`line::sorted`); `Resolved.query` keeps the default, because
@@ -248,10 +254,10 @@ for what the search asks and how it is exported; what changed on top:
 - `SearchPresets` (`settings/mod.rs`): `[{Name, Filter}]` after `KnowledgeGitPush`, written when not empty; a broken element is
   skipped. An account change zeroes the ids in them.
 - Slint: `narrow` is set by `changed width`, not bound (a binding on the window's width that changes a width inside is a binding
-  loop); `FlexboxLayout` wraps the ready searches; the row height (52px) is checked by `tests/repaint.rs`, which now ignores
+  loop); `FlexboxLayout` wraps the ready searches; `tests/repaint.rs` ignores
   differences up to 8 of 255 (a rounded corner cut by the redraw border). The table's rows go to the panel's very edge for the same
   reason. Geometry in a headless check: dispatch a mouse move first, `if` elements appear in the layout only then.
-- Checks: `tests/finder_line.rs`, `finder_ticks.rs`, `finder_base.rs`, `finder_preview.rs` (new) and the older `finder*.rs`. Pictures:
+- Checks: `tests/finder_line.rs`, `finder_ticks.rs`, `finder_base.rs`, `finder_preview.rs`, `finder_keys.rs` (new) and the older `finder*.rs`. Pictures:
   `cargo run --example shot -- <dir>` (`search*.png`). Not verified here: rendering, focus and the folder dialog on Windows.
 
 ## Notes and gotchas
@@ -266,6 +272,10 @@ for what the search asks and how it is exported; what changed on top:
   buffers — and compares pixels after each pick at 100/125/150 %. Choose the buffer type per frame by the buffer's age, as
   `i-slint-backend-winit` does: `set_repaint_buffer_type` clears the renderer's cache, so switching it to get a reference
   makes the next frame a full one and hides the bug.
+  Why lines vanish at 125 % (1.2.0): Slint widens the changed area to whole pixels and clears it, but draws only the items the
+  *unwidened* area touches — a neighbour less than a pixel away is wiped. So the list's rows start on whole pixels (the wrapper
+  in `ui/search.slint`, a row height that is a multiple of 4) and the line above the list keeps 1 px off it. The mouse moving over
+  the rows shows it every time; clicks only sometimes. Not covered: a custom scale such as 110 %.
 - **The folder field** (`files::bad_folder_part`): a part ending in a space or a dot is refused by name — Windows trims
   them only from the last part of a path, so `create_dir_all` makes «папка» and then can't find «папка \внутри»
   (os error 3; `tests/export_rows.rs`, Windows only).
