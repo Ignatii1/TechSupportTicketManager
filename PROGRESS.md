@@ -5,7 +5,8 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-22)
 
-- **1.3.0 — the board as in C#: `v1.3.0`** (full release, exe size — after the release run). The look from the XAML (toolbar with icon buttons, even
+- **1.3.0 — the board as in C#: `v1.3.0`** (full release, exe 16 273 920 bytes, +663 KB — icons and the window's generated code, no new
+  dependencies in the exe). The look from the XAML (toolbar with icon buttons, even
   columns with count pills, two-line titles, the red frame, the panel at the right edge, over the board below 1100 px), ↑/↓/Home/End,
   a card dropped where the line shows (within a column too), the status line only when there is something to say, version and numbers in
   the settings window. `ui/board.slint`, `Board::place`, `Board::neighbour` (`docs/map/rust.md` § 1.3.0). Reviews: tests, correctness and
