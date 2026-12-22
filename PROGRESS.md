@@ -9,7 +9,7 @@ add a short entry there when you finish; don't read it unless you need the why.
   columns with count pills, two-line titles, the red frame, the panel at the right edge, over the board below 1100 px), ↑/↓/Home/End,
   a card dropped where the line shows (within a column too), the status line only when there is something to say, version and numbers in
   the settings window. `ui/board.slint`, `Board::place`, `Board::neighbour` (`docs/map/rust.md` § 1.3.0). Reviews: tests, correctness and
-  the lead's `/code-review high`, each fix with a red check; mutants: the run is still going. Not verified on Windows: icons and tooltips, drag with
+  the lead's `/code-review high`, each fix with a red check; mutants: 53 of 55 caught, the other two were equivalent and are gone. Not verified on Windows: icons and tooltips, drag with
   the mouse, focus, a custom scale. **Next:** 1.4.0 — Ctrl+K over the board (concept C).
 - **1.2.0 — the search window «как в почте» (concept A): `v1.2.0`** (full release, exe 15 610 880 bytes,
   +1.1 MB — the generated code of the new window, no new dependencies). One line with the conditions as chips and typed keys (`исп:`,

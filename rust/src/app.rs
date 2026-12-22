@@ -157,9 +157,9 @@ fn put<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
         if old == *row {
             continue;
         }
-        if new[i + 1..].contains(&old) {
+        if new[i..].contains(&old) {
             model.insert(i, row.clone());
-        } else if let Some(n) = (i + 1..model.row_count()).find(|&n| model.row_data(n).as_ref() == Some(row)) {
+        } else if let Some(n) = (i..model.row_count()).find(|&n| model.row_data(n).as_ref() == Some(row)) {
             (i..n).for_each(|_| drop(model.remove(i)));
         } else {
             model.set_row_data(i, row.clone());
