@@ -1624,7 +1624,10 @@ impl App {
         if s.get_preview_text() != f.preview.text.as_str() || s.get_preview_comments().row_count() != f.preview.comments.len() {
             s.set_preview_text(f.preview.text.as_str().into());
             s.set_preview_description(f.preview.description.as_str().into());
-            let rows: Vec<CommentData> = f.preview.comments.iter().map(panel::comment_data).collect();
+            // найденная заявка бывает и трёхлетней давности — дата с годом (в панели доски — без него)
+            let when = |r: &crate::conversation::Row| r.date.map_or("—".to_string(), |d| d.format("%d.%m.%Y %H:%M").to_string());
+            let rows: Vec<CommentData> =
+                f.preview.comments.iter().map(|r| CommentData { when: when(r).into(), ..panel::comment_data(r) }).collect();
             s.set_preview_comments(ModelRc::new(VecModel::from(rows)));
         }
         App::show_found_files(st);
