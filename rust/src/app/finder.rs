@@ -1843,7 +1843,13 @@ impl App {
         let (sw, state) = (self.finder.as_weak(), self.state.clone());
         self.finder.on_edited(move || {
             let Some(s) = sw.upgrade() else { return };
-            state.borrow_mut().finder.stale = true;
+            {
+                let mut st = state.borrow_mut();
+                let f = &mut st.finder;
+                f.stale = true;
+                // выбрали другое — запомненное, чего в списке не было, ушло: возврат на «любой» его не вернёт
+                f.wanted = wanted_of(&s, f);
+            }
             App::show_finder_state(&s, &state.borrow());
         });
         // ввод в «часть названия»: список перестраивается, выбор остаётся; сам ввод ничего не выбирает — даже единственный

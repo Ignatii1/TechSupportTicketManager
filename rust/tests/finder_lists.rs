@@ -134,6 +134,11 @@ struct Env {
 }
 
 fn env(name: &str, jobs: &Jobs, setup: impl FnOnce(&World)) -> Env {
+    env_with(name, jobs, "", setup)
+}
+
+/// То же и ещё поля settings.json (`extra`: `, "Имя": значение`).
+fn env_with(name: &str, jobs: &Jobs, extra: &str, setup: impl FnOnce(&World)) -> Env {
     let world = World::default();
     setup(&world);
     let world = Arc::new(world);
@@ -145,7 +150,7 @@ fn env(name: &str, jobs: &Jobs, setup: impl FnOnce(&World)) -> Env {
     std::fs::write(dir.join("tickets.json"), "[]").unwrap();
     std::fs::write(
         dir.join("settings.json"),
-        format!(r#"{{"WipLimit": 0, "IntraserviceBaseUrl": "{url}", "IntraserviceLogin": "me", "IntraservicePasswordProtected": "AQAA"}}"#),
+        format!(r#"{{"WipLimit": 0, "IntraserviceBaseUrl": "{url}", "IntraserviceLogin": "me", "IntraservicePasswordProtected": "AQAA"{extra}}}"#),
     )
     .unwrap();
     let app = App::open(&dir, false).unwrap();
@@ -733,6 +738,25 @@ fn a_real_choice_is_restored_into_the_lists(jobs: &Jobs) {
     assert_eq!(f.get_status_index(), 4, "один статус (не первый) — строка 4");
 }
 
+/// Запомненного сервиса в списке нет: он — условие (фишка «Сервис: №777», ищется по нему), пока человек не выбрал другой; выбрал
+/// другой, а потом «— любой —» — это «любой», а не снова 777 (1.2.0).
+fn a_lost_service_goes_once_another_was_chosen(jobs: &Jobs) {
+    let e = env_with("lost", jobs, r#", "LastSearch": {"Status": "Any", "ServiceId": 777}"#, |_| {});
+    e.open_and_load();
+    let f = &e.app.finder;
+    let chips = || f.get_chips().iter().map(|c| c.text.to_string()).collect::<Vec<_>>();
+    assert_eq!((f.get_service_index(), chips()), (0, vec!["Сервис: №777".to_string()]), "в списке «любой», а условие видно фишкой");
+    let sent = e.find(|_| {});
+    assert!(sent.contains("ServiceIds=777&"), "ищется по нему: {sent}");
+    for index in [2, 0] {
+        f.set_service_index(index);
+        f.invoke_edited(); // так `ComboBox` говорит о выборе
+    }
+    assert_eq!(chips(), Vec::<String>::new(), "«— любой —» после другого — без сервиса");
+    let sent = e.find(|_| {});
+    assert!(!sent.contains("ServiceIds"), "и в запросе его нет: {sent}");
+}
+
 /// «Не выбрано» (номер 0) — всегда первая строка, даже если в справочнике есть запись с номером 0.
 fn nothing_chosen_is_the_first_row_even_with_id_zero(jobs: &Jobs) {
     let e = env("id-zero", jobs, |w| w.types_zero.store(true, Ordering::SeqCst));
@@ -1022,6 +1046,7 @@ fn the_search_window_lists() {
         ("замечание о вложенных — после остальных", nested_note_follows_the_other_notes),
         ("выбор из справочников возвращается в окно", a_real_choice_is_restored_into_the_lists),
         ("«не выбрано» — первая строка при записи с номером 0", nothing_chosen_is_the_first_row_even_with_id_zero),
+        ("потерянный сервис уходит, когда выбрали другой", a_lost_service_goes_once_another_was_chosen),
         ("часть названия фильтрует список сервисов", service_text_filters_the_list),
         ("часть названия: выбранный остаётся в списке", service_text_keeps_the_chosen_one),
         ("часть названия: один найденный сам не выбирается", a_single_match_is_not_chosen_by_itself),
