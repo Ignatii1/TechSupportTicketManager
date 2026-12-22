@@ -124,9 +124,17 @@ fn open_board(windows: &common::window::Windows, n: usize) -> (App, Rc<MinimalSo
         .map(|i| {
             let status = if i <= 9 { "Inbox" } else { "InProgress" };
             let old = if i == 2 { r#", "StatusChangedAt": "2025-01-01T09:00:00+03:00""# } else { "" };
-            // у десятой — номер, ссылка и длинное описание: панель есть куда прокрутить
+            // у десятой — номер, ссылка, длинное описание и двадцать заметок: панель есть куда прокрутить при любом шрифте (у Windows он уже,
+            // и одного описания на это не хватало)
             let text = "Не печатает с утра, перезагрузка не помогла. ".repeat(12);
-            let full = if i == 10 { format!(r#", "IntraserviceId": 702180, "Url": "https://hd.example/1", "Description": "{text}""#) } else { String::new() };
+            let notes: Vec<String> =
+                (100..120).map(|n| format!(r#"{{"Id": "00000000-0000-4000-8000-{n:012}", "Text": "звонок {n}"}}"#)).collect();
+            let full = if i == 10 {
+                let notes = notes.join(",");
+                format!(r#", "IntraserviceId": 702180, "Url": "https://hd.example/1", "Description": "{text}", "Notes": [{notes}]"#)
+            } else {
+                String::new()
+            };
             format!(r#"{{"Id": "00000000-0000-4000-8000-{i:012}", "Title": "Заявка {i}: принтер не печатает", "Status": "{status}"{old}{full}}}"#)
         })
         .collect();
@@ -203,7 +211,8 @@ fn the_board_is_repainted_where_it_stands(windows: &common::window::Windows) {
             slint::platform::update_timers_and_animations();
             same_everywhere(&mut runs, size, &format!("доска, масштаб {scale}, прокрутка панели, шаг {step}"));
         }
-        assert!(label(&runs) < before - 30.0, "проверка сама: панель прокрутилась");
+        let moved = before - label(&runs);
+        assert!((moved - 62.0).abs() < 1.0, "проверка сама: панель прокрутилась на все 62 точки, а не на {moved}");
         for r in &runs {
             r.app.window.set_panel_open(false);
         }
