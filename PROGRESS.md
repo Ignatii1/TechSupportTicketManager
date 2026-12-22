@@ -5,6 +5,12 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-22)
 
+- **1.3.0 — the board as in C#: `v1.3.0`** (full release, exe size — after the release run). The look from the XAML (toolbar with icon buttons, even
+  columns with count pills, two-line titles, the red frame, the panel at the right edge, over the board below 1100 px), ↑/↓/Home/End,
+  a card dropped where the line shows (within a column too), the status line only when there is something to say, version and numbers in
+  the settings window. `ui/board.slint`, `Board::place`, `Board::neighbour` (`docs/map/rust.md` § 1.3.0). Reviews: tests, correctness and
+  the lead's `/code-review high`, each fix with a red check; mutants: the run is still going. Not verified on Windows: icons and tooltips, drag with
+  the mouse, focus, a custom scale. **Next:** 1.4.0 — Ctrl+K over the board (concept C).
 - **1.2.0 — the search window «как в почте» (concept A): `v1.2.0`** (full release, exe 15 610 880 bytes,
   +1.1 MB — the generated code of the new window, no new dependencies). One line with the conditions as chips and typed keys (`исп:`,
   `статус:`, …), a bare number opens the ticket, ready searches and «Запомнить этот поиск» (`SearchPresets`), a table
@@ -13,8 +19,7 @@ add a short entry there when you finish; don't read it unless you need the why.
   (`docs/map/rust.md` § 1.2.0). Reviews: tests 12, correctness 6, the lead's `/code-review high` 4 — all fixed, each with
   a red check; mutants: 12 of 344 survived, 11 got checks, one is equivalent; lines that vanished at 125 % are kept
   (Slint's partial repaint). Not verified on Windows: rendering, focus
-  and keys, the folder dialog, a custom scale such as 110 %. **Next:** the board's look (C#'s was better, says the user)
-  together with concept C (Ctrl+K).
+  and keys, the folder dialog, a custom scale such as 110 %.
 - **1.1.0 — the knowledge base by itself: `v1.1.0`** (full release, exe 14 495 232 bytes, +81 KB). Open board tickets go into the knowledge base every
   auto pass, `OPEN.md` lists them for the agent, and the base folder is committed and pushed by the user's git — both
   on by default (`KnowledgeOpenTickets`, `KnowledgeGitPush`; settings window). Git touches only the folder's files,
@@ -471,7 +476,12 @@ add a short entry there when you finish; don't read it unless you need the why.
   номер заявки + Enter — сама заявка. (3) «Мои открытые», «Запомнить этот поиск», перезапуск — он на месте. (4) Галочки:
   щелчок по строке их не трогает, пробел и Shift отмечают; «В базу знаний» и «На доску» — по отмеченным. (5) Вкладка
   «Вложения» — открыть и сохранить. (6) «Сменить…» — выбор папки. **Прислать:** снимок окна, если что-то выглядит не так.
-- [ ] **Вид доски** (пользователь, 2026-12-19: у C# был лучше) и Ctrl+K поверх доски (концепция «В») — следующий раунд.
+- [ ] **1.3.0 на рабочем ПК** — 0ч. (1) Доска: значки, подсказки под мышью, линии и рамки на своём масштабе экрана; окно помещается над
+  панелью задач. (2) Мышью: карточка — между двумя другими в чужой и в своей колонке, видна линия; длинная колонка у края едет сама.
+  (3) Сразу после запуска `↓` выбирает карточку; `↑` `↓` `Home` `End`, `Esc`, `Enter` под вопросом. (4) Панель: приоритет цветом, вложения,
+  ⟳ и глаз; окно уже 1100 — панель поверх доски, щелчок рядом закрывает. (5) Выделить слово в переписке и дождаться автообновления —
+  выделение на месте. (6) «Настройки», внизу — версия 1.3.0 и цифры. **Прислать:** снимок доски, если что-то выглядит не так.
+- [ ] **1.4.0: Ctrl+K поверх доски** (концепция «В») — следующий раунд.
 - [ ] **C#: повтор записи занятого файла не проверен** (найдено мутантами 4.2): `KnowledgeExport.WriteAtomic` повторяет
   запись временного и подмену после пауз `WriteRetryDelays`, но самопроверка ни разу не проходит по этой ветке (на
   Linux занятый файл не устроить). У Rust — шов `write_atomic_with` и шесть проверок; C# — тот же шов (запись и подмена

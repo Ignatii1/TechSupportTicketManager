@@ -7,7 +7,7 @@
 cd rust
 cargo test                         # все проверки (~5 с после сборки); окно — программной отрисовкой, без экрана
 cargo clippy --all-targets         # и под Windows: --target x86_64-pc-windows-gnu (DPAPI, реестр, память, клавиша)
-cargo run --example shot -- <папка>  # снимки: board-light.png, board-dark.png, drag.png, capture.png
+cargo run --example shot -- <папка>  # снимки: board-*.png (light, dark, wide, tall, narrow), drag.png, capture.png, search*.png
 cargo build --release              # exe: target/release/TicketBoard(.exe)
 ```
 
@@ -89,6 +89,11 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   `tests/capture.rs`, `tests/finder_rows.rs`, `tests/finder_copy.rs`.
 - С 1.0.1: значок exe — `ui/app.ico` (тот же, что у C#); `src/winres.rs` делает из него `.res`, как `rc.exe`, `build.rs`
   отдаёт его компоновщику MSVC. Проверка — `tests/winres.rs` (golden `tests/golden/app.res` от `llvm-rc`).
+- С 1.3.0: доска как у C# — `ui/board.slint` (общие кнопки, поле поиска, цвета — `ui/common.slint`), место переноса и стрелки —
+  `Board::place`, `Board::neighbour` в `src/board.rs`, строки моделей на месте — `put` в `src/app.rs`. Проверки —
+  `tests/board_look.rs` (места и размеры), `tests/board_panel.rs` (что делают поля, списки, цвета, переносы), `tests/repaint.rs`
+  (110–175 %). Элементы они ищут по доступным именам — `tests/common/look.rs` на `i-slint-backend-testing`; имена есть только в
+  отладочной сборке (`build.rs`).
 - С 1.2.0: окно поиска «как в почте» — `ui/search.slint` (общее с доской — `ui/common.slint`), правила строки и фишек —
   `src/conditions.rs`, окно — `src/app/finder.rs`, `src/app/finder/line.rs`, `src/app/finder/base.rs`; проверки —
   `tests/conditions.rs`, `tests/finder_{line,ticks,base,preview,keys}.rs`, `tests/settings_presets.rs`.
