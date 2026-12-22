@@ -32,6 +32,9 @@ struct Pending {
     dir: String,
 }
 
+/// Очередь ответов потоков этого окна.
+type Inbox = Arc<Mutex<Vec<Found>>>;
+
 /// Состояние окна поиска: живёт, пока жива программа (окно только прячется).
 #[derive(Default)]
 pub(super) struct Finder {
@@ -98,7 +101,7 @@ pub(super) struct Finder {
     asking_base: bool,
     ask_generation: u64,
     /// Окно и его очередь — чтобы доска (заход автовыгрузки) могла обновить колонку базы и строку о ней.
-    handle: Option<(slint::Weak<SearchWindow>, Arc<Mutex<Vec<Found>>>)>,
+    handle: Option<(slint::Weak<SearchWindow>, Inbox)>,
     /// В просмотре — удачно прочитанный текст (а не пауза, чтение или ошибка).
     shown: bool,
     /// Сколько ждать перед чтением для просмотра (`PreviewDelay`, 250 мс); None — по умолчанию (`App::use_preview_delay`).
@@ -560,8 +563,10 @@ fn status_index(f: &Finder, filter: &SearchFilter) -> i32 {
     }
 }
 
-/// Условия для запоминания (`_wanted`): выбор в списках, который человек не трогал с тех пор, как окно показало запомненное,
-/// остаётся запомненным — справочник не загрузился или в нём нет номера, и в окне «любой»; тронул — то, что выбрано.
+/// Условия поиска (`_wanted`) — по ним ищут, их показывают фишки и их запоминают: выбор в списках, который человек не трогал с
+/// тех пор, как окно показало запомненное, остаётся запомненным — справочник ещё не загрузился или в нём нет номера, и в списке
+/// «любой»; тронул — то, что выбрано. Искать по одному видимому нельзя: свой поиск по сервису, нажатый, пока сервисы читаются,
+/// молча искал бы по всем (1.2.0).
 fn wanted_of(w: &SearchWindow, f: &Finder) -> SearchFilter {
     let mut now = form_of(w, f);
     let was = &f.wanted;
@@ -1378,18 +1383,9 @@ impl App {
                                     f.notes = if f.notes.is_empty() { note } else { format!("{}\n{note}", f.notes) };
                                 }
                                 // пока искали, условия могли поменять — и вернуть как было: «изменены» — по сравнению
-                                f.stale = SearchFilter { limit: searched.limit, ..form_of(s, f) } != searched;
+                                f.stale = SearchFilter { limit: searched.limit, ..wanted_of(s, f) } != searched;
                                 if by_user {
-                                    // номера списков — из `_wanted`, не из видимого выбора (`Remember`)
-                                    let w = wanted_of(s, f);
-                                    remember = Some(SearchFilter {
-                                        status: w.status,
-                                        status_id: w.status_id,
-                                        service_id: w.service_id,
-                                        type_id: w.type_id,
-                                        saved_filter_id: w.saved_filter_id,
-                                        ..searched
-                                    });
+                                    remember = Some(searched);
                                     f.quick = false;
                                 }
                             }

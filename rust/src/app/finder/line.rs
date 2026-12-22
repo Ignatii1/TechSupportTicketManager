@@ -43,28 +43,26 @@ impl App {
     /// Условия поиска: поля формы и то, что набрано в строке, — оно уходит в поля (и в фишки), в строке остаются слова. `plain` —
     /// в строке номер, разбирать нечего.
     pub(super) fn take_typed(s: &SearchWindow, f: &mut Finder, plain: bool) -> Result<SearchFilter, String> {
-        let form = form_of(s, f);
+        let form = wanted_of(s, f);
         if plain {
             return Ok(form);
         }
         let typed = conditions::typed(&form.words, &form, &lists(f))?;
         if !conditions::same_search(&typed, &form) {
-            // запомненное, чего справочник ещё не показал, остаётся запомненным (`wanted_of`)
-            let wanted = conditions::typed(&form.words, &wanted_of(s, f), &lists(f))?;
-            apply_form(s, &wanted, f);
-            return Ok(typed);
+            apply_form(s, &typed, f);
         }
-        Ok(form)
+        Ok(typed)
     }
 
     /// Фишки, готовые поиски и имя для «Запомнить» — по тому, что сейчас в форме.
     pub(super) fn show_line(s: &SearchWindow, st: &State) {
         let f = &st.finder;
-        let form = form_of(s, f);
+        let form = wanted_of(s, f);
         let chips = conditions::chips(&form, &lists(f));
         put(&f.chips, chips.into_iter().map(|c| ChipData { key: c.key.name().into(), text: c.text.into() }).collect());
-        let own_from = all_ready(st).len() - st.settings.search_presets.len();
-        let ready: Vec<ReadyData> = all_ready(st)
+        let all = all_ready(st);
+        let own_from = all.len() - st.settings.search_presets.len();
+        let ready: Vec<ReadyData> = all
             .into_iter()
             .enumerate()
             .map(|(i, r)| ReadyData { active: conditions::same_search(&r.filter, &form), own: i >= own_from, name: r.name.into() })

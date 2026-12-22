@@ -17,8 +17,8 @@ use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use ticketboard::app::App;
 use ticketboard::export::run::Options;
@@ -209,6 +209,8 @@ struct Env {
     /// Папка доски (`App.DataDir`).
     dir: PathBuf,
     me_down: Arc<AtomicBool>,
+    /// Пути запросов к серверу.
+    seen: Arc<Mutex<Vec<String>>>,
 }
 
 impl Drop for Env {
@@ -221,7 +223,7 @@ impl Drop for Env {
 fn env(name: &str, jobs: &Jobs, owner: bool, extra: Value) -> Env {
     let me_down = Arc::new(AtomicBool::new(false));
     let down = me_down.clone();
-    let (url, _seen) = common::serve_paths(move |p| {
+    let (url, seen) = common::serve_paths(move |p| {
         if p == "/api/user?getcurrentuserinfo=true" {
             return if down.load(Ordering::SeqCst) {
                 Reply::new(503, "text/plain", "")
@@ -265,7 +267,7 @@ fn env(name: &str, jobs: &Jobs, owner: bool, extra: Value) -> Env {
     let app = App::open(&dir, owner).unwrap();
     app.use_client(Some(Client::new(&url, "me", "p", Duration::from_secs(10))));
     app.use_export_options(Options { vanish_wait: Duration::ZERO, ..Options::default() });
-    Env { app, jobs: jobs.clone(), dir, me_down }
+    Env { app, jobs: jobs.clone(), dir, me_down, seen }
 }
 
 /// Условия `SearchFilter` в JSON, как их пишет C#: всё по умолчанию, кроме `over`.
@@ -526,6 +528,19 @@ fn unloaded_directories_keep_the_stored_ids(jobs: &Jobs) {
     let want =
         last(json!({"Status": "One", "StatusId": 29, "ServiceId": 844, "TypeId": 3, "SavedFilterId": 9, "Words": "принтер", "Limit": 77}));
     assert_eq!(e.saved(), want, "справочники пусты — номера из запомненного остаются");
+    // и ищется по ним, а не «по всем сервисам» молча; что условие есть, видно по фишке — и убирается ею (1.2.0)
+    let asked = || e.seen.lock().unwrap().iter().rfind(|p| p.starts_with("/api/task?")).cloned().unwrap_or_default();
+    for part in ["StatusIds=29&", "ServiceIds=844&", "TypeIds=3&", "filterid=9&"] {
+        assert!(asked().contains(part), "в запросе есть {part}: {}", asked());
+    }
+    let chips = || f.get_chips().iter().map(|c| c.text.to_string()).collect::<Vec<_>>();
+    assert_eq!(chips(), ["Статус: №29", "Сервис: №844", "Тип: №3", "Фильтр: №9"]);
+    let service = f.get_chips().iter().find(|c| c.text.contains("844")).unwrap().key;
+    f.invoke_drop_chip(service);
+    e.search_done();
+    assert!(!asked().contains("ServiceIds"), "фишка убрана — без сервиса: {}", asked());
+    assert_eq!(chips(), ["Статус: №29", "Тип: №3", "Фильтр: №9"]);
+    assert!(!f.get_stale(), "список — ровно по этим условиям");
 }
 
 /// 12. Доска только для чтения ничего не пишет: после поиска settings.json — те же байты.
