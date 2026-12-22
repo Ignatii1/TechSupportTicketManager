@@ -528,6 +528,7 @@ fn a_condition_waits_for_its_list(jobs: &Jobs) {
     let lists = e.lists().len();
     e.world.holds.lock().unwrap().clear();
     e.wait("сервисы пришли", || f.get_service_choices().row_count() > 1);
+    assert!(!f.get_busy(), "отложенный поиск отменён новым");
     e.fence();
     assert_eq!((e.lists().len(), f.get_words().as_str()), (lists, "сканер"), "{:?}", e.lists());
 }

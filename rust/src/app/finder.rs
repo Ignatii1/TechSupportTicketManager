@@ -799,6 +799,7 @@ impl App {
                 let mut st = state.borrow_mut();
                 let f = &mut st.finder;
                 next(&mut f.generation);
+                f.waiting = None;
                 f.busy = false;
                 f.message = why;
                 f.stale = true;
