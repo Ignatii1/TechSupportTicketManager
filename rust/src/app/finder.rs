@@ -775,7 +775,9 @@ impl App {
     /// заявка. `by_user` — поиск человека: удастся — его условия станут последними (`last`), быстрый поиск кончится.
     fn find(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, by_user: bool) {
         let number = conditions::number_of(&s.get_words(), &state.borrow().parser);
-        let filter = match App::take_typed(s, &mut state.borrow_mut().finder, number.is_some()) {
+        // отдельной строкой: в `match` состояние осталось бы занятым на всю ветку ошибки
+        let typed = App::take_typed(s, &mut state.borrow_mut().finder, number.is_some());
+        let filter = match typed {
             Ok(filter) => filter,
             Err(why) => {
                 // условия строки не понятны: не ищем «примерно», прежний список остаётся — он всё ещё верен своим условиям

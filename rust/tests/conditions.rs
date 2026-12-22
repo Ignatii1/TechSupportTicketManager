@@ -1081,3 +1081,14 @@ fn a_status_that_waits_is_told_from_an_open_one() {
     }
     report(wrong);
 }
+
+/// Условие без значения перед другим условием — ошибка и тогда, когда следующее — дата («исп: с: 01.11.2026»); а «с:» без даты — слово, и
+/// значением оно быть может; слитное «с:полный» остаётся одним словом.
+#[test]
+fn a_condition_before_another_one_has_no_value() {
+    let lists = Lists::default();
+    let f = SearchFilter::default();
+    let why = typed("исп: с: 01.11.2026", &f, &lists).expect_err("у «исп:» нет значения");
+    assert!(why.contains("Исполнитель"), "сказано, у чего: {why}");
+    assert_eq!(typed("диск с:полный", &f, &lists).unwrap().words, "диск с:полный");
+}

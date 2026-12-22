@@ -1942,3 +1942,23 @@ fn each_role_has_its_own_label_numbers_and_ticket_request() {
     let r = resolve_in(&client, &seen, &filter(|f| f.executor = "максимов".into())).expect("поиск собрался");
     assert_eq!(joined(&r.query.executor_ids), "38472", "найден в любой роли заявки");
 }
+
+/// Вторая строка таблицы окна и подзаголовок просмотра (1.2.0): чего у заявки нет — того и нет, без пустых «· ·» и стрелок.
+#[test]
+fn the_row_and_the_preview_say_only_what_is_known() {
+    use ticketboard::intraservice::{Extra, Found};
+    use ticketboard::search::{about, meta_of};
+    let extra = |service: &str, kind: &str| Some(Extra { service: Some(service.into()), task_type: Some(kind.into()), ..Extra::default() });
+    let full = Found {
+        status: "Закрыта".into(),
+        creator: Some(" Петрова А. ".into()),
+        executors: Some("Иванов И. И.".into()),
+        extra: extra("Печать", "Инцидент"),
+        ..Found::default()
+    };
+    assert_eq!(meta_of(&full), "Печать · Инцидент · Петрова А. → Иванов И. И.");
+    assert_eq!(about(&full), "Закрыта · Печать · Инцидент · автор: Петрова А. · исполнители: Иванов И. И.");
+    assert_eq!(meta_of(&Found { executors: Some("  ".into()), ..full.clone() }), "Печать · Инцидент · Петрова А.");
+    assert_eq!(meta_of(&Found { creator: None, extra: None, ..full.clone() }), "→ Иванов И. И.");
+    assert_eq!((meta_of(&Found::default()), about(&Found::default())), (String::new(), String::new()));
+}

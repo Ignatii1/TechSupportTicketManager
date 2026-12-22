@@ -1000,3 +1000,20 @@ fn p5_a_stopped_pass_creates_no_folder_and_writes_no_gitignore() {
     assert!(!rig.kb.join(".gitignore").exists(), "и .gitignore не пишет");
     assert_eq!(env.fake.paths(), Vec::<String>::new(), "и сервер не спрошен");
 }
+
+/// Строка захода, в которой есть беда (точка в шапке окна поиска — жёлтая, 1.2.0): каждая неудача зовёт в errors.log, удача — нет.
+#[test]
+fn a_pass_line_in_trouble_is_told_from_a_good_one() {
+    use ticketboard::autoexport::in_trouble;
+    for good in ["база знаний: 12:05, выгружено 3 за 41 с, открытые свежие, в GitHub ✓", "база знаний: 12:05, открытых обновлено 2", ""]
+    {
+        assert!(!in_trouble(good), "{good}");
+    }
+    for bad in [
+        "база знаний: не удалось (12:05) — подробности в errors.log",
+        "база знаний: 12:05, новых нет, пропущено 2 (errors.log)",
+        "база знаний: 12:05, открытые свежие, GitHub: не отправлено — подробности в errors.log",
+    ] {
+        assert!(in_trouble(bad), "{bad}");
+    }
+}
