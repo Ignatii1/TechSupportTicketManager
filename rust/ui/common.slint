@@ -171,6 +171,8 @@ export component IconButton inherits Rectangle {
     in property <color> hover-tint: root.tint;
     in property <bool> enabled: true;
     in property <bool> checked;
+    // на карточках — только для мыши: Tab не должен идти через сотню карточек
+    in property <bool> tab-stop: true;
     callback clicked;
     width: 32px;
     height: 32px;
@@ -205,7 +207,7 @@ export component IconButton inherits Rectangle {
     keys := FocusScope {
         x: 0;
         width: 0px;
-        enabled: root.enabled;
+        enabled: root.enabled && root.tab-stop;
         key-pressed(event) => {
             if event.text == Key.Space || event.text == Key.Return {
                 root.clicked();
@@ -309,6 +311,16 @@ export component SearchField inherits Rectangle {
         source: @image-url("icons/search.svg");
         colorize: Theme.text-secondary;
         accessible-role: none;
+    }
+
+    // всё поле, и лупа, и место у клавиши, — вход в него
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                input.focus();
+            }
+        }
     }
 
     // вырезать, копировать, вставить мышью — как в полях Windows

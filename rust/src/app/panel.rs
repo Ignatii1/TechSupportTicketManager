@@ -83,16 +83,12 @@ impl App {
             w.set_url_text(t.url.as_str().into());
             w.set_description_text(t.description.as_str().into());
         }
-        st.notes.set_vec(
-            t.notes
-                .iter()
-                .map(|n| NoteData {
-                    id: n.id.as_str().into(),
-                    when: n.created_at.with_timezone(&Local).format("%d.%m %H:%M").to_string().into(),
-                    text: n.text.as_str().into(),
-                })
-                .collect::<Vec<_>>(),
-        );
+        let notes = t.notes.iter().map(|n| NoteData {
+            id: n.id.as_str().into(),
+            when: n.created_at.with_timezone(&Local).format("%d.%m %H:%M").to_string().into(),
+            text: n.text.as_str().into(),
+        });
+        put(&st.notes, notes.collect());
         let syncing = st.syncing.contains(&key);
         w.set_syncing(syncing);
         w.set_can_sync(t.intraservice_id.is_some() && st.client.is_ok());
@@ -128,7 +124,7 @@ impl App {
                 }
             }
         };
-        st.comments.set_vec(rows);
+        put(&st.comments, rows);
         w.set_hidden_events(hidden as i32);
         w.set_show_all_events(st.show_all_events);
         w.set_comments_message(message.into());

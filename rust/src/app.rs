@@ -145,6 +145,22 @@ enum Scope {
     Board,
 }
 
+/// Модель — по новым строкам, на месте: меняются только изменившиеся, лишние с конца уходят. Заменить все разом (`set_vec`) — создать
+/// заново и то, что не менялось: на каждом обновлении терялись бы кнопка под мышью, выделенный текст и фокус (а без него окно не слышит
+/// клавиш).
+fn put<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
+    while model.row_count() > new.len() {
+        model.remove(model.row_count() - 1);
+    }
+    for (i, row) in new.into_iter().enumerate() {
+        match model.row_data(i) {
+            Some(old) if old == row => {}
+            Some(_) => model.set_row_data(i, row),
+            None => model.push(row),
+        }
+    }
+}
+
 /// Ответ потока — в очередь окна и разбудить его (`deliver`): общий конец всех потоков, что читают сеть.
 fn post(inbox: &Arc<Mutex<Vec<Message>>>, weak: &slint::Weak<MainWindow>, message: Message) {
     inbox.lock().unwrap_or_else(|e| e.into_inner()).push(message);
@@ -230,8 +246,6 @@ struct State {
     card_read: HashMap<String, Instant>,
     /// Шапка: откуда доска и что с ней; не записалось — почему, впереди.
     notice: String,
-    /// Сказать о данных нечего: доска своя, всё прочиталось — строка внизу видна только при сбое записи.
-    usual: bool,
     save_problem: String,
     /// Что сказала загрузка настроек (пусто — всё прочитано): main.rs показывает это уведомлением у значка.
     settings_problem: String,
@@ -381,11 +395,16 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> CardD
     }
 }
 
-/// Шапка: чья доска и где она; не прочитались настройки — сначала это.
+/// Доска своя, всё прочиталось: сказать, кроме этого, нечего — и строки внизу нет.
+fn usual_notice(dir: &Path) -> String {
+    format!("Доска — {}", dir.display())
+}
+
+/// Что с данными: чья доска и где она; не прочитались настройки — сначала это.
 pub fn notice(dir: &Path, problem: &str, writable: bool, unread: Option<&str>) -> String {
     let base = match (writable, unread) {
         (_, Some(e)) => format!("{e} — доска только для чтения, файл не тронут."),
-        (true, None) => format!("Доска — {}", dir.display()),
+        (true, None) => usual_notice(dir),
         (false, None) => {
             "Доску держит другая копия программы — доска только для чтения. Закройте её и запустите программу снова.".to_string()
         }
@@ -483,9 +502,7 @@ impl App {
         window.set_drag_image_dark(drag_image((0x4c, 0xc2, 0xff)));
         let notice = notice(dir, &problem, writable, unread.as_deref());
         window.set_notice(notice.as_str().into());
-        // всё как всегда — строки внизу нет: место доске
-        let usual = problem.is_empty() && writable && unread.is_none();
-        window.set_notice_shown(!usual);
+        window.set_notice_shown(notice != usual_notice(dir));
         window.set_writable(writable);
         window.set_hotkey_text(settings.hotkey.as_str().into());
         let parser = LinkParser::new(&settings.id_pattern);
@@ -511,7 +528,6 @@ impl App {
             store: writable.then_some(store),
             client,
             loaded,
-            usual,
             shown_after: None,
             stages: Vec::new(),
             filter: Filter::default(),
@@ -1452,7 +1468,8 @@ impl App {
         let text = if st.save_problem.is_empty() { st.notice.clone() } else { format!("{}. {}", st.save_problem, st.notice) };
         w.set_notice(text.into());
         w.set_notice_problem(!st.save_problem.is_empty());
-        w.set_notice_shown(!st.usual || !st.save_problem.is_empty());
+        // всё как всегда — строки внизу нет: место доске
+        w.set_notice_shown(!st.save_problem.is_empty() || st.notice != usual_notice(&st.data_dir));
     }
 
     fn refresh(&self) {
@@ -1483,7 +1500,7 @@ impl App {
             let cards: Vec<CardData> =
                 st.board.visible(status, now, rules, &st.filter).iter().map(|t| card_data(t, today, &st.settings)).collect();
             let count = cards.len() as i32;
-            st.cards[status.index()].set_vec(cards);
+            put(&st.cards[status.index()], cards);
             let column = ColumnData {
                 title: status.title().into(),
                 count,

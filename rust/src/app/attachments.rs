@@ -98,16 +98,7 @@ impl Attachments {
                 AttachmentData { name: shown_name(k).into(), size: r.size.into(), status: r.status.into(), busy: r.busy }
             })
             .collect();
-        if model.row_count() == data.len() {
-            // строки на месте — меняются только изменившиеся: окно не пересоздаёт кнопки под курсором
-            for (i, row) in data.into_iter().enumerate() {
-                if model.row_data(i).as_ref() != Some(&row) {
-                    model.set_row_data(i, row);
-                }
-            }
-        } else {
-            model.set_vec(data);
-        }
+        super::put(model, data);
     }
 
     pub(super) fn key_at(&self, index: i32) -> Option<RowKey> {

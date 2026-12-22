@@ -93,9 +93,34 @@ pub fn input_with(root: &impl ElementRoot, value: &str) -> Rect {
     rect(&found[0])
 }
 
+/// Поля ввода и выделяемые тексты: значение и место.
+pub fn inputs(root: &impl ElementRoot) -> Vec<(String, Rect)> {
+    distinct(ElementQuery::from_root(root).match_accessible_role(Role::TextInput).find_all())
+        .iter()
+        .map(|e| (e.accessible_value().unwrap_or_default().to_string(), rect(e)))
+        .collect()
+}
+
+/// Поле с этой подсказкой (пока пустое, другого имени у него нет).
+#[track_caller]
+pub fn input_asking(root: &impl ElementRoot, hint: &str) -> Rect {
+    let wanted = hint.to_string();
+    let found = distinct(
+        ElementQuery::from_root(root)
+            .match_predicate(move |e| e.accessible_placeholder_text().is_some_and(|t| t == wanted.as_str()))
+            .find_all(),
+    );
+    assert!(!found.is_empty(), "не найдено поле с подсказкой «{hint}»");
+    rect(&found[0])
+}
+
 /// Подписи и значения элементов, начинающиеся с `start`.
 pub fn texts_starting(root: &impl ElementRoot, start: &str) -> Vec<String> {
-    let start = start.to_string();
+    texts_with(root, start).into_iter().filter(|t| t.starts_with(start)).collect()
+}
+
+/// Подписи и значения элементов, в которых есть `part`.
+pub fn texts_with(root: &impl ElementRoot, part: &str) -> Vec<String> {
     ElementQuery::from_root(root)
         .match_predicate(|_| true)
         .find_all()
@@ -103,7 +128,7 @@ pub fn texts_starting(root: &impl ElementRoot, start: &str) -> Vec<String> {
         .flat_map(|e| [e.accessible_label(), e.accessible_value()])
         .flatten()
         .map(|t| t.to_string())
-        .filter(|t| t.starts_with(start.as_str()))
+        .filter(|t| t.contains(part))
         .collect()
 }
 

@@ -124,7 +124,10 @@ fn open_board(windows: &common::window::Windows, n: usize) -> (App, Rc<MinimalSo
         .map(|i| {
             let status = if i <= 9 { "Inbox" } else { "InProgress" };
             let old = if i == 2 { r#", "StatusChangedAt": "2025-01-01T09:00:00+03:00""# } else { "" };
-            format!(r#"{{"Id": "00000000-0000-4000-8000-{i:012}", "Title": "Заявка {i}: принтер не печатает", "Status": "{status}"{old}}}"#)
+            // у десятой — номер, ссылка и длинное описание: панель есть куда прокрутить
+            let text = "Не печатает с утра, перезагрузка не помогла. ".repeat(30);
+            let full = if i == 10 { format!(r#", "IntraserviceId": 702180, "Url": "https://hd.example/1", "Description": "{text}""#) } else { String::new() };
+            format!(r#"{{"Id": "00000000-0000-4000-8000-{i:012}", "Title": "Заявка {i}: принтер не печатает", "Status": "{status}"{old}{full}}}"#)
         })
         .collect();
     std::fs::write(dir.join("tickets.json"), format!("[{}]", cards.join(","))).unwrap();
@@ -186,6 +189,8 @@ fn the_board_is_repainted_where_it_stands(windows: &common::window::Windows) {
         // панель: мышь по её полям и прокрутка — линии над полем заметки и слева от панели на месте
         let panel = look::place(&runs[0].app.window, "Заявка", look::Role::Complementary);
         let (x, y) = panel.centre();
+        let label = |runs: &[Run]| look::place(&runs[0].app.window, "Приоритет", look::Role::Text).y;
+        let before = label(&runs);
         for (step, dy) in [-13.0f32, -37.0, -41.0, 29.0].into_iter().enumerate() {
             move_to(&runs, (x, y + 20.0 * step as f32));
             for r in &runs {
@@ -195,6 +200,7 @@ fn the_board_is_repainted_where_it_stands(windows: &common::window::Windows) {
             slint::platform::update_timers_and_animations();
             same_everywhere(&mut runs, size, &format!("доска, масштаб {scale}, прокрутка панели, шаг {step}"));
         }
+        assert!(label(&runs) < before - 30.0, "проверка сама: панель прокрутилась");
         for r in &runs {
             r.app.window.set_panel_open(false);
         }

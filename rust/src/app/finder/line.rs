@@ -27,18 +27,6 @@ fn all_ready(st: &State) -> Vec<Ready> {
     all
 }
 
-/// Модель — по новым строкам: меняются только изменившиеся, окно не пересоздаёт кнопки под мышью.
-fn put<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
-    if model.row_count() != new.len() {
-        return model.set_vec(new);
-    }
-    for (i, row) in new.into_iter().enumerate() {
-        if model.row_data(i).as_ref() != Some(&row) {
-            model.set_row_data(i, row);
-        }
-    }
-}
-
 impl App {
     /// Условия поиска: поля формы и то, что набрано в строке, — оно уходит в поля (и в фишки), в строке остаются слова. `plain` —
     /// в строке номер, разбирать нечего.

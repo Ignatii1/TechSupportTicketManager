@@ -93,6 +93,8 @@ component Card inherits Rectangle {
     callback open-url();
     // несомую карточку отпустили над этой: 0 — положить перед ней, 1 — за ней
     callback dropped(data-transfer, int);
+    // несут над этой карточкой: на какой высоте списка
+    callback carried(length);
     out property <bool> has-drag: over.has-drag;
     // выбрана клавишей — колонке подвести её под глаза: от какой высоты до какой. Таймером, а не сразу: после переноса карточка
     // создаётся заново, и места у неё ещё нет
@@ -128,6 +130,7 @@ component Card inherits Rectangle {
         height: parent.height + 8px;
         can-drop(event) => {
             self.after = event.position.y < self.height / 2 ? 0 : 1;
+            root.carried(root.y + self.y + event.position.y);
             return DragAction.move;
         }
         dropped(event) => {
@@ -358,6 +361,7 @@ component Card inherits Rectangle {
                     tint: Theme.text-secondary;
                     hover-tint: Theme.accent;
                     label: "Открыть в Интрасервисе";
+                    tab-stop: false;
                     clicked => {
                         root.open-url();
                     }
@@ -393,6 +397,19 @@ component Column inherits Rectangle {
     property <bool> hint-hover;
     // над какой карточкой несут (-1 — ни над какой): подсветка — у всей колонки
     property <int> over: -1;
+    // на какой высоте списка держат карточку: у его края длинная колонка едет сама (как у C#), пока её держат.
+    // ponytail: линия вставки под неподвижной мышью стоит, где была, — место всё равно считает `dropped` по тому, что под курсором
+    property <length> carried-at;
+    Timer {
+        interval: 16ms;
+        running: (drop.has-drag || root.over >= 0) && cards.content-height > cards.visible-height
+            && (root.carried-at < 28px || root.carried-at > shelf.height - 28px);
+        triggered => {
+            cards.content-y = root.carried-at < 28px ? min(0px, cards.content-y + 12px)
+                : max(cards.visible-height - cards.content-height, cards.content-y - 12px);
+        }
+    }
+
     // тесная колонка: «перегруз» и лимит — одним значком
     property <bool> tight: self.width < 220px;
 
@@ -415,6 +432,7 @@ component Column inherits Rectangle {
     drop := DropArea {
         // над карточкой место назначает она сама (`Card.over`); мимо них — над списком первой, под ним — последней
         can-drop(event) => {
+            root.carried-at = event.position.y - shelf.y;
             return DragAction.move;
         }
         dropped(event) => {
@@ -567,12 +585,16 @@ component Column inherits Rectangle {
 
                 cards := ScrollView {
                     x: 0px;
+                    // на 6 px выше списка: линия вставки над первой карточкой — в этом просвете, иначе её срезал бы край
+                    y: -6px;
                     width: parent.width + root.gap;
+                    height: parent.height + 6px;
                     content-width: self.visible-width;
                     VerticalLayout {
                         // ширина карточек — колонки, остальное — просвет с полосой прокрутки
                         padding-right: root.gap;
-                        // снизу — место под линию вставки за последней карточкой
+                        // сверху и снизу — место под линию вставки у первой и последней карточки
+                        padding-top: 6px;
                         padding-bottom: 8px;
                         spacing: 8px;
                         alignment: start;
@@ -614,6 +636,9 @@ component Column inherits Rectangle {
                                 root.over = -1;
                                 root.dropped(data, index + after);
                             }
+                            carried(at) => {
+                                root.carried-at = at + cards.content-y;
+                            }
                             changed has-drag => {
                                 if self.has-drag {
                                     root.over = index;
@@ -624,8 +649,8 @@ component Column inherits Rectangle {
                             reveal: root.reveal;
                             revealed(top, bottom) => {
                                 root.reveal = false;
-                                if top < -cards.content-y {
-                                    cards.content-y = -top;
+                                if top - 6px < -cards.content-y {
+                                    cards.content-y = -(top - 6px);
                                 } else if bottom > cards.visible-height - cards.content-y {
                                     cards.content-y = min(0px, cards.visible-height - bottom);
                                 }
@@ -719,34 +744,38 @@ component Ghost inherits Rectangle {
 
     hover := TouchArea { }
 
-    FocusScope {
-        capture-key-pressed(event) => {
-            if !root.multiline && event.text == Key.Return {
-                return accept;
+    // длинная ссылка обрезается полем, а не ложится на кнопку рядом
+    Rectangle {
+        clip: root.one-line;
+        FocusScope {
+            capture-key-pressed(event) => {
+                if !root.multiline && event.text == Key.Return {
+                    return accept;
+                }
+                reject
             }
-            reject
-        }
-        input := TextInput {
-            property <length> shift;
-            x: root.one-line && self.has-focus ? min(0px, max(root.width - self.width, self.shift)) : 0px;
-            y: 2px;
-            width: root.one-line ? max(root.width, self.preferred-width + self.text-cursor-width) : root.width;
-            text <=> root.text;
-            single-line: false;
-            wrap: root.one-line ? TextWrap.no-wrap : TextWrap.word-wrap;
-            font-size: root.font-size;
-            font-weight: root.font-weight;
-            color: root.text-color;
-            read-only: root.read-only;
-            edited => {
-                root.edited(self.text);
-            }
-            cursor-position-changed(pos) => {
-                root.caret-moved(self.y + pos.y);
-                if pos.x + self.shift < 16px {
-                    self.shift = 16px - pos.x;
-                } else if pos.x + self.shift > root.width - 16px {
-                    self.shift = root.width - pos.x - 16px;
+            input := TextInput {
+                property <length> shift;
+                x: root.one-line && self.has-focus ? min(0px, max(root.width - self.width, self.shift)) : 0px;
+                y: 2px;
+                width: root.one-line ? max(root.width, self.preferred-width + self.text-cursor-width) : root.width;
+                text <=> root.text;
+                single-line: false;
+                wrap: root.one-line ? TextWrap.no-wrap : TextWrap.word-wrap;
+                font-size: root.font-size;
+                font-weight: root.font-weight;
+                color: root.text-color;
+                read-only: root.read-only;
+                edited => {
+                    root.edited(self.text);
+                }
+                cursor-position-changed(pos) => {
+                    root.caret-moved(self.y + pos.y);
+                    if pos.x + self.shift < 16px {
+                        self.shift = 16px - pos.x;
+                    } else if pos.x + self.shift > root.width - 16px {
+                        self.shift = root.width - pos.x - 16px;
+                    }
                 }
             }
         }
@@ -983,13 +1012,21 @@ component Panel inherits Rectangle {
     callback delete-card();
     callback open-attachment(int);
     callback save-attachment(int);
+    callback leave-field();
 
     accessible-role: complementary;
     accessible-label: "Заявка";
     background: Theme.card;
 
-    // щелчок по пустому месту панели — ей, а не доске под ней (узкое окно: панель поверх доски)
-    TouchArea { }
+    // щелчок по пустому месту панели — из поля на доску, но не сквозь панель (узкое окно: доска под ней); и колесо — не доске
+    TouchArea {
+        clicked => {
+            root.leave-field();
+        }
+        scroll-event(e) => {
+            accept
+        }
+    }
 
     VerticalLayout {
         // шапка на месте, пока остальное прокручивается: название (переносится, Enter строки не добавляет — `one_line`), номер и ссылка
@@ -1110,6 +1147,7 @@ component Panel inherits Rectangle {
 
                         ComboBox {
                             width: 160px;
+                            accessible-label: "Колонка карточки";
                             model: ["Входящие", "В работе", "Ждёт ответа", "Готово"];
                             current-index <=> root.status-index;
                             enabled: root.writable;
@@ -1375,7 +1413,9 @@ component Panel inherits Rectangle {
                                 tint: Theme.text-tertiary;
                                 hover-tint: Theme.critical-fg;
                                 label: "Удалить заметку";
+                                // строка уйдёт вместе с кнопкой: фокус на ней оставил бы окно глухим к клавишам
                                 clicked => {
+                                    root.leave-field();
                                     root.delete-note(n.id);
                                 }
                             }
@@ -1660,6 +1700,18 @@ export component MainWindow inherits Window {
     // Ctrl+русская буква сочетания — подать её латиницей (keys.rs); true — подали
     callback latin-key(string) -> bool;
 
+    // клавиши доски слышны сразу после запуска; элемент ушёл вместе с фокусом (панель, вопрос) — фокус снова у доски, иначе окно
+    // не слышит ничего, и Esc тоже. Вопрос открылся — тоже ей: набранное под ним не уходит в поле
+    forward-focus: keys;
+    changed dialog-open => {
+        keys.focus();
+    }
+    changed panel-shown => {
+        if !self.panel-shown && !search.has-focus {
+            keys.focus();
+        }
+    }
+
     // Ctrl+V, C, X, A, Z, Y на русской раскладке — та же клавиша латиницей (keys.rs): Slint узнаёт их по букве, а у
     // клавиши V при русской раскладке буква «м». Обёртка всего окна — и полей доски, и вопроса поверх неё
     FocusScope {
@@ -1703,6 +1755,15 @@ export component MainWindow inherits Window {
                 if root.dialog-open {
                     if event.text == Key.Escape {
                         root.dialog-close();
+                        return accept;
+                    }
+                    // Enter — главная кнопка (`IsDefault` у C#); у отчёта она одна — «Закрыть»
+                    if event.text == Key.Return && !event.repeat {
+                        if root.dialog-action == "" {
+                            root.dialog-close();
+                        } else {
+                            root.dialog-accept();
+                        }
                         return accept;
                     }
                     return reject;
@@ -2010,6 +2071,9 @@ export component MainWindow inherits Window {
                                 root.panel-open = false;
                                 keys.focus();
                             }
+                            scroll-event(e) => {
+                                accept
+                            }
                         }
                     }
 
@@ -2076,6 +2140,9 @@ export component MainWindow inherits Window {
                         }
                         delete-note(id) => {
                             root.delete-note(id);
+                        }
+                        leave-field => {
+                            keys.focus();
                         }
                         delete-card => {
                             root.delete-card();

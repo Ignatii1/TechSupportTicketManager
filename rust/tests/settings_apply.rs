@@ -1117,6 +1117,9 @@ fn good_settings_clear_the_settings_problem_and_the_header(_: &Jobs) {
     let header = app.window.get_notice().to_string();
     assert!(!header.contains(problem.as_str()), "заголовок доски больше не говорит о прочитанном плохо файле: «{header}»");
     assert!(header.contains("Доска"), "остальное, что в заголовке, на месте: «{header}»");
+    assert!(!app.window.get_notice_shown(), "беды больше нет — нет и строки внизу");
+    app.add_notice("Клавиша не заработала");
+    assert!(app.window.get_notice_shown(), "есть что сказать — строка снова видна");
 }
 
 // =====================================================================================================================

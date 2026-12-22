@@ -260,6 +260,32 @@ for what the search asks and how it is exported; what changed on top:
 - Checks: `tests/finder_line.rs`, `finder_ticks.rs`, `finder_base.rs`, `finder_preview.rs`, `finder_keys.rs` (new) and the older `finder*.rs`. Pictures:
   `cargo run --example shot -- <dir>` (`search*.png`). Not verified here: rendering, focus and the folder dialog on Windows.
 
+## 1.3.0: the board as in C# (`ui/board.slint`, `ui/common.slint`, `Board::place`, `Board::neighbour`)
+
+The oracle is the XAML (`MainWindow.xaml`, `TicketPanel.xaml`, `Themes/Styles.xaml`: sizes, gaps, colours); what departs from it on
+purpose is listed in `docs/HISTORY.md` 2026-12-22 1.3.0.
+- **Columns are placed by arithmetic, not by a layout** (`board.column-width`): a column's header depends on its width («тесно» — the
+  overload as an icon, the hint as an eye), and inside a layout that is a binding loop. Widths and x are rounded to whole screen pixels.
+- The scroll bar lives in the 12 px gap between columns (`Column.gap`), so the cards stay as wide as the header. ScrollView needs
+  `x: 0px` there — without it Slint centres the wider child.
+- **One `Panel` for both modes**: always at the right edge; from 1100 px the board gives way to it, below it lies over a scrim.
+  Width 30 % of the window, 380–560 px. Its title stays put, the rest scrolls; empty fields have no row.
+- `Card`: the title's height is capped by two measured lines (`two-lines`, a hidden Text in the column) — `max-height` alone doesn't
+  cap a wrapped Text in a layout. Unread comments come first in the bottom row: a narrow card clips what stands after them.
+- **Drop**: every card is a `DropArea` 4 px taller than itself on both sides (so the gaps belong to cards) and says «before» or
+  «after» itself; the column takes the rest (header → first, below → last). `drop-card(data, column, place)`: the place among the
+  visible cards, the carried one included → `Board::place`; its own place changes nothing and saves nothing.
+- **Arrows** (`walk`): only while the board itself has the focus; the pick goes through `invoke_select`, as a click. `reveal` asks the
+  column to scroll to the picked card; a timer does it — after a move the card is a new element without a place yet.
+- Icon buttons, `SmallButton`, `PrimaryButton`, `Segment` are our own: a name for the screen reader (= the tooltip), Tab, Space, Enter.
+- **Finding things in window checks**: `tests/common/look.rs` over `i-slint-backend-testing` (`ElementHandle` by accessible name and
+  role → place and size). It needs the names Slint drops by default: `build.rs` keeps them in debug builds only. An element scrolled
+  out of view is not found.
+- The line at the bottom shows only when there is something to say (`notice-shown`); version and numbers — `SettingsWindow.about`.
+- Checks: `tests/board_look.rs`, `tests/board.rs` (last four), `tests/repaint.rs` (the board at 110–175 %). Colours, hover, the insertion
+  line, tooltips: by eye — `examples/shot.rs` (`board-*.png`, `drag.png`). No animations and no shadows: the software renderer draws
+  no shadows, and an animated panel would redraw the whole window every step.
+
 ## Notes and gotchas
 
 - **Keys under the Russian layout** (0.9.1, `src/keys.rs`, `tests/keys.rs`): Slint matches Ctrl+V/C/X/A/Z/Y by the key's

@@ -3,130 +3,23 @@
 //! один `#[test]`, разделы: у каждого свои `App` и окно.
 
 mod common;
+#[path = "common/board_kit.rs"]
+mod kit;
 #[path = "common/look.rs"]
 mod look;
 
 use common::window::{Jobs, pump_until};
+use kit::{Kit, Section, card, close, folder, id, json, launch, open, run_sections};
 use look::{Rect, Role, click, click_at, drag, find, input_with, key, named, one, place, rect};
 use slint::platform::Key;
-use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+
 use std::rc::Rc;
 use std::time::Duration;
-use ticketboard::app::App;
-use ticketboard::board::{Status, parse_tickets};
+use ticketboard::board::Status;
 use ticketboard::intraservice::Client;
 use ticketboard::{AttachmentData, CommentData, NoteData};
-
-type Windows = Rc<RefCell<Vec<Rc<slint::platform::software_renderer::MinimalSoftwareWindow>>>>;
-
-thread_local! {
-    static WINDOWS: RefCell<Option<Windows>> = const { RefCell::new(None) };
-}
-
-struct Kit {
-    app: App,
-    dir: PathBuf,
-    at: usize,
-}
-
-impl Kit {
-    fn w(&self) -> &slint::Window {
-        self.app.window.window()
-    }
-
-    fn size(&self, width: u32, height: u32) {
-        WINDOWS.with(|w| w.borrow().as_ref().unwrap().borrow()[self.at].clone()).set_size(PhysicalSize::new(width, height));
-        slint::platform::update_timers_and_animations();
-    }
-
-    fn select(&self, key: &str) {
-        self.app.window.invoke_select(key.into());
-        slint::platform::update_timers_and_animations();
-    }
-
-    fn selected(&self) -> String {
-        self.app.window.get_selected_key().to_string()
-    }
-
-    fn column(&self, i: usize) -> Vec<String> {
-        self.app.window.get_columns().row_data(i).unwrap().cards.iter().map(|c| c.key.to_string()).collect()
-    }
-
-    /// Порядок карточек колонки в `tickets.json` после записи.
-    fn saved(&self, status: Status) -> Vec<String> {
-        self.app.save_now();
-        let all = parse_tickets(&std::fs::read_to_string(self.dir.join("tickets.json")).unwrap()).unwrap();
-        all.into_iter().filter(|t| t.status == status).map(|t| t.id).collect()
-    }
-
-    fn col(&self, title: &str) -> Rect {
-        place(&self.app.window, title, Role::List)
-    }
-
-    fn card(&self, label: &str) -> Rect {
-        place(&self.app.window, label, Role::ListItem)
-    }
-
-    fn panel(&self) -> Rect {
-        place(&self.app.window, "Заявка", Role::Complementary)
-    }
-
-    /// Фокус — доске: щелчок в пустой низ колонки «Готово».
-    fn focus_board(&self) {
-        let r = self.col("Готово");
-        click_at(self.w(), r.x + r.w / 2.0, r.bottom() - 6.0);
-    }
-
-    fn key(&self, text: impl Into<slint::SharedString>) {
-        key(self.w(), text, false);
-    }
-}
-
-fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("tb-rs-look-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// Доска из этой папки, окно показано.
-fn launch(dir: &Path, owner: bool, width: u32, height: u32) -> Kit {
-    let at = WINDOWS.with(|w| w.borrow().as_ref().unwrap().borrow().len());
-    let app = App::open(dir, owner).unwrap();
-    let k = Kit { app, dir: dir.to_path_buf(), at };
-    k.size(width, height);
-    k.app.window.show().unwrap();
-    k
-}
-
-fn open(name: &str, tickets: &str, settings: Option<&str>) -> Kit {
-    let dir = folder(name);
-    std::fs::write(dir.join("tickets.json"), tickets).unwrap();
-    if let Some(s) = settings {
-        std::fs::write(dir.join("settings.json"), s).unwrap();
-    }
-    launch(&dir, true, 1100, 720)
-}
-
-fn id(n: u32) -> String {
-    format!("00000000-0000-4000-8000-{n:012}")
-}
-
-/// Карточка: номер в списке, название, колонка и прочие поля JSON (`, "X": …`).
-fn card(n: u32, title: &str, status: &str, extra: &str) -> String {
-    format!(r#"{{"Id": "{}", "Title": "{title}", "Status": "{status}"{extra}}}"#, id(n))
-}
-
-fn json(cards: &[String]) -> String {
-    format!("[{}]", cards.join(","))
-}
-
-fn close(a: f32, b: f32, what: &str) {
-    assert!((a - b).abs() <= 0.5, "{what}: {a} вместо {b}");
-}
 
 const COLUMNS: [&str; 4] = ["Входящие", "В работе", "Ждёт ответа", "Готово"];
 const PANEL_LABELS: [&str; 10] =
@@ -136,15 +29,15 @@ const PANEL_LABELS: [&str; 10] =
 
 fn a_title_takes_at_most_two_lines(_: &Jobs) {
     let words = "принтер не печатает в кабинете триста пять ";
-    let two = words.repeat(3);
     let six = words.repeat(14);
-    let (two, six) = (two.trim(), six.trim());
-    let cards = [card(1, "Принтер", "Inbox", ""), card(2, two, "InProgress", ""), card(3, six, "Waiting", "")];
-    let k = open("title", &json(&cards), None);
-    for width in [1100, 1920] {
+    let six = six.trim();
+    // название ровно в две строки: длиннее одной и короче двух — при любом из шрифтов (на 1100 строка около 30 знаков, на 1920 — 60)
+    for (width, two) in [(1100, words.trim().to_string()), (1920, words.repeat(2).trim().to_string())] {
+        let cards = [card(1, "Принтер", "Inbox", ""), card(2, &two, "InProgress", ""), card(3, six, "Waiting", "")];
+        let k = open(&format!("title-{width}"), &json(&cards), None);
         k.size(width, 720);
-        let (a, b, c) = (k.card("Принтер"), k.card(two), k.card(six));
-        assert!(b.h >= a.h + 10.0, "окно {width}: название в две строки выше однострочного: {} и {}", a.h, b.h);
+        let (a, b, c) = (k.card("Принтер"), k.card(&two), k.card(six));
+        assert!(b.h >= a.h + 10.0 && b.h < a.h + 25.0, "окно {width}: вторая строка названия — одна: {} и {}", a.h, b.h);
         close(c.h, b.h, &format!("окно {width}: название в шесть строк — карточка не выше двухстрочной"));
     }
 }
@@ -823,7 +716,9 @@ fn a_healthy_board_has_no_status_line(_: &Jobs) {
     let notice = k.app.window.get_notice().to_string();
     assert_eq!(lines_with(&k, &notice), 0, "всё в порядке — строки «{notice}» внизу нет");
     assert!(look::texts_starting(&k.app.window, "Доска — ").is_empty(), "и никакой другой «Доска — …»");
-    assert!(look::texts_starting(&k.app.window, "exe ").is_empty(), "цифр на доске нет");
+    for number in ["exe ", "память ", "TicketBoard "] {
+        assert!(look::texts_with(&k.app.window, number).is_empty(), "цифр на доске нет: «{number}»");
+    }
 }
 
 fn a_read_only_board_says_why_at_the_bottom(_: &Jobs) {
@@ -875,12 +770,8 @@ fn the_settings_window_shows_the_version_and_the_numbers(_: &Jobs) {
     assert!(line.contains("окно на экране через"), "запуск: {line}");
 }
 
-type Section = (&'static str, fn(&Jobs));
-
 #[test]
 fn the_board_looks_and_works_like_csharps() {
-    let (windows, jobs) = common::window::install();
-    WINDOWS.with(|w| *w.borrow_mut() = Some(windows.clone()));
     let sections: &[Section] = &[
         ("5. название — не больше двух строк", a_title_takes_at_most_two_lines),
         ("6. карточка в колонке ровно", a_card_stands_evenly_in_its_column_with_and_without_a_scrollbar),
@@ -927,12 +818,5 @@ fn the_board_looks_and_works_like_csharps() {
         ("13. испорченные настройки — строка есть", broken_settings_show_the_line),
         ("13. версия и цифры в «Настройках»", the_settings_window_shows_the_version_and_the_numbers),
     ];
-    let mut failed = Vec::new();
-    for (name, run) in sections {
-        eprintln!("=== {name}");
-        if catch_unwind(AssertUnwindSafe(|| run(&jobs))).is_err() {
-            failed.push(*name);
-        }
-    }
-    assert!(failed.is_empty(), "упали разделы ({} из {}; причины — выше): {failed:#?}", failed.len(), sections.len());
+    run_sections(sections);
 }
