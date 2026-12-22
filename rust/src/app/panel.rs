@@ -75,6 +75,10 @@ impl App {
             App::show_attachments(st, None);
             return;
         };
+        if st.panel_of.replace(key.clone()) != key {
+            st.notes.set_vec(Vec::new());
+            st.comments.set_vec(Vec::new());
+        }
         let today = now().date_naive();
         w.set_panel(panel_data(t, today, &st.settings));
         w.set_panel_status(t.status.index() as i32);

@@ -281,7 +281,9 @@ purpose is listed in `docs/HISTORY.md` 2026-12-22 1.3.0.
 - **The board must always have the focus somewhere**: with no focused element Slint gives the window no keys at all, Esc included. So
   `forward-focus: keys` (keys from the very start), and the focus returns to `keys` when the panel or the question goes, when a note is
   deleted (`leave-field`) and on a click on the panel's empty place. For the same reason — and for the selected text — models are updated
-  in place (`put` in `src/app.rs`), never by `set_vec`: that recreates every row on every auto-sync.
+  in place (`put` in `src/app.rs`), never by `set_vec`: that recreates every row on every auto-sync. `put` inserts and removes rows where
+  they appeared and went, so a selection stays on its own comment when a newer one arrives above it; when another card is shown
+  (`State::panel_of`) the notes and comments start empty — no selection inherited (`tests/panel_conversation.rs`, `board_panel.rs`).
 - Under a question Enter is its main button, Esc — «Отмена»; opening it takes the focus from a field.
 - Icon buttons, `SmallButton`, `PrimaryButton`, `Segment` are our own: a name for the screen reader (= the tooltip), Tab, Space, Enter.
   The card's ↗ is not a tab stop: Tab would walk through every card.

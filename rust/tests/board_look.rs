@@ -226,6 +226,18 @@ fn a_card_is_named_by_number_and_title_and_says_it_is_selected(_: &Jobs) {
     }
 }
 
+/// 1920×1080 на 125 % — это 864 точки высоты, без панели задач и заголовка около 784: окно по умолчанию должно встать туда целиком.
+fn the_window_opens_no_taller_than_a_scaled_screen(_: &Jobs) {
+    let source = include_str!("../ui/board.slint");
+    let window = &source[source.find("export component MainWindow").unwrap()..];
+    let number = |name: &str| -> f32 {
+        let rest = &window[window.find(name).unwrap() + name.len()..];
+        rest[..rest.find("px").unwrap()].trim().parse().unwrap()
+    };
+    assert_eq!(number("preferred-width:"), 1280.0);
+    assert!(number("preferred-height:") <= 760.0, "высота окна по умолчанию — {}", number("preferred-height:"));
+}
+
 // ---------- 8. кнопки-значки ----------
 
 fn server() -> String {
@@ -780,6 +792,7 @@ fn the_board_looks_and_works_like_csharps() {
         ("7. шапка колонки внутри колонки", a_column_header_stays_inside_its_column),
         ("7. подсказка «Готово» — кнопка", the_done_hint_is_a_button_that_shows_the_old_ones),
         ("карточка: имя, выбор, кнопка ссылки", a_card_is_named_by_number_and_title_and_says_it_is_selected),
+        ("7. высота окна по умолчанию", the_window_opens_no_taller_than_a_scaled_screen),
         ("8. значок импорта", the_import_button_imports),
         ("8. значок F5", the_refresh_button_refreshes),
         ("8. «Поиск заявок»", the_search_button_opens_the_search_window),

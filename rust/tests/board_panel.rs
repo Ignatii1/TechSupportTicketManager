@@ -8,7 +8,7 @@ mod kit;
 #[path = "common/look.rs"]
 mod look;
 
-use common::window::Jobs;
+use common::window::{Jobs, clipboard, set_clipboard};
 use kit::{Kit, Section, card, folder, id, json, launch, open, run_sections};
 use look::{Rect, Role, button, click, click_at, find, input_asking, input_with, inputs, key, move_to, one, place, rect};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -235,6 +235,27 @@ fn a_redrawn_panel_keeps_the_text_in_focus(_: &Jobs) {
     k.key(Key::Escape); // из текста — на доску
     k.key("n");
     assert!(k.app.capture.window().is_visible(), "клавиши доски слышны");
+}
+
+/// Выделили слово в заметке, а карточку сменил не щелчок по доске («Открыть на доске», уведомление): у другой — ни выделения, ни своих
+/// слов в буфере.
+fn another_card_does_not_inherit_the_selection(_: &Jobs) {
+    let note = |n: u32, text: &str| format!(r#", "Notes": [{{"Id": "{}", "Text": "{text}"}}]"#, id(n));
+    let cards = [card(1, "Первая", "Inbox", &note(77, "позвонить в среду")), card(2, "Вторая", "Inbox", &note(78, "заказать картридж"))];
+    let k = open("inherit", &json(&cards), None);
+    k.size(1100, 1200);
+    k.select(&id(1));
+    let at = input_with(&k.app.window, "позвонить в среду").centre();
+    let r = input_with(&k.app.window, "позвонить в среду");
+    look::double_click(k.w(), r.x + 10.0, at.1);
+    set_clipboard("");
+    key(k.w(), "c", true);
+    assert_eq!(clipboard().as_deref(), Some("позвонить"), "проверка сама: слово выделено");
+    k.select(&id(2));
+    input_with(&k.app.window, "заказать картридж");
+    set_clipboard("");
+    key(k.w(), "c", true);
+    assert_eq!(clipboard().as_deref(), Some(""), "у другой карточки ничего не выделено");
 }
 
 /// Щелчок по пустому месту панели — из поля на доску, как щелчок по самой доске.
@@ -654,6 +675,7 @@ fn what_the_board_and_its_panel_do() {
         ("щелчок по пустому месту панели", a_click_on_the_empty_panel_leaves_the_field),
         ("клавиши после ушедшей кнопки", keys_live_on_after_the_pressed_button_is_gone),
         ("Enter и Esc под вопросом", enter_and_esc_answer_the_question),
+        ("другая карточка без чужого выделения", another_card_does_not_inherit_the_selection),
         ("вопрос берёт и возвращает клавиши", a_question_takes_the_keys_and_gives_them_back),
         ("Tab мимо карточек", tab_does_not_walk_through_the_cards),
         ("длинная ссылка", a_long_link_stays_in_its_field),

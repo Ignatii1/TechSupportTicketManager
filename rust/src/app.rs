@@ -145,19 +145,28 @@ enum Scope {
     Board,
 }
 
-/// Модель — по новым строкам, на месте: меняются только изменившиеся, лишние с конца уходят. Заменить все разом (`set_vec`) — создать
-/// заново и то, что не менялось: на каждом обновлении терялись бы кнопка под мышью, выделенный текст и фокус (а без него окно не слышит
-/// клавиш).
+/// Модель — по новым строкам, на месте: неизменившаяся строка остаётся своим элементом, даже когда над ней появились или ушли другие.
+/// Заменить все разом (`set_vec`) — создать заново и то, что не менялось: на каждом обновлении терялись бы кнопка под мышью, выделенный
+/// текст и фокус (а без него окно не слышит клавиш). Заменять по порядку — выделение перешло бы на слова соседней строки.
 fn put<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
+    for (i, row) in new.iter().enumerate() {
+        let Some(old) = model.row_data(i) else {
+            model.push(row.clone());
+            continue;
+        };
+        if old == *row {
+            continue;
+        }
+        if new[i + 1..].contains(&old) {
+            model.insert(i, row.clone());
+        } else if let Some(n) = (i + 1..model.row_count()).find(|&n| model.row_data(n).as_ref() == Some(row)) {
+            (i..n).for_each(|_| drop(model.remove(i)));
+        } else {
+            model.set_row_data(i, row.clone());
+        }
+    }
     while model.row_count() > new.len() {
         model.remove(model.row_count() - 1);
-    }
-    for (i, row) in new.into_iter().enumerate() {
-        match model.row_data(i) {
-            Some(old) if old == row => {}
-            Some(_) => model.set_row_data(i, row),
-            None => model.push(row),
-        }
     }
 }
 
@@ -234,6 +243,8 @@ struct State {
     syncing: HashSet<String>,
     /// Сообщение ⟳ у карточки (`SyncMessage`): видно, пока она выбрана.
     sync_message: (String, String),
+    /// Чьи заметки и переписка сейчас в панели: у другой карточки строки — новые элементы, без чужого выделения.
+    panel_of: RefCell<String>,
     /// Что спрошено в окне поверх доски.
     asking: Ask,
     /// Окна, пришедшие, пока открыто другое (итог импорта при вопросе об удалении): по одному, по порядку — ни вопрос, ни
@@ -548,6 +559,7 @@ impl App {
             dirty: false,
             syncing: HashSet::new(),
             sync_message: Default::default(),
+            panel_of: Default::default(),
             asking: Ask::Nothing,
             waiting: VecDeque::new(),
             importing: false,
@@ -1563,6 +1575,30 @@ fn log(st: &State, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Что бы ни менялось, в модели — новые строки (какие элементы при этом живут — `tests/panel_conversation.rs`).
+    #[test]
+    fn a_model_ends_up_with_the_new_rows() {
+        for (old, new) in [
+            ("abc", "abc"),
+            ("abc", "nabc"),
+            ("abc", "nab"),
+            ("ace", "abcde"),
+            ("abcde", "ace"),
+            ("abc", "bc"),
+            ("abc", "bca"),
+            ("abc", "axc"),
+            ("abc", ""),
+            ("", "ab"),
+            ("aab", "aba"),
+            ("abcd", "xd"),
+        ] {
+            let model = VecModel::from(old.chars().collect::<Vec<_>>());
+            put(&model, new.chars().collect());
+            assert_eq!(model.iter().collect::<String>(), new, "{old} → {new}");
+        }
+    }
+
     #[test]
     fn the_notice_names_the_owner_and_a_settings_problem_first() {
         let dir = Path::new("/data/tb");

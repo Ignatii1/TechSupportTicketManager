@@ -154,6 +154,13 @@ pub fn click_at(window: &slint::Window, x: f32, y: f32) {
     button(window, x, y, PointerEventButton::Left, false);
 }
 
+/// Двойной щелчок: в тексте выделяет слово.
+pub fn double_click(window: &slint::Window, x: f32, y: f32) {
+    click_at(window, x, y);
+    button(window, x, y, PointerEventButton::Left, true);
+    button(window, x, y, PointerEventButton::Left, false);
+}
+
 /// Щелчок в середину элемента с этим именем.
 #[track_caller]
 pub fn click(window: &slint::Window, root: &impl ElementRoot, name: &str, role: Role) {

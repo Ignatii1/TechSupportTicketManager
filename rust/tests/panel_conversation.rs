@@ -9,11 +9,13 @@
 //! все разом. Ждём признака самого следствия (строка модели, запрос на сервере), не «очередь выросла».
 
 mod common;
+#[path = "common/look.rs"]
+mod look;
 
 use common::files::*;
-use common::window::Jobs;
+use common::window::{Jobs, clipboard, set_clipboard};
 use serde_json::{Value, json};
-use slint::Model;
+use slint::{ComponentHandle, Model};
 use std::fs;
 use std::time::{Duration, Instant};
 use ticketboard::app::PANEL_PAUSE;
@@ -201,6 +203,41 @@ fn the_count_is_the_visible_rows_and_the_eye_shows_the_status_only_ones(jobs: &J
     w.invoke_toggle_all_events();
     assert!(!w.get_show_all_events(), "глаз снова закрыт");
     assert_eq!(shown(&env), three(), "{}", view(&env));
+}
+
+/// Скопировать (Ctrl+C) выделенное в окне доски; ничего не выделено — "".
+fn copied(env: &Env) -> String {
+    set_clipboard("");
+    look::key(env.app.window.window(), "c", true);
+    clipboard().unwrap_or_default()
+}
+
+/// Выделенное слово остаётся на своём комментарии, когда над ним появились строки: глаз открыли, автообновление принесло новый
+/// комментарий (а строк на странице сервера по-прежнему столько же — старая ушла), глаз закрыли.
+fn the_selected_words_stay_with_their_comment(jobs: &Jobs) {
+    let env = opened_main("selection", jobs);
+    let w = &env.app.window;
+    w.window().set_size(slint::LogicalSize::new(1100.0, 1400.0));
+    slint::platform::update_timers_and_animations();
+    let r = look::input_with(w, "Проверил, бумага есть");
+    look::double_click(w.window(), r.x + 10.0, r.y + r.h / 2.0);
+    assert_eq!(copied(&env), "Проверил", "проверка сама: слово выделено");
+    w.invoke_toggle_all_events();
+    assert_eq!((count(&env), copied(&env).as_str()), (5, "Проверил"), "глаз открыли");
+    // F5 перечитывает и показанную переписку, не убирая строк
+    let mut events = vec![event(Some("2026-10-06T08:00:00"), Some("Петрова Анна"), Some(true), Some("Свежий ответ заявителя"), None)];
+    let old: Value = serde_json::from_str(&main_life()).unwrap();
+    events.extend(old["TaskLifetimes"].as_array().unwrap().iter().filter(|e| e["Editor"] != "Кузнецова О.").cloned());
+    env.server.with(|s| {
+        s.lives.insert(7101, life(events, 1));
+    });
+    w.invoke_refresh_all();
+    env.until("новый комментарий в панели", || shown(&env)[0].2 == "Свежий ответ заявителя");
+    assert!(shown(&env).iter().any(|r| r.2 == "Проверил, бумага есть"), "{}", view(&env));
+    w.invoke_dialog_close();
+    assert_eq!((count(&env), copied(&env).as_str()), (5, "Проверил"), "пришёл новый комментарий");
+    w.invoke_toggle_all_events();
+    assert_eq!((count(&env), copied(&env).as_str()), (4, "Проверил"), "глаз закрыли");
 }
 
 fn the_eye_survives_selecting_another_card_and_coming_back(jobs: &Jobs) {
@@ -584,6 +621,7 @@ fn the_panel_shows_the_conversation_as_rows_like_the_csharp_app() {
         ("строки: свежие сверху, «внутр.», чипы статуса", rows_are_newest_first_with_internal_and_status_chips),
         ("первое чтение — после паузы панели", the_first_read_waits_for_the_pause),
         ("число — видимые строки; глаз", the_count_is_the_visible_rows_and_the_eye_shows_the_status_only_ones),
+        ("выделенные слова — на своём комментарии", the_selected_words_stay_with_their_comment),
         ("глаз переживает выбор другой карточки", the_eye_survives_selecting_another_card_and_coming_back),
         ("«—» без даты и без автора", a_row_without_a_date_has_a_dash_and_one_without_an_author_has_a_dash),
         ("«показаны последние 50 записей»", more_pages_on_the_server_mean_the_last_fifty_note),

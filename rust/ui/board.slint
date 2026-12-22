@@ -1582,9 +1582,10 @@ export component MainWindow inherits Window {
     // строка автообновления (`AutoSyncState`): «обновлено 12:05 · закрыты в Интрасервисе: 2 — F5», «не удалось обновить»
     in property <string> sync-state;
     icon: @image-url("app.png");
-    // размеры C#; ниже — под ноутбук 1366×768 на 150%
+    // ширина C#; высота — меньше его 800: на 1920×1080 при 125% (и на 1366×768) низ окна ушёл бы под панель задач. min — под ноутбук
+    // 1366×768 на 150%
     preferred-width: 1280px;
-    preferred-height: 800px;
+    preferred-height: 720px;
     min-width: 960px;
     min-height: 480px;
     // окно снова показано — +1, и Slint рисует его целиком: на Windows он выводит на экран только изменившееся, а картинку
