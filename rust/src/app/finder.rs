@@ -60,6 +60,8 @@ pub(super) struct Finder {
     notes: String,
     /// Условия поменяли после поиска — список ещё по прежним.
     stale: bool,
+    /// Поиск ждёт справочник, по которому набрано условие (`by_user`): придёт — начнётся сам. Новый поиск и смена клиента отменяют.
+    waiting: Option<bool>,
     /// Порядок списка (`line::SORTS`) — у запроса страниц; выгрузка найденного берёт свой.
     sort: &'static str,
     /// Строка в просмотре. Галочек она не касается: посмотреть заявку — не значит выбрать её (и не значит сбросить выбранные).
@@ -364,6 +366,7 @@ impl Finder {
     /// Начать заново: найденное и просмотр забыты, ответы идущих поиска, «ещё» и просмотра — уже не нужны.
     fn start_over(&mut self) {
         next(&mut self.generation);
+        self.waiting = None;
         self.clear_preview();
         next(&mut self.base_generation);
         self.bases.clear();
@@ -729,6 +732,8 @@ impl App {
             App::find(s, state, inbox, false);
         } else {
             App::show_finder_in(s, &state.borrow());
+            // пока окно было спрятано, автообновление могло выгрузить найденное
+            App::read_bases(s, state, inbox);
         }
     }
 
@@ -775,6 +780,16 @@ impl App {
     /// заявка. `by_user` — поиск человека: удастся — его условия станут последними (`last`), быстрый поиск кончится.
     fn find(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, by_user: bool) {
         let number = conditions::number_of(&s.get_words(), &state.borrow().parser);
+        // первый Enter с доски приходит раньше справочников: «сервис: печать» без них не понять — подождать, а не отказать
+        if number.is_none() && App::waits(s, &state.borrow().finder) {
+            let mut st = state.borrow_mut();
+            let f = &mut st.finder;
+            f.start_over();
+            f.waiting = Some(by_user);
+            f.busy = true;
+            drop(st);
+            return App::show_finder_in(s, &state.borrow());
+        }
         // отдельной строкой: в `match` состояние осталось бы занятым на всю ветку ошибки
         let typed = App::take_typed(s, &mut state.borrow_mut().finder, number.is_some());
         let filter = match typed {
@@ -1461,7 +1476,8 @@ impl App {
                     show_choices(s, f);
                     set_form(s, &wanted, f);
                     drop(st);
-                    return App::show_finder_state(s, &state.borrow());
+                    App::show_finder_state(s, &state.borrow());
+                    return App::resume(s, state, inbox);
                 }
                 Found::Preview { generation, id, changed, me, page } => {
                     if generation != f.preview_generation {

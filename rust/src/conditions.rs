@@ -235,8 +235,8 @@ fn starts_condition(s: &str) -> bool {
     key_at(s).is_some_and(|(key, after)| !key.wants_date() || is_date(value_at(after).0))
 }
 
-/// Набранная строка поверх формы f: условия «ключ: значение» — в её члены, остальное — в слова. Err — что не понято.
-pub fn typed(line: &str, f: &SearchFilter, lists: &Lists) -> Result<SearchFilter, String> {
+/// Строка по частям: условия «ключ: значение» (один ключ дважды — действует последний) и слова. Err — у условия нет значения.
+fn scan(line: &str) -> Result<(Vec<&str>, Vec<(Typed, &str)>), String> {
     let mut words = Vec::new();
     let mut given: Vec<(Typed, &str)> = Vec::new();
     let mut rest = line.trim_start();
@@ -248,7 +248,6 @@ pub fn typed(line: &str, f: &SearchFilter, lists: &Lists) -> Result<SearchFilter
         let left = match condition {
             Some((key, "", _)) => return Err(format!("{}: не задано значение", key.label())),
             Some((key, value, left)) => {
-                // один ключ дважды — действует последний
                 given.retain(|(k, _)| *k != key);
                 given.push((key, value));
                 left
@@ -261,9 +260,31 @@ pub fn typed(line: &str, f: &SearchFilter, lists: &Lists) -> Result<SearchFilter
         };
         rest = left.trim_start();
     }
+    Ok((words, given))
+}
 
+/// Есть в строке условие по справочнику, который ещё не загружен: разобрать её получится, когда он придёт.
+pub fn waits_for_lists(line: &str, lists: &Lists) -> bool {
+    scan(line).is_ok_and(|(_, given)| {
+        given.iter().any(|&(key, value)| match key {
+            Typed::Status => status_of(value, lists.statuses).is_err() && lists.statuses.is_none(),
+            Typed::Service => lists.services.is_none(),
+            Typed::Type => lists.types.is_none(),
+            _ => false,
+        })
+    })
+}
+
+/// Набранная строка поверх формы f: условия «ключ: значение» — в её члены, остальное — в слова. Err — что не понято.
+pub fn typed(line: &str, f: &SearchFilter, lists: &Lists) -> Result<SearchFilter, String> {
+    let (words, given) = scan(line)?;
+    let mut words = words.join(" ");
+    // рядом с условиями было число — это слово: одно в строке, без кавычек, оно при следующем «Найти» стало бы номером заявки
+    if let Some(digits) = bare_number(&words).filter(|_| !given.is_empty()) {
+        words = format!("\"{digits}\"");
+    }
     let own_executor = given.iter().any(|(k, _)| *k == Typed::Executor);
-    let mut f = SearchFilter { words: words.join(" "), ..f.clone() };
+    let mut f = SearchFilter { words, ..f.clone() };
     for (key, value) in given {
         let me = norm(value) == "Я";
         let name = || if me { String::new() } else { value.to_string() };
@@ -354,11 +375,17 @@ fn type_of(value: &str, types: Option<&[Ref]>) -> Result<i32, String> {
     only(&found, "Тип", value)
 }
 
+/// Цифры строки, если в ней только номер: «702185», «#702185», «№ 702185» (4–8 цифр).
+fn bare_number(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let digits = line.strip_prefix(['#', '№']).map_or(line, str::trim_start);
+    ((4..=8).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
+}
+
 /// Номер заявки, если в строке только он («702185», «#702185», «№ 702185») или только ссылка на заявку.
 pub fn number_of(line: &str, links: &LinkParser) -> Option<i32> {
     let line = line.trim();
-    let digits = line.strip_prefix(['#', '№']).map_or(line, str::trim_start);
-    if (4..=8).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()) {
+    if let Some(digits) = bare_number(line) {
         return digits.parse().ok();
     }
     let lower = line.to_ascii_lowercase();

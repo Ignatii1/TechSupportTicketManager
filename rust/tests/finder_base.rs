@@ -67,6 +67,47 @@ fn after_export_the_row_is_fresh(jobs: &Jobs) {
     bases_are(&e, "выгруженная стала свежей", &[3, 3, 1]);
 }
 
+/// Заход кончился, пока окно спрятано: открыли снова — колонка верна без нового поиска.
+fn a_pass_while_hidden_is_seen_on_reopening(jobs: &Jobs) {
+    let e = Env::new(
+        "b2-hidden",
+        jobs,
+        Opts {
+            rows: vec![900, 901, 902],
+            board: vec![(901, "InProgress")],
+            settings: json!({"KnowledgeOpenTickets": true}),
+            ..Opts::default()
+        },
+    );
+    e.listed("принтер", 3);
+    bases_are(&e, "до захода", &[3, 3, 3]);
+    e.app.finder.invoke_cancel();
+    let before = e.app.finder.get_base_line();
+    assert!(e.app.auto_export_now(), "заход начат");
+    e.wait("заход кончился", || e.app.tray_tip().contains("открыт"));
+    e.app.window.invoke_open_search();
+    bases_are(&e, "окно открыто снова", &[3, 1, 3]);
+    assert_ne!(e.app.finder.get_base_line(), before, "и строка захода — новая");
+}
+
+/// «В базу знаний» в панели доски — колонка окна поиска узнаёт и об этом.
+fn an_export_from_the_panel_is_seen(jobs: &Jobs) {
+    let e = Env::new("b2-panel", jobs, Opts { rows: vec![900, 901], board: vec![(901, "InProgress")], ..Opts::default() });
+    e.listed("принтер", 2);
+    bases_are(&e, "до выгрузки", &[3, 3]);
+    e.app.window.invoke_select(world::card_key(901).as_str().into());
+    e.app.window.invoke_export_to_base();
+    bases_are(&e, "выгружено из панели", &[3, 1]);
+}
+
+/// Папка базы не читается — «не проверить», а не «нет»; номер открыт — колонка есть и у него.
+fn a_number_has_its_base_too(jobs: &Jobs) {
+    let e = env("b1-number", jobs);
+    e.world.cards.lock().unwrap().push(world::row(702185));
+    e.listed("702185", 1);
+    bases_are(&e, "заявка по номеру", &[3]);
+}
+
 fn pass_env(name: &str, jobs: &Jobs, fails: bool) -> Env {
     let e = Env::new(
         name,
@@ -236,6 +277,9 @@ fn something_copied_meanwhile_is_kept(jobs: &Jobs) {
 #[test]
 fn finder_base() {
     run(&[
+        ("Р заход при спрятанном окне", a_pass_while_hidden_is_seen_on_reopening),
+        ("Р выгрузка из панели", an_export_from_the_panel_is_seen),
+        ("Р база у заявки по номеру", a_number_has_its_base_too),
         ("B1 свежая, устарела, нет", the_column_says_fresh_stale_or_missing),
         ("B2 после выгрузки", after_export_the_row_is_fresh),
         ("B2 после захода", the_auto_pass_rereads_the_base_and_shows_its_line),

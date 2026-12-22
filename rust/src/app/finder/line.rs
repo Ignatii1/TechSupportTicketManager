@@ -48,7 +48,8 @@ impl App {
             return Ok(form);
         }
         let typed = conditions::typed(&form.words, &form, &lists(f))?;
-        if !conditions::same_search(&typed, &form) {
+        // и пробелы по краям: в поле — ровно то, что ищется, иначе «условия изменены» не сходило бы со списка
+        if typed != form {
             apply_form(s, &typed, f);
         }
         Ok(typed)
@@ -67,12 +68,15 @@ impl App {
             .enumerate()
             .map(|(i, r)| ReadyData { active: conditions::same_search(&r.filter, &form), own: i >= own_from, name: r.name.into() })
             .collect();
-        // запоминать есть что и куда: условия заданы, такого поиска ещё нет, доска своя
-        let new = !conditions::same_search(&form, &SearchFilter::default()) && ready.iter().all(|r| !r.active);
+        // запоминать есть что и куда: условия заданы (номер — не условие), такого поиска ещё нет, доска своя
+        let number = conditions::number_of(&form.words, &st.parser).is_some();
+        let new = !number && !conditions::same_search(&form, &SearchFilter::default()) && ready.iter().all(|r| !r.active);
         put(&f.ready, ready);
         s.set_can_save_ready(st.store.is_some() && new);
         s.set_can_forget_ready(st.store.is_some());
-        s.set_suggested_name(conditions::suggested_name(&form, &lists(f)).into());
+        // имя — по тому, что запомнится: условия, что ещё в строке, — условиями
+        let named = conditions::typed(&form.words, &form, &lists(f)).unwrap_or(form);
+        s.set_suggested_name(conditions::suggested_name(&named, &lists(f)).into());
     }
 
     /// × у фишки: условие убрано; список на экране (или ищется) — сразу новый поиск, иначе ждёт «Найти».
@@ -103,7 +107,8 @@ impl App {
         App::find(s, state, inbox, true);
     }
 
-    /// «Запомнить этот поиск»: под именем (одной строкой); такое имя уже есть — условия у него новые.
+    /// «Запомнить этот поиск»: под именем (одной строкой); такое имя уже есть — условия у него новые. Условия, что ещё в строке,
+    /// уходят в фишки, как при «Найти»: запомненные словами, они после запуска стали бы условиями, и свой поиск себя не узнал бы.
     fn save_ready(s: &SearchWindow, state: &Rc<RefCell<State>>, name: &str) {
         let name = one_line(name).trim().to_string();
         {
@@ -112,7 +117,14 @@ impl App {
             if name.is_empty() || st.store.is_none() {
                 return;
             }
-            let filter = wanted_of(s, &st.finder);
+            let filter = match App::take_typed(s, &mut st.finder, false) {
+                Ok(filter) => filter,
+                Err(why) => {
+                    st.finder.message = why;
+                    drop(guard);
+                    return App::show_finder_state(s, &state.borrow());
+                }
+            };
             let own = &mut st.settings.search_presets;
             match own.iter_mut().find(|r| crate::rules::fold(&r.name) == crate::rules::fold(&name)) {
                 Some(same) => *same = Ready { name, filter },
@@ -137,6 +149,19 @@ impl App {
             autosync::save_settings(st);
         }
         App::show_finder_state(s, &state.borrow());
+    }
+
+    /// Поиск ждал справочник, и тот пришёл (или не загрузился — тогда об этом и скажет): искать.
+    pub(super) fn resume(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>) {
+        let waiting = state.borrow_mut().finder.waiting.take();
+        if let Some(by_user) = waiting {
+            App::find(s, state, inbox, by_user);
+        }
+    }
+
+    /// Условие строки ждёт справочник, который сейчас читается.
+    pub(super) fn waits(s: &SearchWindow, f: &Finder) -> bool {
+        f.references_reading && conditions::waits_for_lists(&s.get_words(), &lists(f))
     }
 
     pub(super) fn wire_line(&self) {

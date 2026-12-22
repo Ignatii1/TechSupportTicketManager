@@ -230,7 +230,10 @@ impl App {
         };
         match done.command {
             Command::Ask => w.set_asking_base(false),
-            Command::Export => w.set_exporting_to_base(false),
+            Command::Export => {
+                w.set_exporting_to_base(false);
+                App::base_changed(state); // колонка окна поиска
+            }
         }
         if w.get_selected_key() == done.key.as_str() {
             state.borrow_mut().sync_message = (done.key, message);

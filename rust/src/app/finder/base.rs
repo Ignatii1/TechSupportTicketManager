@@ -25,7 +25,7 @@ impl App {
         });
     }
 
-    /// Доска узнала о базе новое (заход автовыгрузки кончился) — строка о базе и колонка окна поиска, если оно показано.
+    /// В базе новое (кончился заход автовыгрузки или «В базу знаний» из панели) — строка о базе и колонка окна поиска, если оно показано.
     pub(in crate::app) fn base_changed(state: &Rc<RefCell<State>>) {
         let handle = state.borrow().finder.handle.clone();
         let Some((s, inbox)) = handle.and_then(|(weak, inbox)| Some((weak.upgrade()?, inbox))) else { return };

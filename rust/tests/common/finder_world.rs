@@ -49,6 +49,8 @@ pub struct World {
     /// Вложения заявки: номер файла, имя, байты.
     pub files: Mutex<HashMap<i32, Vec<ServerFile>>>,
     pub statuses: Mutex<String>,
+    /// Сколько заявок «найдено» по словам сервера; None — сколько строк.
+    pub total: Mutex<Option<usize>>,
     /// Пути с таким началом не отвечают, пока начало здесь.
     pub holds: Mutex<Vec<String>>,
 }
@@ -76,7 +78,7 @@ impl World {
 
     fn list(&self, page: i32) -> String {
         let (first, second) = (self.rows.lock().unwrap().clone(), self.page2.lock().unwrap().clone());
-        let total = first.len() + second.len();
+        let total = self.total.lock().unwrap().unwrap_or(first.len() + second.len());
         let rows = match page {
             1 => first,
             2 => second,

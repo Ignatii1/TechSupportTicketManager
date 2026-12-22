@@ -125,7 +125,10 @@ fn picked_rows_are_repainted_where_they_stand() {
         // высоту, и сравнивался бы не перерисованный щелчок, а она (на Windows так и было)
         pump_until(&jobs, || {
             runs.iter().all(|r| {
-                r.app.finder.get_rows().row_count() == 6 && !r.app.finder.get_busy() && !r.app.finder.get_reference_notes().is_empty()
+                let f = &r.app.finder;
+                // и колонка «База знаний»: она приходит вторым ответом (1.2.0)
+                let known = f.get_rows().row_count() == 6 && f.get_rows().iter().all(|r| r.base != 0);
+                known && !f.get_busy() && !f.get_reference_notes().is_empty()
             })
         });
         for r in &mut runs {

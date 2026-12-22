@@ -1092,3 +1092,33 @@ fn a_condition_before_another_one_has_no_value() {
     assert!(why.contains("Исполнитель"), "сказано, у чего: {why}");
     assert_eq!(typed("диск с:полный", &f, &lists).unwrap().words, "диск с:полный");
 }
+
+/// Рядом с условиями было одно число: дальше оно остаётся словами (в кавычках), а не становится номером заявки при следующем «Найти».
+#[test]
+fn a_number_left_of_the_conditions_stays_words() {
+    let lists = Lists::default();
+    let f = SearchFilter::default();
+    for line in ["702185 исп: Петров", "исп: Петров #702185", "№ 702185 исп: Петров"] {
+        let words = typed(line, &f, &lists).unwrap().words;
+        assert_eq!(words, "\"702185\"", "«{line}»");
+        assert_eq!(number_of(&words, &LinkParser::new(DEFAULT_ID_PATTERN)), None, "«{line}» — снова не номер");
+        assert_eq!(unquoted_number(&words), "702185", "а на сервер — без кавычек");
+    }
+    assert_eq!(typed("702185", &f, &lists).unwrap().words, "702185", "без условий — как набрано");
+    assert_eq!(typed("12 исп: Петров", &f, &lists).unwrap().words, "12", "две цифры — не номер, кавычки ни к чему");
+}
+
+/// Чего строка ждёт: условие по справочнику, который ещё не загружен; остальное ждать нечего.
+#[test]
+fn a_line_waits_only_for_a_list_it_needs() {
+    let w = World::new();
+    let none = Lists::default();
+    for line in ["сервис: печать", "x тип: инцидент", "статус: в работе"] {
+        assert!(waits_for_lists(line, &none), "«{line}» — справочника нет");
+        assert!(!waits_for_lists(line, &w.lists()), "«{line}» — справочник есть");
+    }
+    for line in ["", "принтер", "исп: Петров", "статус: закрытые", "сервис:", "ошибка: сервис"]
+    {
+        assert!(!waits_for_lists(line, &none), "«{line}» — ждать нечего");
+    }
+}

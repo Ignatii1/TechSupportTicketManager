@@ -406,7 +406,7 @@ export component SearchWindow inherits Window {
     in-out property <bool> found-open;
     in-out property <bool> naming;
     // «Выгрузить найденные» отказано (папка, предел): причина — в самой панели
-    property <bool> found-refused;
+    out property <bool> found-refused;
 
     callback cancel();
     // Ctrl+русская буква сочетания — подать её латиницей (keys.rs); true — подали
@@ -424,17 +424,27 @@ export component SearchWindow inherits Window {
     changed width => { root.narrow = root.width < 1080px; }
     property <length> status-width: root.narrow ? 104px : 124px;
 
+    // Фокус не оставлять на том, что сейчас уйдёт из окна: пропал элемент под фокусом — окно не слышит клавиш, и Esc тоже
+    // (tests/finder_keys.rs). Новый поиск убирает и список, и просмотр — фокус в строку; что стоит у списка — в список.
     function find() {
-        root.close-form();
+        root.form-open = false;
+        words-box.focus();
         root.search();
     }
 
-    // поле под фокусом уходит вместе с панелью — фокус обратно в строку
     function close-form() {
-        if root.form-open {
-            root.form-open = false;
-            words-box.focus();
-        }
+        root.form-open = false;
+        words-box.focus();
+    }
+
+    function close-found() {
+        root.found-open = false;
+        words-box.focus();
+    }
+
+    function show-tab(tab: int) {
+        list-keys.focus();
+        root.preview-tab = tab;
     }
 
     function dark-bar() -> bool {
@@ -564,7 +574,10 @@ export component SearchWindow inherits Window {
                                         closable: true;
                                         close-label: "Убрать: " + chip.text;
                                         clicked => { root.form-open = true; }
-                                        closed => { root.drop-chip(chip.key); }
+                                        closed => {
+                                            words-box.focus();
+                                            root.drop-chip(chip.key);
+                                        }
                                     }
                                 }
                             }
@@ -668,8 +681,14 @@ export component SearchWindow inherits Window {
                     // × — только у своего и только у того, что на экране: щелчок мимо не забудет поиск
                     closable: r.own && r.active && root.can-forget-ready;
                     close-label: "Забыть поиск «" + r.name + "»";
-                    clicked => { root.run-ready(i); }
-                    closed => { root.forget-ready(i); }
+                    clicked => {
+                        words-box.focus();
+                        root.run-ready(i);
+                    }
+                    closed => {
+                        words-box.focus();
+                        root.forget-ready(i);
+                    }
                 }
 
                 if root.can-save-ready && !root.naming: Pill {
@@ -746,14 +765,20 @@ export component SearchWindow inherits Window {
                             if root.has-more: Button {
                                 text: "Показать ещё";
                                 enabled: !root.busy;
-                                clicked => { root.more(); }
+                                clicked => {
+                                    list-keys.focus();
+                                    root.more();
+                                }
                             }
 
                             if root.rows.length > 0: ComboBox {
                                 width: 190px;
                                 model: ["Сначала изменённые", "Сначала новые", "Сначала старые"];
                                 current-index <=> root.sort-index;
-                                selected => { root.sort-changed(); }
+                                selected => {
+                                    list-keys.focus();
+                                    root.sort-changed();
+                                }
                             }
                         }
 
@@ -1029,19 +1054,19 @@ export component SearchWindow inherits Window {
                                 Tab {
                                     text: "Переписка";
                                     active: root.preview-tab == 0;
-                                    clicked => { root.preview-tab = 0; }
+                                    clicked => { root.show-tab(0); }
                                 }
 
                                 Tab {
                                     text: "Как увидит агент";
                                     active: root.preview-tab == 1;
-                                    clicked => { root.preview-tab = 1; }
+                                    clicked => { root.show-tab(1); }
                                 }
 
                                 Tab {
                                     text: root.preview-files.length > 0 ? "Вложения (" + root.preview-files.length + ")" : "Вложения";
                                     active: root.preview-tab == 2;
-                                    clicked => { root.preview-tab = 2; }
+                                    clicked => { root.show-tab(2); }
                                 }
                             }
                         }
@@ -1183,7 +1208,10 @@ export component SearchWindow inherits Window {
                             padding-top: 4px;
                             if root.writable && !root.preview-on-board: Button {
                                 text: "+ На доску";
-                                clicked => { root.add(root.selected); }
+                                clicked => {
+                                    list-keys.focus();
+                                    root.add(root.selected);
+                                }
                             }
 
                             if root.preview-on-board: Button {
@@ -1242,6 +1270,7 @@ export component SearchWindow inherits Window {
                                     if root.working {
                                         root.stop();
                                     } else {
+                                        list-keys.focus();
                                         root.dismiss-work();
                                     }
                                 }
@@ -1597,7 +1626,7 @@ export component SearchWindow inherits Window {
 
         // ---------- «Всё найденное — в базу знаний» ----------
         if root.found-open: TouchArea {
-            clicked => { root.found-open = false; }
+            clicked => { root.close-found(); }
         }
 
         if root.found-open: Rectangle {
@@ -1612,6 +1641,11 @@ export component SearchWindow inherits Window {
             drop-shadow-blur: 24px;
             drop-shadow-offset-y: 8px;
             drop-shadow-color: #00000033;
+            // Enter — «Выгрузить», а не новый поиск за панелью
+            init => {
+                limit-box.focus();
+                limit-box.select-all();
+            }
             TouchArea { }
 
             found-box := VerticalLayout {
@@ -1633,7 +1667,7 @@ export component SearchWindow inherits Window {
 
                 HorizontalLayout {
                     spacing: 8px;
-                    LineEdit {
+                    limit-box := LineEdit {
                         width: 90px;
                         text <=> root.limit;
                         edited(text) => { root.limit-edited(text); }
@@ -1686,13 +1720,15 @@ export component SearchWindow inherits Window {
                             root.export-found();
                             // началось или спрашивает — панель уходит; отказ — остаётся с причиной
                             root.found-refused = !root.working && !root.asking;
-                            root.found-open = root.found-refused;
+                            if !root.found-refused {
+                                root.close-found();
+                            }
                         }
                     }
 
                     Button {
                         text: "Отмена";
-                        clicked => { root.found-open = false; }
+                        clicked => { root.close-found(); }
                     }
                 }
             }

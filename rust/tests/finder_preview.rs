@@ -7,8 +7,8 @@ mod world;
 
 use common::window::Jobs;
 use serde_json::json;
-use slint::Model;
-use std::cell::{Cell, RefCell};
+use slint::{ComponentHandle, Model};
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -33,7 +33,8 @@ fn fill(e: &Env) {
 struct Rec {
     opened: RefCell<Vec<PathBuf>>,
     open_error: RefCell<Option<String>>,
-    marked: Cell<bool>,
+    /// Адрес заявки в пометке «из интернета».
+    marked: RefCell<Vec<String>>,
 }
 
 fn shell(e: &Env) -> Rc<Rec> {
@@ -47,8 +48,8 @@ fn shell(e: &Env) -> Rc<Rec> {
         show_in_folder: Rc::new(|_| {}),
         is_dangerous: Rc::new(|_| false),
         ask_save_path: Rc::new(move |name| Some(dir.join(format!("сохранено-{name}")))),
-        mark: Rc::new(move |_, _, _| {
-            r2.marked.set(true);
+        mark: Rc::new(move |_, page, _| {
+            r2.marked.borrow_mut().push(page.to_string());
             true
         }),
         is_marked: Rc::new(|_| true),
@@ -95,6 +96,7 @@ fn one_read_fills_all_three_tabs(jobs: &Jobs) {
         ("Петрова Анна".to_string(), "Не печатает".to_string(), false, "Открыта".to_string()),
     ];
     assert_eq!(got, want, "свежие сверху, внутренние помечены, смены статуса");
+    assert_eq!(comments[0].when, "03.10.2026 10:00", "дата с годом: находятся и давние заявки");
     let text = f.get_preview_text().to_string();
     assert!(text.contains("Описание заявки 900.") && text.contains("Внутренняя заметка"), "текст агента: {text}");
     assert_eq!(files(&e), ["акт.txt", "скан.txt"]);
@@ -134,6 +136,8 @@ fn opening_and_saving_an_attachment(jobs: &Jobs) {
     e.wait("вложение открыто", || !rec.opened.borrow().is_empty());
     assert_eq!(e.count("/api/taskfile/5001"), 1, "скачано с сервера");
     assert_eq!(std::fs::read(&rec.opened.borrow()[0]).unwrap(), "первый".as_bytes(), "открыт тот файл");
+    let page = format!("{}/Task/View/900", e.url.trim_end_matches('/'));
+    assert_eq!(*rec.marked.borrow(), [page], "пометка «из интернета» — с адресом заявки, хоть её и нет на доске");
     assert_eq!(e.column(0), Vec::<String>::new(), "заявка на доску не попала");
 
     *rec.open_error.borrow_mut() = Some("нет программы".into());
@@ -164,7 +168,9 @@ fn a_ticket_on_the_board_opens_there(jobs: &Jobs) {
     let f = &e.app.finder;
     assert!(f.get_preview_on_board(), "показанная — на доске");
     assert_eq!(e.app.window.get_selected_key(), "");
+    e.app.window.hide().unwrap(); // доска в трее
     f.invoke_open_on_board();
+    assert!(e.app.window.window().is_visible(), "окно доски показано");
     assert_eq!(e.app.window.get_selected_key(), world::card_key(900).as_str(), "её карточка выбрана");
     assert!(e.app.window.get_panel_open(), "панель открыта");
     f.invoke_pick(1, false, false);

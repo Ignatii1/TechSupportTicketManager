@@ -425,9 +425,122 @@ fn enter_on_the_board_parses_the_same_way(jobs: &Jobs) {
     assert!(e.chips().contains(&"Исполнитель: Петров".to_string()), "{:?}", e.chips());
 }
 
+/// Пробелы вокруг слов — не «условия изменены»: список свежий, «Всё найденное» доступно, в поле — то, что ушло в поиск.
+fn spaces_around_the_words_are_not_a_change(jobs: &Jobs) {
+    let e = env("l-spaces", jobs);
+    e.listed("  принтер ", 5);
+    let f = &e.app.finder;
+    assert_eq!(f.get_words(), "принтер");
+    assert!(!f.get_stale(), "список — по этим условиям");
+    assert!(f.get_can_export_found());
+}
+
+/// Поиск запомнен, пока условие ещё в строке (без Enter): запоминается разобранным, а запущенный — узнаётся и забывается.
+fn saving_with_a_condition_still_in_the_line(jobs: &Jobs) {
+    let e = env("l-save-typed", jobs);
+    let f = &e.app.finder;
+    f.set_words("исп: Петров принтер".into());
+    f.invoke_edited();
+    assert_eq!(f.get_suggested_name(), "принтер · Петров", "имя — по разобранному");
+    f.invoke_save_ready("Петров".into());
+    let saved = e.settings()["SearchPresets"][0]["Filter"].clone();
+    assert_eq!((saved["Words"].as_str(), saved["Executor"].as_str()), (Some("принтер"), Some("Петров")), "{saved}");
+    let own = f.get_ready().iter().position(|r| r.own).expect("свой поиск есть") as i32;
+    assert!(f.get_ready().row_data(own as usize).unwrap().active, "он и на экране");
+    f.invoke_run_ready(own);
+    e.done();
+    assert!(f.get_ready().row_data(own as usize).unwrap().active && f.get_can_forget_ready(), "запущенный — подсвечен");
+    f.invoke_forget_ready(own);
+    assert!(e.settings().get("SearchPresets").is_none(), "и забыт: {}", e.settings());
+
+    f.set_words("сервис: такогонет".into());
+    f.invoke_save_ready("Не поиск".into());
+    assert!(f.get_message().contains("такогонет"), "непонятное не запоминается, сказано почему: {}", f.get_message());
+    assert!(e.settings().get("SearchPresets").is_none());
+}
+
+/// Слова — число, найденное вместе с условием: ни порядок, ни × не превращают его в номер заявки.
+fn a_number_searched_as_words_stays_words(jobs: &Jobs) {
+    let e = env("l-number-words", jobs);
+    e.world.cards.lock().unwrap().push(world::row(702185));
+    e.listed("702185 исп: Петров", 5);
+    let f = &e.app.finder;
+    f.set_sort_index(1);
+    f.invoke_sort_changed();
+    e.done();
+    f.invoke_drop_chip(e.chip_key("Исполнитель").into());
+    e.done();
+    assert_eq!(e.count("/api/task/702185"), 0, "заявку не открывали: {:?}", e.paths());
+    assert!(e.last_list().contains("search=702185&") && !e.last_list().contains("ExecutorIds"), "{}", e.last_list());
+}
+
+/// Номер, которого нет, набранный с решёткой или ссылкой, ищется словами — числом, а не «#702185» и не всей ссылкой.
+fn a_missing_number_is_searched_as_the_number(jobs: &Jobs) {
+    let e = env("l-hash-404", jobs);
+    for line in ["#702185".to_string(), "№ 702185".to_string(), format!("{}Task/View/702185", e.url)] {
+        e.listed(&line, 5);
+        assert!(e.last_list().contains("search=702185&"), "«{line}»: {}", e.last_list());
+    }
+}
+
+/// Номер ещё читается, а человек уже нажал готовый поиск: поздняя заявка в его список не попадает, а он — «последний поиск».
+fn a_late_ticket_does_not_get_into_another_search(jobs: &Jobs) {
+    let e = env("l-late-number", jobs);
+    e.world.cards.lock().unwrap().push(world::row(702185));
+    e.world.holds.lock().unwrap().push("/api/task/702185".into());
+    let f = &e.app.finder;
+    f.set_words("702185".into());
+    f.invoke_search();
+    e.wait("карточка спрошена", || e.count("/api/task/702185") == 1);
+    f.invoke_run_ready(0);
+    e.done();
+    let before = posted();
+    e.world.holds.lock().unwrap().clear();
+    wait_posted("поздняя заявка", before, 1, Duration::from_secs(6));
+    e.wait("ответ разобран", || e.jobs.lock().unwrap().is_empty());
+    assert_eq!(f.get_rows().row_count(), 5, "в списке — готовый поиск");
+    assert!(e.rows().iter().all(|r| r.id != 702185));
+    assert_eq!(e.settings()["LastSearch"]["Status"], json!("Open"), "и запомнен он");
+}
+
+/// Условие по справочнику, пока тот читается (первый Enter на доске): поиск ждёт его и начинается сам.
+fn a_condition_waits_for_its_list(jobs: &Jobs) {
+    let e = env("l-wait", jobs);
+    let f = &e.app.finder;
+    e.world.holds.lock().unwrap().push("/api/service".into());
+    // другой клиент — справочники читаются заново
+    e.app.use_client(Some(Client::new(&e.url, "me", "p", Duration::from_secs(20))));
+    let before = e.lists().len();
+    e.app.window.invoke_server_search("сервис: Печать принтер".into());
+    assert!(f.get_busy(), "ждёт список, а не ошибка: {}", f.get_message());
+    assert_eq!(e.lists().len(), before, "и ничего не ищет");
+    e.world.holds.lock().unwrap().clear();
+    e.wait("поиск начался сам", || e.lists().len() > before && !f.get_busy());
+    assert!(e.last_list().contains("ServiceIds=900&") && e.last_list().contains("search=принтер&"), "{}", e.last_list());
+
+    // пока ждали, искали другое — отложенный поиск не вернётся
+    e.world.holds.lock().unwrap().push("/api/service".into());
+    e.app.use_client(Some(Client::new(&e.url, "me", "p", Duration::from_secs(20))));
+    let asked = e.count("/api/service?");
+    e.app.window.invoke_server_search("сервис: Печать принтер".into());
+    e.wait("сервисы спрошены", || e.count("/api/service?") > asked);
+    e.find("сканер");
+    let lists = e.lists().len();
+    e.world.holds.lock().unwrap().clear();
+    e.wait("сервисы пришли", || f.get_service_choices().row_count() > 1);
+    e.fence();
+    assert_eq!((e.lists().len(), f.get_words().as_str()), (lists, "сканер"), "{:?}", e.lists());
+}
+
 #[test]
 fn finder_line() {
     run(&[
+        ("Р пробелы вокруг слов", spaces_around_the_words_are_not_a_change),
+        ("Р запомнить с условием в строке", saving_with_a_condition_still_in_the_line),
+        ("Р число остаётся словами", a_number_searched_as_words_stays_words),
+        ("Р нет такого номера", a_missing_number_is_searched_as_the_number),
+        ("Р поздняя заявка по номеру", a_late_ticket_does_not_get_into_another_search),
+        ("Р условие ждёт справочник", a_condition_waits_for_its_list),
         ("L1 исполнитель из строки", typed_executor_goes_into_the_request_and_a_chip),
         ("L2 сервис из строки", typed_service_goes_to_the_list),
         ("L2 статус и тип из строки", typed_status_and_type_go_to_the_lists),

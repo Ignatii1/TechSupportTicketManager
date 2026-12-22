@@ -6,6 +6,7 @@ mod common;
 mod world;
 
 use common::window::Jobs;
+use serde_json::json;
 use slint::Model;
 use world::{Env, Opts, run};
 
@@ -185,6 +186,13 @@ fn add_several_to_the_board(jobs: &Jobs) {
     assert_eq!(e.column(0), ["Заявка 903", "Заявка 900", "Карточка 999"], "новые сверху «Входящих» в порядке галочек");
     e.wait("новые карточки прочитаны", || e.count("/api/task/903") == 1 && e.count("/api/task/900") == 1);
     assert_eq!(e.count("/api/task/901"), 0, "бывшую не читали");
+    // и ответы дошли до карточек: статус из Интрасервиса на них, ⟳ снова свободен
+    for n in ["Заявка 903", "Заявка 900"] {
+        let key = e.app.window.get_columns().row_data(0).unwrap().cards.iter().find(|c| c.title == n).unwrap().key;
+        e.app.window.invoke_select(key);
+        e.wait("карточка заполнена", || e.app.window.get_panel().external_status == "Открыта");
+    }
+    e.app.window.invoke_select("".into());
     let said = f.get_work_message().to_string();
     assert!(said.contains('2') && said.contains("уже") && said.contains('1'), "сколько добавлено и сколько уже было: {said}");
     assert!(!e.app.window.get_panel_open(), "несколько — доска стоит как стояла");
@@ -245,9 +253,20 @@ fn show_more_keeps_ticks_and_the_shown_row(jobs: &Jobs) {
     assert_eq!((e.ticks(), shown(&e), f.get_ticked()), (vec![1], 3, 1), "галочки и строка на месте");
 }
 
+/// Цвет статуса: открыта, ждёт, закрыта — по признаку справочника, хоть названия и нет в настройках.
+fn a_row_says_what_kind_its_status_is(jobs: &Jobs) {
+    let e = Env::new("t-kind", jobs, Opts { settings: json!({"ClosedStatusNames": ["Отменена"]}), ..Opts::default() });
+    for (i, status) in [31, 38, 28].into_iter().enumerate() {
+        e.world.rows.lock().unwrap()[i].status = status;
+    }
+    e.listed("принтер", 5);
+    assert_eq!(e.rows().iter().map(|r| r.kind).collect::<Vec<_>>(), [0, 1, 2, 0, 0]);
+}
+
 #[test]
 fn finder_ticks() {
     run(&[
+        ("Р вид статуса", a_row_says_what_kind_its_status_is),
         ("T1 щелчок", a_click_shows_and_keeps_ticks),
         ("T2 без галочек", without_ticks_the_shown_row_is_acted_on),
         ("T2 с галочками", with_ticks_exactly_the_ticked_in_tick_order),
