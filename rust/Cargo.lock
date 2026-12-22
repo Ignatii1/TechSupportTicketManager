@@ -4304,6 +4304,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "global-hotkey",
+ "i-slint-backend-testing",
  "image",
  "regex-lite",
  "serde",

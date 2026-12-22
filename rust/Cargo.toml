@@ -38,6 +38,8 @@ slint-build = "1.18"
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
+# элементы окна по доступным именам: места и размеры — без поиска по пикселям (уже в Cargo.lock вместе со slint; версия — его)
+i-slint-backend-testing = { version = "=1.18.1", default-features = false }
 
 # без отладочных сведений (target не пухнет); зависимости (slint, image...) с оптимизацией 1: проверки окон и разбора
 # картинок идут вдвое быстрее, а сборка своего кода не дольше
