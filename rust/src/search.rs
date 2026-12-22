@@ -243,7 +243,7 @@ pub struct Resolved {
 /// Условия формы → запрос или текст ошибки (`TicketSearch.ResolveAsync`). Дешёвые проверки — до первого обращения к
 /// серверу; порядок проверок и запросов — как у C#.
 pub fn resolve(client: &Client, f: &SearchFilter, statuses: &[Status], services: &[Ref], closed: &ClosedNames) -> Result<Resolved, String> {
-    let words = f.words.trim();
+    let words = crate::conditions::unquoted_number(&f.words).trim();
     // длина в единицах UTF-16, как у .NET
     if (1..MIN_WORDS).contains(&words.encode_utf16().count()) {
         return Err(format!("Слова — минимум {MIN_WORDS} символа"));

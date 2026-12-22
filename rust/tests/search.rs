@@ -487,6 +487,20 @@ fn the_length_of_words_is_counted_as_dotnet_counts_it() {
 }
 
 #[test]
+fn a_quoted_number_is_searched_as_the_number_itself() {
+    // 1.2.0: «"702185"» — «искать это число словами», а не заявку; кавычки на сервер не уходят
+    for words in ["\"702185\"", "«702185»", "  \"702185\"  "] {
+        assert_eq!(ok(&filter(|f| f.words = words.into())).query.search, "702185", "слова «{words}»");
+    }
+    assert_eq!(ok(&filter(|f| f.words = "\"принтер\"".into())).query.search, "\"принтер\"", "прочее в кавычках — как набрано");
+}
+
+#[test]
+fn the_length_of_a_quoted_number_is_judged_without_its_quotes() {
+    assert_eq!(err(&filter(|f| f.words = "\"12\"".into())), "Слова — минимум 3 символа");
+}
+
+#[test]
 fn each_period_is_judged_with_its_own_label() {
     assert_eq!(err(&filter(|f| f.created_from = "вчера".into())), "Создана: дата «вчера» не понятна — нужно дд.мм.гггг, год 2000–2100");
     assert_eq!(err(&filter(|f| f.changed_from = "вчера".into())), "Изменена: дата «вчера» не понятна — нужно дд.мм.гггг, год 2000–2100");

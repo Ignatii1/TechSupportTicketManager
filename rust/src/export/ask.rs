@@ -1,11 +1,11 @@
 //! «Спросить базу знаний»: запрос агенту и где файл заявки в базе (`KnowledgeAsk`, `KnowledgeExport.FileInBase`).
 
-use super::files::{TICKETS_FOLDER, is_ours, place_of, read_props, same_path, scan_names_all, scan_names_checked};
+use super::files::{Known, TICKETS_FOLDER, is_ours, place_of, read_props, same_path, scan_names_all, scan_names_checked};
 use super::table::read_date;
 use super::{mask, one_line};
 use crate::intraservice::{Date, Found};
 use chrono::DateTime;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -112,6 +112,14 @@ pub fn cut(text: &str, max: usize, whole: &str) -> String {
 /// кладёт выгрузка, иначе найденный по номеру в папке её месяца (под прежним названием); нет даты создания — по всем папкам.
 /// Нет — куда его положит выгрузка. Папку не прочитать — тот же путь и «проверить не удалось».
 pub fn file_in_base(dir: &Path, row: &Found) -> (String, Place) {
+    locate(dir, row, &HashSet::from([row.id]), &mut Listed::new())
+}
+
+/// Просмотренные папки: месяц (None — все) → файлы искомых заявок или «не прочитать».
+type Listed = HashMap<Option<String>, Result<HashMap<i32, Known>, ()>>;
+
+/// `file_in_base` с общим на несколько строк списком папок; wanted — номера всех этих строк.
+fn locate(dir: &Path, row: &Found, wanted: &HashSet<i32>, listed: &mut Listed) -> (String, Place) {
     let tickets_dir = dir.join(TICKETS_FOLDER);
     let (shard, name) = place_of(&tickets_dir, row);
     let rel = format!("{shard}/{name}");
@@ -131,12 +139,12 @@ pub fn file_in_base(dir: &Path, row: &Found) -> (String, Place) {
     if fs::read_dir(&tickets_dir).is_err() {
         return (in_base(&rel), Place::Unknown);
     }
-    let wanted = HashSet::from([row.id]);
     // даты создания нет — месяц неизвестен, файл ищется во всех папках (дольше, но это редкость)
-    let scanned = match row.created {
-        Some(_) => scan_names_checked(&tickets_dir, &wanted, &[shard]),
-        None => scan_names_all(&tickets_dir, &wanted),
-    };
+    let month = row.created.map(|_| shard);
+    let scanned = listed.entry(month).or_insert_with_key(|month| match month {
+        Some(shard) => scan_names_checked(&tickets_dir, wanted, std::slice::from_ref(shard)),
+        None => scan_names_all(&tickets_dir, wanted),
+    });
     let Ok(known) = scanned else { return (in_base(&rel), Place::Unknown) };
     let found = known
         .get(&row.id)
@@ -148,6 +156,14 @@ pub fn file_in_base(dir: &Path, row: &Found) -> (String, Place) {
         Some((path, props)) => (in_base(path), state(&props)),
         None => (in_base(&rel), Place::Missing),
     }
+}
+
+/// `file_in_base(..).1` по каждой строке списка. Папку месяца просматривает один раз на все её строки: база бывает на
+/// сетевом диске, и обход на каждую из сотен строк был бы заметен.
+pub fn places_in_base(dir: &Path, rows: &[Found]) -> Vec<Place> {
+    let wanted = rows.iter().map(|r| r.id).collect();
+    let mut listed = Listed::new();
+    rows.iter().map(|r| locate(dir, r, &wanted, &mut listed).1).collect()
 }
 
 /// Дата изменения в файле совпала с датой заявки до секунды (доли отбрасываются, не округляются; сравнивается момент, а не пояс).

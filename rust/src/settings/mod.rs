@@ -41,8 +41,8 @@ const CS_ORDER: [&str; 25] = [
 ];
 
 /// Свои поля (1.1.0), которых у C# нет: пишутся после его полей; C# читает мимо них, а записав файл, теряет — тогда снова
-/// «включено» (нет поля = включено).
-const OURS: [&str; 2] = ["KnowledgeOpenTickets", "KnowledgeGitPush"];
+/// «включено» (нет поля = включено), а запомненные поиски пропадают.
+const OURS: [&str; 3] = ["KnowledgeOpenTickets", "KnowledgeGitPush", "SearchPresets"];
 
 /// Первые 20 полей CS_ORDER и `LastSearch` — их прототип понимает; остальное лежит в `Settings::kept`.
 const UNDERSTOOD: usize = 20;
@@ -103,6 +103,8 @@ pub struct Settings {
     pub knowledge_open_tickets: bool,
     /// После захода — git commit и push папки базы, если она в git-репозитории (`KnowledgeGitPush`, своё); по умолчанию — да.
     pub knowledge_git_push: bool,
+    /// Запомненные поиски окна (`SearchPresets`, своё); по умолчанию — ни одного.
+    pub search_presets: Vec<crate::conditions::Ready>,
     /// Всё, что прототип не понимает, как прочитано: `ClaudeRelayEnabled`, `AllowIntraserviceWrite`,
     /// `AllowStatusWrite`, `StatusOnMove`, незнакомые поля; и null у `ClosedStatusNames`. Не трогать: пишется назад как есть.
     // ponytail: поля открытые, не приватные — `Settings { .., ..Settings::default() }` снаружи крейта иначе не собрать
@@ -137,6 +139,7 @@ impl Default for Settings {
             last_search: None,
             knowledge_open_tickets: true,
             knowledge_git_push: true,
+            search_presets: Vec::new(),
             kept: BTreeMap::new(),
             unread: Unread::default(),
         }
@@ -215,6 +218,7 @@ fn stamp() -> String {
 enum Field<'a> {
     Plain(Value),
     Search(&'a crate::search::SearchFilter),
+    Presets(&'a [crate::conditions::Ready]),
 }
 
 impl Serialize for Field<'_> {
@@ -222,6 +226,7 @@ impl Serialize for Field<'_> {
         match self {
             Field::Plain(v) => v.serialize(s),
             Field::Search(f) => f.serialize(s),
+            Field::Presets(p) => p.serialize(s),
         }
     }
 }
@@ -293,6 +298,9 @@ pub fn settings_json(s: &Settings) -> String {
         .collect();
     fields.push((OURS[0], Field::Plain(Value::from(s.knowledge_open_tickets))));
     fields.push((OURS[1], Field::Plain(Value::from(s.knowledge_git_push))));
+    if !s.search_presets.is_empty() {
+        fields.push((OURS[2], Field::Presets(&s.search_presets)));
+    }
     fields.extend(
         s.kept
             .iter()
@@ -388,6 +396,8 @@ struct File {
     /// Свои поля: не bool (null, текст) — как нет поля, включено; файл из-за них не «испорчен» — C# их и не читает
     knowledge_open_tickets: Option<Value>,
     knowledge_git_push: Option<Value>,
+    /// Своё же: не массив — поисков нет, негодный элемент пропускается
+    search_presets: Option<Value>,
 }
 
 impl Default for File {
@@ -417,6 +427,7 @@ impl Default for File {
             last_search: None,
             knowledge_open_tickets: None,
             knowledge_git_push: None,
+            search_presets: None,
         }
     }
 }
@@ -513,6 +524,10 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         last_search: f.last_search,
         knowledge_open_tickets: f.knowledge_open_tickets.as_ref().and_then(Value::as_bool).unwrap_or(true),
         knowledge_git_push: f.knowledge_git_push.as_ref().and_then(Value::as_bool).unwrap_or(true),
+        search_presets: match f.search_presets {
+            Some(Value::Array(list)) => list.into_iter().filter_map(|p| serde_json::from_value(p).ok()).collect(),
+            _ => Vec::new(),
+        },
         kept,
         unread: Unread::default(),
     })

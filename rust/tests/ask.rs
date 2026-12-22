@@ -8,7 +8,7 @@ use chrono::{DateTime, Duration};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use ticketboard::export::ask::{MAX_TICKET_CHARS, Place, cut, file_in_base, request, whole};
+use ticketboard::export::ask::{MAX_TICKET_CHARS, Place, cut, file_in_base, places_in_base, request, whole};
 use ticketboard::export::files::{place_of, shard_of};
 use ticketboard::intraservice::{Date, Found};
 
@@ -329,6 +329,71 @@ fn an_unusable_base_path_is_unknown_not_missing() {
     assert_eq!(file_in_base(&bad, &row()), (OURS_IN_BASE.to_string(), Place::Unknown));
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// places_in_base (1.2.0, R12): колонка «База знаний» — по каждой строке то же, что `file_in_base`
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// Ответы по строкам разом — те, что названы, и те же, что у `file_in_base` по одной.
+fn assert_places(dir: &Path, rows: &[Found], expected: &[Place]) {
+    let one_by_one: Vec<Place> = rows.iter().map(|r| file_in_base(dir, r).1).collect();
+    assert_eq!(one_by_one, expected, "оракул: `file_in_base` по каждой строке");
+    assert_eq!(places_in_base(dir, rows), expected, "состояние в базе по строкам списка — как у `file_in_base`");
+}
+
+fn numbered(id: i32, name: &str) -> Found {
+    Found { id, name: name.into(), ..row() }
+}
+
+#[test]
+fn every_row_of_a_list_gets_the_state_of_its_own_file() {
+    let base = Tmp::new("many");
+    base.ours(OURS, CHANGED);
+    base.ours("2026-10/70115 — Устарела.md", "2026-10-01T09:00:00+03:00");
+    base.ours("2026-10/70116 — Старое название.md", CHANGED);
+    base.put("2026-10/70117 — Своя заметка.md", "заметка\n");
+    base.put("2026-10/70118 — Чужая на месте.md", "заметка\n");
+    base.ours("2026-10/70118 — Наша под прежним названием.md", CHANGED);
+    base.ours("2026-09/70119 — Без даты.md", CHANGED);
+    base.ours("2026-09/70120 — Не в том месяце.md", CHANGED);
+    base.ours("70121 — Плоская.md", CHANGED);
+    let september = Some(date("2026-09-14T11:02:00+03:00"));
+    base.ours("2026-09/70122 — Сентябрьская.md", CHANGED);
+    let rows = [
+        row(),
+        numbered(70115, "Устарела"),
+        numbered(70116, "Новое название"),
+        numbered(70117, "Своя заметка"),
+        numbered(70118, "Чужая на месте"),
+        Found { created: None, ..numbered(70119, "Без даты") },
+        numbered(70120, "Не в том месяце"),
+        numbered(70121, "Плоская"),
+        Found { created: september, ..numbered(70122, "Сентябрьская") },
+        numbered(70123, "Ещё не выгружена"),
+        Found { created: None, ..numbered(70124, "Нигде") },
+        row(),
+    ];
+    use Place::{Missing, Present, Stale};
+    let expected = [Present, Stale, Present, Missing, Present, Present, Missing, Present, Present, Missing, Missing, Present];
+    assert_places(base.path(), &rows, &expected);
+    assert!(places_in_base(base.path(), &[]).is_empty(), "строк нет — ответов нет");
+}
+
+#[test]
+fn a_base_never_exported_has_no_row_in_it() {
+    let rows = [row(), Found { created: None, ..numbered(70115, "Без даты") }];
+    let empty = Tmp::new("many-no-tickets");
+    assert_places(empty.path(), &rows, &[Place::Missing, Place::Missing]);
+    let gone = Tmp(empty.path().join("нет такой"));
+    assert_places(&gone.0, &rows, &[Place::Missing, Place::Missing]);
+}
+
+#[test]
+fn an_unusable_base_path_makes_every_row_unknown() {
+    let base = Tmp::new("many-unusable");
+    let bad = PathBuf::from(format!("{}\0x", base.path().display()));
+    assert_places(&bad, &[row(), numbered(70115, "Другая")], &[Place::Unknown, Place::Unknown]);
+}
+
 // =====================================================================================================================
 // Карточка Б2-5: папку не прочитать — «проверить не удалось»
 // =====================================================================================================================
@@ -423,5 +488,67 @@ mod unreadable {
     fn an_unreadable_folder_when_the_card_has_no_creation_date_is_unknown_too() {
         // без даты создания C# обходит все папки (`AllDirectories`): закрытая — тот же `Unknown`; путь — в «без даты»
         assert_eq!(answer("unreadable-nodate", "nodate"), ("tickets/без даты/70114 — Нет доступа к 1С.md".to_string(), Place::Unknown));
+    }
+
+    // ----- `places_in_base` (1.2.0, R12): те же закрытые папки, но для списка строк -----
+
+    const LIST_BASE: &str = "TB_UNREADABLE_LIST_BASE";
+
+    /// Строки: октябрьская (файл есть), сентябрьская (папка может быть закрыта), без даты.
+    fn list_rows() -> Vec<Found> {
+        let september = Some(date("2026-09-14T11:02:00+03:00"));
+        vec![row(), Found { id: 70115, created: september, ..row() }, Found { id: 70116, created: None, ..row() }]
+    }
+
+    fn list_answer(base: &Path) -> String {
+        let one: Vec<Place> = list_rows().iter().map(|r| file_in_base(base, r).1).collect();
+        format!("{one:?};{:?}", places_in_base(base, &list_rows()))
+    }
+
+    /// Не проверка: ответы от имени nobody для родительской проверки.
+    #[test]
+    fn helper_list() {
+        let Ok(base) = std::env::var(LIST_BASE) else { return };
+        println!("LIST {}", list_answer(Path::new(&base)));
+    }
+
+    /// Ответы по одной и разом при закрытой папке `closed` внутри базы.
+    fn list_with_closed(tag: &str, closed: &str) -> String {
+        let base = Tmp::new(tag);
+        base.ours(OURS, CHANGED);
+        fs::create_dir_all(base.path().join("tickets").join("2026-09")).unwrap();
+        let folder = base.path().join(closed);
+        set_mode(&folder, 0o000);
+        if effective_user_is_root() {
+            let out = Command::new("setpriv")
+                .args(["--reuid=65534", "--regid=65534", "--clear-groups"])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", "unreadable::helper_list", "--nocapture", "--test-threads=1"])
+                .env(LIST_BASE, base.path())
+                .output()
+                .expect("setpriv (util-linux) нужен, чтобы под root'ом читать папку от имени nobody");
+            let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+            set_mode(&folder, 0o755);
+            text.lines()
+                .find_map(|l| l.split_once("LIST ").map(|(_, a)| a.to_string()))
+                .unwrap_or_else(|| panic!("помощник не ответил:\n{text}"))
+        } else {
+            let got = list_answer(base.path());
+            set_mode(&folder, 0o755);
+            got
+        }
+    }
+
+    #[test]
+    fn an_unreadable_tickets_folder_makes_the_rows_unknown() {
+        let all = "[Unknown, Unknown, Unknown]";
+        assert_eq!(list_with_closed("list-tickets", "tickets"), format!("{all};{all}"), "по одной; разом");
+    }
+
+    #[test]
+    fn an_unreadable_month_hides_only_what_it_may_hold() {
+        // закрыт сентябрь: октябрьская читается, сентябрьская и без даты — «проверить не удалось»
+        let want = "[Present, Unknown, Unknown]";
+        assert_eq!(list_with_closed("list-month", "tickets/2026-09"), format!("{want};{want}"), "по одной; разом");
     }
 }
