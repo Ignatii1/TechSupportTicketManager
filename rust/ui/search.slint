@@ -1,0 +1,1745 @@
+// Окно «Поиск заявок» — «поиск как в почте» (1.2.0): строка с фишками условий, готовые поиски, таблица найденного с галочками
+// и отметкой «в базе», просмотр с вкладками, действия — внизу. Поля условий — в раскрытой панели «Условия». Правила — в
+// src/conditions.rs и src/search.rs, состояние — в src/app/finder.rs; здесь только вид и клавиши.
+
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { AttachmentData, CommentData, Kbd, Theme, Toggle } from "common.slint";
+
+// Строка найденного: номер, название, «сервис · тип · автор → исполнители», статус и его вид, когда изменена, что в базе.
+export struct FoundRow {
+    id: int,
+    number: string,
+    title: string,
+    meta: string,
+    status: string,
+    // вид статуса: 0 — открыта, 1 — ждёт, 2 — закрыта
+    kind: int,
+    changed: string,
+    // файл в базе знаний: 0 — ещё не знаем, 1 — свежий, 2 — устарел, 3 — нет, 4 — не проверить
+    base: int,
+    on-board: bool,
+    // отмечена галочкой (показанная строка — `selected` окна, это другое)
+    picked: bool,
+}
+
+// условие поиска, что задано: чем его убрать (`conditions::Key`) и подпись
+export struct ChipData {
+    key: string,
+    text: string,
+}
+
+// готовый поиск: свой — запомненный человеком (его можно забыть); active — условия сейчас ровно такие
+export struct ReadyData {
+    name: string,
+    own: bool,
+    active: bool,
+}
+
+// поле условия с подписью сверху
+component Labeled inherits VerticalLayout {
+    in property <string> label;
+    spacing: 4px;
+    alignment: start;
+    Text {
+        text: root.label;
+        font-size: 12px;
+        color: Theme.text-secondary;
+    }
+
+    @children
+}
+
+component Note inherits Text {
+    font-size: 12px;
+    color: Theme.text-tertiary;
+    wrap: word-wrap;
+}
+
+// фишка: условие (с ×) или готовый поиск
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <color> fg: Theme.text-primary;
+    in property <color> bg: transparent;
+    in property <color> stroke: transparent;
+    in property <bool> closable;
+    in property <bool> clickable: true;
+    in property <string> close-label;
+    callback clicked;
+    callback closed;
+    height: 28px;
+    width: line.preferred-width;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: root.stroke;
+    background: root.bg;
+    // подсветка под мышью — поверх любой заливки
+    Rectangle {
+        border-radius: 14px;
+        background: root.clickable && touch.has-hover ? Theme.subtle-fill : transparent;
+    }
+
+    touch := TouchArea {
+        enabled: root.clickable;
+        mouse-cursor: root.clickable ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    line := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: root.closable ? 4px : 12px;
+        spacing: 2px;
+        Text {
+            text: root.text;
+            font-size: 13px;
+            color: root.fg;
+            vertical-alignment: center;
+        }
+
+        if root.closable: Rectangle {
+            width: 22px;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: cross.has-hover ? Theme.subtle-fill : transparent;
+                Text {
+                    text: "×";
+                    font-size: 14px;
+                    color: root.fg;
+                }
+            }
+
+            cross := TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: root.close-label;
+                accessible-action-default => { root.closed(); }
+                clicked => { root.closed(); }
+            }
+        }
+    }
+}
+
+// галочка строки: свой рисунок — на тысячу строк `CheckBox` тяжёл, а место щелчка — вся ячейка
+component Tick inherits Rectangle {
+    in property <bool> checked;
+    in property <string> label;
+    callback toggled(bool);
+    width: 40px;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-label: root.label;
+    accessible-action-default => { root.toggled(false); }
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        border-width: root.checked ? 0px : 1px;
+        border-color: touch.has-hover ? Theme.text-secondary : Theme.text-tertiary;
+        background: root.checked ? Theme.accent : touch.has-hover ? Theme.subtle-fill : transparent;
+        if root.checked: Image {
+            source: @image-url("icons/check.svg");
+            colorize: Theme.on-accent;
+            width: 16px;
+            height: 16px;
+        }
+    }
+
+    touch := TouchArea {
+        property <bool> shift;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                self.shift = e.modifiers.shift;
+            }
+        }
+        clicked => { root.toggled(self.shift); }
+        // двойной щелчок по галочке — два щелчка, а не «открыть заявку»
+        double-clicked => { }
+    }
+}
+
+// вкладка просмотра
+component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: 32px;
+    width: label.preferred-width;
+    label := Text {
+        text: root.text;
+        font-size: 13px;
+        font-weight: root.active ? 600 : 400;
+        color: root.active ? Theme.text-primary : touch.has-hover ? Theme.text-primary : Theme.text-secondary;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+
+    Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        border-radius: 1px;
+        background: root.active ? Theme.accent : transparent;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// кнопка полосы действий: на тёмной полосе обычная `Button` нечитаема
+component BarButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> dark;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 32px;
+    width: label.preferred-width + 28px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: root.primary ? transparent : root.dark ? Theme.on-bar-stroke : Theme.divider;
+    background: root.primary ? (root.dark ? #4cc2ff : Theme.accent) : transparent;
+    opacity: root.enabled ? 1.0 : 0.4;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Rectangle {
+        border-radius: 4px;
+        background: touch.has-hover && root.enabled ? (root.dark ? #ffffff26 : Theme.subtle-fill) : transparent;
+    }
+
+    label := Text {
+        text: root.text;
+        font-size: 13px;
+        color: root.primary ? (root.dark ? #000000 : Theme.on-accent) : root.dark ? #ffffff : Theme.text-primary;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// надпись-ссылка
+component Link inherits Text {
+    in property <bool> enabled: true;
+    callback clicked;
+    font-size: 12px;
+    color: touch.has-hover ? Theme.accent-text : Theme.accent;
+    vertical-alignment: center;
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.text;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}
+
+// Поиск в Интрасервисе. Enter в любом поле — «Найти», Esc — закрыть раскрытую панель, а нет её — спрятать окно (условия и
+// список живут, пока жива программа).
+export component SearchWindow inherits Window {
+    title: "Поиск заявок";
+    icon: @image-url("app.png");
+    preferred-width: 1240px;
+    preferred-height: 800px;
+    min-width: 900px;
+    min-height: 560px;
+    // окно снова показано — +1: нарисовать целиком (как у MainWindow, tests/shown_again.rs)
+    in-out property <int> repaint-epoch;
+    background: root.repaint-epoch < 0 ? transparent : Theme.window;
+
+    // ---------- условия: правит человек (строка и панель «Условия»), читает app/finder.rs при «Найти» ----------
+    in-out property <string> words;
+    in-out property <bool> mine;
+    in-out property <string> executor;
+    in-out property <string> creator;
+    in-out property <bool> observer-mine;
+    in-out property <string> observer;
+    // 0 — любой, 1 — закрытые, 2 — открытые, дальше — каждый статус сервера
+    in-out property <int> status-index;
+    in-out property <string> created-from;
+    in-out property <string> created-to;
+    in-out property <string> changed-from;
+    in-out property <string> changed-to;
+    in-out property <string> closed-from;
+    in-out property <string> closed-to;
+    in-out property <bool> archived: true;
+    // справочники (3.3): списки выбора — подписи, выбор — номер строки; 0 — «любой» / «нет»
+    in property <[string]> status-choices: ["Любой", "Закрытые", "Открытые"];
+    in property <[string]> service-choices: ["— любой —"];
+    in-out property <int> service-index;
+    // «часть названия» над списком сервисов (0.26-2): текст и ввод в него (не `edited`: поиск он не устаревает)
+    in-out property <string> service-search;
+    callback service-search-edited(string);
+    in-out property <bool> with-children: true;
+    in property <[string]> type-choices: ["— любой —"];
+    in-out property <int> type-index;
+    in property <[string]> filter-choices: ["— нет —"];
+    in-out property <int> filter-index;
+    // под полем сервиса — какой это список или почему пуст; над условиями — какие справочники не загрузились
+    in property <string> service-note;
+    in property <string> reference-notes;
+    // условия поменялись — список на экране ещё по прежним
+    callback edited();
+    callback search();
+    callback clear();
+
+    // фишки заданных условий; × — убрать условие
+    in property <[ChipData]> chips;
+    callback drop-chip(string);
+    // готовые поиски: щелчок — сразу поиск; свой, что сейчас на экране, можно забыть; «Запомнить» — под своим именем
+    in property <[ReadyData]> ready;
+    callback run-ready(int);
+    callback forget-ready(int);
+    in property <bool> can-save-ready;
+    in property <bool> can-forget-ready;
+    in property <string> suggested-name;
+    callback save-ready(string);
+    // порядок списка: 0 — изменённые, 1 — новые, 2 — старые
+    in-out property <int> sort-index;
+    callback sort-changed();
+
+    // ---------- найденное ----------
+    in property <[FoundRow]> rows;
+    // строка в просмотре
+    in property <int> selected: -1;
+    // сколько отмечено галочками; на что действуют кнопки внизу («Выбрано: 3», «#702185», пусто)
+    in property <int> ticked;
+    in property <string> picked-label;
+    in property <string> message;
+    in property <string> notes;
+    in property <string> warning;
+    in property <bool> stale;
+    in property <bool> busy;
+    in property <bool> has-more;
+    // доска своя — можно «На доску»
+    in property <bool> writable;
+    callback more();
+    callback select(int);
+    // щелчок по строке — показать её; Ctrl — добавить или убрать галочку, Shift — отметить подряд
+    callback pick(int, bool, bool);
+    // галочка строки (Shift — подряд от прежней), все строки разом, снять все
+    callback toggle(int, bool);
+    callback toggle-all();
+    callback untick();
+    callback open(int);
+    // клавиша списка: "down", "up", "home", "end", "all", "space"; с Shift ли
+    callback list-key(string, bool);
+    // высота строки списка — одна для всех (названия и сведения обрезаются): высота слоя с повторителем из слоя не читается, а
+    // ScrollView нужна высота всех строк. ponytail: значение проверяет tests/repaint.rs (на иных масштабах Slint оставляет
+    // линию на границе перерисованной строки) — менять только вместе с ним
+    property <length> row-height: 52px;
+    // положение списка (ScrollView) — клавиши подводят его к текущей строке; проверки читают его (`tests/finder_rows.rs`)
+    in-out property <length> list-viewport-y <=> list-scroll.content-y;
+    out property <length> list-viewport-height <=> list-scroll.content-height;
+    out property <length> list-visible-height <=> list-scroll.visible-height;
+    out property <length> list-top: list-scroll.absolute-position.y;
+    out property <length> list-left: list-scroll.absolute-position.x;
+
+    // ---------- просмотр ----------
+    in property <string> preview-title;
+    in property <string> preview-meta;
+    // 0 — переписка, 1 — как увидит агент, 2 — вложения
+    in-out property <int> preview-tab;
+    in property <string> preview-description;
+    in property <[CommentData]> preview-comments;
+    // текст заявки, как он ляжет в базу и уйдёт агенту
+    in property <string> preview-text;
+    in property <bool> preview-busy;
+    // не прочиталась: preview-text — почему
+    in property <bool> preview-failed;
+    in property <[AttachmentData]> preview-files;
+    callback open-file(int);
+    callback save-file(int);
+    // показанная уже на доске — «Открыть на доске» вместо «На доску»
+    in property <bool> preview-on-board;
+    callback open-on-board();
+    callback add(int);
+    in property <bool> can-ask;
+    callback ask-base();
+
+    // ---------- действия над отмеченными (нет галочек — над показанной) ----------
+    in property <bool> can-copy;
+    in property <bool> can-export;
+    in property <bool> can-add;
+    in property <bool> working;
+    callback copy();
+    callback export-selected();
+    callback add-picked();
+    callback stop();
+    // ход и итог «Копировать», выгрузки, «На доску»
+    in property <string> work-message;
+    callback dismiss-work();
+
+    // ---------- «Всё найденное — в базу знаний» ----------
+    // папка базы: выбранная запоминается сразу, в неё пишет и автообновление
+    in-out property <string> folder;
+    callback open-folder();
+    callback choose-folder();
+    in-out property <string> limit: "500";
+    in property <string> found-label: "Выгрузить найденные";
+    in property <bool> can-export-found;
+    callback limit-edited(string);
+    callback export-found();
+    // вопрос перед большой выгрузкой (`AskWindow`: «Выгрузить» / «Отмена», Esc — «Отмена»)
+    in property <bool> asking;
+    in property <string> ask-title;
+    in property <string> ask-text;
+    callback ask-yes();
+    callback ask-no();
+
+    // состояние базы — строка последнего захода автообновления; точка: 0 — серая (сама не обновляется), 1 — в порядке, 2 — беда
+    in property <string> base-line;
+    in property <int> base-state;
+
+    // раскрыто поверх окна: панель условий, панель «Всё найденное», поле имени для «Запомнить»
+    in-out property <bool> form-open;
+    in-out property <bool> found-open;
+    in-out property <bool> naming;
+    // «Выгрузить найденные» отказано (папка, предел): причина — в самой панели
+    property <bool> found-refused;
+
+    callback cancel();
+    // Ctrl+русская буква сочетания — подать её латиницей (keys.rs); true — подали
+    callback latin-key(string) -> bool;
+    // поток прислал ответ — забрать (app/finder.rs)
+    callback deliver();
+    public function focus-words() {
+        words-box.focus();
+        words-box.select-all();
+    }
+
+    // узкое окно: колонка «Изменена» уходит (дата — в просмотре), статус уже — место названию заявки
+    // (не привязкой: ширина окна в раскладке, от которой зависит она сама, — кольцо)
+    property <bool> narrow;
+    changed width => { root.narrow = root.width < 1080px; }
+    property <length> status-width: root.narrow ? 104px : 124px;
+
+    function find() {
+        root.form-open = false;
+        root.search();
+    }
+
+    function dark-bar() -> bool {
+        return root.ticked > 0;
+    }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            // Ctrl+V, C, X, A, Z, Y на русской раскладке — та же клавиша латиницей (keys.rs): Slint узнаёт их по букве
+            if event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && root.latin-key(event.text) {
+                return accept;
+            }
+            // вопрос поверх окна — как окно поверх (`AskWindow`): Esc — «Отмена» (окно не закрывается), Enter — «Выгрузить»;
+            // Ctrl+A и Ctrl+C — тексту вопроса; остальное под вопрос не доходит
+            if root.asking {
+                if event.text == Key.Escape {
+                    root.ask-no();
+                } else if event.text == Key.Return {
+                    root.ask-yes();
+                } else if event.modifiers.control && (event.text == "a" || event.text == "c") {
+                    return reject;
+                }
+                return accept;
+            }
+            // Esc — сначала то, что раскрыто поверх
+            if event.text == Key.Escape {
+                if root.naming || root.form-open || root.found-open {
+                    root.naming = false;
+                    root.form-open = false;
+                    root.found-open = false;
+                    words-box.focus();
+                } else {
+                    root.cancel();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // ---------- шапка: название и состояние базы ----------
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 16px;
+                padding-bottom: 12px;
+                spacing: 8px;
+                Text {
+                    text: "Поиск заявок";
+                    font-size: 20px;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                if root.base-line != "": Rectangle {
+                    width: 8px;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: root.base-state == 2 ? Theme.caution-fg : root.base-state == 1 ? Theme.success-fg : Theme.text-tertiary;
+                    }
+                }
+
+                Text {
+                    text: root.base-line;
+                    font-size: 12px;
+                    color: root.base-state == 2 ? Theme.caution-fg : Theme.text-secondary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            // ---------- строка поиска ----------
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 8px;
+                height: 44px;
+                line-box := Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.layer;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: words-box.has-focus ? Theme.accent : Theme.divider;
+                    clip: true;
+                    // щелчок мимо текста — всё равно в строку
+                    TouchArea {
+                        mouse-cursor: text;
+                        clicked => { words-box.focus(); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("icons/search.svg");
+                                colorize: Theme.text-tertiary;
+                                width: 18px;
+                                height: 18px;
+                            }
+                        }
+
+                        // фишки: не больше, чем оставит строке место под слова; не влезли — «…» открывает «Условия»
+                        chips-place := Rectangle {
+                            min-width: 0px;
+                            preferred-width: chips-row.preferred-width;
+                            horizontal-stretch: 0;
+                            clip: true;
+                            chips-row := HorizontalLayout {
+                                x: 0;
+                                width: self.preferred-width;
+                                alignment: start;
+                                spacing: 6px;
+                                for chip in root.chips: VerticalLayout {
+                                    alignment: center;
+                                    Pill {
+                                        text: chip.text;
+                                        fg: Theme.accent-text;
+                                        bg: Theme.accent-fill;
+                                        closable: true;
+                                        close-label: "Убрать: " + chip.text;
+                                        clicked => { root.form-open = true; }
+                                        closed => { root.drop-chip(chip.key); }
+                                    }
+                                }
+                            }
+
+                            if chips-row.preferred-width > parent.width + 1px: Rectangle {
+                                x: parent.width - self.width;
+                                width: 40px;
+                                background: Theme.layer;
+                                Pill {
+                                    x: 6px;
+                                    text: "…";
+                                    fg: Theme.accent-text;
+                                    bg: Theme.accent-fill;
+                                    clicked => { root.form-open = true; }
+                                }
+                            }
+                        }
+
+                        // поле слов: своё, без рамки `LineEdit`; длинный текст едет за курсором (как в `LineEditBase` Slint)
+                        words-place := Rectangle {
+                            // не меньше стольких под слова — уступают фишки
+                            horizontal-stretch: 1;
+                            min-width: 220px;
+                            preferred-width: 220px;
+                            clip: true;
+                            if words-box.text == "" && words-box.preedit-text == "": Text {
+                                x: 0;
+                                width: 100%;
+                                text: root.chips.length > 0 ? "слова, номер или ещё условие" : "слова, номер или условие: исп: я  статус: закрытые  сервис: Печать  с: 01.11.2026";
+                                font-size: 14px;
+                                color: Theme.text-tertiary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            words-box := TextInput {
+                                property <length> shift;
+                                x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.shift));
+                                width: max(parent.width - self.text-cursor-width, self.preferred-width);
+                                height: 100%;
+                                text <=> root.words;
+                                single-line: true;
+                                font-size: 14px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                                accessible-role: text-input;
+                                accessible-label: "Слова, номер или условие";
+                                edited => { root.edited(); }
+                                accepted => { root.find(); }
+                                key-pressed(event) => {
+                                    // Backspace в пустой строке убирает последнюю фишку (удержание — нет: стёрло бы все)
+                                    if event.text == Key.Backspace && self.text == "" && !event.repeat && root.chips.length > 0 {
+                                        root.drop-chip(root.chips[root.chips.length - 1].key);
+                                        return accept;
+                                    }
+                                    // ↓ — в список
+                                    if event.text == Key.DownArrow && root.rows.length > 0 {
+                                        list-keys.focus();
+                                        root.list-key("down", false);
+                                        return accept;
+                                    }
+                                    reject
+                                }
+                                cursor-position-changed(at) => {
+                                    if at.x + self.shift < 24px {
+                                        self.shift = 24px - at.x;
+                                    } else if at.x + self.shift > parent.width - 24px - self.text-cursor-width {
+                                        self.shift = parent.width - at.x - 24px - self.text-cursor-width;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Button {
+                    text: "Условия ▾";
+                    checkable: true;
+                    checked <=> root.form-open;
+                }
+
+                Button {
+                    text: "Найти";
+                    primary: true;
+                    clicked => { root.find(); }
+                }
+            }
+
+            // ---------- готовые поиски ----------
+            FlexboxLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 10px;
+                spacing-horizontal: 8px;
+                spacing-vertical: 6px;
+                for r[i] in root.ready: Pill {
+                    text: r.name;
+                    fg: r.active ? Theme.on-accent : Theme.text-primary;
+                    bg: r.active ? Theme.accent : Theme.layer;
+                    stroke: r.active ? transparent : Theme.divider;
+                    // × — только у своего и только у того, что на экране: щелчок мимо не забудет поиск
+                    closable: r.own && r.active && root.can-forget-ready;
+                    close-label: "Забыть поиск «" + r.name + "»";
+                    clicked => { root.run-ready(i); }
+                    closed => { root.forget-ready(i); }
+                }
+
+                if root.can-save-ready && !root.naming: Pill {
+                    text: "+ Запомнить этот поиск";
+                    fg: Theme.accent;
+                    clicked => { root.naming = true; }
+                }
+
+                if root.naming: HorizontalLayout {
+                    spacing: 6px;
+                    LineEdit {
+                        width: 280px;
+                        height: 28px;
+                        text: root.suggested-name;
+                        placeholder-text: "Название поиска";
+                        init => {
+                            self.focus();
+                            self.select-all();
+                        }
+                        accepted(name) => {
+                            root.naming = false;
+                            root.save-ready(name);
+                            words-box.focus();
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Note { text: "Enter — запомнить, Esc — нет"; }
+                    }
+                }
+            }
+
+            // ---------- найденное и просмотр ----------
+            HorizontalLayout {
+                vertical-stretch: 1;
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 12px;
+                spacing: 12px;
+                Rectangle {
+                    // список шире просмотра (58 : 42): в нём таблица
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 58;
+                    background: Theme.layer;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.card-stroke;
+                    clip: true;
+                    VerticalLayout {
+                        padding: 1px;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 12px;
+                            padding-top: 10px;
+                            padding-bottom: 8px;
+                            spacing: 8px;
+                            TextInput {
+                                text: root.busy ? "Ищу…" : root.message;
+                                read-only: true;
+                                single-line: false;
+                                wrap: word-wrap;
+                                font-size: 14px;
+                                font-weight: 600;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+
+                            if root.has-more: Button {
+                                text: "Показать ещё";
+                                enabled: !root.busy;
+                                clicked => { root.more(); }
+                            }
+
+                            ComboBox {
+                                width: 190px;
+                                model: ["Сначала изменённые", "Сначала новые", "Сначала старые"];
+                                current-index <=> root.sort-index;
+                                selected => { root.sort-changed(); }
+                            }
+                        }
+
+                        if root.notes != "" || root.warning != "" || root.stale: VerticalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-bottom: 8px;
+                            spacing: 4px;
+                            if root.stale: Text {
+                                text: "Условия изменены — Enter или «Найти»: список ещё по прежним";
+                                font-size: 12px;
+                                color: Theme.caution-fg;
+                                wrap: word-wrap;
+                            }
+
+                            if root.warning != "": Text {
+                                text: root.warning;
+                                font-size: 12px;
+                                color: Theme.caution-fg;
+                                wrap: word-wrap;
+                            }
+
+                            if root.notes != "": Text {
+                                text: root.notes;
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        // шапка таблицы
+                        if root.rows.length > 0: Rectangle {
+                            height: 32px;
+                            HorizontalLayout {
+                                padding-right: 12px;
+                                Tick {
+                                    checked: root.ticked > 0 && root.ticked == root.rows.length;
+                                    label: "Отметить все";
+                                    toggled => { root.toggle-all(); }
+                                }
+
+                                Text { text: "Номер"; width: 76px; font-size: 12px; color: Theme.text-tertiary; vertical-alignment: center; }
+                                Text { text: "Тема"; horizontal-stretch: 1; font-size: 12px; color: Theme.text-tertiary; vertical-alignment: center; overflow: elide; }
+                                Text { text: "Статус"; width: root.status-width; font-size: 12px; color: Theme.text-tertiary; vertical-alignment: center; }
+                                if !root.narrow: Text { text: "Изменена"; width: 84px; font-size: 12px; color: Theme.text-tertiary; vertical-alignment: center; }
+                                Text { text: "База знаний"; width: 88px; font-size: 12px; color: Theme.text-tertiary; vertical-alignment: center; }
+                            }
+
+                            Rectangle {
+                                y: parent.height - 1px;
+                                height: 1px;
+                                background: Theme.divider;
+                            }
+                        }
+
+                        // клавиши списка: фокус даёт щелчок по строке или ↓ из строки поиска; в полях клавиши — полей
+                        list-keys := FocusScope {
+                            vertical-stretch: 1;
+                            min-height: 104px;
+                            key-pressed(event) => {
+                                if event.modifiers.control && (event.text == "a" || event.text == "A") {
+                                    root.list-key("all", false);
+                                } else if event.text == Key.DownArrow {
+                                    root.list-key("down", event.modifiers.shift);
+                                } else if event.text == Key.UpArrow {
+                                    root.list-key("up", event.modifiers.shift);
+                                } else if event.text == Key.Home {
+                                    root.list-key("home", event.modifiers.shift);
+                                } else if event.text == Key.End {
+                                    root.list-key("end", event.modifiers.shift);
+                                } else if event.text == " " {
+                                    root.list-key("space", false);
+                                } else {
+                                    return reject;
+                                }
+                                accept
+                            }
+
+                            list-scroll := ScrollView {
+                                content-width: self.visible-width;
+                                // высота содержимого — все строки: обёртка ниже прячет её от ScrollView
+                                content-height: root.rows.length * root.row-height;
+                                // ponytail: строки правятся на месте (одна модель на список); без этой обёртки Slint 1.18 на
+                                // дробном масштабе (1.25, 1.5) оставлял на границе перерисованной строки старую линию в пиксель
+                                // (tests/repaint.rs). Почему обёртка помогает — не разобрано, найдено опытом
+                                Rectangle {
+                                    VerticalLayout {
+                                        alignment: start;
+                                        for row[i] in root.rows: Rectangle {
+                                            height: root.row-height;
+                                            background: i == root.selected ? Theme.accent-fill : touch.has-hover ? Theme.subtle-fill : transparent;
+                                            // показанная — ещё и полоской слева: заливки мало, когда рядом отмеченные
+                                            Rectangle {
+                                                x: 0;
+                                                width: 3px;
+                                                background: i == root.selected ? Theme.accent : transparent;
+                                            }
+
+                                            touch := TouchArea {
+                                                pointer-event(e) => {
+                                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                                        list-keys.focus();
+                                                    }
+                                                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                                                        root.pick(i, e.modifiers.control, e.modifiers.shift);
+                                                    }
+                                                }
+                                                // двойной щелчок по строке (не по галочке) — заявка в браузере
+                                                double-clicked => { root.open(i); }
+                                            }
+
+                                            HorizontalLayout {
+                                                padding-right: 12px;
+                                                Tick {
+                                                    checked: row.picked;
+                                                    label: "Отметить " + row.number;
+                                                    toggled(shift) => {
+                                                        list-keys.focus();
+                                                        root.toggle(i, shift);
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: row.number;
+                                                    width: 76px;
+                                                    font-size: 13px;
+                                                    color: Theme.accent;
+                                                    vertical-alignment: center;
+                                                }
+
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    spacing: 2px;
+                                                    horizontal-stretch: 1;
+                                                    padding-right: 12px;
+                                                    Text {
+                                                        text: row.title;
+                                                        font-size: 14px;
+                                                        color: Theme.text-primary;
+                                                        overflow: elide;
+                                                    }
+
+                                                    Text {
+                                                        text: row.on-board ? (row.meta == "" ? "на доске" : "на доске · " + row.meta) : row.meta;
+                                                        font-size: 12px;
+                                                        color: Theme.text-secondary;
+                                                        overflow: elide;
+                                                    }
+                                                }
+
+                                                VerticalLayout {
+                                                    width: root.status-width;
+                                                    alignment: center;
+                                                    HorizontalLayout {
+                                                        alignment: start;
+                                                        Rectangle {
+                                                            height: 20px;
+                                                            width: min(status-text.preferred-width + 14px, root.status-width - 8px);
+                                                            border-radius: 4px;
+                                                            background: row.kind == 0 ? Theme.accent-fill : row.kind == 1 ? Theme.caution-bg : Theme.neutral-bg;
+                                                            status-text := Text {
+                                                                x: 7px;
+                                                                width: parent.width - 14px;
+                                                                text: row.status;
+                                                                font-size: 12px;
+                                                                color: row.kind == 0 ? Theme.accent-text : row.kind == 1 ? Theme.caution-fg : Theme.text-secondary;
+                                                                vertical-alignment: center;
+                                                                overflow: elide;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                if !root.narrow: Text {
+                                                    text: row.changed;
+                                                    width: 84px;
+                                                    font-size: 12px;
+                                                    color: Theme.text-secondary;
+                                                    vertical-alignment: center;
+                                                }
+
+                                                Text {
+                                                    text: row.base == 1 ? "● свежая" : row.base == 2 ? "◐ устарела" : row.base == 3 ? "— нет" : row.base == 4 ? "? не проверить" : "";
+                                                    width: 88px;
+                                                    font-size: 12px;
+                                                    color: row.base == 1 ? Theme.success-fg : row.base == 2 ? Theme.caution-fg : Theme.text-tertiary;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                y: parent.height - 1px;
+                                                height: 1px;
+                                                background: Theme.card-stroke;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // пусто: что делать дальше
+                            if root.rows.length == 0 && !root.busy: VerticalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                padding: 24px;
+                                Text {
+                                    text: "Готовый поиск — щелчком выше, свой — словами или условиями в строке";
+                                    font-size: 13px;
+                                    color: Theme.text-tertiary;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- просмотр ----------
+                Rectangle {
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 42;
+                    background: Theme.layer;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.card-stroke;
+                    clip: true;
+                    if root.preview-title == "": VerticalLayout {
+                        alignment: center;
+                        padding: 24px;
+                        Text {
+                            text: "Выберите заявку в списке — здесь будут её переписка, вложения и текст для агента";
+                            font-size: 13px;
+                            color: Theme.text-tertiary;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if root.preview-title != "": VerticalLayout {
+                        padding: 16px;
+                        padding-bottom: 12px;
+                        spacing: 6px;
+                        TextInput {
+                            text: root.preview-title;
+                            read-only: true;
+                            single-line: false;
+                            wrap: word-wrap;
+                            font-size: 16px;
+                            font-weight: 600;
+                            color: Theme.text-primary;
+                        }
+
+                        Text {
+                            text: root.preview-meta;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle {
+                            height: 33px;
+                            Rectangle {
+                                y: 32px;
+                                height: 1px;
+                                background: Theme.divider;
+                            }
+
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 20px;
+                                Tab {
+                                    text: "Переписка";
+                                    active: root.preview-tab == 0;
+                                    clicked => { root.preview-tab = 0; }
+                                }
+
+                                Tab {
+                                    text: "Как увидит агент";
+                                    active: root.preview-tab == 1;
+                                    clicked => { root.preview-tab = 1; }
+                                }
+
+                                Tab {
+                                    text: root.preview-files.length > 0 ? "Вложения (" + root.preview-files.length + ")" : "Вложения";
+                                    active: root.preview-tab == 2;
+                                    clicked => { root.preview-tab = 2; }
+                                }
+                            }
+                        }
+
+                        if root.preview-busy || root.preview-failed: VerticalLayout {
+                            vertical-stretch: 1;
+                            alignment: start;
+                            padding-top: 6px;
+                            TextInput {
+                                text: root.preview-busy ? "Читаю заявку…" : root.preview-text;
+                                read-only: true;
+                                single-line: false;
+                                wrap: word-wrap;
+                                font-size: 13px;
+                                color: root.preview-busy ? Theme.text-tertiary : Theme.critical-fg;
+                            }
+                        }
+
+                        if !root.preview-busy && !root.preview-failed && root.preview-tab == 0: ScrollView {
+                            vertical-stretch: 1;
+                            content-width: self.visible-width;
+                            VerticalLayout {
+                                alignment: start;
+                                padding-top: 6px;
+                                padding-right: 12px;
+                                spacing: 10px;
+                                if root.preview-description != "": TextInput {
+                                    text: root.preview-description;
+                                    read-only: true;
+                                    single-line: false;
+                                    wrap: word-wrap;
+                                    font-size: 13px;
+                                    color: Theme.text-primary;
+                                }
+
+                                for c in root.preview-comments: Rectangle {
+                                    border-radius: 6px;
+                                    background: c.internal ? Theme.subtle-fill : transparent;
+                                    VerticalLayout {
+                                        padding: c.internal ? 8px : 0px;
+                                        spacing: 2px;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            alignment: start;
+                                            Text { text: c.author; font-size: 12px; font-weight: 600; color: Theme.text-primary; vertical-alignment: center; }
+                                            Text { text: c.when; font-size: 12px; color: Theme.text-tertiary; vertical-alignment: center; }
+                                            if c.internal: Text { text: "внутренний"; font-size: 12px; color: Theme.text-tertiary; vertical-alignment: center; }
+                                            if c.status != "": Text { text: "→ " + c.status; font-size: 12px; color: Theme.accent; vertical-alignment: center; }
+                                        }
+
+                                        if c.text != "": TextInput {
+                                            text: c.text;
+                                            read-only: true;
+                                            single-line: false;
+                                            wrap: word-wrap;
+                                            font-size: 13px;
+                                            color: Theme.text-primary;
+                                        }
+                                    }
+                                }
+
+                                if root.preview-comments.length == 0: Note { text: "Переписки нет"; }
+                            }
+                        }
+
+                        if !root.preview-busy && !root.preview-failed && root.preview-tab == 1: ScrollView {
+                            vertical-stretch: 1;
+                            content-width: self.visible-width;
+                            VerticalLayout {
+                                alignment: start;
+                                padding-top: 6px;
+                                padding-right: 12px;
+                                spacing: 10px;
+                                Note { text: "Файл этой заявки в базе знаний; пароли скрыты, телефонов и почты людей нет"; }
+                                TextInput {
+                                    text: root.preview-text;
+                                    read-only: true;
+                                    single-line: false;
+                                    wrap: word-wrap;
+                                    font-size: 13px;
+                                    color: Theme.text-primary;
+                                }
+                            }
+                        }
+
+                        if !root.preview-busy && !root.preview-failed && root.preview-tab == 2: ScrollView {
+                            vertical-stretch: 1;
+                            content-width: self.visible-width;
+                            VerticalLayout {
+                                alignment: start;
+                                padding-top: 6px;
+                                padding-right: 12px;
+                                spacing: 10px;
+                                if root.preview-files.length == 0: Note { text: "Вложений нет"; }
+                                for a[i] in root.preview-files: VerticalLayout {
+                                    spacing: 2px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text {
+                                            text: a.name;
+                                            font-size: 13px;
+                                            color: Theme.text-primary;
+                                            wrap: word-wrap;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                        }
+
+                                        Text {
+                                            text: a.size;
+                                            font-size: 12px;
+                                            color: Theme.text-tertiary;
+                                            vertical-alignment: center;
+                                        }
+
+                                        Toggle {
+                                            text: "Открыть";
+                                            clicked => { root.open-file(i); }
+                                        }
+
+                                        Toggle {
+                                            text: "Сохранить…";
+                                            clicked => { root.save-file(i); }
+                                        }
+                                    }
+
+                                    if a.status != "": Text {
+                                        text: a.status;
+                                        font-size: 12px;
+                                        color: Theme.text-secondary;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            padding-top: 4px;
+                            if root.writable && !root.preview-on-board: Button {
+                                text: "+ На доску";
+                                clicked => { root.add(root.selected); }
+                            }
+
+                            if root.preview-on-board: Button {
+                                text: "Открыть на доске";
+                                clicked => { root.open-on-board(); }
+                            }
+
+                            Button {
+                                text: "Спросить базу знаний";
+                                enabled: root.can-ask;
+                                clicked => { root.ask-base(); }
+                            }
+
+                            Button {
+                                text: root.narrow ? "↗" : "Интрасервис ↗";
+                                clicked => { root.open(root.selected); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------- ход и итог работы ----------
+            if root.work-message != "": VerticalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 10px;
+                Rectangle {
+                    background: Theme.layer;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.card-stroke;
+                    HorizontalLayout {
+                        padding: 8px;
+                        padding-left: 16px;
+                        spacing: 8px;
+                        // выделяется — ошибку можно скопировать
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            TextInput {
+                                text: root.work-message;
+                                read-only: true;
+                                single-line: false;
+                                wrap: word-wrap;
+                                font-size: 12px;
+                                color: Theme.text-primary;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: root.working ? "Остановить" : "Убрать";
+                                clicked => {
+                                    if root.working {
+                                        root.stop();
+                                    } else {
+                                        root.dismiss-work();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------- действия ----------
+            VerticalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 10px;
+                Rectangle {
+                    height: 48px;
+                    border-radius: 8px;
+                    background: root.dark-bar() ? Theme.bar : Theme.layer;
+                    border-width: root.dark-bar() ? 0px : 1px;
+                    border-color: Theme.card-stroke;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 8px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 8px;
+                        Text {
+                            text: root.picked-label == "" ? "Отметьте заявки галочками или откройте одну" : root.picked-label;
+                            font-size: 13px;
+                            font-weight: root.picked-label == "" ? 400 : 600;
+                            color: root.dark-bar() ? #ffffff : root.picked-label == "" ? Theme.text-tertiary : Theme.text-primary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            min-width: 90px;
+                        }
+
+                        BarButton {
+                            text: "В базу знаний";
+                            dark: root.dark-bar();
+                            primary: root.can-export;
+                            enabled: root.can-export;
+                            clicked => { root.export-selected(); }
+                        }
+
+                        if root.writable: BarButton {
+                            text: "На доску";
+                            dark: root.dark-bar();
+                            enabled: root.can-add;
+                            clicked => { root.add-picked(); }
+                        }
+
+                        BarButton {
+                            text: "Копировать для агента";
+                            dark: root.dark-bar();
+                            enabled: root.can-copy;
+                            clicked => { root.copy(); }
+                        }
+
+                        if root.ticked > 0: BarButton {
+                            text: "Снять выбор";
+                            dark: true;
+                            clicked => { root.untick(); }
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        BarButton {
+                            text: "Всё найденное…";
+                            dark: root.dark-bar();
+                            enabled: root.can-export-found;
+                            clicked => {
+                                root.found-refused = false;
+                                root.found-open = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------- подвал ----------
+            HorizontalLayout {
+                height: 38px;
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 9px;
+                padding-bottom: 9px;
+                spacing: 6px;
+                Kbd { text: "Enter"; }
+                Note { text: "найти"; vertical-alignment: center; wrap: no-wrap; }
+                Kbd { text: "Пробел"; }
+                Note { text: "отметить"; vertical-alignment: center; wrap: no-wrap; }
+                Kbd { text: "Esc"; }
+                Note { text: root.working ? "закрыть (работа продолжится)" : "закрыть"; vertical-alignment: center; wrap: no-wrap; }
+                Text {
+                    text: "База: " + root.folder;
+                    horizontal-stretch: 1;
+                    horizontal-alignment: right;
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Link {
+                    text: "Открыть";
+                    clicked => { root.open-folder(); }
+                }
+
+                Link {
+                    text: "Сменить…";
+                    clicked => { root.choose-folder(); }
+                }
+            }
+        }
+
+        // ---------- панель «Условия» ----------
+        if root.form-open: TouchArea {
+            // щелчок мимо панели закрывает её и дальше не идёт
+            clicked => { root.form-open = false; }
+        }
+
+        if root.form-open: Rectangle {
+            x: 20px;
+            y: line-box.absolute-position.y + line-box.height + 6px;
+            width: min(940px, parent.width - 40px);
+            height: min(form.preferred-height + form-foot.height + 2px, parent.height - self.y - 16px);
+            background: Theme.layer;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.divider;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000033;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 1px;
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+                    content-height: form.preferred-height;
+                    form := VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+                        alignment: start;
+                        if root.reference-notes != "": Text {
+                            text: root.reference-notes;
+                            font-size: 12px;
+                            color: Theme.caution-fg;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 24px;
+                            // кто
+                            VerticalLayout {
+                                spacing: 14px;
+                                alignment: start;
+                                // три колонки поровну
+                                min-width: 0px;
+                                preferred-width: 0px;
+                                horizontal-stretch: 1;
+                                Labeled {
+                                    label: "Исполнитель";
+                                    CheckBox {
+                                        text: "Я";
+                                        checked <=> root.mine;
+                                        toggled => { root.edited(); }
+                                    }
+
+                                    LineEdit {
+                                        text <=> root.executor;
+                                        placeholder-text: "и (или) часть фамилии";
+                                        edited => { root.edited(); }
+                                        accepted => { root.find(); }
+                                    }
+                                }
+
+                                Labeled {
+                                    label: "Заявитель";
+                                    LineEdit {
+                                        text <=> root.creator;
+                                        placeholder-text: "Часть фамилии";
+                                        edited => { root.edited(); }
+                                        accepted => { root.find(); }
+                                    }
+                                }
+
+                                Labeled {
+                                    label: "Наблюдатель";
+                                    CheckBox {
+                                        text: "Я";
+                                        checked <=> root.observer-mine;
+                                        // у исполнителя «Я» стоит по умолчанию, а условия — по «И»: «Я» у наблюдателя его снимает
+                                        // (`OnObserverMineChanged`; только рукой — код заполняет поля, не щёлкая)
+                                        toggled => {
+                                            if self.checked { root.mine = false; }
+                                            root.edited();
+                                        }
+                                    }
+
+                                    LineEdit {
+                                        text <=> root.observer;
+                                        placeholder-text: "и (или) часть фамилии";
+                                        edited => { root.edited(); }
+                                        accepted => { root.find(); }
+                                    }
+                                }
+                            }
+
+                            // что
+                            VerticalLayout {
+                                spacing: 14px;
+                                alignment: start;
+                                // три колонки поровну
+                                min-width: 0px;
+                                preferred-width: 0px;
+                                horizontal-stretch: 1;
+                                Labeled {
+                                    label: "Статус";
+                                    ComboBox {
+                                        model: root.status-choices;
+                                        current-index <=> root.status-index;
+                                        selected => { root.edited(); }
+                                    }
+                                }
+
+                                Labeled {
+                                    label: "Сервис";
+                                    LineEdit {
+                                        text <=> root.service-search;
+                                        placeholder-text: "часть названия";
+                                        edited(text) => { root.service-search-edited(text); }
+                                    }
+
+                                    ComboBox {
+                                        model: root.service-choices;
+                                        current-index <=> root.service-index;
+                                        selected => { root.edited(); }
+                                    }
+
+                                    if root.service-note != "": Note { text: root.service-note; }
+                                    CheckBox {
+                                        text: "С вложенными сервисами";
+                                        checked <=> root.with-children;
+                                        toggled => { root.edited(); }
+                                    }
+                                }
+
+                                Labeled {
+                                    label: "Тип заявки";
+                                    ComboBox {
+                                        model: root.type-choices;
+                                        current-index <=> root.type-index;
+                                        selected => { root.edited(); }
+                                    }
+                                }
+                            }
+
+                            // когда и прочее
+                            VerticalLayout {
+                                spacing: 14px;
+                                alignment: start;
+                                // три колонки поровну
+                                min-width: 0px;
+                                preferred-width: 0px;
+                                horizontal-stretch: 1;
+                                // поля дат — каждое своей двусторонней привязкой: односторонняя (`text: …`) рвётся первой же
+                                // правкой руками, и «Сбросить» больше не меняло бы то, что в поле видно (ревью 3.2)
+                                Labeled {
+                                    label: "Создана";
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        LineEdit { text <=> root.created-from; placeholder-text: "с дд.мм.гггг"; min-width: 60px; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.find(); } }
+                                        LineEdit { text <=> root.created-to; placeholder-text: "по дд.мм.гггг"; min-width: 60px; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.find(); } }
+                                    }
+                                }
+
+                                Labeled {
+                                    label: "Изменена";
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        LineEdit { text <=> root.changed-from; placeholder-text: "с дд.мм.гггг"; min-width: 60px; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.find(); } }
+                                        LineEdit { text <=> root.changed-to; placeholder-text: "по дд.мм.гггг"; min-width: 60px; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.find(); } }
+                                    }
+                                }
+
+                                Labeled {
+                                    label: "Закрыта";
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        LineEdit { text <=> root.closed-from; placeholder-text: "с дд.мм.гггг"; min-width: 60px; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.find(); } }
+                                        LineEdit { text <=> root.closed-to; placeholder-text: "по дд.мм.гггг"; min-width: 60px; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.find(); } }
+                                    }
+                                }
+
+                                Note { text: "Период включает оба дня целиком; пустое — без границы."; }
+                                Labeled {
+                                    label: "Сохранённый фильтр Интрасервиса";
+                                    ComboBox {
+                                        model: root.filter-choices;
+                                        current-index <=> root.filter-index;
+                                        selected => { root.edited(); }
+                                    }
+
+                                    Note { text: "Отбор, которого здесь нет, собирают один раз в веб-интерфейсе и выбирают тут."; }
+                                }
+
+                                CheckBox {
+                                    text: "Включая архивные сервисы";
+                                    checked <=> root.archived;
+                                    toggled => { root.edited(); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                form-foot := VerticalLayout {
+                    height: 57px;
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.divider;
+                    }
+
+                    HorizontalLayout {
+                        padding: 12px;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Note { text: "То же — прямо в строке: исп: я · заяв: Петрова · статус: закрытые · сервис: Печать · с: 01.11.2026 · по: 30.11.2026"; }
+                        }
+
+                        Button {
+                            text: "Сбросить";
+                            clicked => { root.clear(); }
+                        }
+
+                        Button {
+                            text: "Найти";
+                            primary: true;
+                            clicked => { root.find(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- «Всё найденное — в базу знаний» ----------
+        if root.found-open: TouchArea {
+            clicked => { root.found-open = false; }
+        }
+
+        if root.found-open: Rectangle {
+            x: parent.width - self.width - 20px;
+            y: parent.height - self.height - 96px;
+            width: 480px;
+            height: found-box.preferred-height;
+            background: Theme.layer;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.divider;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000033;
+            TouchArea { }
+
+            found-box := VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text {
+                    text: "Всё найденное — в базу знаний";
+                    font-size: 16px;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                }
+
+                Text {
+                    text: "По файлу на заявку, папки по месяцам. Повторная выгрузка перепишет только изменившиеся. Телефоны и почта людей в файлы не попадают.";
+                    font-size: 13px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        width: 90px;
+                        text <=> root.limit;
+                        edited(text) => { root.limit-edited(text); }
+                        accepted => { go.clicked(); }
+                    }
+
+                    Text {
+                        text: "не больше, заявок (0 — все)";
+                        font-size: 13px;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Папка: " + root.folder;
+                        font-size: 13px;
+                        color: Theme.text-primary;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        wrap: char-wrap;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Сменить…";
+                            clicked => { root.choose-folder(); }
+                        }
+                    }
+                }
+
+                if root.found-refused && root.work-message != "": Text {
+                    text: root.work-message;
+                    font-size: 12px;
+                    color: Theme.critical-fg;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    go := Button {
+                        text: root.found-label;
+                        primary: true;
+                        enabled: root.can-export-found;
+                        clicked => {
+                            root.export-found();
+                            // началось или спрашивает — панель уходит; отказ — остаётся с причиной
+                            root.found-refused = !root.working && !root.asking;
+                            root.found-open = root.found-refused;
+                        }
+                    }
+
+                    Button {
+                        text: "Отмена";
+                        clicked => { root.found-open = false; }
+                    }
+                }
+            }
+        }
+
+        // вопрос перед большой выгрузкой (`AskWindow.Ask`: «Выгрузить» / «Отмена»)
+        if root.asking: Rectangle {
+            background: #00000060;
+            // фокус — тексту вопроса: Ctrl+C копирует его, а не поле под ним
+            init => {
+                ask-text.focus();
+            }
+            TouchArea { }
+
+            Rectangle {
+                width: min(520px, parent.width - 48px);
+                height: min(ask-box.preferred-height, parent.height - 48px);
+                border-radius: 8px;
+                background: Theme.layer;
+                border-width: 1px;
+                border-color: Theme.card-stroke;
+                ask-box := VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Text {
+                        text: root.ask-title;
+                        font-size: 16px;
+                        font-weight: 600;
+                        color: Theme.text-primary;
+                        wrap: word-wrap;
+                    }
+
+                    ScrollView {
+                        min-height: 40px;
+                        preferred-height: min(ask-text.preferred-height, 360px);
+                        ask-text := TextInput {
+                            text: root.ask-text;
+                            read-only: true;
+                            wrap: word-wrap;
+                            font-size: 13px;
+                            color: Theme.text-secondary;
+                            single-line: false;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        Button {
+                            text: "Выгрузить";
+                            primary: true;
+                            clicked => { root.ask-yes(); }
+                        }
+
+                        Button {
+                            text: "Отмена";
+                            clicked => { root.ask-no(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

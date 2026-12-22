@@ -1155,13 +1155,15 @@ impl App {
         let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
         self.window.on_open_attachment(move |i| {
             if let Some(w) = weak.upgrade() {
-                App::open_attachment(&w, &state, &inbox, i);
+                let key = state.borrow().attachments.key_at(i);
+                App::open_attachment(&w, &state, &inbox, key);
             }
         });
         let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
         self.window.on_save_attachment(move |i| {
             if let Some(w) = weak.upgrade() {
-                App::save_attachment(&w, &state, &inbox, i);
+                let key = state.borrow().attachments.key_at(i);
+                App::save_attachment(&w, &state, &inbox, key);
             }
         });
 
@@ -1269,6 +1271,7 @@ impl App {
                     }
                     st.feed_tray();
                 }
+                App::base_changed(state);
             }
             Message::Imported(mine) => {
                 let report = {

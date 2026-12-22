@@ -594,6 +594,23 @@ pub fn details_of(f: &Found) -> String {
     parts.join(" · ")
 }
 
+/// Вторая строка таблицы: «сервис · тип · автор → исполнители»; чего нет — пропущено.
+pub fn meta_of(f: &Found) -> String {
+    let said = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let people = match (said(&f.creator), said(&f.executors)) {
+        (Some(from), Some(to)) => format!("{from} → {to}"),
+        (Some(one), None) => one,
+        (None, Some(to)) => format!("→ {to}"),
+        (None, None) => String::new(),
+    };
+    [service_of(f), people].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
+/// Подзаголовок просмотра: «статус · сервис · тип · автор · исполнители · даты».
+pub fn about(f: &Found) -> String {
+    [f.status.trim().to_string(), service_of(f), details_of(f)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
 /// С такого числа выгрузка находок сначала спрашивает (`SearchViewModel.ConfirmFrom`).
 pub const CONFIRM_FROM: i32 = 2000;
 /// Что стоит в поле «Не больше, заявок» сначала.

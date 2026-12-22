@@ -132,6 +132,20 @@ impl Job {
     }
 }
 
+/// Запрос агенту — в буфер, если там с мига нажатия (`clipboard` — счётчик буфера тогда) не появилось чужое; ответ — что вышло.
+/// Запись идёт без занятого состояния: писатель (буфер Windows с повторами) может к нему обратиться.
+pub(super) fn put_request(state: &Rc<RefCell<State>>, clipboard: u32, text: &str) -> String {
+    let (sequence, write) = (state.borrow().clipboard_sequence.clone(), state.borrow().clipboard.clone());
+    if sequence() != clipboard {
+        return COPIED_MEANWHILE.to_string();
+    }
+    if !write(text) {
+        return CLIPBOARD_BUSY.to_string();
+    }
+    let length = i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX);
+    format!("запрос агенту в буфере ({} знаков) — вставьте в сессию с базой знаний", crate::search::thousands(length))
+}
+
 impl App {
     /// Нажали «Спросить базу знаний» или «В базу знаний» на выбранной карточке: отказ — строкой под ⟳, иначе поток.
     pub(super) fn base_command(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, command: Command) {
@@ -208,12 +222,10 @@ impl App {
             }
             match done.answer {
                 Answer::Text(text) => text,
-                Answer::Request(_) if (st.clipboard_sequence)() != done.clipboard => COPIED_MEANWHILE.to_string(),
-                Answer::Request(text) if (st.clipboard)(&text) => {
-                    let length = i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX);
-                    format!("запрос агенту в буфере ({} знаков) — вставьте в сессию с базой знаний", crate::search::thousands(length))
+                Answer::Request(text) => {
+                    drop(st);
+                    put_request(state, done.clipboard, &text)
                 }
-                Answer::Request(_) => CLIPBOARD_BUSY.to_string(),
             }
         };
         match done.command {

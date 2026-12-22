@@ -30,7 +30,7 @@ pub(super) fn panel_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settin
 }
 
 /// Строка переписки для окна (`CommentItem`): время «дд.мм чч:мм» в поясе самой даты или «—», автор, текст, «внутр.», статус.
-fn comment_data(r: &conversation::Row) -> CommentData {
+pub(super) fn comment_data(r: &conversation::Row) -> CommentData {
     CommentData {
         when: r.date.map_or("—".to_string(), |d| d.format("%d.%m %H:%M").to_string()).into(),
         author: r.author.as_str().into(),
@@ -239,6 +239,32 @@ impl App {
         if w.get_selected_key() == key {
             App::show_panel_in(w, &state.borrow(), false);
         }
+    }
+
+    /// Несколько новых карточек («На доску» у отмеченных в поиске): читаются одним потоком, одна за другой, — не полсотни запросов
+    /// разом; ответ каждой — как у ⟳. API нет — остаются с названием из списка, прочтёт следующий ⟳.
+    pub(super) fn sync_new(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, keys: &[String]) {
+        let mut guard = state.borrow_mut();
+        let st = &mut *guard;
+        let Ok(client) = st.client.clone() else { return };
+        let generation = st.attachments.generation();
+        let mut cards = Vec::new();
+        for key in keys {
+            if let Some(n) = st.board.find(key).and_then(|t| t.intraservice_id)
+                && st.syncing.insert(key.clone())
+            {
+                cards.push((key.clone(), n, st.mark_read(key)));
+            }
+        }
+        let (weak, inbox) = (w.as_weak(), inbox.clone());
+        std::thread::spawn(move || {
+            for (key, n, mark) in cards {
+                let asked = Instant::now();
+                let card = client.get_task(n).map(Box::new);
+                let life = Some(client.get_lifetime_page(n, 1));
+                post(&inbox, &weak, Message::Synced { key, n, card, life, mark, asked, generation });
+            }
+        });
     }
 
     /// Открыть ссылку карточки, если она веб-адрес. Состояние отпущено до вызова оболочки.

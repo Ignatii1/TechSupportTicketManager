@@ -138,7 +138,7 @@ fn picked_rows_are_repainted_where_they_stand() {
             }
             pump_until(&jobs, || runs.iter().all(|r| !r.app.finder.get_preview_busy()));
             slint::platform::update_timers_and_animations();
-            let labels: Vec<String> = runs.iter().map(|r| r.app.finder.get_export_label().to_string()).collect();
+            let labels: Vec<String> = runs.iter().map(|r| r.app.finder.get_picked_label().to_string()).collect();
             assert!(labels.iter().all(|l| *l == labels[0]), "подписи одинаковы у всех трёх: {labels:?}");
             let reference = runs[0].draw(size).clone();
             for (i, name) in [(1, "на месте"), (2, "два буфера")] {

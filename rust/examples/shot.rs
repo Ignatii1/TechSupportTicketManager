@@ -197,70 +197,7 @@ fn main() {
     app.capture.set_hint("Будет создана заявка с этим названием".into());
     save(&capture, small, &out.join("capture.png"));
 
-    // окно поиска: найденное и просмотр выбранной (строки и текст — как их собирают search.rs и finder.rs; люди выдуманы)
-    let search = windows.borrow()[2].clone();
-    let big = PhysicalSize::new(1120 * 2, 740 * 2);
-    search.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
-    search.set_size(big);
-    app.finder.show().unwrap();
-    app.finder.set_words("принтер".into());
-    let row = |id: i32, title: &str, status: &str, service: &str, details: &str, on_board: bool| ticketboard::FoundRow {
-        id,
-        number: format!("#{id}").into(),
-        title: title.into(),
-        status: status.into(),
-        service: service.into(),
-        details: details.into(),
-        on_board,
-        picked: id == 702185,
-    };
-    let rows = vec![
-        row(
-            702185,
-            "Принтер не печатает на складе",
-            "Закрыта",
-            "Печать · Инцидент",
-            "автор: Петрова А. · исполнители: Иванов И. И. · создана 03.11.2026 · изменена 06.11.2026",
-            false,
-        ),
-        row(
-            702140,
-            "Принтер в бухгалтерии: замятие бумаги",
-            "Закрыта",
-            "Печать",
-            "автор: Сидорова М. · создана 28.10.2026 · изменена 30.10.2026",
-            true,
-        ),
-        row(
-            701977,
-            "Сетевой принтер не виден после смены IP-адреса сервера печати",
-            "Выполнена",
-            "Сеть · Запрос на обслуживание",
-            "автор: Кузнецова О. · исполнители: Иванов И. И., Сидоров С. С. · создана 12.10.2026 · изменена 14.10.2026",
-            false,
-        ),
-    ];
-    app.finder.set_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
-    let model = |items: &[&str]| {
-        slint::ModelRc::new(slint::VecModel::from(items.iter().map(|s| slint::SharedString::from(*s)).collect::<Vec<_>>()))
-    };
-    app.finder.set_service_choices(model(&["— любой —", "Печать", "   Принтеры", "Сеть"]));
-    app.finder.set_service_index(1);
-    app.finder
-        .set_service_note("Весь список сервисов сервер не отдал (нет доступа (HTTP 403)) — здесь те, на которые вы назначены.".into());
-    app.finder.set_type_choices(model(&["— любой —", "Инцидент", "Запрос на обслуживание"]));
-    app.finder.set_filter_choices(model(&["— нет —", "Мои закрытые за месяц (по умолчанию)"]));
-    app.finder.set_message("Найдено: 1\u{A0}000+ · показано 50".into());
-    app.finder.set_has_more(true);
-    app.finder.set_writable(true);
-    app.finder.set_selected(0);
-    app.finder.set_preview_title("#702185 Принтер не печатает на складе".into());
-    app.finder.set_preview_text(
-        "Не печатает с утра, в очереди висят задания.\n\nСвежие сверху: 2 комментария, 1 смена статуса\n\n06.11.2026 09:40 · Петрова А.\n\
-         Перезагрузили, не помогло.\n\n06.11.2026 09:12 · Иванов И. И. · внутренний\nПроверить драйвер"
-            .into(),
-    );
-    save(&search, big, &out.join("search.png"));
+    search_shots(&app, &windows.borrow()[2].clone(), out);
 
     // окно «Настройки»: поля из сохранённых настроек; ошибка под полем, пояснение выгрузки и результат проверки — как их ставит app/settings.rs
     let settings = windows.borrow()[3].clone();
@@ -297,6 +234,186 @@ fn main() {
     std::fs::remove_dir_all(&empty_dir).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     tray_sheet(&out.join("tray.png"));
+}
+
+/// Окно поиска: найденное с галочками и просмотр (светлое и тёмное), панель «Условия», «Всё найденное», узкое окно и пустое до
+/// первого поиска. Строки, фишки и тексты — какими их собирают conditions.rs, search.rs и finder.rs; люди выдуманы.
+fn search_shots(app: &App, search: &Rc<MinimalSoftwareWindow>, out: &Path) {
+    let scale = 2.0;
+    let big = PhysicalSize::new(1240 * 2, 800 * 2);
+    search.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+    search.set_size(big);
+    let f = &app.finder;
+    f.show().unwrap();
+    f.set_folder(r"D:\Obsidian\База заявок".into());
+    let chips = [("e", "Исполнитель: я"), ("s", "Статус: закрытые"), ("v", "Сервис: Печать")];
+    let chip = |(key, text): (&str, &str)| ticketboard::ChipData { key: key.into(), text: text.into() };
+    f.set_chips(slint::ModelRc::new(slint::VecModel::from(chips.map(chip).to_vec())));
+    let ready = [
+        ("Мои открытые", false, false),
+        ("Мои закрытые за месяц", false, false),
+        ("Ждут ответа", false, false),
+        ("Печать — мои закрытые", true, true),
+    ];
+    f.set_ready(slint::ModelRc::new(slint::VecModel::from(
+        ready.map(|(name, own, active)| ticketboard::ReadyData { name: name.into(), own, active }).to_vec(),
+    )));
+    f.set_can_forget_ready(true);
+    f.set_base_line("База знаний: 12:05, открытых обновлено 2, в GitHub ✓".into());
+    f.set_base_state(1);
+    save(search, big, &out.join("search-empty.png"));
+
+    f.set_words("принтер".into());
+    let rows = [
+        (
+            702185,
+            "Принтер не печатает на складе",
+            "Печать · Инцидент · Петрова А. → Иванов И. И.",
+            "Закрыта",
+            2,
+            "06.11.2026",
+            1,
+            false,
+            true,
+        ),
+        (
+            702140,
+            "Принтер в бухгалтерии: замятие бумаги",
+            "Печать · Сидорова М. → Иванов И. И.",
+            "Закрыта",
+            2,
+            "30.10.2026",
+            1,
+            true,
+            false,
+        ),
+        (
+            701977,
+            "Сетевой принтер не виден после смены IP-адреса сервера печати",
+            "Сеть · Запрос на обслуживание · Кузнецова О. → Иванов И. И., Сидоров С. С.",
+            "Выполнена",
+            2,
+            "24.10.2026",
+            2,
+            false,
+            true,
+        ),
+        (
+            701934,
+            "Не печатает на МФУ в приёмной",
+            "Печать · Орлова К. → Иванов И. И.",
+            "Ожидание ответа пользователя",
+            1,
+            "21.10.2026",
+            3,
+            false,
+            true,
+        ),
+        (701880, "Печать с ПК кассы: пустые листы", "Печать · Белова А. → Иванов И. И.", "В работе", 0, "17.10.2026", 3, false, false),
+        (701812, "Картридж: полосы при печати", "Печать · Смирнова Е. → Иванов И. И.", "Закрыта", 2, "12.10.2026", 1, false, false),
+        (701790, "Добавить принтер на новый ПК", "Печать · Петров П. → Иванов И. И.", "Открыта", 0, "09.10.2026", 1, false, false),
+        (701744, "Медленная печать больших PDF", "Печать · Иванова О. → Иванов И. И.", "Закрыта", 2, "03.10.2026", 3, false, false),
+        (701702, "Сканер не кладёт файлы в папку", "Печать · Волкова Н. → Иванов И. И.", "Закрыта", 2, "01.10.2026", 1, false, false),
+        (701655, "Принтер этикеток печатает криво", "Склад · Жуков Р. → Иванов И. И.", "Закрыта", 2, "28.09.2026", 1, false, false),
+    ];
+    let rows = rows.map(|(id, title, meta, status, kind, changed, base, on_board, picked)| ticketboard::FoundRow {
+        id,
+        number: format!("#{id}").into(),
+        title: title.into(),
+        meta: meta.into(),
+        status: status.into(),
+        kind,
+        changed: changed.into(),
+        base,
+        on_board,
+        picked,
+    });
+    f.set_rows(slint::ModelRc::new(slint::VecModel::from(rows.to_vec())));
+    f.set_message("Найдено: 1\u{A0}000+ · показано 50".into());
+    f.set_has_more(true);
+    f.set_writable(true);
+    f.set_selected(0);
+    f.set_ticked(3);
+    f.set_picked_label("Выбрано: 3".into());
+    f.set_can_copy(true);
+    f.set_can_export(true);
+    f.set_can_add(true);
+    f.set_can_ask(true);
+    f.set_can_export_found(true);
+    f.set_found_label("Выгрузить найденные (500 из 1\u{A0}000+)".into());
+    f.set_preview_title("#702185 Принтер не печатает на складе".into());
+    f.set_preview_meta(
+        "Закрыта · Печать · Инцидент · автор: Петрова А. · исполнители: Иванов И. И. · создана 03.11.2026 · изменена 06.11.2026".into(),
+    );
+    f.set_preview_description(
+        "Не печатает с утра, в очереди висят задания. Перезагрузка принтера не помогла, другой принтер на этаже печатает.".into(),
+    );
+    let said = |when: &str, author: &str, text: &str, internal: bool, status: &str| ticketboard::CommentData {
+        when: when.into(),
+        author: author.into(),
+        text: text.into(),
+        internal,
+        status: status.into(),
+    };
+    f.set_preview_comments(slint::ModelRc::new(slint::VecModel::from(vec![
+        said("06.11 11:30", "Иванов И. И.", "Переустановил драйвер, очистил очередь — печатает.", false, "Закрыта"),
+        said("06.11 09:40", "Петрова А.", "Перезагрузили, не помогло.", false, ""),
+        said("06.11 09:12", "Иванов И. И.", "Проверить драйвер и очередь на сервере печати, посмотреть журнал ошибок.", true, ""),
+        said("03.11 16:05", "Иванов И. И.", "", false, "В работе"),
+    ])));
+    f.set_preview_files(slint::ModelRc::new(slint::VecModel::from(vec![
+        ticketboard::AttachmentData { name: "ошибка.png".into(), size: "214 КБ".into(), ..Default::default() },
+        ticketboard::AttachmentData {
+            name: "журнал печати.txt".into(), status: "скачиваю 40%".into(), busy: true, ..Default::default()
+        },
+    ])));
+    save(search, big, &out.join("search.png"));
+    f.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
+    settle();
+    save(search, big, &out.join("search-dark.png"));
+    f.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Light);
+
+    // без галочек, выгрузка идёт, вкладка вложений
+    f.set_ticked(0);
+    f.set_picked_label("#702185".into());
+    f.set_preview_tab(2);
+    f.set_working(true);
+    f.set_can_export(false);
+    f.set_can_copy(false);
+    f.set_work_message("Готово 120 из 500 · 3,1 заявки в секунду · осталось около 2 минут".into());
+    settle();
+    save(search, big, &out.join("search-working.png"));
+    f.set_working(false);
+    f.set_work_message("".into());
+    f.set_preview_tab(0);
+
+    f.set_form_open(true);
+    f.set_mine(true);
+    f.set_service_note("Весь список сервисов сервер не отдал (нет доступа (HTTP 403)) — здесь те, на которые вы назначены.".into());
+    settle();
+    save(search, big, &out.join("search-form.png"));
+    f.set_form_open(false);
+    f.set_found_open(true);
+    settle();
+    save(search, big, &out.join("search-found.png"));
+    f.set_found_open(false);
+
+    // самое узкое окно и много условий: фишки уступают место словам
+    let many = [
+        ("a", "Исполнитель: я, Петров"),
+        ("b", "Заявитель: Сидорова"),
+        ("c", "Статус: Ожидание ответа пользователя"),
+        ("d", "Сервис: Печать (без вложенных)"),
+        ("e", "Изменена: 01.11.2026 – 30.11.2026"),
+    ];
+    f.set_chips(slint::ModelRc::new(slint::VecModel::from(many.map(chip).to_vec())));
+    f.set_ticked(3);
+    f.set_picked_label("Выбрано: 3".into());
+    f.set_naming(true);
+    let small = PhysicalSize::new(900 * 2, 560 * 2);
+    search.set_size(small);
+    settle();
+    save(search, small, &out.join("search-narrow.png"));
 }
 
 /// Значки трея крупно (×8, без сглаживания): строки — тёмная и светлая панель задач (окно светлое, затем тёмное), столбцы —

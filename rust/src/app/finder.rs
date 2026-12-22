@@ -2,11 +2,16 @@
 //! страницы списка → просмотр выбранной → «+ На доску». Правила — в `search.rs`; здесь — окно, потоки и доска. Ответ
 //! потока, пришедший после нового поиска или смены клиента, отбрасывается (`generation`, как `_lookup` у C#).
 
+mod base;
+mod line;
+
+use super::attachments::RowKey;
 use super::*;
-use crate::export;
+use crate::conditions::{self, Kind};
+use crate::export::{self, ask::Place};
 use crate::intraservice::Ref;
 use crate::search::{self, Resolved, Results, SearchFilter, SearchStatus};
-use crate::{FoundRow, SearchWindow};
+use crate::{ChipData, FoundRow, ReadyData, SearchWindow};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// «+ На доску» на доске только для чтения.
@@ -52,9 +57,11 @@ pub(super) struct Finder {
     notes: String,
     /// Условия поменяли после поиска — список ещё по прежним.
     stale: bool,
-    /// Строка в просмотре (`SetSelection`: только что выбранная или последняя из выбранных).
+    /// Порядок списка (`line::SORTS`) — у запроса страниц; выгрузка найденного берёт свой.
+    sort: &'static str,
+    /// Строка в просмотре. Галочек она не касается: посмотреть заявку — не значит выбрать её (и не значит сбросить выбранные).
     selected: Option<usize>,
-    /// Выбранные строки (`SelectedItems`): «Копировать» и «Выгрузить выбранные» — о них.
+    /// Строки с галочками. Действия внизу — над ними, а без галочек — над показанной (`acting`).
     picked: Selection,
     /// Модель строк окна: одна на список — выбор и «+ На доску» правят в ней только изменившиеся строки, «Показать ещё»
     /// дописывает; новый список (`start_over`) — новая модель.
@@ -68,13 +75,30 @@ pub(super) struct Finder {
     copy_stop: Arc<AtomicBool>,
     export_generation: u64,
     preview_title: String,
-    preview_text: String,
+    preview_meta: String,
+    /// Прочитанная заявка просмотра; не прочиталась — в `text` причина (`preview_failed`).
+    preview: Page,
+    preview_failed: bool,
     preview_busy: bool,
     preview_generation: u64,
-    /// Прочитанные тексты по номеру заявки: её «изменена» по строке списка, текст и когда прочитан. Просмотр и «Копировать» не
-    /// читают её снова, пока она не менялась и текст не старше срока (`_texts`, `CachedText` у C#); новый поиск кэш не трогает,
-    /// смена клиента стирает.
-    texts: HashMap<i32, (intraservice::Date, String, Instant)>,
+    /// Прочитанные заявки по номеру: её «изменена» по строке списка, что прочитано и когда. Просмотр и «Копировать» не читают её
+    /// снова, пока она не менялась и текст не старше срока (`_texts`, `CachedText` у C#); новый поиск кэш не трогает, смена
+    /// клиента стирает.
+    texts: HashMap<i32, (intraservice::Date, Page, Instant)>,
+    /// Вложения показанной заявки: строки окна и чьи они (качает их механизм панели — `attachments.rs`).
+    files: Rc<VecModel<AttachmentData>>,
+    file_keys: Vec<RowKey>,
+    /// Фишки условий и готовые поиски: модели правятся, только когда изменились, — иначе кнопки пересоздавались бы под мышью.
+    chips: Rc<VecModel<ChipData>>,
+    ready: Rc<VecModel<ReadyData>>,
+    /// Что в базе знаний по строкам списка (номер заявки → файл) и номер чтения папки: поздний ответ о другом списке не нужен.
+    bases: HashMap<i32, Place>,
+    base_generation: u64,
+    /// «Спросить базу знаний»: идёт и её номер.
+    asking_base: bool,
+    ask_generation: u64,
+    /// Окно и его очередь — чтобы доска (заход автовыгрузки) могла обновить колонку базы и строку о ней.
+    handle: Option<(slint::Weak<SearchWindow>, Arc<Mutex<Vec<Found>>>)>,
     /// В просмотре — удачно прочитанный текст (а не пауза, чтение или ошибка).
     shown: bool,
     /// Сколько ждать перед чтением для просмотра (`PreviewDelay`, 250 мс); None — по умолчанию (`App::use_preview_delay`).
@@ -110,50 +134,113 @@ pub(super) struct Finder {
     references_generation: u64,
 }
 
-/// Выбранные строки списка и правило выбора (`SetSelection`): порядок — для «Копировать» и «Выгрузить», множество — чтобы
-/// строка отвечала «выбрана ли я» сразу, а не обходом всех выбранных.
+/// Прочитанная заявка: текст, каким его увидит агент, и она же для человека — описание, переписка, вложения.
+#[derive(Clone, Default)]
+pub(super) struct Page {
+    text: String,
+    description: String,
+    comments: Vec<crate::conversation::Row>,
+    files: Vec<intraservice::TaskFile>,
+}
+
+/// Галочки списка: порядок — для «Копировать» и «В базу знаний», множество — чтобы строка отвечала «отмечена ли я» сразу, а не
+/// обходом всех отмеченных.
 #[derive(Default)]
 struct Selection {
     order: Vec<usize>,
     set: HashSet<usize>,
-    /// От какой строки Shift выбирает подряд: последняя, по которой щёлкнули без Shift.
+    /// От какой строки Shift отмечает подряд: последняя, по которой щёлкнули без Shift.
     anchor: Option<usize>,
+    /// Что добавил последний Shift: следующий от того же якоря это заменяет (диапазон можно и сузить), остальные галочки целы.
+    span: Vec<usize>,
 }
 
 impl Selection {
-    /// Щелчок по строке `index`: без клавиш — одна, Ctrl — добавить или убрать, Shift — подряд от якоря вместо выбранного,
-    /// Ctrl+Shift — подряд в добавок к нему (`SelectionMode.Extended`). Ответ — строка для просмотра: только что выбранная,
-    /// а убрали её — последняя из выбранных; None — не осталось ни одной.
-    fn choose(&mut self, index: usize, ctrl: bool, shift: bool) -> Option<usize> {
+    /// Щелчок по строке `index`, в просмотре — `shown`: без клавиш — только показать, галочки целы; Ctrl — добавить или убрать
+    /// (первый — вместе с показанной: в Проводнике выбор начинается с неё), Shift — подряд от якоря, Ctrl+Shift — вдобавок к
+    /// прежнему диапазону. Ответ — строка для просмотра; галочку сняли — последняя из отмеченных; None — их не осталось.
+    fn choose(&mut self, index: usize, ctrl: bool, shift: bool, shown: Option<usize>) -> Option<usize> {
         if shift {
-            let from = self.anchor.unwrap_or(index);
-            let range = from.min(index)..=from.max(index);
-            if ctrl {
-                for i in range {
-                    if self.set.insert(i) {
-                        self.order.push(i);
-                    }
+            if !ctrl {
+                for i in std::mem::take(&mut self.span) {
+                    self.remove(i);
                 }
-            } else {
-                self.order = range.collect();
-                self.set = self.order.iter().copied().collect();
             }
+            self.add_range(index);
             return Some(index);
         }
-        self.anchor = Some(index);
+        self.start_at(index);
         if !ctrl {
-            self.order = vec![index];
-            self.set = HashSet::from([index]);
             return Some(index);
         }
-        if self.set.remove(&index) {
-            self.order.retain(|&i| i != index);
+        if self.order.is_empty()
+            && let Some(shown) = shown.filter(|&i| i != index)
+        {
+            self.add(shown);
+        }
+        if self.remove(index) {
             self.order.last().copied()
         } else {
-            self.set.insert(index);
-            self.order.push(index);
+            self.add(index);
             Some(index)
         }
+    }
+
+    /// Галочка строки щелчком по ней (или пробелом): своя, просмотра не касается; с Shift — все от якоря до неё.
+    fn tick(&mut self, index: usize, shift: bool) {
+        if shift {
+            self.add_range(index);
+        } else if !self.remove(index) {
+            self.add(index);
+        }
+        self.start_at(index);
+    }
+
+    /// Галочка шапки: все из `n` строк, а отмечены все — ни одной.
+    fn tick_all(&mut self, n: usize) {
+        if self.len() == n {
+            *self = Selection::default();
+        } else {
+            self.add_all(n);
+        }
+    }
+
+    fn add_all(&mut self, n: usize) {
+        (0..n).for_each(|i| {
+            self.add(i);
+        });
+        self.span.clear();
+    }
+
+    fn start_at(&mut self, index: usize) {
+        self.anchor = Some(index);
+        self.span.clear();
+    }
+
+    /// Подряд от якоря (нет его — одна строка) до `index`; запоминает, что добавил.
+    fn add_range(&mut self, index: usize) {
+        let from = self.anchor.unwrap_or(index);
+        for i in from.min(index)..=from.max(index) {
+            if self.add(i) {
+                self.span.push(i);
+            }
+        }
+    }
+
+    fn add(&mut self, i: usize) -> bool {
+        let new = self.set.insert(i);
+        if new {
+            self.order.push(i);
+        }
+        new
+    }
+
+    fn remove(&mut self, i: usize) -> bool {
+        let was = self.set.remove(&i);
+        if was {
+            self.order.retain(|&x| x != i);
+        }
+        was
     }
 
     fn contains(&self, i: usize) -> bool {
@@ -168,26 +255,75 @@ impl Selection {
         self.order.is_empty()
     }
 
-    /// Выбранные в порядке выбора.
+    /// Отмеченные в порядке выбора.
     fn iter(&self) -> impl Iterator<Item = usize> + '_ {
         self.order.iter().copied()
     }
 }
 
 impl Finder {
-    /// Модель строк — по списку: изменившиеся (выбрана / на доске) правятся на месте, новые дописываются. Строки списка не
-    /// убывают: короче он становится только с новой моделью.
-    fn sync_rows(&self, on_board: &HashSet<i32>) {
+    /// Модель строк — по списку: изменившиеся (отмечена / на доске / вид статуса / в базе) правятся на месте, новые дописываются.
+    /// Строки списка не убывают: короче он становится только с новой моделью.
+    fn sync_rows(&self, on_board: &HashSet<i32>, closed: &crate::rules::ClosedNames) {
+        let closed = closed.with_flagged(self.statuses.as_deref().unwrap_or_default());
         let shown = self.rows.row_count();
-        for (i, f) in self.results.rows.iter().enumerate().take(shown) {
-            let (picked, board) = (self.picked.contains(i), on_board.contains(&f.id));
-            if let Some(row) = self.rows.row_data(i).filter(|r| r.picked != picked || r.on_board != board) {
-                self.rows.set_row_data(i, FoundRow { picked, on_board: board, ..row });
+        for (i, f) in self.results.rows.iter().enumerate() {
+            let now = Marks {
+                picked: self.picked.contains(i),
+                on_board: on_board.contains(&f.id),
+                kind: match conditions::kind_of(&f.status, &closed) {
+                    Kind::Open => 0,
+                    Kind::Waiting => 1,
+                    Kind::Closed => 2,
+                },
+                base: match self.bases.get(&f.id) {
+                    None => 0,
+                    Some(Place::Present) => 1,
+                    Some(Place::Stale) => 2,
+                    Some(Place::Missing) => 3,
+                    Some(Place::Unknown) => 4,
+                },
+            };
+            if i >= shown {
+                self.rows.push(now.on(row_of(f)));
+            } else if let Some(row) = self.rows.row_data(i).filter(|r| Marks::of(r) != now) {
+                self.rows.set_row_data(i, now.on(row));
             }
         }
-        for (i, f) in self.results.rows.iter().enumerate().skip(shown) {
-            self.rows.push(row_of(f, on_board.contains(&f.id), self.picked.contains(i)));
-        }
+    }
+
+    /// Над чем действуют кнопки внизу: отмеченные, а без галочек — показанная.
+    fn acting(&self) -> Vec<intraservice::Found> {
+        let rows: Vec<usize> = if self.picked.is_empty() { self.selected.into_iter().collect() } else { self.picked.iter().collect() };
+        rows.into_iter().filter_map(|i| self.results.rows.get(i).cloned()).collect()
+    }
+
+    /// Просмотр пуст: ни заявки, ни ошибки.
+    fn clear_preview(&mut self) {
+        next(&mut self.preview_generation);
+        self.preview_title.clear();
+        self.preview_meta.clear();
+        self.preview = Page::default();
+        self.preview_failed = false;
+        self.preview_busy = false;
+        self.shown = false;
+        self.file_keys.clear();
+    }
+
+    /// Прочитанная заявка — в просмотр.
+    fn show_page(&mut self, id: i32, page: Page) {
+        self.file_keys = page.files.iter().map(|f| (id, f.id, f.name.clone().unwrap_or_default())).collect();
+        self.preview = page;
+        self.preview_failed = false;
+        self.shown = true;
+    }
+
+    /// Не прочиталась: причина вместо заявки.
+    fn fail_preview(&mut self, why: String) {
+        self.preview = Page { text: why, ..Page::default() };
+        self.preview_failed = true;
+        self.shown = false;
+        self.file_keys.clear();
     }
 
     /// Список сервисов под текст «части названия»: выбранный сервис остаётся в списке, даже когда под текст не подошёл, —
@@ -225,7 +361,9 @@ impl Finder {
     /// Начать заново: найденное и просмотр забыты, ответы идущих поиска, «ещё» и просмотра — уже не нужны.
     fn start_over(&mut self) {
         next(&mut self.generation);
-        next(&mut self.preview_generation);
+        self.clear_preview();
+        next(&mut self.base_generation);
+        self.bases.clear();
         self.results = Results::default();
         self.resolved = None;
         self.busy = false;
@@ -235,31 +373,46 @@ impl Finder {
         self.selected = None;
         self.picked = Selection::default();
         self.rows = Rc::default();
-        self.preview_title.clear();
         self.asking = None; // вопрос был о прежнем списке
-        self.preview_text.clear();
-        self.preview_busy = false;
-        self.shown = false;
     }
 
     /// Текст строки из кэша: заявка не менялась (без «изменена» в строке — не доказать) и текст не старше срока.
-    fn cached(&self, row: &intraservice::Found) -> Option<String> {
+    fn cached(&self, row: &intraservice::Found) -> Option<Page> {
         let ttl = self.text_ttl.unwrap_or(TEXT_TTL);
-        let (changed, text, at) = self.texts.get(&row.id)?;
-        (row.changed.as_ref() == Some(changed) && at.elapsed() < ttl).then(|| text.clone())
+        let (changed, page, at) = self.texts.get(&row.id)?;
+        (row.changed.as_ref() == Some(changed) && at.elapsed() < ttl).then(|| page.clone())
     }
 
-    /// Положить текст в кэш; на 60-й записи кэш стирается целиком (`_texts.Clear()`).
-    fn cache(&mut self, id: i32, changed: intraservice::Date, text: String) {
+    /// Положить заявку в кэш; на 60-й записи кэш стирается целиком (`_texts.Clear()`).
+    fn cache(&mut self, id: i32, changed: intraservice::Date, page: Page) {
         if self.texts.len() >= MAX_TEXTS {
             self.texts.clear();
         }
-        self.texts.insert(id, (changed, text, Instant::now()));
+        self.texts.insert(id, (changed, page, Instant::now()));
     }
 }
 
-/// Текст, прочитанный «Копировать»: номер, «изменена» и сам текст — в кэш просмотра.
-type CachedRead = (i32, intraservice::Date, String);
+/// Заявка, прочитанная «Копировать»: номер, «изменена» и она сама — в кэш просмотра.
+type CachedRead = (i32, intraservice::Date, Page);
+
+/// Что в строке списка меняется, пока список на экране.
+#[derive(PartialEq)]
+struct Marks {
+    picked: bool,
+    on_board: bool,
+    kind: i32,
+    base: i32,
+}
+
+impl Marks {
+    fn of(r: &FoundRow) -> Marks {
+        Marks { picked: r.picked, on_board: r.on_board, kind: r.kind, base: r.base }
+    }
+
+    fn on(&self, row: FoundRow) -> FoundRow {
+        FoundRow { picked: self.picked, on_board: self.on_board, kind: self.kind, base: self.base, ..row }
+    }
+}
 
 /// Больше заявок в буфер не кладём (`MaxCopy`): в чат больше не поместится.
 const MAX_COPY: usize = 30;
@@ -314,16 +467,25 @@ impl TextJob {
     }
 
     /// В потоке: «я» не знаем — спросить (не вышло — текст без роли, не ошибка), потом текст.
-    fn run(self) -> (Option<intraservice::User>, Result<String, String>) {
+    fn run(self) -> (Option<intraservice::User>, Result<Page, String>) {
         let me = self.me.clone().or_else(|| self.client.get_current_user().ok());
-        let text = self.text(&me);
-        (me, text)
+        let page = self.page(&me);
+        (me, page)
     }
 
-    /// Текст при уже известном «я» (пачка заявок спрашивает «кто я» один раз).
-    fn text(&self, me: &Option<intraservice::User>) -> Result<String, String> {
+    /// Заявка при уже известном «я» (пачка заявок спрашивает «кто я» один раз): карточка и вся история — одним чтением и для
+    /// агента, и для человека.
+    fn page(&self, me: &Option<intraservice::User>) -> Result<Page, String> {
         let context = export::Context { me: me.clone(), closed: self.closed.clone(), attachments: export::AttachmentScope::None };
-        export::build(&self.client, &self.row, &self.url, &context, &crate::board::now())
+        let task = self.client.get_task(self.row.id)?;
+        let (events, truncated) = self.client.read_lifetime(self.row.id, export::MAX_LIFETIME_PAGES)?;
+        let full = export::with_details(&self.row, &task);
+        Ok(Page {
+            text: export::format(&full, &events, &self.url, &crate::board::now(), truncated, &context),
+            description: full.description.unwrap_or_default().trim().to_string(),
+            comments: crate::conversation::to_rows(&events),
+            files: full.extra.and_then(|x| x.files).unwrap_or_default(),
+        })
     }
 }
 
@@ -350,8 +512,20 @@ pub(super) enum Found {
         resolved: Option<Result<Box<Resolved>, String>>,
         page: Option<Result<intraservice::SearchPage, String>>,
     },
-    /// Просмотр выбранной: «я» (если спрашивали) и её текст для агента — или почему его нет.
-    Preview { generation: u64, id: i32, changed: Option<intraservice::Date>, me: Option<intraservice::User>, text: Result<String, String> },
+    /// Заявка по номеру из строки: она одна и есть список.
+    Number { generation: u64, row: Box<intraservice::Found> },
+    /// Что в базе знаний по строкам списка.
+    Bases { generation: u64, places: HashMap<i32, Place> },
+    /// «Спросить базу знаний»: запрос агенту и счётчик буфера в миг нажатия.
+    Asked { generation: u64, clipboard: u32, request: String },
+    /// Просмотр выбранной: «я» (если спрашивали) и она сама — или почему её нет.
+    Preview {
+        generation: u64,
+        id: i32,
+        changed: Option<intraservice::Date>,
+        me: Option<intraservice::User>,
+        page: Box<Result<Page, String>>,
+    },
     /// Пауза перед чтением прошла: если выбор тот же (`generation`), строку `index` пора читать.
     PreviewDue { generation: u64, index: usize },
     /// «Копировать»: «я» и текст выбранной заявки — или почему его нет.
@@ -502,17 +676,16 @@ fn show_choices(w: &SearchWindow, f: &Finder) {
     w.set_reference_notes(f.reference_notes().as_str().into());
 }
 
-/// Строка найденного для окна: уже на доске — приглушена (`OnBoard`).
-fn row_of(f: &intraservice::Found, on_board: bool, picked: bool) -> FoundRow {
+/// Строка найденного для окна; отметки (`Marks`) ставит `sync_rows`.
+fn row_of(f: &intraservice::Found) -> FoundRow {
     FoundRow {
         id: f.id,
         number: format!("#{}", f.id).into(),
         title: f.name.as_str().into(),
+        meta: search::meta_of(f).into(),
         status: f.status.as_str().into(),
-        service: search::service_of(f).into(),
-        details: search::details_of(f).into(),
-        on_board,
-        picked,
+        changed: f.changed.map_or_else(String::new, |d| d.format("%d.%m.%Y").to_string()).into(),
+        ..FoundRow::default()
     }
 }
 
@@ -593,21 +766,43 @@ impl App {
         });
     }
 
-    /// «Найти» (`Search`): условия → запрос → первая страница, в потоке. `by_user` — поиск человека: удастся — его условия
-    /// станут последними (`last`), быстрый поиск кончится.
+    /// «Найти» (`Search`): условия из строки — в фишки, условия → запрос → первая страница, в потоке; в строке один номер — сразу
+    /// заявка. `by_user` — поиск человека: удастся — его условия станут последними (`last`), быстрый поиск кончится.
     fn find(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, by_user: bool) {
-        let filter = form_of(s, &state.borrow().finder);
+        let number = conditions::number_of(&s.get_words(), &state.borrow().parser);
+        let filter = match App::take_typed(s, &mut state.borrow_mut().finder, number.is_some()) {
+            Ok(filter) => filter,
+            Err(why) => {
+                // условия строки не понятны: не ищем «примерно», прежний список остаётся — он всё ещё верен своим условиям
+                let mut st = state.borrow_mut();
+                let f = &mut st.finder;
+                next(&mut f.generation);
+                f.busy = false;
+                f.message = why;
+                f.stale = true;
+                drop(st);
+                return App::show_finder_state(s, &state.borrow());
+            }
+        };
         let ready = {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
             let f = &mut st.finder;
             f.start_over();
+            f.sort = line::sort_of(s.get_sort_index());
             f.searched = Some((filter.clone(), by_user));
             match st.client.clone() {
                 Ok(client) => {
                     f.busy = true;
                     f.message.clear();
-                    Some((client, f.generation, f.statuses.clone(), f.services.clone().unwrap_or_default(), st.settings.closed_names()))
+                    Some((
+                        client,
+                        f.generation,
+                        f.sort,
+                        f.statuses.clone(),
+                        f.services.clone().unwrap_or_default(),
+                        st.settings.closed_names(),
+                    ))
                 }
                 Err(why) => {
                     f.busy = false;
@@ -617,14 +812,32 @@ impl App {
             }
         };
         App::show_finder_in(s, &state.borrow());
-        let Some((client, generation, cached, services, closed)) = ready else { return };
+        let Some((client, generation, sort, cached, services, closed)) = ready else { return };
         let (weak, inbox) = (s.as_weak(), inbox.clone());
         std::thread::spawn(move || {
+            let mut asked = filter;
+            let mut note = None;
+            if let Some(n) = number {
+                match client.get_task(n) {
+                    Ok(task) => return send(&inbox, &weak, Found::Number { generation, row: Box::new(export::row_of(&task)) }),
+                    // нет такой заявки или не видна мне — может, это не номер, а число из текста
+                    Err(e) if matches!(intraservice::errors::http_code(&e), Some(404 | 403)) => {
+                        asked.words = n.to_string();
+                        note = Some(format!("Заявки #{n} нет — ищу это число в словах"));
+                    }
+                    Err(e) => {
+                        return send(&inbox, &weak, Found::Page { generation, statuses: None, resolved: Some(Err(e)), page: None });
+                    }
+                }
+            }
             // «открытые» и «закрытые» без справочника не определить: не читали — читаем (не вышло — пробуем при следующем)
-            let read = (filter.status != SearchStatus::Any && cached.is_none()).then(|| client.get_statuses());
+            let read = (asked.status != SearchStatus::Any && cached.is_none()).then(|| client.get_statuses());
             let statuses = cached.or_else(|| read.as_ref().and_then(|r| r.as_ref().ok().cloned())).unwrap_or_default();
-            let resolved = search::resolve(&client, &filter, &statuses, &services, &closed).map(Box::new);
-            let page = resolved.as_ref().ok().map(|r| client.find_tasks(&r.query, 1));
+            let resolved = search::resolve(&client, &asked, &statuses, &services, &closed).map(|mut r| {
+                r.notes.splice(0..0, note);
+                Box::new(r)
+            });
+            let page = resolved.as_ref().ok().map(|r| client.find_tasks(&line::sorted(&r.query, sort), 1));
             send(&inbox, &weak, Found::Page { generation, statuses: read, resolved: Some(resolved), page });
         });
     }
@@ -641,7 +854,7 @@ impl App {
             }
             // номер поиска тот же: «ещё» обгоняют только новый поиск и смена клиента, и они меняют его сами
             f.busy = true;
-            (client, r.query.clone(), f.results.pages + 1, f.generation)
+            (client, line::sorted(&r.query, f.sort), f.results.pages + 1, f.generation)
         };
         App::show_finder_state(s, &state.borrow());
         let (weak, inbox) = (s.as_weak(), inbox.clone());
@@ -658,22 +871,18 @@ impl App {
             let st = &mut *guard;
             let f = &mut st.finder;
             let Some(row) = f.results.rows.get(index) else { return };
-            f.selected = Some(index);
-            next(&mut f.preview_generation);
-            f.preview_title = format!("#{} {}", row.id, row.name);
-            f.preview_text.clear();
-            f.shown = false;
             let row = row.clone();
+            f.selected = Some(index);
+            f.clear_preview();
+            f.preview_title = format!("#{} {}", row.id, row.name);
+            f.preview_meta = search::about(&row);
             match (st.client.clone(), f.cached(&row)) {
                 (Err(why), _) => {
-                    f.preview_busy = false;
-                    f.preview_text = why;
+                    f.fail_preview(why);
                     None
                 }
-                (Ok(_), Some(text)) => {
-                    f.preview_busy = false;
-                    f.preview_text = text;
-                    f.shown = true;
+                (Ok(_), Some(page)) => {
+                    f.show_page(row.id, page);
                     None
                 }
                 (Ok(_), None) => {
@@ -707,7 +916,7 @@ impl App {
                 Err(why) => {
                     let f = &mut st.finder;
                     f.preview_busy = false;
-                    f.preview_text = why;
+                    f.fail_preview(why);
                     drop(guard);
                     return App::show_finder_state(s, &state.borrow());
                 }
@@ -717,13 +926,13 @@ impl App {
         };
         let (weak, inbox) = (s.as_weak(), inbox.clone());
         std::thread::spawn(move || {
-            let (me, text) = job.run();
-            send(&inbox, &weak, Found::Preview { generation, id, changed, me, text });
+            let (me, page) = job.run();
+            send(&inbox, &weak, Found::Preview { generation, id, changed, me, page: Box::new(page) });
         });
     }
 
-    /// Выбор строк (`SetSelection`): щелчок — одна, Ctrl — добавить или убрать, Shift — подряд от прежней; просмотр — только что
-    /// выбранная, а убрали её — последняя из выбранных; не осталось ни одной — просмотр пуст.
+    /// Щелчок по строке: показать её; Ctrl и Shift — ещё и галочки (`Selection::choose`). Галочку сняли Ctrl — в просмотре
+    /// последняя из отмеченных; не осталось ни одной — просмотр пуст.
     fn pick(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, index: usize, ctrl: bool, shift: bool) {
         let shown = {
             let mut st = state.borrow_mut();
@@ -731,7 +940,7 @@ impl App {
             if index >= f.results.rows.len() {
                 return;
             }
-            f.picked.choose(index, ctrl, shift)
+            f.picked.choose(index, ctrl, shift, f.selected)
         };
         App::show_finder_in(s, &state.borrow());
         match shown {
@@ -741,42 +950,41 @@ impl App {
             None => {
                 {
                     let mut st = state.borrow_mut();
-                    let f = &mut st.finder;
-                    f.selected = None;
-                    next(&mut f.preview_generation);
-                    f.preview_title.clear();
-                    f.preview_text.clear();
-                    f.preview_busy = false;
-                    f.shown = false;
+                    st.finder.selected = None;
+                    st.finder.clear_preview();
                 }
                 App::show_finder_state(s, &state.borrow());
             }
         }
     }
 
-    /// Клавиша списка (`SelectionMode.Extended`): стрелки, Home/End — текущая строка (в просмотре) и выбор одной, с Shift —
-    /// подряд от якоря; без текущей ↓ и ↑ идут на первую; на краю ↓ и ↑ ничего не меняют (ни выбор, ни якорь). Ctrl+A — все
-    /// строки, просмотр — на последней из добавленных, а добавлять нечего — всё как было. Сдвиг с Shift без якоря ставит его
-    /// сам: текущая строка, а её нет — цель. Список подводится к текущей строке (`ScrollIntoView` у C#).
+    /// Галочка строки, всех строк (шапка таблицы) или ни одной («Снять выбор»): просмотр не меняется.
+    fn tick_rows(s: &SearchWindow, state: &Rc<RefCell<State>>, rule: impl FnOnce(&mut Selection, usize)) {
+        {
+            let mut st = state.borrow_mut();
+            let n = st.finder.results.rows.len();
+            rule(&mut st.finder.picked, n);
+        }
+        App::show_finder_in(s, &state.borrow());
+    }
+
+    /// Клавиша списка: стрелки, Home/End — показать строку, с Shift — ещё и отметить подряд от якоря; без показанной ↓ и ↑ идут на
+    /// первую; на краю ↓ и ↑ ничего не меняют. Пробел — галочка показанной, Ctrl+A — все галочки. Сдвиг с Shift без якоря ставит
+    /// его сам: показанная строка, а её нет — цель. Список подводится к показанной строке (`ScrollIntoView` у C#).
     fn list_key(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, key: &str, shift: bool) {
+        let (n, selected) = (state.borrow().finder.results.rows.len(), state.borrow().finder.selected);
+        if n == 0 {
+            return;
+        }
+        match (key, selected) {
+            ("all", _) => return App::tick_rows(s, state, |p, n| p.add_all(n)),
+            ("space", Some(i)) => return App::tick_rows(s, state, |p, _| p.tick(i, false)),
+            _ => {}
+        }
         let target = {
             let mut st = state.borrow_mut();
             let f = &mut st.finder;
-            let n = f.results.rows.len();
-            if n == 0 {
-                return;
-            }
-            let target = match (key, f.selected) {
-                ("all", _) => {
-                    let added: Vec<usize> = (0..n).filter(|&i| !f.picked.contains(i)).collect();
-                    let Some(&last) = added.last() else { return };
-                    f.picked.order.extend(added);
-                    f.picked.set = f.picked.order.iter().copied().collect();
-                    f.picked.anchor.get_or_insert(f.selected.unwrap_or(0));
-                    drop(st);
-                    App::show_finder_in(s, &state.borrow());
-                    return App::preview(s, state, inbox, last);
-                }
+            let target = match (key, selected) {
                 ("home", _) => 0,
                 ("end", _) => n - 1,
                 ("down" | "up", None) => 0,
@@ -787,7 +995,7 @@ impl App {
                 _ => return,
             };
             if shift {
-                f.picked.anchor.get_or_insert(f.selected.unwrap_or(target));
+                f.picked.anchor.get_or_insert(selected.unwrap_or(target));
             }
             target
         };
@@ -825,7 +1033,7 @@ impl App {
             if f.copying || f.exporting || f.asking.is_some() {
                 return;
             }
-            let rows: Vec<intraservice::Found> = f.picked.iter().filter_map(|i| f.results.rows.get(i).cloned()).collect();
+            let rows = f.acting();
             match st.client.clone() {
                 Err(why) => {
                     st.finder.work_message = why;
@@ -842,7 +1050,7 @@ impl App {
                     let texts: Vec<Text> = rows
                         .into_iter()
                         .map(|row| match f.cached(&row) {
-                            Some(text) => Text::Ready(text),
+                            Some(page) => Text::Ready(page.text),
                             None => Text::Read(Box::new(TextJob::of(st, client.clone(), row))),
                         })
                         .collect();
@@ -884,11 +1092,13 @@ impl App {
                             }
                             let result = match text {
                                 Text::Ready(t) => Ok(t),
-                                Text::Read(job) => job.text(&me).map_err(|e| format!("#{}: {e}", job.row.id)).inspect(|t| {
+                                Text::Read(job) => job.page(&me).map_err(|e| format!("#{}: {e}", job.row.id)).map(|page| {
+                                    let text = page.text.clone();
                                     // прочитанное — в кэш просмотра (`TextOfAsync` у C#); без «изменена» не кэшируется
                                     if let Some(changed) = job.row.changed {
-                                        read.lock().unwrap_or_else(|e| e.into_inner()).push((job.row.id, changed, t.clone()));
+                                        read.lock().unwrap_or_else(|e| e.into_inner()).push((job.row.id, changed, page));
                                     }
+                                    text
                                 }),
                             };
                             match result {
@@ -908,17 +1118,17 @@ impl App {
         });
     }
 
-    /// «Выгрузить выбранные» (`ExportSelected`): файлы выбранных заявок — в папку базы знаний. Доска только для чтения —
+    /// «В базу знаний» (`ExportSelected`): файлы отмеченных заявок (или показанной) — в папку базы знаний. Доска только для чтения —
     /// нет: прототип тогда ничего не пишет. «Кто я» не узнан — не начата: файл без роли сочли бы готовым.
     fn export_selected(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>) {
         let ready = {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
             let f = &st.finder;
-            if f.copying || f.exporting || f.asking.is_some() || f.picked.is_empty() {
+            let rows = f.acting();
+            if f.copying || f.exporting || f.asking.is_some() || rows.is_empty() {
                 return;
             }
-            let rows: Vec<intraservice::Found> = f.picked.iter().filter_map(|i| f.results.rows.get(i).cloned()).collect();
             App::export_target(s, st).map(|dir| (Work::Rows(rows), dir))
         };
         match ready {
@@ -1077,20 +1287,6 @@ impl App {
         App::show_finder_state(s, &state.borrow());
     }
 
-    /// «Выбрать…» (`OnChooseFolder`): окно выбора папки начинает с папки из поля, если она есть, иначе с папки данных; выбрали —
-    /// папка в поле (в настройки её кладёт выгрузка), отмена — всё как было.
-    fn choose_folder(s: &SearchWindow, state: &Rc<RefCell<State>>) {
-        let field = s.get_folder().trim().to_string();
-        let (pick, start) = {
-            let st = state.borrow();
-            (st.folder_picker.clone(), if Path::new(&field).is_dir() { field } else { st.data_dir.display().to_string() })
-        };
-        // окно выбора идёт своим циклом сообщений: состояние за это время свободно
-        if let Some(dir) = pick(&start) {
-            s.set_folder(dir.into());
-        }
-    }
-
     /// «Открыть» (`OpenFolder`): папку — в Проводнике (нет — создать).
     fn open_folder(s: &SearchWindow, state: &Rc<RefCell<State>>) {
         let dir = s.get_folder().trim().to_string();
@@ -1116,11 +1312,45 @@ impl App {
 
     /// Ответ потока — в окно, если он ещё про то, что на экране.
     fn found(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, m: Found) {
+        // что в базе знаний — перечитать, когда в окне новые строки
+        let mut read_bases = false;
         {
             let mut st = state.borrow_mut();
             let f = &mut st.finder;
             let mut remember = None;
             match m {
+                Found::Number { generation, row } => {
+                    if generation != f.generation {
+                        return;
+                    }
+                    // список из одной заявки — и сразу в просмотре; в «последний поиск» номер не идёт: это не условия
+                    f.busy = false;
+                    f.searched = None;
+                    f.message = format!("Заявка #{} по номеру", row.id);
+                    f.notes = format!("Искать это число в словах — в кавычках: \"{}\"", row.id);
+                    f.results.rows.push(*row);
+                    f.results.total = 1;
+                    drop(st);
+                    App::show_finder_in(s, &state.borrow());
+                    App::read_bases(s, state, inbox);
+                    return App::pick(s, state, inbox, 0, false, false);
+                }
+                Found::Bases { generation, places } => {
+                    if generation != f.base_generation {
+                        return;
+                    }
+                    f.bases = places;
+                }
+                Found::Asked { generation, clipboard, request } => {
+                    if generation != f.ask_generation {
+                        return;
+                    }
+                    f.asking_base = false;
+                    drop(st);
+                    let said = ask::put_request(state, clipboard, &request);
+                    state.borrow_mut().finder.work_message = said;
+                    return App::show_finder_state(s, &state.borrow());
+                }
                 Found::Page { generation, statuses, resolved, page } => {
                     if generation != f.generation {
                         return;
@@ -1171,6 +1401,7 @@ impl App {
                             Ok(p) => {
                                 f.results.add_page(p, &r.query);
                                 f.message = f.results.message();
+                                read_bases = true;
                             }
                             Err(e) => f.message = e,
                         }
@@ -1234,22 +1465,21 @@ impl App {
                     drop(st);
                     return App::show_finder_state(s, &state.borrow());
                 }
-                Found::Preview { generation, id, changed, me, text } => {
+                Found::Preview { generation, id, changed, me, page } => {
                     if generation != f.preview_generation {
                         return;
                     }
                     f.me = f.me.take().or(me);
                     f.preview_busy = false;
-                    match text {
-                        Ok(text) => {
-                            f.preview_text = text.clone();
-                            f.shown = true;
+                    match *page {
+                        Ok(page) => {
                             // без «изменена» не кэшируем; на 60-й записи кэш стирается целиком (`_texts.Clear()`)
                             if let Some(changed) = changed {
-                                f.cache(id, changed, text);
+                                f.cache(id, changed, page.clone());
                             }
+                            f.show_page(id, page);
                         }
-                        Err(e) => f.preview_text = format!("Не удалось прочитать заявку:\n{e}"),
+                        Err(e) => f.fail_preview(format!("Не удалось прочитать заявку:\n{e}")),
                     }
                     drop(st);
                     return App::show_finder_state(s, &state.borrow());
@@ -1275,8 +1505,8 @@ impl App {
                     }
                     f.me = f.me.take().or(me);
                     f.copying = false;
-                    for (id, changed, text) in read {
-                        f.cache(id, changed, text);
+                    for (id, changed, page) in read {
+                        f.cache(id, changed, page);
                     }
                     if f.copy_stop.load(Ordering::SeqCst) {
                         f.work_message = "Остановлено, в буфер ничего не положено.".into();
@@ -1307,14 +1537,19 @@ impl App {
                     f.exporting = false;
                     f.work_message = summary + &std::mem::take(&mut f.folder_note);
                     drop(st);
-                    return App::show_finder_state(s, &state.borrow());
+                    App::show_finder_state(s, &state.borrow());
+                    return App::read_bases(s, state, inbox); // выгруженные теперь свежие
                 }
                 Found::Started { generation } => {
                     // выгрузка пошла — папка в настройки; приписка уйдёт в итог (`noted(RememberFolder(dir))`)
                     if generation != f.export_generation {
                         return;
                     }
+                    // пока выгрузка шла, выбрали другую папку — она и есть база, прежнюю не возвращать
                     let dir = f.export_dir.clone();
+                    if dir.is_empty() {
+                        return;
+                    }
                     let note = remember_folder(&mut st, &dir);
                     st.finder.folder_note = note;
                     return;
@@ -1330,6 +1565,9 @@ impl App {
             }
         }
         App::show_finder_in(s, &state.borrow());
+        if read_bases {
+            App::read_bases(s, state, inbox);
+        }
     }
 
     /// Состояние — в окно. Модель строк окну отдаётся один раз на список, дальше её правят на месте.
@@ -1338,7 +1576,7 @@ impl App {
         if s.get_rows() != model {
             s.set_rows(model);
         }
-        st.finder.sync_rows(&st.board.numbers());
+        st.finder.sync_rows(&st.board.numbers(), &st.settings.closed_names());
         App::show_finder_state(s, st);
     }
 
@@ -1353,15 +1591,23 @@ impl App {
         s.set_stale(f.stale && !f.results.rows.is_empty());
         s.set_has_more(f.results.has_more);
         s.set_writable(st.store.is_some());
-        s.set_preview_title(f.preview_title.as_str().into());
-        s.set_preview_text(f.preview_text.as_str().into());
-        s.set_preview_busy(f.preview_busy);
-        let (free, n) = (!f.copying && !f.exporting, f.picked.len());
-        s.set_can_copy(n > 0 && free);
-        s.set_can_export(n > 0 && free);
+        App::show_line(s, st);
+        App::show_preview(s, st);
+        App::show_base_line(s, st);
+        let acting = f.acting();
+        let free = !f.copying && !f.exporting;
+        s.set_ticked(f.picked.len() as i32);
+        let label = match (f.picked.len(), acting.first()) {
+            (0, Some(row)) => format!("#{}", row.id),
+            (0, None) => String::new(),
+            (n, _) => format!("Выбрано: {}", search::thousands(n as i32)),
+        };
+        s.set_picked_label(label.into());
+        s.set_can_copy(!acting.is_empty() && free);
+        s.set_can_export(!acting.is_empty() && free);
+        let on_board = st.board.numbers();
+        s.set_can_add(st.store.is_some() && acting.iter().any(|r| !on_board.contains(&r.id)));
         s.set_working(!free);
-        s.set_copy_label(if n > 1 { format!("Копировать ({n})") } else { "Копировать".into() }.into());
-        s.set_export_label(if n > 0 { format!("Выгрузить выбранные ({n})") } else { "Выгрузить выбранные".into() }.into());
         s.set_found_label(search::found_label(f.results.total, &s.get_limit()).into());
         s.set_can_export_found(App::can_export_found(f));
         let (title, text) = f.asking.as_ref().map_or((String::new(), String::new()), |(t, x, _)| (t.clone(), x.clone()));
@@ -1369,6 +1615,31 @@ impl App {
         s.set_ask_title(title.into());
         s.set_ask_text(text.into());
         s.set_work_message(f.work_message.as_str().into());
+    }
+
+    /// Просмотр: заявка целиком — описание, переписка, вложения и текст для агента.
+    fn show_preview(s: &SearchWindow, st: &State) {
+        let f = &st.finder;
+        s.set_preview_title(f.preview_title.as_str().into());
+        s.set_preview_meta(f.preview_meta.as_str().into());
+        s.set_preview_busy(f.preview_busy);
+        s.set_preview_failed(f.preview_failed);
+        // текст тот же — строки переписки не пересоздаются: правка условия или ход выгрузки не сбивают прокрутку и выделение
+        if s.get_preview_text() != f.preview.text.as_str() || s.get_preview_comments().row_count() != f.preview.comments.len() {
+            s.set_preview_text(f.preview.text.as_str().into());
+            s.set_preview_description(f.preview.description.as_str().into());
+            let rows: Vec<CommentData> = f.preview.comments.iter().map(panel::comment_data).collect();
+            s.set_preview_comments(ModelRc::new(VecModel::from(rows)));
+        }
+        App::show_found_files(st);
+        let on_board = f.selected.and_then(|i| f.results.rows.get(i)).is_some_and(|r| st.board.numbers().contains(&r.id));
+        s.set_preview_on_board(on_board);
+        s.set_can_ask(f.shown && !f.asking_base);
+    }
+
+    /// Вкладка «Вложения»: строки показанной заявки с ходом скачивания.
+    pub(super) fn show_found_files(st: &State) {
+        st.attachments.put(&st.finder.file_keys, &st.finder.files);
     }
 }
 
@@ -1458,6 +1729,52 @@ impl App {
                 App::list_key(&s, &state, &inbox, &key, shift);
             }
         });
+        self.wire_line();
+        self.wire_base();
+        let (sw, state) = (self.finder.as_weak(), self.state.clone());
+        self.finder.on_toggle(move |i, shift| {
+            if let (Some(s), Ok(i)) = (sw.upgrade(), usize::try_from(i)) {
+                App::tick_rows(&s, &state, |p, n| {
+                    if i < n {
+                        p.tick(i, shift);
+                    }
+                });
+            }
+        });
+        let (sw, state) = (self.finder.as_weak(), self.state.clone());
+        self.finder.on_toggle_all(move || {
+            if let Some(s) = sw.upgrade() {
+                App::tick_rows(&s, &state, |p, n| p.tick_all(n));
+            }
+        });
+        let (sw, state) = (self.finder.as_weak(), self.state.clone());
+        self.finder.on_untick(move || {
+            if let Some(s) = sw.upgrade() {
+                App::tick_rows(&s, &state, |p, _| *p = Selection::default());
+            }
+        });
+        // вложения показанной заявки качает и открывает механизм панели: ход и итог приходят окну доски, строки — общие
+        let (main, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
+        self.finder.on_open_file(move |i| {
+            if let Some(w) = main.upgrade() {
+                let key = App::file_key(&state.borrow(), i);
+                App::open_attachment(&w, &state, &inbox, key);
+            }
+        });
+        let (main, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
+        self.finder.on_save_file(move |i| {
+            if let Some(w) = main.upgrade() {
+                let key = App::file_key(&state.borrow(), i);
+                App::save_attachment(&w, &state, &inbox, key);
+            }
+        });
+        let (sw, state) = (self.finder.as_weak(), self.state.clone());
+        self.finder.on_dismiss_work(move || {
+            if let Some(s) = sw.upgrade() {
+                state.borrow_mut().finder.work_message.clear();
+                App::show_finder_state(&s, &state.borrow());
+            }
+        });
         let (sw, state, inbox) = (self.finder.as_weak(), self.state.clone(), self.finder_inbox.clone());
         self.finder.on_export_selected(move || {
             if let Some(s) = sw.upgrade() {
@@ -1494,12 +1811,6 @@ impl App {
         self.finder.on_stop(move || {
             if let Some(s) = sw.upgrade() {
                 App::stop(&s, &state);
-            }
-        });
-        let (sw, state) = (self.finder.as_weak(), self.state.clone());
-        self.finder.on_choose_folder(move || {
-            if let Some(s) = sw.upgrade() {
-                App::choose_folder(&s, &state);
             }
         });
         let (sw, state) = (self.finder.as_weak(), self.state.clone());
@@ -1576,6 +1887,18 @@ impl App {
             let (Some(s), Some(w), Ok(i)) = (sw.upgrade(), main.upgrade(), usize::try_from(i)) else { return };
             App::add_found(&s, &w, &state, &inbox, &timer, i);
         });
+        let (sw, main, state, inbox, timer) =
+            (self.finder.as_weak(), self.window.as_weak(), self.state.clone(), self.inbox.clone(), self.save_timer.clone());
+        self.finder.on_add_picked(move || {
+            let (Some(s), Some(w)) = (sw.upgrade(), main.upgrade()) else { return };
+            App::add_picked(&s, &w, &state, &inbox, &timer);
+        });
+        let (main, state) = (self.window.as_weak(), self.state.clone());
+        self.finder.on_open_on_board(move || {
+            if let Some(w) = main.upgrade() {
+                App::open_on_board(&w, &state);
+            }
+        });
         let (sw, state, inbox) = (self.finder.as_weak(), self.state.clone(), self.finder_inbox.clone());
         self.finder.on_deliver(move || {
             let Some(s) = sw.upgrade() else { return };
@@ -1590,6 +1913,10 @@ impl App {
             let filter = st.settings.last_search.clone().unwrap_or_else(SearchFilter::usual);
             restore_form(&self.finder, &filter, &mut st.finder);
             st.finder.had_client = st.client.is_ok();
+            st.finder.handle = Some((self.finder.as_weak(), self.finder_inbox.clone()));
+            self.finder.set_preview_files(ModelRc::from(st.finder.files.clone()));
+            self.finder.set_chips(ModelRc::from(st.finder.chips.clone()));
+            self.finder.set_ready(ModelRc::from(st.finder.ready.clone()));
         }
         App::show_finder_in(&self.finder, &self.state.borrow());
     }
@@ -1618,17 +1945,8 @@ impl App {
                 drop(guard);
                 return App::show_finder_in(s, &state.borrow());
             }
-            let mut t = Ticket::new(now());
-            t.priority = Priority::Mid;
-            t.intraservice_id = Some(f.id);
-            t.url = st.settings.ticket_url(f.id);
-            // пустое название разбор списка уже заменил на «Заявка #N»
-            t.title = f.name.clone();
-            let key = t.id.clone();
-            let id = f.id;
-            st.board.insert(t);
-            App::allow_on_sync(st, &[id]); // вернули руками удалённую — автообновление снова её ведёт
-            key
+            let f = f.clone();
+            App::put_on_board(st, &f)
         };
         App::select_key(w, state, &key);
         w.set_panel_open(true);
@@ -1638,6 +1956,73 @@ impl App {
             App::sync_card(w, state, inbox, &key, true);
         }
         App::show_finder_in(s, &state.borrow());
+    }
+
+    /// Найденная заявка — карточкой наверху «Входящих»; ответ — её ключ.
+    fn put_on_board(st: &mut State, f: &intraservice::Found) -> String {
+        let mut t = Ticket::new(now());
+        t.priority = Priority::Mid;
+        t.intraservice_id = Some(f.id);
+        t.url = st.settings.ticket_url(f.id);
+        // пустое название разбор списка уже заменил на «Заявка #N»
+        t.title = f.name.clone();
+        let key = t.id.clone();
+        st.board.insert(t);
+        App::allow_on_sync(st, &[f.id]); // вернули руками удалённую — автообновление снова её ведёт
+        key
+    }
+
+    /// «На доску» у отмеченных (или показанной): одна — как «+ На доску» (выбрана и открыта), несколько — карточками в порядке
+    /// выбора, доска стоит, как стояла; уже бывшие не повторяются. Читаются из Интрасервиса одна за другой.
+    fn add_picked(s: &SearchWindow, w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, timer: &Rc<Timer>) {
+        let keys = {
+            let mut guard = state.borrow_mut();
+            let st = &mut *guard;
+            let rows = st.finder.acting();
+            if st.store.is_none() {
+                st.finder.work_message = ADD_READ_ONLY.into();
+                drop(guard);
+                return App::show_finder_state(s, &state.borrow());
+            }
+            let on_board = st.board.numbers();
+            let new: Vec<_> = rows.iter().filter(|f| !on_board.contains(&f.id)).cloned().collect();
+            if let ([one], 1) = (&new[..], rows.len()) {
+                let index = st.finder.results.rows.iter().position(|f| f.id == one.id);
+                drop(guard);
+                return index.map_or((), |i| App::add_found(s, w, state, inbox, timer, i));
+            }
+            let already = rows.len() - new.len();
+            st.finder.work_message = match (new.len(), already) {
+                (0, _) => "Все отмеченные уже на доске".to_string(),
+                (n, 0) => format!("На доску, во «Входящие»: {n}"),
+                (n, was) => format!("На доску, во «Входящие»: {n}; уже были там: {was}"),
+            };
+            // новая карточка встаёт наверх — с последней, чтобы первая отмеченная и оказалась первой
+            let mut keys: Vec<String> = new.iter().rev().map(|f| App::put_on_board(st, f)).collect();
+            keys.reverse();
+            keys
+        };
+        App::changed_all(w, state, timer, Scope::Board, &keys);
+        App::sync_new(w, state, inbox, &keys);
+        App::show_finder_in(s, &state.borrow());
+    }
+
+    /// «Открыть на доске»: карточка показанной заявки — выбрана, панель открыта, окно доски впереди.
+    fn open_on_board(w: &MainWindow, state: &Rc<RefCell<State>>) {
+        let key = {
+            let st = state.borrow();
+            let f = &st.finder;
+            let id = f.selected.and_then(|i| f.results.rows.get(i)).map(|r| r.id);
+            st.board.all().find(|t| id.is_some() && t.intraservice_id == id).map(|t| t.id.clone())
+        };
+        let Some(key) = key else { return };
+        w.invoke_select(key.as_str().into());
+        show_board(w, true);
+    }
+
+    /// Вложение показанной заявки по номеру строки.
+    fn file_key(st: &State, i: i32) -> Option<RowKey> {
+        st.finder.file_keys.get(usize::try_from(i).ok()?).cloned()
     }
 
     /// Сколько текст из просмотра годится для «Копировать» без нового чтения (`TextTtl` у C#; проверки окна — свой срок).
@@ -1658,6 +2043,8 @@ impl App {
             let f = &mut st.finder;
             f.start_over();
             f.texts.clear(); // тексты прежнего сервера (`_texts.Clear()` у C#)
+            next(&mut f.ask_generation); // и запрос агенту — о прежней заявке
+            f.asking_base = false;
             // выгрузка шла со старого сервера — останавливается, итог скажет, что успели (`_work?.Cancel()` у C#)
             if f.exporting {
                 f.export_stop.store(true, Ordering::SeqCst);
@@ -1687,6 +2074,10 @@ impl App {
                 search::forget_account_ids(&mut f.wanted);
                 if let Some(last) = &mut st.settings.last_search {
                     search::forget_account_ids(last);
+                }
+                // свои поиски — тоже: без номеров они шире, но фишки это показывают
+                for own in &mut st.settings.search_presets {
+                    search::forget_account_ids(&mut own.filter);
                 }
             }
         }

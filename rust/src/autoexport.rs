@@ -566,6 +566,12 @@ fn contains_program_folder(kb: &Path, data: &Path) -> bool {
     full(data).starts_with(full(kb))
 }
 
+/// В строке захода — беда: что-то не выгрузилось или не ушло в GitHub (подробности — в errors.log). Слова — те, что пишут
+/// `failed`, `open_pass` и `pass_line` этого же файла.
+pub fn in_trouble(line: &str) -> bool {
+    line.contains("errors.log")
+}
+
 /// Строка трея всего захода: закрытые (их строка как есть) и хвост открытых через «, »; закрытых нет — «база знаний: HH:mm,
 /// <хвост>»; нет ничего — None.
 pub fn pass_line(closed: Option<String>, open: Option<String>, at: Date) -> Option<String> {

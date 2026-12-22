@@ -89,7 +89,28 @@ impl Attachments {
         self.rows.entry(key.clone()).or_default()
     }
 
-    fn key_at(&self, index: i32) -> Option<RowKey> {
+    /// Строки `keys` — в модель окна: имя, размер, ход.
+    pub(super) fn put(&self, keys: &[RowKey], model: &VecModel<AttachmentData>) {
+        let data: Vec<AttachmentData> = keys
+            .iter()
+            .map(|k| {
+                let r = self.rows.get(k).cloned().unwrap_or_default();
+                AttachmentData { name: shown_name(k).into(), size: r.size.into(), status: r.status.into(), busy: r.busy }
+            })
+            .collect();
+        if model.row_count() == data.len() {
+            // строки на месте — меняются только изменившиеся: окно не пересоздаёт кнопки под курсором
+            for (i, row) in data.into_iter().enumerate() {
+                if model.row_data(i).as_ref() != Some(&row) {
+                    model.set_row_data(i, row);
+                }
+            }
+        } else {
+            model.set_vec(data);
+        }
+    }
+
+    pub(super) fn key_at(&self, index: i32) -> Option<RowKey> {
         self.shown.borrow().get(usize::try_from(index).ok()?).cloned()
     }
 }
@@ -107,9 +128,9 @@ fn cached_path(st: &State, key: &RowKey) -> PathBuf {
 }
 
 /// Ссылка заявки, к которой относится строка (`TicketUrl` строки у C#), — не выбранной сейчас: за окном «Сохранить» выбор
-/// мог смениться.
+/// мог смениться. Не на доске (вложение из окна поиска) — ссылка по адресу из настроек.
 fn ticket_url_of(st: &State, ticket: i32) -> String {
-    st.board.all().find(|t| t.intraservice_id == Some(ticket)).map(|t| t.url.clone()).unwrap_or_default()
+    st.board.all().find(|t| t.intraservice_id == Some(ticket)).map_or_else(|| st.settings.ticket_url(ticket), |t| t.url.clone())
 }
 
 fn file_url(st: &State, id: i32) -> String {
@@ -125,29 +146,14 @@ impl App {
             }
             _ => Vec::new(),
         };
-        let data: Vec<AttachmentData> = keys
-            .iter()
-            .map(|k| {
-                let r = st.attachments.rows.get(k).cloned().unwrap_or_default();
-                AttachmentData { name: shown_name(k).into(), size: r.size.into(), status: r.status.into(), busy: r.busy }
-            })
-            .collect();
+        st.attachments.put(&keys, &st.attachments.model);
         *st.attachments.shown.borrow_mut() = keys;
-        let model = &st.attachments.model;
-        if model.row_count() == data.len() {
-            // строки на месте — меняются только изменившиеся: окно не пересоздаёт кнопки под курсором
-            for (i, row) in data.into_iter().enumerate() {
-                if model.row_data(i).as_ref() != Some(&row) {
-                    model.set_row_data(i, row);
-                }
-            }
-        } else {
-            model.set_vec(data);
-        }
     }
 
+    /// Ход и итог вложения — и в панели доски, и во вкладке «Вложения» окна поиска: строка могла быть нажата в любой из них.
     fn redraw_attachments(w: &MainWindow, st: &State) {
         App::show_attachments(st, st.board.find(&w.get_selected_key()));
+        App::show_found_files(st);
     }
 
     /// Следующая строка выбранной карточки без размера: спросить (`ProbeSizesAsync`) — по одной, пока проба идёт, другая не
@@ -212,20 +218,20 @@ impl App {
     }
 
     /// Занята ли строка, отказ доски и API — до всего остального (`IsBusy`, `_intraservice is null`); отказ — в строку.
-    fn begin(w: &MainWindow, state: &Rc<RefCell<State>>, index: i32) -> Option<(RowKey, Arc<intraservice::Client>)> {
+    fn begin(w: &MainWindow, state: &Rc<RefCell<State>>, key: Option<RowKey>) -> Option<RowKey> {
         let mut st = state.borrow_mut();
-        let key = st.attachments.key_at(index)?;
+        let key = key?;
         if st.attachments.row(&key).busy {
             return None;
         }
-        let client = match (st.store.is_some(), st.client.clone()) {
-            (false, _) => Err(READ_ONLY_HERE),
-            (_, Err(_)) => Err(NO_API_HERE),
-            (true, Ok(client)) => Ok(client),
+        let refusal = match (st.store.is_some(), &st.client) {
+            (false, _) => Some(READ_ONLY_HERE),
+            (_, Err(_)) => Some(NO_API_HERE),
+            (true, Ok(_)) => None,
         };
-        match client {
-            Ok(client) => Some((key, client)),
-            Err(text) => {
+        match refusal {
+            None => Some(key),
+            Some(text) => {
                 st.attachments.row(&key).status = text.to_string();
                 App::redraw_attachments(w, &st);
                 None
@@ -234,8 +240,8 @@ impl App {
     }
 
     /// «Открыть»: лежит в папке временных — сразу, нет — скачивается и становится только для чтения.
-    pub(super) fn open_attachment(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, index: i32) {
-        let Some((key, _client)) = App::begin(w, state, index) else { return };
+    pub(super) fn open_attachment(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, key: Option<RowKey>) {
+        let Some(key) = App::begin(w, state, key) else { return };
         let path = cached_path(&state.borrow(), &key);
         if path.exists() {
             App::mark_cached(state, &key, &path);
@@ -248,8 +254,8 @@ impl App {
     }
 
     /// «Сохранить…»: путь спрашивает окно Windows (имя — исходное); скачанный — копией, нет — скачивается прямо туда.
-    pub(super) fn save_attachment(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, index: i32) {
-        let Some((key, _client)) = App::begin(w, state, index) else { return };
+    pub(super) fn save_attachment(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, key: Option<RowKey>) {
+        let Some(key) = App::begin(w, state, key) else { return };
         // состояние отпущено: окно выбора крутит своё событийное колесо
         let ask = state.borrow().attachments.shell.ask_save_path.clone();
         let Some(target) = ask(&save_name(key.1, &key.2)) else { return };
