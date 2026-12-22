@@ -28,7 +28,7 @@ RUST = ROOT / "rust"
 # какие цели cargo test держат файл (без -C каждый мутант собирает все цели проверок: минута вместо восьми секунд);
 # "lib" - модули #[cfg(test)] внутри src (cargo test --lib): без неё их проверки мутантов не видят
 CHECKS = {
-    "src/app.rs": ["board_look", "ui", "capture", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "shown_again", "startup_once",
+    "src/app.rs": ["board_look", "board_panel", "ui", "capture", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "shown_again", "startup_once",
                    "readonly_corrupt", "settings_readonly", "settings_apply", "settings_window", "tray", "finder_memory", "panel_files", "panel_files_save", "card_menu", "panel_conversation", "panel_ask", "panel_export", "tray_board", "board_window",
                    "open_app", "settings_knowledge", "settings_knowledge_midpass"],
     "src/app/panel.rs": ["ui", "finder_ticks", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "panel_files", "panel_files_save", "panel_conversation", "panel_ask", "panel_export"],
@@ -45,7 +45,7 @@ CHECKS = {
     "src/autosync/skip.rs": ["autosync_skip", "autosync_app"],
     "src/autoexport.rs": ["autoexport_app", "autosync_app", "autoexport_open", "settings_knowledge_midpass"],
     "src/keys.rs": ["keys", "lib"],
-    "src/board.rs": ["board", "board_window", "board_look"],
+    "src/board.rs": ["board", "board_window", "board_look", "board_panel"],
     "src/store.rs": ["store", "startup", "ui", "readonly_corrupt", "startup_once"],
     "src/startup.rs": ["startup", "startup_once", "tray"],
     "src/single.rs": ["startup", "single"],
