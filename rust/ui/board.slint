@@ -1545,7 +1545,12 @@ component Panel inherits Rectangle {
             }
         }
 
-        if root.writable: Line { }
+        // линия над полем — на точку ниже прокрутки: вплотную её стирала бы перерисовка прокрученного (docs/map/rust.md → «Repaint in
+        // place»)
+        if root.writable: VerticalLayout {
+            padding-top: 1px;
+            Line { }
+        }
 
         if root.writable: HorizontalLayout {
             padding-left: 16px;
@@ -2157,9 +2162,9 @@ export component MainWindow inherits Window {
                 }
 
                 // что с данными: доска только для чтения, сбой записи — красным
-                if root.notice-shown: Rectangle {
-                    height: 1px;
-                    background: Theme.divider;
+                if root.notice-shown: VerticalLayout {
+                    padding-top: 1px;
+                    Line { }
                 }
 
                 if root.notice-shown: HorizontalLayout {
