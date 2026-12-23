@@ -65,7 +65,6 @@ CHECKS = {
     "src/app/finder/base.rs": ["finder_base", "finder_memory", "open_app"],
     "src/conversation.rs": ["conversation", "panel_conversation"],
     "src/export/ask.rs": ["ask", "panel_ask"],
-    "src/app/ask.rs": ["panel_ask", "panel_export"],
     "src/app/apply.rs": ["capture", "settings_apply", "settings_window", "tray", "panel_files", "panel_files_save", "panel_export", "tray_board", "board_window", "settings_knowledge_midpass", "settings_knowledge_midpush"],
     "src/app/settings.rs": ["settings_window", "settings_knowledge"],
     "src/app/repaint.rs": ["shown_again"],

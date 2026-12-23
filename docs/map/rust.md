@@ -296,6 +296,24 @@ purpose is listed in `docs/HISTORY.md` 2026-12-22 1.3.0.
   hand and look at these two. Hover and tooltips: by eye — `examples/shot.rs` (`board-*.png`, `drag.png`). No animations and no shadows: the software renderer draws
   no shadows, and an animated panel would redraw the whole window every step.
 
+## 1.4.0: quick search over the board, Ctrl+K (`src/app/palette.rs`, `ui/palette.slint`)
+
+A layer in the board's window (as the question is), not a window. Decisions: `docs/HISTORY.md` 2026-12-23 1.4.0.
+- `Palette` — the state (the line, the matching cards, what the server found, the selection), pure of windows; `Desk` — everything around it
+  (windows, state, queues), one method per thing a person or a thread does; the window's callbacks hold a copy. **Timers hold only a weak
+  window and call its callback** (`palette-search`, `palette-read`) — a strong state there would be a cycle.
+- **Nothing of its own about searching**: the line — `conditions::{typed, words, complete}`, the request — `finder::Query` (the search window
+  runs the same), the preview — `finder::TextJob` and the search window's cache, the knowledge base — `ask::Job` (the panel's commands).
+- The selection is the ticket (`Pick`), not a row number: it survives the answer, the base marks and a ticket turning into a card
+  (`Ctrl+B`). Rows found by the former line stay pale and are never selected by themselves — `Enter` would open the wrong ticket.
+- A late answer: `generation` (the line), `base_generation`, `page_generation`. `palette-refresh` — «the board, the base or the lists
+  changed»; a closed layer ignores it and catches up when opened. No answer last time (an error, no API, another account) — opening asks again.
+- `select_key` closes the layer: whoever selects a card wants it seen. A question over the layer takes the focus, the line takes it back.
+- Lines in the layer keep a whole screen pixel off their neighbours and the layer stands on whole pixels (`Divider`, `whole`):
+  `tests/repaint_palette.rs` at 110–175 %. A scroll bar grows for 150 ms after it appears — the check waits it out.
+- Checks: `tests/palette.rs` (opening, list, selection), `tests/palette_actions.rs` (actions, preview, sizes), `tests/conditions.rs` and
+  `tests/board.rs` (last ones). Pictures: `palette-*.png`.
+
 ## Notes and gotchas
 
 - **Keys under the Russian layout** (0.9.1, `src/keys.rs`, `tests/keys.rs`): Slint matches Ctrl+V/C/X/A/Z/Y by the key's
