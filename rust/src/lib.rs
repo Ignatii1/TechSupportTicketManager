@@ -31,11 +31,13 @@ pub mod rules;
 pub mod search;
 pub mod settings;
 pub mod shell;
+pub mod similar;
 pub mod single;
 pub mod startup;
 pub mod store;
 pub mod sync;
 pub mod tray;
 pub mod winres;
+pub mod words;
 
 slint::include_modules!();
