@@ -110,6 +110,9 @@ fn troubles_are_told_in_words_after_what_was_written() {
 fn github_is_told_when_something_went_there_or_could_not() {
     let r = Report { open: part(vec![wrote(5, "А", true)]), git: Some(GitOutcome::Pushed { commits: 1 }), ..Report::default() };
     assert_eq!(said(&r), [(Tone::Plain, "#5 А — добавлена".to_string()), (Tone::Good, "Отправлено в GitHub".to_string())]);
+    // файл записан, а git его не взял (.gitignore) или отправил раньше: «всё свежее» рядом с записанным — неправда
+    let r = Report { open: part(vec![wrote(5, "А", true)]), git: Some(GitOutcome::Nothing), ..Report::default() };
+    assert_eq!(said(&r), one(Tone::Plain, "#5 А — добавлена"));
     let r = Report { git: Some(GitOutcome::Failed("git push: нет сети".into())), ..Report::default() };
     assert_eq!(said(&r), one(Tone::Trouble, "GitHub: не отправлено — git push: нет сети"));
 }
@@ -321,6 +324,8 @@ fn the_open_tile_says_how_many_are_fresh() {
         of(&[(1, Place::Present), (2, Place::Present), (3, Place::Present)], &cards),
         ("4".into(), Tone::Quiet, "не проверено 1".into())
     );
+    assert_eq!(of(&[(1, Place::Stale)], &cards[..1]), ("1".into(), Tone::Trouble, "устарело 1".into()), "довольно и одной беды");
+    assert_eq!(of(&[(1, Place::Missing)], &cards[..1]), ("1".into(), Tone::Trouble, "нет в базе 1".into()));
     let t = at(1, &Journal::default(), None, &cards, &settings());
     assert_eq!((t.0, t.1, t.2), ("4".into(), Tone::Quiet, "проверяю…".into()));
     assert_eq!(at(1, &Journal::default(), None, &[], &settings()).2, "открытых на доске нет", "проверять нечего");
