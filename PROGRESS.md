@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-23)
 
-- **1.5.0 — the window «База знаний» (concept Б): `v1.5.0`** (full release, exe @SIZE@). One window about the base: tiles (tickets and
+- **1.5.0 — the window «База знаний» (concept Б): `v1.5.0`** (full release, exe 17 482 752 bytes, +615 KB). One window about the base: tiles (tickets and
   size, open board tickets, GitHub, my closed), the open tickets with their state in the base and on GitHub, a journal of the passes, «Обновить
   базу» (`F5`), «Отправить в GitHub сейчас», the three switches. `src/centre.rs`, `src/app/centre.rs`, `ui/centre.slint`
   (`docs/map/rust.md` § 1.5.0). Reviews: correctness 6, tests 8, the lead's `/code-review high` 4 — all fixed, each with a red check;
