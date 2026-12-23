@@ -2,7 +2,7 @@
 //! не больше `budget` заявок с запросом, взятые — тем же движком, что и окно поиска; отметка — за разобранными подряд.
 
 use super::closed::{ExportFailure, ExportFailures, ExportMark, ExportScope, before_mark, disorder, of_ticket, page_size};
-use super::run::{Options, export_rows, read_lifetime, unchanged};
+use super::run::{Options, Written, export_rows, read_lifetime, unchanged};
 use crate::intraservice::{Client, Date, Found, capped};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -16,6 +16,8 @@ pub struct ClosedExportPass {
     pub not_mine: BTreeMap<i32, Date>,
     pub failures: ExportFailures,
     pub exported: usize,
+    /// Чьи файлы записаны и верны.
+    pub written: Vec<Written>,
     pub more: bool,
     pub error: String,
     pub given_up: Vec<ExportFailure>,
@@ -54,6 +56,7 @@ pub fn run_pass(
         not_mine: not_mine.clone(),
         failures: failures.clone(),
         exported: 0,
+        written: Vec::new(),
         more: false,
         error,
         given_up: Vec::new(),
@@ -188,6 +191,7 @@ pub fn run_pass(
         not_mine: keep,
         failures: failures.after(&failed, &passed, now),
         exported: export.as_ref().map_or(0, |e| e.created + e.updated),
+        written: export.as_ref().map_or(Vec::new(), |e| e.written_of(&matched)),
         more: (more || beyond) && error.is_empty(),
         error,
         given_up: rows

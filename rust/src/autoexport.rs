@@ -6,8 +6,9 @@ use crate::export::ask::{Place, file_in_base};
 use crate::export::closed::{BUDGET, ExportFailures, ExportMark, ExportReach, ExportScope, due, mark_serves, took};
 use crate::export::files::ignore_temps_in_git;
 use crate::export::pass::run_pass;
+pub use crate::export::run::Written;
 use crate::export::run::{Options, export_rows};
-use crate::git::{Git, GitOutcome};
+use crate::git::{Git, GitOutcome, GitState};
 use crate::intraservice::{Client, Date, Found, User};
 use crate::journal;
 use crate::knowledge::{self, OPEN_FILE};
@@ -138,6 +139,8 @@ pub struct AutoExport {
     last_git_error: String,
     /// То же для открытой части захода.
     last_open_error: String,
+    /// Что сделал заход, что идёт или кончился последним (`take_report`).
+    report: Report,
     /// Открытые заявки, что сервер не отдаёт по своей причине (удалена, нет доступа): в лог — по разу на заявку.
     unreadable_logged: HashSet<i32>,
 }
@@ -173,6 +176,7 @@ impl AutoExport {
             git: Git::default(),
             last_git_error: String::new(),
             last_open_error: String::new(),
+            report: Report::default(),
             unreadable_logged: HashSet::new(),
         }
     }
@@ -217,6 +221,7 @@ impl AutoExport {
         stop: &AtomicBool,
         options: &Options,
     ) -> Option<String> {
+        self.report = Report::default();
         if !self.can_run(true) {
             return None;
         }
@@ -311,6 +316,7 @@ impl AutoExport {
         if pass.next != mark {
             self.keep_mark(pass.next, reach);
         }
+        self.report.closed = Some(Part { written: pass.written, error: String::new(), skipped: pass.given_up.len(), more: pass.more });
         if !pass.error.is_empty() {
             return self.failed(pass.error, end(), stop);
         }
@@ -345,6 +351,7 @@ impl AutoExport {
         if stop.load(Ordering::SeqCst) {
             return None;
         }
+        self.report.closed.get_or_insert_default().error = error.clone();
         if error != self.last_error {
             self.log(&format!("Автовыгрузка: {error}")); // сервер лежит — одна запись в логе, а не каждые 5 минут
             self.last_error = error;
@@ -368,6 +375,28 @@ impl AutoExport {
             journal::append(dir, text);
         }
     }
+}
+
+/// Что заход сделал с одной частью базы: закрытые или открытые.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Part {
+    pub written: Vec<Written>,
+    /// Почему не вышло; пусто — вышло.
+    pub error: String,
+    /// Сколько заявок пропущено (закрытые) или не прочитано (открытые): какие — в errors.log.
+    pub skipped: usize,
+    /// Это ещё не все: следующий заход продолжит.
+    pub more: bool,
+}
+
+/// Что сделал заход — окну «База знаний»: строка трея говорит то же словами. None — эту часть заход не делал.
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    pub closed: Option<Part>,
+    pub open: Option<Part>,
+    pub git: Option<GitOutcome>,
+    /// Строки сервера открытых заявок этого захода: по ним окно смотрит, свежи ли файлы.
+    pub rows: Vec<Found>,
 }
 
 /// Снимок окна для захода: открытые карточки доски и строки, что про них уже знает автообновление
@@ -411,31 +440,9 @@ impl AutoExport {
         }
         // ошибка открытой части отправку не отменяет: в папке могло измениться и другое
         if self.settings.knowledge_git_push {
-            let message = format!("TicketBoard: база знаний {}", now.format("%d.%m.%Y %H:%M"));
-            // папку по умолчанию отправляем, только если она сама корень репозитория; выбранная пользователем может быть подпапкой
-            let subfolder_ok = !self.settings.knowledge_dir.trim().is_empty();
-            let outcome = if contains_program_folder(&dir, &self.data_dir) {
-                GitOutcome::Failed(
-                    "папка базы содержит папку программы (settings.json, tickets.json) — не отправляю; выберите для базы другую папку"
-                        .into(),
-                )
-            } else {
-                self.git.sync(&dir, &message, subfolder_ok)
-            };
-            match outcome {
-                GitOutcome::Pushed { .. } | GitOutcome::Nothing => {
-                    self.last_git_error.clear();
-                    parts.push("в GitHub ✓".into());
-                }
-                GitOutcome::NotRepo => {}
-                GitOutcome::Failed(text) => {
-                    if text != self.last_git_error {
-                        self.log(&format!("Отправка базы в GitHub: {text}"));
-                        self.last_git_error = text;
-                    }
-                    parts.push("GitHub: не отправлено — подробности в errors.log".into());
-                }
-            }
+            let outcome = self.send(now);
+            parts.extend(git_part(&outcome).map(String::from));
+            self.report.git = Some(outcome);
         }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
@@ -491,7 +498,7 @@ impl AutoExport {
                 }
             }
         }
-        let mut exported = 0;
+        let (mut exported, mut written) = (0, Vec::new());
         if !rows.is_empty() {
             let context =
                 crate::export::Context { me: Some(me), closed: settings.closed_names(), attachments: settings.knowledge_attachments };
@@ -502,6 +509,7 @@ impl AutoExport {
                 return None;
             }
             exported = result.created + result.updated;
+            written = result.written_of(&rows);
             // сбой — как у `run_pass`: заявка, чей файл не стал актуальным; `result.error` несёт и справки («Вложения: уже были 2»)
             if first_error.is_empty()
                 && let Some(row) = rows.iter().find(|r| !result.current.contains(&r.id))
@@ -524,6 +532,8 @@ impl AutoExport {
         {
             first_error = format!("{}: {e}", file.display());
         }
+        self.report.rows = rows;
+        self.report.open = Some(Part { written, error: String::new(), skipped: unreadable, more: false });
         if !first_error.is_empty() {
             return self.open_failed(first_error, stop);
         }
@@ -547,11 +557,43 @@ impl AutoExport {
         if stop.load(Ordering::SeqCst) {
             return None;
         }
+        self.report.open.get_or_insert_default().error = error.clone();
         if error != self.last_open_error {
             self.log(&format!("Открытые заявки: {error}"));
             self.last_open_error = error;
         }
         Some(OPEN_FAILED.into())
+    }
+
+    /// Что сделал последний заход (`pass` и `open_pass`); отданное забывается.
+    pub fn take_report(&mut self) -> Report {
+        std::mem::take(&mut self.report)
+    }
+
+    /// Отправка по кнопке: только git, и когда «отправлять сами» выключено; доска только для чтения — None.
+    pub fn push(&mut self, now: Date) -> Option<GitOutcome> {
+        self.journal.as_ref()?;
+        Some(self.send(now))
+    }
+
+    /// Отправить папку базы (`Git::sync`); сбой — в лог, если он новый.
+    fn send(&mut self, now: Date) -> GitOutcome {
+        let message = format!("TicketBoard: база знаний {}", now.format("%d.%m.%Y %H:%M"));
+        let outcome = match git_folder(&self.settings, &self.data_dir) {
+            Ok((dir, subfolder_ok)) => self.git.sync(&dir, &message, subfolder_ok),
+            Err(why) => GitOutcome::Failed(why),
+        };
+        match &outcome {
+            GitOutcome::Pushed { .. } | GitOutcome::Nothing => self.last_git_error.clear(),
+            GitOutcome::NotRepo => {}
+            GitOutcome::Failed(text) => {
+                if *text != self.last_git_error {
+                    self.log(&format!("Отправка базы в GitHub: {text}"));
+                    self.last_git_error = text.clone();
+                }
+            }
+        }
+        outcome
     }
 
     /// Шов проверок: свой git (программа, срок). По умолчанию `Git::default()`.
@@ -570,6 +612,46 @@ fn contains_program_folder(kb: &Path, data: &Path) -> bool {
 /// `failed`, `open_pass` и `pass_line` этого же файла.
 pub fn in_trouble(line: &str) -> bool {
     line.contains("errors.log")
+}
+
+const SENT: &str = "в GitHub ✓";
+const NOT_SENT: &str = "GitHub: не отправлено — подробности в errors.log";
+
+/// Что строка трея говорит об отправке; не репозиторий — ничего.
+fn git_part(outcome: &GitOutcome) -> Option<&'static str> {
+    match outcome {
+        GitOutcome::Pushed { .. } | GitOutcome::Nothing => Some(SENT),
+        GitOutcome::NotRepo => None,
+        GitOutcome::Failed(_) => Some(NOT_SENT),
+    }
+}
+
+/// Строка трея после отправки по кнопке: меняется только то, что в ней сказано о GitHub.
+pub fn with_git(line: &str, outcome: &GitOutcome) -> String {
+    match git_part(outcome) {
+        Some(part) => line.replace(SENT, part).replace(NOT_SENT, part),
+        None => line.to_string(),
+    }
+}
+
+/// Папка базы для git и можно ли ей быть подпапкой: папку по умолчанию отправляем, только если она сама корень репозитория,
+/// выбранная пользователем может быть подпапкой. Внутри неё папка программы — отказ.
+fn git_folder(settings: &Settings, data_dir: &Path) -> Result<(PathBuf, bool), String> {
+    let dir = settings.knowledge_path(data_dir);
+    if contains_program_folder(&dir, data_dir) {
+        return Err(
+            "папка базы содержит папку программы (settings.json, tickets.json) — не отправляю; выберите для базы другую папку".into()
+        );
+    }
+    Ok((dir, !settings.knowledge_dir.trim().is_empty()))
+}
+
+/// Состояние git папки базы из настроек — с теми же отказами, что у отправки. Только чтение.
+pub fn git_state(settings: &Settings, data_dir: &Path) -> GitState {
+    match git_folder(settings, data_dir) {
+        Ok((dir, subfolder_ok)) => Git::default().state(&dir, subfolder_ok),
+        Err(why) => GitState::Refused(why),
+    }
 }
 
 /// Строка трея всего захода: закрытые (их строка как есть) и хвост открытых через «, »; закрытых нет — «база знаний: HH:mm,

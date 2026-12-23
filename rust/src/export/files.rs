@@ -614,24 +614,62 @@ pub fn keep_large_in_lfs(dir: &Path) -> String {
     }
 }
 
-/// Размер вложений в базе целиком — когда эта выгрузка что-то скачала; папку не прочитать — пусто (`VolumeNote`).
-pub(super) fn volume_note(dir: &Path) -> String {
-    fn size_of(folder: &Path) -> io::Result<u64> {
-        let mut total = 0;
-        for entry in fs::read_dir(folder)? {
-            let entry = entry?;
-            total += if entry.file_type()?.is_dir() { size_of(&entry.path())? } else { entry.metadata()?.len() };
-        }
-        Ok(total)
+/// Сколько весят файлы папки со всеми вложенными. Файл пропал посреди обхода (заход переименовал временный) — не считается.
+fn size_of(folder: &Path) -> io::Result<u64> {
+    let mut total = 0;
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let bytes = if entry.file_type()?.is_dir() { size_of(&entry.path()) } else { entry.metadata().map(|m| m.len()) };
+        total += match bytes {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+            bytes => bytes?,
+        };
     }
-    let of = |name: &str| match dir.join(name) {
+    Ok(total)
+}
+
+/// То же для папки базы `name`; нет её — ноль.
+fn size_in(dir: &Path, name: &str) -> io::Result<u64> {
+    match dir.join(name) {
         folder if folder.is_dir() => size_of(&folder),
         _ => Ok(0),
-    };
-    match (of(FILES_FOLDER), of(LFS_FOLDER)) {
+    }
+}
+
+/// Размер вложений в базе целиком — когда эта выгрузка что-то скачала; папку не прочитать — пусто (`VolumeNote`).
+pub(super) fn volume_note(dir: &Path) -> String {
+    match (size_in(dir, FILES_FOLDER), size_in(dir, LFS_FOLDER)) {
         (Ok(plain), Ok(large)) => format!("Вложения в базе: {FILES_FOLDER} — {}, {LFS_FOLDER} — {}.", size(plain), size(large)),
         _ => String::new(),
     }
+}
+
+/// Что лежит в папке базы: сколько заявок и сколько всё это весит (`volume`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Volume {
+    /// Папки ещё нет.
+    Missing,
+    /// Папка есть, но не читается (диск без VPN, доступ): почему.
+    Unreadable(String),
+    Read {
+        tickets: usize,
+        bytes: u64,
+    },
+}
+
+/// Файлы заявок в месяцах `tickets` — числом, вместе с вложениями (`files`, `files-lfs`) — объёмом. Папки нет и рядом читается —
+/// её ещё нет; не прочитать и рядом (сетевой диск отключён) — недоступна.
+pub fn volume(dir: &Path) -> Volume {
+    if !dir.exists() {
+        return if super::ask::listable(dir) { Volume::Missing } else { Volume::Unreadable("папка недоступна".into()) };
+    }
+    let read = || {
+        fs::read_dir(dir)?;
+        let tickets = dir.join(TICKETS_FOLDER);
+        let count = if tickets.exists() { months_on_disk(&tickets)?.iter().map(|m| m.count).sum() } else { 0 };
+        Ok(Volume::Read { tickets: count, bytes: size_in(dir, TICKETS_FOLDER)? + size_in(dir, FILES_FOLDER)? + size_in(dir, LFS_FOLDER)? })
+    };
+    read().unwrap_or_else(|e: io::Error| Volume::Unreadable(e.to_string()))
 }
 
 // ---------- оборванные записи ----------

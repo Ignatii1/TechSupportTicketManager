@@ -1,0 +1,83 @@
+// Окно «База знаний» (1.5.0): что лежит в базе, свежи ли открытые заявки, что ушло в GitHub, что делали заходы. Слова и числа —
+// src/centre.rs, состояние — src/app/centre.rs; здесь только вид и клавиши.
+
+import { Button, CheckBox, ScrollView } from "std-widgets.slint";
+import { SmallButton, Theme } from "common.slint";
+
+// Плитка обзора; тон строк: 0 — серая, 1 — обычная, 2 — хорошо, 3 — беда (`centre::Tone`).
+export struct TileData {
+    title: string,
+    value: string,
+    note: string,
+    note-tone: int,
+    detail: string,
+    detail-tone: int,
+}
+
+// Открытая заявка: номер, тема, колонка доски, файл в базе, ушёл ли он в GitHub.
+export struct OpenRowData {
+    id: int,
+    number: string,
+    title: string,
+    column: string,
+    // как у окна поиска: 0 — ещё не знаем, 1 — свежий, 2 — устарел, 3 — нет, 4 — не проверить
+    base: int,
+    // 0 — сказать нечего, 1 — отправлена, 2 — ждёт отправки
+    sent: int,
+}
+
+// Строка журнала; тон — как у плитки.
+export struct JournalData {
+    time: string,
+    text: string,
+    tone: int,
+}
+
+export component CentreWindow inherits Window {
+    title: "База знаний";
+    icon: @image-url("app.png");
+    preferred-width: 1120px;
+    preferred-height: 700px;
+    min-width: 900px;
+    min-height: 560px;
+    // окно снова показано — +1: нарисовать целиком (как у MainWindow, tests/shown_again.rs)
+    in-out property <int> repaint-epoch;
+    background: root.repaint-epoch < 0 ? transparent : Theme.window;
+
+    // «В базе», «Открытые с доски», «GitHub», закрытые
+    in property <[TileData]> tiles;
+    in property <[OpenRowData]> rows;
+    // свежие — первыми
+    in property <[JournalData]> journal;
+    // папка базы, ветка сервера («origin/main») и его адрес; не репозиторий — пусто
+    in property <string> folder;
+    in property <string> server;
+    in property <string> address;
+    // почему база не обновляется или настройка не записалась; пусто — всё в порядке
+    in property <string> trouble;
+    // идёт заход или отправка: обе кнопки серые, «Обновляю…»
+    in property <bool> busy;
+    in property <bool> can-refresh;
+    in property <bool> can-push;
+    // галочки внизу — настройки базы; переключил человек — `switched`
+    in-out property <bool> keep-open;
+    in-out property <bool> keep-closed;
+    in-out property <bool> push-itself;
+    // «Мои закрытые», «Все закрытые», «Все заявки»
+    in property <string> closed-label;
+    in property <bool> can-switch;
+
+    // «Обновить базу», F5
+    callback refresh();
+    // «Отправить в GitHub сейчас»
+    callback push();
+    callback switched();
+    callback open-folder();
+    callback open-search();
+    callback open-settings();
+    // показать карточку заявки на доске
+    callback open-ticket(int);
+    callback cancel();
+    // поток прочитал папку и git — забрать (app/centre.rs)
+    callback deliver();
+}

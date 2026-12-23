@@ -21,7 +21,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use ticketboard::autoexport::{AutoExport, FIRST_PASS, MARK_FILE, SavedMark, account_key, next_pass_in, read_mark, same_folder};
+use ticketboard::autoexport::{
+    AutoExport, FIRST_PASS, MARK_FILE, Part, SavedMark, Written, account_key, next_pass_in, read_mark, same_folder,
+};
 use ticketboard::export::closed::ExportReach;
 use ticketboard::export::run::{Options, Turn, export_rows};
 use ticketboard::export::{AttachmentScope, Context};
@@ -1353,6 +1355,7 @@ fn a_ticket_that_never_exports_is_skipped_after_five_passes_and_an_hour_and_the_
     assert!(env.file(838).is_none());
     let sixth = env.line(&mut ax, now() + min(61));
     assert_eq!(sixth, "база знаний: 13:01, новых нет, пропущено 1 (errors.log)");
+    assert_eq!(ax.take_report().closed, Some(Part { skipped: 1, ..Part::default() }), "и в отчёте — для окна базы знаний");
     let skipped: Vec<String> = env.log().into_iter().filter(|l| l.contains("#838 пропущена")).collect();
     assert_eq!(skipped.len(), 1, "{:?}", env.log());
     assert!(
@@ -1859,4 +1862,64 @@ fn markdown_files(root: &Path) -> Vec<PathBuf> {
         .flat_map(|e| if e.path().is_dir() { markdown_files(&e.path()) } else { vec![e.path()] })
         .filter(|p| p.extension().is_some_and(|x| x == "md"))
         .collect()
+}
+
+// =====================================================================================================================
+// Отчёт захода: окно «База знаний» (1.5.0, проверка 8)
+// =====================================================================================================================
+
+fn closed_of(ax: &mut AutoExport) -> Part {
+    ax.take_report().closed.expect("закрытая часть шла")
+}
+
+fn told(id: i32, new: bool) -> Written {
+    Written { id, title: format!("Заявка {id}"), new }
+}
+
+#[test]
+fn the_report_names_the_written_closed_tickets() {
+    let env = Env::new("report", vec![T::mine(1).at(t0()), T::mine(2).at(t0() + min(1))]);
+    let mut ax = env.export();
+    env.line(&mut ax, now());
+    let mut part = closed_of(&mut ax);
+    part.written.sort_by_key(|w| w.id);
+    let titles: Vec<String> = [1, 2].map(|id| env.fake.found(id).name).to_vec();
+    assert_eq!(
+        part.written,
+        [Written { title: titles[0].clone(), ..told(1, true) }, Written { title: titles[1].clone(), ..told(2, true) }]
+    );
+    assert_eq!((part.error.as_str(), part.skipped, part.more), ("", 0, false));
+    env.line(&mut ax, now() + min(5));
+    assert_eq!(closed_of(&mut ax), Part::default(), "новых нет");
+    env.fake.put(T::mine(1).at(t0() + min(9)));
+    env.line(&mut ax, now() + min(10));
+    assert_eq!(closed_of(&mut ax).written.iter().map(|w| (w.id, w.new)).collect::<Vec<_>>(), [(1, false)], "изменилась — обновлена");
+}
+
+#[test]
+fn the_report_of_a_failed_pass_says_why_and_a_skipped_pass_has_none() {
+    let env = Env::new("report-fail", vec![]);
+    let mut ax = env.export();
+    ax.pass(&dead(), now(), &AtomicBool::new(false), &fast());
+    let first = closed_of(&mut ax);
+    assert!(!first.error.is_empty() && first.written.is_empty(), "{first:?}");
+    ax.pass(&dead(), now() + min(5), &AtomicBool::new(false), &fast());
+    assert_eq!(closed_of(&mut ax), first, "та же беда — в отчёте снова, хоть в лог и не идёт");
+    ax.pass(&env.fake.client(), now(), &AtomicBool::new(true), &fast());
+    assert!(ax.take_report().closed.is_none(), "остановленный заход не отчитывается");
+    let mut off = Env::new("report-off", vec![]);
+    off.settings.auto_export_closed = false;
+    let mut ax = off.export();
+    ax.pass(&off.fake.client(), now(), &AtomicBool::new(false), &fast());
+    assert!(ax.take_report().closed.is_none(), "выключена — не шла");
+}
+
+#[test]
+fn the_report_of_a_portion_says_there_is_more() {
+    let mut env = Env::new("report-more", (1..=31).map(|i| T::mine(i).at(t0() + sec(i as i64))).collect());
+    env.settings.auto_export_reach = ExportReach::Closed;
+    let mut ax = env.export();
+    env.line(&mut ax, now());
+    let part = closed_of(&mut ax);
+    assert_eq!((part.written.len(), part.more), (30, true));
 }

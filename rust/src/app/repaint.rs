@@ -8,12 +8,12 @@
 //! но если, пока окно свёрнуто, в нём что-то поменялось, полный кадр уходит в свёрнутое окно, а после развёртывания
 //! менять нечего — кадр пустой. Поэтому — фильтр событий winit на каждом окне (`redraw_after_restore`).
 
-use crate::{CaptureWindow, MainWindow, SearchWindow, SettingsWindow};
+use crate::{CaptureWindow, CentreWindow, MainWindow, SearchWindow, SettingsWindow};
 use slint::ComponentHandle;
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
-/// Окно с `repaint-epoch` (все четыре окна board.slint).
+/// Окно с `repaint-epoch` (все пять окон приложения).
 pub trait Epoch: ComponentHandle + 'static {
     /// Следующий кадр — целиком.
     fn bump(&self);
@@ -28,7 +28,7 @@ macro_rules! epoch {
         }
     )*};
 }
-epoch!(MainWindow, CaptureWindow, SearchWindow, SettingsWindow);
+epoch!(MainWindow, CaptureWindow, SearchWindow, SettingsWindow, CentreWindow);
 
 /// Следить за окном: после каждого `Resized` от winit — кадр целиком. Окно без winit (проверки) — ничего не делает.
 pub fn redraw_after_restore<W: Epoch>(window: &W) {

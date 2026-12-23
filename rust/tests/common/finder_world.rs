@@ -412,7 +412,7 @@ pub fn board_picture() -> (Vec<slint::platform::software_renderer::Premultiplied
     let window = WINDOWS.with(|w| {
         let all = w.borrow();
         let all = all.as_ref().expect("окна ставит run").borrow();
-        all[all.len() - 4].clone() // четыре окна на приложение, доска — первое
+        all[all.len() - 5].clone() // пять окон на приложение, доска — первое
     });
     let size = slint::platform::WindowAdapter::size(&*window);
     let mut picture = vec![Default::default(); (size.width * size.height) as usize];

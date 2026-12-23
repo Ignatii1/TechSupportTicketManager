@@ -408,6 +408,8 @@ export component SearchWindow inherits Window {
     // «Выгрузить найденные» отказано (папка, предел): причина — в самой панели
     out property <bool> found-refused;
 
+    // щелчок по строке о базе — окно «База знаний»
+    callback open-centre();
     callback cancel();
     // Ctrl+русская буква сочетания — подать её латиницей (keys.rs); true — подали
     callback latin-key(string) -> bool;

@@ -10,6 +10,7 @@ pub mod autostart;
 pub mod autosync;
 pub mod board;
 pub mod capture;
+pub mod centre;
 pub mod clipboard;
 pub mod conditions;
 pub mod conversation;

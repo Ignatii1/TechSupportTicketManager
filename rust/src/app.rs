@@ -12,14 +12,15 @@ use crate::refresh::{IMPORT_TITLE, MOVE_TITLE, NOTHING_TO_REFRESH, READ_ONLY, RE
 use crate::settings::{Settings, account_key, load_settings, read_settings};
 use crate::store::Store;
 use crate::{
-    AttachmentData, CaptureWindow, CardData, ColumnData, CommentData, MainWindow, NoteData, PanelData, SearchWindow, SettingsWindow,
-    clipboard, dpapi, intraservice, journal, metrics, sync,
+    AttachmentData, CaptureWindow, CardData, CentreWindow, ColumnData, CommentData, MainWindow, NoteData, PanelData, SearchWindow,
+    SettingsWindow, clipboard, dpapi, intraservice, journal, metrics, sync,
 };
 
 mod apply;
 mod ask;
 mod attachments;
 mod autosync;
+mod centre;
 mod conversations;
 mod dialog;
 mod finder;
@@ -378,6 +379,8 @@ pub struct App {
     pub finder: SearchWindow,
     /// Окно «Настройки» (`app/settings.rs`): одно на программу, создано сразу, как поиск.
     pub settings: SettingsWindow,
+    /// Окно «База знаний» (`app/centre.rs`).
+    pub centre: CentreWindow,
     /// Ответы потоков окна поиска — забирает его `deliver`.
     finder_inbox: Arc<Mutex<Vec<finder::Found>>>,
     state: Rc<RefCell<State>>,
@@ -481,10 +484,12 @@ impl App {
         let capture = CaptureWindow::new()?;
         let finder = SearchWindow::new()?;
         let settings_window = SettingsWindow::new()?;
+        let centre = CentreWindow::new()?;
         repaint::redraw_after_restore(&window);
         repaint::redraw_after_restore(&capture);
         repaint::redraw_after_restore(&finder);
         repaint::redraw_after_restore(&settings_window);
+        repaint::redraw_after_restore(&centre);
         let started = Instant::now();
         let store = Store::new(dir);
         let (board, loaded, unread) = match loaded {
@@ -598,6 +603,7 @@ impl App {
             capture,
             finder,
             settings: settings_window,
+            centre,
             finder_inbox: Arc::default(),
             state: Rc::new(RefCell::new(st)),
             inbox: Arc::default(),

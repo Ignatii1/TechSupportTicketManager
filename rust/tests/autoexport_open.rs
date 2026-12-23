@@ -14,11 +14,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use ticketboard::autoexport::{AutoExport, OpenWork, pass_line};
+use ticketboard::autoexport::{self, AutoExport, OpenWork, Part, Written, pass_line};
 use ticketboard::board::{Priority, Status};
 use ticketboard::export::closed::BUDGET;
 use ticketboard::export::run::{Options, Turn};
-use ticketboard::git::Git;
+use ticketboard::git::{Git, GitOutcome, GitState};
 use ticketboard::intraservice::{Client, Date, Found};
 use ticketboard::knowledge::{OPEN_FILE, OpenCard, open_index};
 use ticketboard::settings::Settings;
@@ -74,6 +74,8 @@ impl T {
 struct State {
     tickets: Vec<T>,
     log: Vec<String>,
+    /// Файлы вложений не отдаются (404).
+    files_lost: bool,
 }
 
 struct Fake {
@@ -92,7 +94,7 @@ fn reply(state: &Mutex<State>, path: &str, raise: &Option<(i32, Arc<AtomicBool>)
     if let Some(rest) = path.strip_prefix("/api/taskfile/") {
         let id: i32 = rest.split('?').next().unwrap_or("").parse().unwrap_or(0);
         let st = state.lock().unwrap();
-        return match st.tickets.iter().flat_map(|t| t.files.iter()).find(|f| f.0 == id) {
+        return match st.tickets.iter().flat_map(|t| t.files.iter()).find(|f| f.0 == id && !st.files_lost) {
             Some(f) => (200, String::from_utf8_lossy(&f.2).into_owned()),
             None => json(404, r#"{"Message":"not found"}"#.into()),
         };
@@ -152,7 +154,7 @@ impl Fake {
 
     /// Сервер, что поднимает `stop`, когда у него попросили карточку этой заявки: «остановили посреди захода».
     fn raising(tickets: Vec<T>, raise: Option<(i32, Arc<AtomicBool>)>) -> Fake {
-        let state = Arc::new(Mutex::new(State { tickets, log: Vec::new() }));
+        let state = Arc::new(Mutex::new(State { tickets, log: Vec::new(), files_lost: false }));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
         let inner = state.clone();
@@ -1016,4 +1018,171 @@ fn a_pass_line_in_trouble_is_told_from_a_good_one() {
     ] {
         assert!(in_trouble(bad), "{bad}");
     }
+}
+
+// ---------- Отчёт захода и отправка по кнопке: окно «База знаний» (1.5.0, проверки 9–10) ----------
+
+fn named(id: i32, new: bool) -> Written {
+    Written { id, title: format!("Заявка {id}"), new }
+}
+
+/// Часть «открытые» последнего захода.
+fn open_of(ax: &mut AutoExport) -> Part {
+    ax.take_report().open.expect("открытая часть шла")
+}
+
+#[test]
+fn the_report_names_the_written_open_tickets_and_the_rows_they_were_checked_by() {
+    let env = Env::new("r-open", vec![T::new(1), T::new(2), T::new(3)]);
+    let cards = [card(1, Status::Inbox), card(2, Status::InProgress), card(3, Status::Waiting)];
+    let mut ax = env.export();
+    env.tail(&mut ax, &env.work(&cards, &[1, 2]));
+    let report = ax.take_report();
+    let mut written = report.open.clone().unwrap().written;
+    written.sort_by_key(|w| w.id);
+    assert_eq!(written, [named(1, true), named(2, true), named(3, true)]);
+    assert_eq!(report.open.unwrap().error, "");
+    assert!(report.closed.is_none() && report.git.is_none(), "закрытых и отправки заход не делал");
+    let mut rows: Vec<_> = report.rows.iter().map(|r| (r.id, r.changed)).collect();
+    rows.sort();
+    assert_eq!(rows, [(1, Some(t0())), (2, Some(t0())), (3, Some(t0()))], "и той, что прочитана карточкой");
+    assert!(ax.take_report().open.is_none(), "отданный отчёт забыт");
+    // вторым заходом переписана одна — «обновлена», остальные свежие
+    env.fake.edit(2, |t| t.changed = t0() + chrono::Duration::hours(2));
+    env.tail(&mut ax, &env.work(&cards, &[1, 2, 3]));
+    assert_eq!(open_of(&mut ax), Part { written: vec![named(2, false)], ..Part::default() });
+    env.tail(&mut ax, &env.work(&cards, &[1, 2, 3]));
+    assert_eq!(open_of(&mut ax), Part::default(), "ничего нового");
+}
+
+#[test]
+fn the_report_tells_why_the_open_part_failed_and_how_many_were_not_read() {
+    let mut gone = T::new(1);
+    gone.card_fails = 404;
+    let mut down = T::new(2);
+    down.card_fails = 503;
+    let env = Env::new("r-fail", vec![gone, down, T::new(3)]);
+    let mut ax = env.export();
+    let cards = [card(1, Status::Inbox), card(3, Status::Inbox)];
+    env.tail(&mut ax, &env.work(&cards, &[3]));
+    let part = open_of(&mut ax);
+    assert_eq!((part.written, part.skipped, part.error.as_str()), (vec![named(3, true)], 1, ""));
+    env.tail(&mut ax, &env.work(&[card(2, Status::Inbox)], &[]));
+    let first = open_of(&mut ax).error;
+    assert!(first.contains("503"), "{first}");
+    env.tail(&mut ax, &env.work(&[card(2, Status::Inbox)], &[]));
+    assert_eq!(open_of(&mut ax).error, first, "та же беда вторым заходом — в отчёте тоже, хоть в лог она и не идёт");
+}
+
+#[test]
+fn a_ticket_whose_attachment_did_not_come_is_not_told_as_written_every_pass() {
+    // файл заявки записан без вложения и верным не стал: каждый заход перечитал бы и сказал «обновлена» снова и снова
+    let mut ticket = T::new(1);
+    ticket.files.push((5, "a.txt", b"hello".to_vec()));
+    let mut env = Env::new("r-attach", vec![ticket, T::new(2)]);
+    env.settings.knowledge_attachments = ticketboard::export::AttachmentScope::All;
+    env.fake.state.lock().unwrap().files_lost = true;
+    let cards = [card(1, Status::Inbox), card(2, Status::Inbox)];
+    let mut ax = env.export();
+    env.tail(&mut ax, &env.work(&cards, &[1, 2]));
+    let part = open_of(&mut ax);
+    assert_eq!(part.written, [named(2, true)]);
+    assert!(part.error.contains("не скачалось вложение"), "{}", part.error);
+}
+
+#[test]
+fn the_report_carries_how_the_push_went() {
+    let rig = Rig::new("r-git");
+    let env = git_env("r-git", vec![T::new(1)], &rig);
+    let work = env.work(&[card(1, Status::Inbox)], &[1]);
+    let mut ax = env.export();
+    env.tail(&mut ax, &work);
+    assert_eq!(ax.take_report().git, Some(GitOutcome::Pushed { commits: 1 }));
+    env.tail(&mut ax, &work);
+    assert_eq!(ax.take_report().git, Some(GitOutcome::Nothing));
+    rig.break_origin();
+    fs::write(rig.kb.join("own.md"), "своя\n").unwrap();
+    env.tail(&mut ax, &work);
+    let Some(GitOutcome::Failed(why)) = ax.take_report().git else { panic!("отправка не вышла") };
+    assert!(why.starts_with("git push:"), "{why}");
+    // папка базы — вне git: отправки не было, но это и сказано
+    let mut env = Env::new("r-git-none", vec![T::new(1)]);
+    env.settings.knowledge_git_push = true;
+    let mut ax = env.export();
+    env.tail(&mut ax, &env.work(&[], &[]));
+    assert_eq!(ax.take_report().git, Some(GitOutcome::NotRepo));
+}
+
+#[test]
+fn the_button_pushes_when_the_switch_is_off_and_asks_no_server() {
+    let rig = Rig::new("push");
+    let mut env = git_env("push", vec![T::new(1)], &rig);
+    env.settings.knowledge_git_push = false;
+    env.settings.knowledge_open_tickets = false;
+    env.settings.auto_sync_minutes = 0;
+    let mut ax = env.export();
+    fs::write(rig.kb.join("own.md"), "своя\n").unwrap();
+    assert_eq!(ax.push(now()), Some(GitOutcome::Pushed { commits: 1 }));
+    assert_eq!(rig.remote_file("kb/own.md"), "своя");
+    assert_eq!(
+        git(&rig.remote, &["log", "-1", "--format=%s", "main"]),
+        "TicketBoard: база знаний 26.11.2026 12:00",
+        "сообщение — как у захода"
+    );
+    assert_eq!(ax.push(now()), Some(GitOutcome::Nothing));
+    assert!(env.fake.paths().is_empty(), "Интрасервис не спрошен: {:?}", env.fake.paths());
+    assert!(ax.take_report().git.is_none(), "это не заход");
+}
+
+#[test]
+fn the_button_keeps_the_rules_of_the_pass() {
+    // доска только для чтения не пишет ничего и никуда
+    let rig = Rig::new("push-ro");
+    let env = git_env("push-ro", vec![], &rig);
+    fs::write(rig.kb.join("own.md"), "своя\n").unwrap();
+    let mut reading = AutoExport::new(&env.settings, &env.data.0, None);
+    assert_eq!(reading.push(now()), None);
+    assert_eq!(rig.remote_count(), 1);
+    // папка базы держит папку программы — отказ, в лог раз; тот же отказ заход в лог уже не повторит
+    let data = rig.kb.join("app");
+    fs::create_dir_all(&data).unwrap();
+    let env = env_at("push-inside", vec![], &data, Some(&rig.kb));
+    let mut ax = env.export();
+    assert_eq!(ax.push(now()), Some(GitOutcome::Failed(INSIDE.into())));
+    assert_eq!(ax.push(now()), Some(GitOutcome::Failed(INSIDE.into())));
+    env.tail(&mut ax, &env.work(&[], &[]));
+    assert_eq!(env.log().iter().filter(|l| l.starts_with(GIT_LOG)).count(), 1, "{:?}", env.log());
+    assert_eq!(rig.remote_count(), 1);
+}
+
+#[test]
+fn a_push_by_the_button_corrects_only_the_github_part_of_the_tray_line() {
+    let sent = GitOutcome::Pushed { commits: 1 };
+    let failed = GitOutcome::Failed("нет сети".into());
+    let line = |tail: &str| format!("база знаний: 12:00, выгружено 2, открытые свежие, {tail}");
+    assert_eq!(autoexport::with_git(&line(NOT_SENT), &sent), line(PUSHED));
+    assert_eq!(autoexport::with_git(&line(NOT_SENT), &GitOutcome::Nothing), line(PUSHED), "уже ушло");
+    assert_eq!(autoexport::with_git(&line(PUSHED), &failed), line(NOT_SENT));
+    assert_eq!(autoexport::with_git(&line(NOT_SENT), &GitOutcome::NotRepo), line(NOT_SENT));
+    let silent = "база знаний: 12:00, новых нет";
+    assert_eq!(autoexport::with_git(silent, &sent), silent, "о GitHub не говорила — и не скажет");
+    assert_eq!(autoexport::with_git("", &sent), "");
+    let trouble = format!("{OPEN_FAILED}, {NOT_SENT}");
+    assert_eq!(autoexport::with_git(&trouble, &sent), format!("{OPEN_FAILED}, {PUSHED}"), "беда выгрузки остаётся");
+}
+
+#[test]
+fn the_state_of_the_folder_follows_the_settings_like_the_push() {
+    let rig = Rig::new("st");
+    let env = git_env("st", vec![], &rig);
+    assert!(matches!(autoexport::git_state(&env.settings, &env.data.0), GitState::Repo { .. }), "выбранная подпапка хранилища");
+    // папка по умолчанию внутри чужого репозитория — её никто не выбирал
+    let data = rig.work.join("app");
+    fs::create_dir_all(data.join("knowledge")).unwrap();
+    let env = env_at("st-default", vec![], &data, None);
+    assert_eq!(autoexport::git_state(&env.settings, &data), GitState::NotRepo);
+    let data = rig.kb.join("app");
+    fs::create_dir_all(&data).unwrap();
+    let env = env_at("st-inside", vec![], &data, Some(&rig.kb));
+    assert_eq!(autoexport::git_state(&env.settings, &data), GitState::Refused(INSIDE.into()));
 }

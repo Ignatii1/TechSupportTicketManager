@@ -183,7 +183,7 @@ fn has_fraction(text: &str) -> bool {
 
 /// Ближайшая существующая папка на пути к dir читается — значит, dir в самом деле нет. Не читается или нет ничего — не знаем
 /// (`Listable`). Путь со знаком NUL система не разберёт — тоже не знаем.
-fn listable(dir: &Path) -> bool {
+pub(super) fn listable(dir: &Path) -> bool {
     if dir.to_string_lossy().contains('\0') {
         return false;
     }

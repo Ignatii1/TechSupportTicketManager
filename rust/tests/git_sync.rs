@@ -9,7 +9,7 @@ use std::time::Duration;
 #[cfg(unix)]
 use std::time::Instant;
 
-use ticketboard::git::{Git, GitOutcome};
+use ticketboard::git::{Git, GitOutcome, GitState};
 
 /// Запустить настоящий git в `dir`, вернуть stdout; сбой — паника с текстом (это ошибка подготовки, не проверки).
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -682,4 +682,160 @@ fn a_subfolder_of_a_repository_that_is_not_an_obsidian_vault_is_left_alone() {
     assert!(text.contains("Obsidian") && text.contains("корнем"), "что не так и что сделать: {text:?}");
     assert_eq!(rig.local_count(), "1", "ничего не закоммичено");
     assert_eq!(rig.remote_count(), 1);
+}
+
+// ---------- Состояние для окна «База знаний» (1.5.0, проверка 7): только чтение ----------
+
+/// Что ждёт отправки и когда была последняя; не репозиторий или отказ — паника.
+fn waiting(rig: &Rig, dir: &Path) -> Vec<String> {
+    match Git::default().state(dir, true) {
+        GitState::Repo { waiting, .. } => waiting.into_iter().collect(),
+        other => panic!("ждали репозиторий {}: {other:?}", rig.root.display()),
+    }
+}
+
+fn refused(state: GitState) -> String {
+    match state {
+        GitState::Refused(text) => text,
+        other => panic!("ждали отказ, получили {other:?}"),
+    }
+}
+
+#[test]
+fn state_of_a_sent_folder_names_the_server_the_address_and_the_last_commit_of_the_folder() {
+    let rig = Rig::new("st-clean");
+    let sent = git(&rig.work, &["log", "-1", "--format=%cI"]);
+    // чужой коммит вне папки базы — не «последняя отправка базы»
+    fs::write(rig.work.join("outside.txt"), "правка\n").unwrap();
+    let later = Command::new("git")
+        .args(["commit", "-q", "-am", "вне базы"])
+        .env("GIT_COMMITTER_DATE", "2031-01-01T00:00:00+00:00")
+        .current_dir(&rig.work)
+        .status()
+        .unwrap();
+    assert!(later.success());
+    git(&rig.work, &["push", "-q"]);
+    let GitState::Repo { server, address, waiting, sent: at } = Git::default().state(&rig.kb, true) else {
+        panic!("репозиторий")
+    };
+    assert_eq!(server, "origin/main");
+    assert_eq!(address, git(&rig.work, &["remote", "get-url", "origin"]));
+    assert!(waiting.is_empty(), "{waiting:?}");
+    assert_eq!(at, Some(chrono::DateTime::parse_from_rfc3339(&sent).unwrap()));
+}
+
+#[test]
+fn state_lists_changed_new_deleted_and_committed_files_from_the_folder_root() {
+    let rig = Rig::new("st-wait");
+    let month = rig.kb.join("tickets").join("2026-12");
+    fs::create_dir_all(&month).unwrap();
+    fs::write(month.join("5 — Не печатает «принтер».md"), "а\n").unwrap();
+    git(&rig.work, &["add", "-A"]);
+    git(&rig.work, &["commit", "-q", "-m", "ещё не ушло"]);
+    fs::write(rig.kb.join("seed.md"), "правка\n").unwrap();
+    fs::remove_file(rig.kb.join("gone.md")).unwrap();
+    fs::write(month.join("6 — Новая.md"), "б\n").unwrap();
+    fs::write(rig.work.join("outside.txt"), "вне базы — не в счёт\n").unwrap();
+    fs::write(rig.work.join("чужой.md"), "и новый вне базы\n").unwrap();
+    assert_eq!(
+        waiting(&rig, &rig.kb),
+        ["gone.md", "seed.md", "tickets/2026-12/5 — Не печатает «принтер».md", "tickets/2026-12/6 — Новая.md"]
+    );
+}
+
+#[test]
+fn state_of_a_renamed_file_waits_under_both_names() {
+    let rig = Rig::new("st-rename");
+    git(&rig.work, &["mv", "kb/seed.md", "kb/новое имя.md"]);
+    assert_eq!(waiting(&rig, &rig.kb), ["seed.md", "новое имя.md"]);
+}
+
+#[test]
+fn state_after_a_sync_has_nothing_waiting() {
+    let rig = Rig::new("st-sync");
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    assert_eq!(waiting(&rig, &rig.kb), ["new.md"]);
+    assert_eq!(rig.sync("msg"), GitOutcome::Pushed { commits: 1 });
+    assert_eq!(waiting(&rig, &rig.kb), Vec::<String>::new());
+}
+
+#[test]
+fn state_of_the_root_folder_keeps_the_paths_as_they_are() {
+    let rig = Rig::new("st-root");
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    fs::write(rig.work.join("top.md"), "верхняя\n").unwrap();
+    assert_eq!(waiting(&rig, &rig.work), ["kb/new.md", "top.md"]);
+}
+
+#[test]
+fn state_before_the_first_push_waits_for_everything_and_was_never_sent() {
+    let root = std::env::temp_dir().join(format!("tb-git-st-empty-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "--bare", "-b", "main", "remote.git"]);
+    git(&root, &["clone", "-q", "remote.git", "work"]);
+    let work = root.join("work");
+    Rig::identify(&work);
+    git(&work, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    let of = || match Git::default().state(&work, false) {
+        GitState::Repo { waiting, sent, .. } => (waiting.into_iter().collect::<Vec<_>>(), sent),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(of(), (vec![], None), "пустой клон");
+    fs::write(work.join("a.md"), "а\n").unwrap();
+    assert_eq!(of(), (vec!["a.md".to_string()], None), "коммитов ещё нет");
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-q", "-m", "первый"]);
+    assert_eq!(of(), (vec!["a.md".to_string()], None), "коммит есть, а на сервере ещё ничего");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn state_refuses_what_sync_refuses_with_the_same_words() {
+    let rig = Rig::new("st-refuse");
+    assert_eq!(Git::default().state(&rig.kb, false), GitState::NotRepo, "подпапка, которую никто не выбирал");
+    assert_eq!(Git::default().state(&rig.root.join("нет"), true), GitState::NotRepo, "папки нет");
+    assert_eq!(Git::default().state(&rig.root, true), GitState::NotRepo, "не репозиторий");
+    let same = |what: &str| {
+        let state = refused(Git::default().state(&rig.kb, true));
+        assert_eq!(state, failed_text(rig.sync("msg")), "{what}");
+        state
+    };
+    git(&rig.work, &["checkout", "-q", "--detach"]);
+    assert!(same("не на ветке").contains("detached"));
+    git(&rig.work, &["checkout", "-q", "main"]);
+    git(&rig.work, &["branch", "--unset-upstream"]);
+    assert!(same("нет ветки сервера").contains("upstream"));
+    git(&rig.work, &["branch", "-u", "origin/main"]);
+    fs::write(rig.work.join("outside.txt"), "личная правка\n").unwrap();
+    git(&rig.work, &["commit", "-q", "-am", "личный коммит"]);
+    assert!(same("свои коммиты вне базы").contains("вне папки базы"));
+    fs::remove_dir_all(rig.work.join(".obsidian")).unwrap();
+    assert!(same("не хранилище Obsidian").contains("Obsidian"));
+    let none = Git { program: PathBuf::from("/nonexistent/tb-git"), timeout: Duration::from_secs(5) };
+    assert!(refused(none.state(&rig.kb, true)).starts_with("git не найден"));
+}
+
+#[test]
+fn state_never_shows_the_login_or_the_password_of_the_address() {
+    let rig = Rig::new("st-secret");
+    git(&rig.work, &["remote", "set-url", "origin", "https://me:ghp_SECRET@github.com/me/kb.git"]);
+    let GitState::Repo { address, .. } = Git::default().state(&rig.kb, true) else { panic!("репозиторий") };
+    assert_eq!(address, "https://***@github.com/me/kb.git");
+}
+
+#[test]
+fn state_changes_nothing_and_does_not_go_to_the_server() {
+    let rig = Rig::new("st-read");
+    fs::write(rig.kb.join("new.md"), "новая\n").unwrap();
+    // тот же текст, другое время файла: обычный `git status` переписал бы индекс
+    std::thread::sleep(Duration::from_millis(1100));
+    fs::write(rig.kb.join("seed.md"), "одна\nвторая\nтретья\n").unwrap();
+    rig.break_origin(); // сервера нет — а состояние всё равно есть
+    let index = rig.work.join(".git").join("index");
+    let before = (fs::read(&index).unwrap(), git(&rig.work, &["rev-parse", "HEAD"]));
+    fs::write(rig.work.join(".git").join("index.lock"), "").unwrap(); // в это время пишет заход или сам пользователь
+    assert_eq!(waiting(&rig, &rig.kb), ["new.md"]);
+    fs::remove_file(rig.work.join(".git").join("index.lock")).unwrap();
+    assert_eq!((fs::read(&index).unwrap(), git(&rig.work, &["rev-parse", "HEAD"])), before);
 }

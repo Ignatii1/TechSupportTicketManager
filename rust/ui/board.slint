@@ -6,11 +6,12 @@
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, TextEdit, Palette } from "std-widgets.slint";
 import { AttachmentData, Badge, CommentData, Counter, IconButton, Kbd, SearchField, SmallButton, Theme, Toggle } from "common.slint";
 
+import { CentreWindow, JournalData, OpenRowData, TileData } from "centre.slint";
 import { PaletteData, PaletteRow, QuickSearch } from "palette.slint";
 
 // окно «Поиск заявок» — в своём файле
 export * from "search.slint";
-export { AttachmentData, CommentData, PaletteData, PaletteRow }
+export { AttachmentData, CentreWindow, CommentData, JournalData, OpenRowData, PaletteData, PaletteRow, TileData }
 
 // тема — для снимков без Windows (examples/shot.rs); окно само следует теме Windows
 export { Palette }
@@ -1705,6 +1706,8 @@ export component MainWindow inherits Window {
     // поиск в Интрасервисе: кнопка шапки — окно как было; Enter в поле поиска доски — слова из поля и поиск сразу
     callback open-search();
     // окно «Настройки» (шестерёнка шапки; доска только для чтения тоже открывает его)
+    // окно «База знаний»
+    callback open-centre();
     callback open-settings();
     callback server-search(string);
     // быстрый поиск поверх доски (Ctrl+K, `palette.slint`; правила — src/app/palette.rs)
@@ -2920,6 +2923,7 @@ export component Tray inherits SystemTrayIcon {
     callback open-search();
     callback data-folder();
     callback toggle-autostart(bool);
+    callback open-centre();
     callback open-settings();
     callback quit();
     clicked => {

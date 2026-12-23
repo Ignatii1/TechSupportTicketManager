@@ -11,6 +11,8 @@ pub enum TrayAction {
     Import,
     Refresh,
     Search,
+    /// Окно «База знаний».
+    Centre,
     DataFolder,
     Autostart,
     Settings,

@@ -1,6 +1,8 @@
 //! База знаний уходит на GitHub сама (1.1.0): коммит и push папки базы обычным `git` пользователя.
 //! Пароль остаётся у самого git (Credential Manager) — мы его не видим и не храним; трогаем только файлы папки базы: чужие коммиты и ветки не отправляем, чужие правки не прячем и не подтягиваем.
 
+use chrono::{DateTime, FixedOffset};
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -19,6 +21,26 @@ pub enum GitOutcome {
     Failed(String),
 }
 
+/// Как папка базы стоит относительно GitHub — только чтение: ни коммита, ни сети.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GitState {
+    /// Папка не в git-репозитории (или её нет, или это чужой репозиторий, а папку никто не выбирал).
+    NotRepo,
+    /// Отправка не выйдет, пока это не поправят: теми же словами, что у `sync`.
+    Refused(String),
+    Repo {
+        /// Ветка на сервере: «origin/main».
+        server: String,
+        /// Адрес сервера без логина и пароля.
+        address: String,
+        /// Файлы базы, которых на сервере ещё нет или там прежние: пути от корня базы через «/».
+        waiting: BTreeSet<String>,
+        /// Последний коммит с файлами базы на сервере (каким его знает эта копия).
+        sent: Option<DateTime<FixedOffset>>,
+    },
+}
+
+#[derive(Clone)]
 pub struct Git {
     pub program: PathBuf,
     /// Срок сетевых шагов (push, fetch): сеть и вход в GitHub могут не ответить. Локальные шаги — без срока.
@@ -50,44 +72,44 @@ impl Git {
         }
     }
 
+    /// Что из папки базы ещё не на сервере. Ничего не меняет и в сеть не ходит; `subfolder_ok` — как у `sync`.
+    pub fn state(&self, dir: &Path, subfolder_ok: bool) -> GitState {
+        match self.try_state(dir, subfolder_ok) {
+            Ok(Some(state)) => state,
+            Ok(None) => GitState::NotRepo,
+            Err(text) => GitState::Refused(text),
+        }
+    }
+
+    fn try_state(&self, dir: &Path, subfolder_ok: bool) -> Result<Option<GitState>, String> {
+        let Some((prefix, branch)) = self.place(dir, subfolder_ok)? else { return Ok(None) };
+        let (remote, merge) = self.upstream(dir, &branch)?;
+        // без замка индекса: в это время может писать заход или сам пользователь
+        let status = ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames", "--", "."];
+        let status = self.local(dir, &status, "git status")?;
+        let changed = status.split('\0').filter_map(|entry| entry.get(3..)); // «XY путь»
+        let unsent = if self.ahead(dir)? > 0 { self.unsent(dir, &prefix)? } else { Vec::new() };
+        let from_folder = |path: &str| path.strip_prefix(prefix.as_str()).unwrap_or(path).to_string();
+        let waiting = changed.map(from_folder).chain(unsent.iter().map(|path| from_folder(path))).collect();
+        let sent = self.run(dir, &["log", "-1", "--format=%cI", "@{u}", "--", "."])?; // ветки на сервере ещё нет — пусто
+        Ok(Some(GitState::Repo {
+            server: format!("{remote}/{}", merge.strip_prefix("refs/heads/").unwrap_or(&merge)),
+            address: redact_urls(self.run(dir, &["remote", "get-url", &remote])?.out.trim()),
+            waiting,
+            sent: DateTime::parse_from_rfc3339(sent.out.trim()).ok(),
+        }))
+    }
+
     // ponytail: «чужой» сбой git (не push) отдаём как есть, без разбора причин; потолок — текст на английском.
     fn try_sync(&self, dir: &Path, message: &str, subfolder_ok: bool) -> Result<GitOutcome, String> {
-        if !dir.is_dir() {
-            return Ok(GitOutcome::NotRepo);
-        }
-        let top = self.run(dir, &["rev-parse", "--show-toplevel"])?;
-        if !top.ok {
-            return Ok(GitOutcome::NotRepo);
-        }
-        let prefix = self.local(dir, &["rev-parse", "--show-prefix"], "git rev-parse")?.trim().to_string();
-        // пусто — папка базы и есть корень репозитория
-        if !prefix.is_empty() && !subfolder_ok {
-            return Ok(GitOutcome::NotRepo); // папка по умолчанию внутри чужого репозитория — её никто не выбирал: молча
-        }
-        if !prefix.is_empty() && !Path::new(top.out.trim()).join(".obsidian").is_dir() {
-            return Err(format!(
-                "папка базы — внутри репозитория {}, но не его корень и не хранилище Obsidian: не отправляю. Сделайте папку \
-                 базы корнем своего репозитория или выключите «Отправлять базу в GitHub»",
-                top.out.trim()
-            ));
-        }
-        // `symbolic-ref`, а не `rev-parse --abbrev-ref`: у клона пустого репозитория ветка есть, а коммитов ещё нет
-        let head = self.run(dir, &["symbolic-ref", "--short", "-q", "HEAD"])?;
-        if !head.ok {
-            return Err("не выбрана ветка (detached HEAD) — выберите ветку в папке базы: git switch <ветка>".to_string());
-        }
-        let branch = head.out.trim().to_string();
+        let Some((prefix, branch)) = self.place(dir, subfolder_ok)? else { return Ok(GitOutcome::NotRepo) };
         if !self.local(dir, &["status", "--porcelain", "--", "."], "git status")?.trim().is_empty() {
             self.local(dir, &["add", "-A", "--", "."], "git add")?;
             // `-- .` — только файлы папки базы, чужие правки в индексе остаются как были; без подписи: свой коммит из трея
             // не должен ждать окно пароля GPG
             self.local(dir, &["-c", "commit.gpgsign=false", "commit", "-q", "-m", message, "--", "."], "git commit")?;
         }
-        let config = |key: String| self.run(dir, &["config", "--get", &key]).map(|r| r.out.trim().to_string());
-        let (remote, merge) = (config(format!("branch.{branch}.remote"))?, config(format!("branch.{branch}.merge"))?);
-        if remote.is_empty() || merge.is_empty() {
-            return Err(format!("у ветки нет ветки на сервере (upstream): один раз git push -u origin {branch}"));
-        }
+        let (remote, merge) = self.upstream(dir, &branch)?;
         let ahead = self.ahead(dir)?;
         if ahead == 0 {
             return Ok(GitOutcome::Nothing);
@@ -125,17 +147,64 @@ impl Git {
         if again.ok { Ok(GitOutcome::Pushed { commits }) } else { Err(format!("git push: {}", first_line(&again))) }
     }
 
-    /// Push только текущей ветки (`HEAD:<её ветка на сервере>`) и только если неотправленные коммиты не трогают файлов вне
-    /// папки базы. Список — по самим коммитам (`log`), а не сравнением деревьев: подтянутое с сервера чужое — не «ваше»;
-    /// `--no-renames` — перенос снаружи внутрь виден как удаление снаружи.
-    fn guarded_push(&self, dir: &Path, prefix: &str, remote: &str, merge: &str) -> Result<Run, String> {
+    /// Где папка базы в репозитории: приставка её путей («kb/», у корня — пусто) и ветка. None — не репозиторий; отказ — причиной.
+    fn place(&self, dir: &Path, subfolder_ok: bool) -> Result<Option<(String, String)>, String> {
+        if !dir.is_dir() {
+            return Ok(None);
+        }
+        let top = self.run(dir, &["rev-parse", "--show-toplevel"])?;
+        if !top.ok {
+            return Ok(None);
+        }
+        let prefix = self.local(dir, &["rev-parse", "--show-prefix"], "git rev-parse")?.trim().to_string();
+        // пусто — папка базы и есть корень репозитория
+        if !prefix.is_empty() && !subfolder_ok {
+            return Ok(None); // папка по умолчанию внутри чужого репозитория — её никто не выбирал: молча
+        }
+        if !prefix.is_empty() && !Path::new(top.out.trim()).join(".obsidian").is_dir() {
+            return Err(format!(
+                "папка базы — внутри репозитория {}, но не его корень и не хранилище Obsidian: не отправляю. Сделайте папку \
+                 базы корнем своего репозитория или выключите «Отправлять базу в GitHub»",
+                top.out.trim()
+            ));
+        }
+        // `symbolic-ref`, а не `rev-parse --abbrev-ref`: у клона пустого репозитория ветка есть, а коммитов ещё нет
+        let head = self.run(dir, &["symbolic-ref", "--short", "-q", "HEAD"])?;
+        if !head.ok {
+            return Err("не выбрана ветка (detached HEAD) — выберите ветку в папке базы: git switch <ветка>".to_string());
+        }
+        Ok(Some((prefix, head.out.trim().to_string())))
+    }
+
+    /// Куда ветка отправляется: имя сервера и её ветка там.
+    fn upstream(&self, dir: &Path, branch: &str) -> Result<(String, String), String> {
+        let config = |key: String| self.run(dir, &["config", "--get", &key]).map(|r| r.out.trim().to_string());
+        let (remote, merge) = (config(format!("branch.{branch}.remote"))?, config(format!("branch.{branch}.merge"))?);
+        if remote.is_empty() || merge.is_empty() {
+            return Err(format!("у ветки нет ветки на сервере (upstream): один раз git push -u origin {branch}"));
+        }
+        Ok((remote, merge))
+    }
+
+    /// Файлы неотправленных коммитов (пути от корня репозитория); есть коммит вне папки базы — отказ. Список — по самим коммитам
+    /// (`log`), а не сравнением деревьев: подтянутое с сервера чужое — не «ваше»; `--no-renames` — перенос снаружи внутрь виден как
+    /// удаление снаружи.
+    fn unsent(&self, dir: &Path, prefix: &str) -> Result<Vec<String>, String> {
         let range = self.range(dir)?;
         let paths = self.local(dir, &["log", "-z", "--format=", "--name-only", "--no-renames", &range], "git log")?;
-        if paths.split(['\0', '\n']).any(|path| !path.is_empty() && !path.starts_with(prefix)) {
+        let paths: Vec<String> = paths.split(['\0', '\n']).filter(|path| !path.is_empty()).map(str::to_string).collect();
+        if paths.iter().any(|path| !path.starts_with(prefix)) {
             return Err("в ветке есть ваши неотправленные коммиты вне папки базы — TicketBoard их не отправляет; \
                         отправьте сами: git push"
                 .to_string());
         }
+        Ok(paths)
+    }
+
+    /// Push только текущей ветки (`HEAD:<её ветка на сервере>`) и только если неотправленные коммиты не трогают файлов вне
+    /// папки базы (`unsent`).
+    fn guarded_push(&self, dir: &Path, prefix: &str, remote: &str, merge: &str) -> Result<Run, String> {
+        self.unsent(dir, prefix)?;
         let push = self.run_for(dir, &["push", "-q", remote, &format!("HEAD:{merge}")], self.timeout)?;
         match push.killed {
             Some(secs) => Err(format!("git не ответил за {secs} с — остановлен")),

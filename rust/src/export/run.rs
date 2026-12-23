@@ -141,6 +141,8 @@ pub struct ExportResult {
     pub complete: bool,
     /// Номера заявок, чей файл теперь соответствует серверу: записан или не менялся — и не пропал после записи. Только у `export_rows`.
     pub current: BTreeSet<i32>,
+    /// Из `current` — те, чей файл записан сейчас: true — его не было. Только у `export_rows`.
+    pub written: BTreeMap<i32, bool>,
     /// Почему не выгружена — у каждой заявки своя ошибка (и у пропавшей после записи). Только у `export_rows`.
     pub errors: BTreeMap<i32, String>,
     /// Номера заявок, чей файл не записался (прочитать заявку удалось). Только у `export_rows`.
@@ -151,6 +153,22 @@ pub struct ExportResult {
     pub waited: Duration,
     /// Пишет другая выгрузка, а эта в очередь не встала (`Options::queue == false`): ничего не прочитано и не записано.
     pub busy: bool,
+}
+
+/// Заявка, чей файл записан.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    pub id: i32,
+    pub title: String,
+    /// Файла в базе не было.
+    pub new: bool,
+}
+
+impl ExportResult {
+    /// Записанные из этих строк, по их порядку.
+    pub fn written_of(&self, rows: &[Found]) -> Vec<Written> {
+        rows.iter().filter_map(|r| self.written.get(&r.id).map(|new| Written { id: r.id, title: r.name.clone(), new: *new })).collect()
+    }
 }
 
 /// Что сказать, когда пишет другая выгрузка, а эта в очередь не встаёт (`KnowledgeExport.Busy`).
@@ -354,6 +372,8 @@ struct Job<'a> {
     /// `NotWritten`, `PathBlocked`). Ведётся, только когда `track` — у выгрузки строк; массовой хватит счёта и первой ошибки.
     track: bool,
     current: Mutex<BTreeSet<i32>>,
+    /// Чьи файлы легли: true — файла не было.
+    wrote: Mutex<BTreeMap<i32, bool>>,
     errors: Mutex<BTreeMap<i32, String>>,
     not_written: Mutex<BTreeSet<i32>>,
     path_blocked: Mutex<BTreeSet<i32>>,
@@ -617,6 +637,9 @@ impl Job<'_> {
             }
         }
         self.write_fails.store(0, SeqCst);
+        if self.track {
+            locked(&self.wrote).insert(f.id, ours.is_empty());
+        }
         if ours.is_empty() {
             self.created.fetch_add(1, SeqCst)
         } else {
@@ -872,6 +895,7 @@ impl Job<'_> {
             .collect::<Vec<_>>()
             .join("\n"),
             complete,
+            written: locked(&self.wrote).iter().filter(|(id, _)| current.contains(id)).map(|(id, new)| (*id, *new)).collect(),
             current,
             errors,
             not_written: locked(&self.not_written).clone(),
@@ -932,6 +956,7 @@ impl<'a> Job<'a> {
             vanished: Mutex::new(Vec::new()),
             track,
             current: Mutex::new(BTreeSet::new()),
+            wrote: Mutex::new(BTreeMap::new()),
             errors: Mutex::new(BTreeMap::new()),
             not_written: Mutex::new(BTreeSet::new()),
             path_blocked: Mutex::new(BTreeSet::new()),
@@ -1164,6 +1189,7 @@ mod tests {
             vanished: Mutex::new(Vec::new()),
             track: false,
             current: Mutex::new(BTreeSet::new()),
+            wrote: Mutex::new(BTreeMap::new()),
             errors: Mutex::new(BTreeMap::new()),
             not_written: Mutex::new(BTreeSet::new()),
             path_blocked: Mutex::new(BTreeSet::new()),
