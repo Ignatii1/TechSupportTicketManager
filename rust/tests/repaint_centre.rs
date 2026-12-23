@@ -146,6 +146,14 @@ fn the_knowledge_base_window_is_repainted_where_it_stands() {
                 all(&runs, |r| r.search.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: dy }));
                 still();
                 same_everywhere(&mut runs, size, &at(&format!("прокрутка: {what}, {dy}")));
+                // и сама строка — с целого пикселя, куда бы ни прокрутили
+                let top = look::place(
+                    &runs[0].app.centre,
+                    "#702005 Заявка 5: сканер в приёмной не сохраняет в общую папку отдела",
+                    look::Role::ListItem,
+                )
+                .y * scale;
+                assert!((top - top.round()).abs() < 0.02, "{}", at(&format!("прокрутка: {what}, {dy}: строка в {top} px")));
             }
         }
         // заход: пошёл, кончился — новые строки сверху, числа, строка таблицы

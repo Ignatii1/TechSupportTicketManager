@@ -89,10 +89,8 @@ enum Message {
         outcome: crate::git::GitOutcome,
         started: ExportStart,
     },
-    /// Поток захода или отправки кончил, и «занято» снято; `told` — итог он уже прислал, нет — сказать было нечего.
-    ExportEnded {
-        told: bool,
-    },
+    /// Поток захода или отправки кончил (итог он уже прислал), и «занято» снято.
+    ExportEnded,
     /// Итог «Спросить базу знаний» или «В базу знаний» (`app/ask.rs`).
     Base(ask::Done),
     Imported(Box<intraservice::MyOpen>),
@@ -156,17 +154,15 @@ struct ExportEnd {
     busy: Arc<AtomicBool>,
     inbox: Arc<Mutex<Vec<Message>>>,
     weak: slint::Weak<MainWindow>,
-    told: bool,
 }
 
 impl ExportEnd {
     fn new(busy: Arc<AtomicBool>, inbox: Arc<Mutex<Vec<Message>>>, weak: slint::Weak<MainWindow>) -> ExportEnd {
-        ExportEnd { busy, inbox, weak, told: false }
+        ExportEnd { busy, inbox, weak }
     }
 
     /// Итог — окну; «занято» ещё стоит: иначе второй заход обгонит отметку первого.
-    fn tell(&mut self, outcome: Message) {
-        self.told = true;
+    fn tell(&self, outcome: Message) {
         post(&self.inbox, &self.weak, outcome);
     }
 }
@@ -174,7 +170,7 @@ impl ExportEnd {
 impl Drop for ExportEnd {
     fn drop(&mut self) {
         self.busy.store(false, Ordering::SeqCst);
-        post(&self.inbox, &self.weak, Message::ExportEnded { told: self.told });
+        post(&self.inbox, &self.weak, Message::ExportEnded);
     }
 }
 
@@ -716,7 +712,6 @@ impl App {
         let ran = export.clone();
         let ended = ExportEnd::new(busy, inbox.clone(), w.as_weak());
         std::thread::spawn(move || {
-            let mut ended = ended; // «занято» снимется и при панике
             let mut export = match export.try_lock() {
                 Ok(guard) => guard,
                 Err(TryLockError::Poisoned(e)) => e.into_inner(),
@@ -731,10 +726,8 @@ impl App {
             let line = autoexport::pass_line(closed, open, now());
             let (mark, report) = (export.take_unsent(), export.take_report());
             drop(export);
-            // строка трея без отчёта не бывает
-            if mark.is_some() || !report.is_empty() {
-                ended.tell(Message::AutoExport { line, mark, started: began, ran, stop, report: Box::new(report) });
-            }
+            // и когда сказать нечего: что знает автообновление, могло измениться — свежи ли файлы, окно смотрит заново
+            ended.tell(Message::AutoExport { line, mark, started: began, ran, stop, report: Box::new(report) });
             drop(ended); // заход идёт, пока его итог не отправлен окну: иначе второй обгонит отметку первого
         });
         answer.recv().unwrap_or(false)
@@ -1399,9 +1392,7 @@ impl App {
                 App::base_changed(state);
             }
             Message::Pushed { outcome, started } => App::push_done(state, &outcome, &started),
-            Message::ExportEnded { told: true } => App::show_centre_in(&state.borrow()),
-            // сказать было нечего, а что знает автообновление, могло измениться: свежи ли файлы — заново
-            Message::ExportEnded { told: false } => App::look_at_base(state),
+            Message::ExportEnded => App::show_centre_in(&state.borrow()),
             Message::Imported(mine) => {
                 let report = {
                     let mut st = state.borrow_mut();

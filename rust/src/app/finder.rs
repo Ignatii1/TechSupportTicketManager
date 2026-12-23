@@ -1619,9 +1619,9 @@ impl App {
                     f.exporting = false;
                     let told = format!("Из окна поиска: {summary}");
                     f.work_message = summary + &std::mem::take(&mut f.folder_note);
-                    // папку за это время сменили («Сменить…» забывает `export_dir`, «Настройки» — нет) — журнал уже о другой
+                    // папку за это время сменили — журнал уже о другой: «Сменить…» забывает `export_dir`, настройки — клиента
                     let dir = std::mem::take(&mut f.export_dir);
-                    if same_client && !dir.is_empty() && autoexport::same_folder(&dir, &st.settings.knowledge_dir, &st.data_dir) {
+                    if same_client && !dir.is_empty() {
                         st.centre.tell(failed, &told);
                     }
                     drop(st);

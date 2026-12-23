@@ -221,7 +221,7 @@ impl App {
                 return;
             }
             st.export_busy.store(true, Ordering::SeqCst);
-            let mut ended = ExportEnd::new(st.export_busy.clone(), inbox.clone(), w.as_weak());
+            let ended = ExportEnd::new(st.export_busy.clone(), inbox.clone(), w.as_weak());
             let (export, began) = (st.export.clone(), ExportStart::of(&st));
             std::thread::spawn(move || {
                 let outcome = export.lock().unwrap_or_else(|e| e.into_inner()).push(now());

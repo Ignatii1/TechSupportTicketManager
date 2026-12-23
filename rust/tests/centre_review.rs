@@ -285,7 +285,7 @@ fn choose(e: &Env, name: &str) -> String {
 
 fn a_window_export_into_the_old_folder_is_not_told_in_the_new_one(jobs: &Jobs) {
     let e = boot("cr-old-export", jobs, Setup::default());
-    for by_settings in [true, false] {
+    for what in ["папка настройками", "папка кнопкой", "учётная запись"] {
         *e.world.rows.lock().unwrap() = vec![world::row(905)];
         opened(&e);
         e.app.window.invoke_open_search();
@@ -295,17 +295,19 @@ fn a_window_export_into_the_old_folder_is_not_told_in_the_new_one(jobs: &Jobs) {
         let asked = e.count("/api/task/905");
         e.app.finder.invoke_export_selected();
         e.wait("выгрузка ждёт сервера", || e.count("/api/task/905") > asked);
-        if by_settings {
-            let other = e.dir.join("new-base").display().to_string();
-            apply(&e, |s| s.knowledge_dir = other);
-        } else {
-            choose(&e, "picked");
+        match what {
+            "папка настройками" => {
+                let other = e.dir.join("new-base").display().to_string();
+                apply(&e, |s| s.knowledge_dir = other);
+            }
+            "папка кнопкой" => drop(choose(&e, "picked")),
+            _ => apply(&e, |s| s.login = "другой".into()),
         }
         let chosen = e.settings()["KnowledgeDir"].clone();
         release(&e);
         e.wait("выгрузка кончилась", || !e.app.finder.get_working());
         settle(&e.jobs, Duration::ZERO, || true);
-        assert_eq!(said(&e), Vec::<String>::new(), "журнал новой папки (настройками: {by_settings}) — не о прежней");
+        assert_eq!(said(&e), Vec::<String>::new(), "другая — {what}: журнал не о прежней");
         assert_eq!(e.settings()["KnowledgeDir"], chosen, "выбор человека, сделанный позже, начатая выгрузка не отменяет");
     }
 }

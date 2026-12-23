@@ -237,6 +237,18 @@ fn the_board_toolbar_fits_with_the_new_button(jobs: &Jobs) {
     }
 }
 
+/// Колонка доски уходит из таблицы, когда окно узкое, и возвращается.
+fn a_narrow_window_drops_the_board_column(jobs: &Jobs) {
+    let e = boot("cl-narrow", jobs, Setup::default());
+    opened(&e);
+    for (width, shown) in [(1120, true), (999, false), (1000, true), (900, false)] {
+        size(e.app.centre.window(), width, 700);
+        let head = !look::find(&e.app.centre, "На доске", Role::Text).is_empty();
+        let words = look::texts_in(&e.app.centre, look::place(&e.app.centre, &row_name(&rows(&e)[0]), Role::ListItem));
+        assert_eq!((head, words.len()), (shown, if shown { 5 } else { 4 }), "ширина {width}: {words:?}");
+    }
+}
+
 #[test]
 fn centre_layout() {
     run(&[
@@ -246,5 +258,6 @@ fn centre_layout() {
         ("19: выбранная строка на виду", the_chosen_row_is_always_in_sight),
         ("19: длинная беда", a_long_trouble_wraps_and_pushes_nothing_out),
         ("19: панель кнопок доски", the_board_toolbar_fits_with_the_new_button),
+        ("узкое окно — без колонки доски", a_narrow_window_drops_the_board_column),
     ]);
 }

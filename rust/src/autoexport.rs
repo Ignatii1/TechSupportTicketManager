@@ -413,13 +413,6 @@ pub struct Report {
     pub rows: Vec<Found>,
 }
 
-impl Report {
-    /// Заход ничего не делал (или его остановили раньше, чем он что-то сделал).
-    pub fn is_empty(&self) -> bool {
-        self.closed.is_none() && self.open.is_none() && self.git.is_none()
-    }
-}
-
 impl Part {
     /// Остановленный заход: что записал, то записал, а больше сказать нечего.
     fn cut(written: Vec<Written>) -> Option<Part> {
