@@ -599,6 +599,42 @@ fn another_preview_starts_from_its_top(jobs: &Jobs) {
     is_drawn(&e, "#902 Принтер 2");
 }
 
+// ---------- что нашли мутанты и подложенные ошибки ----------
+
+fn typing_shows_the_new_list_from_its_top(jobs: &Jobs) {
+    let e = boot("r-list-top", jobs, Setup { rows: (900..940).collect(), ..Setup::default() });
+    searched(&e);
+    let (x, y) = place(&e.app.window, "#903 Заявка 903", Role::ListItem).centre();
+    let position = LogicalPosition::new(x, y);
+    look::move_to(e.app.window.window(), x, y);
+    e.app.window.window().dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -300.0 });
+    slint::platform::update_timers_and_animations();
+    assert!(!row_in_view(&e, 900), "проверка сама: список прокручен, выбор — на первой");
+    press(&e, "ы");
+    answered(&e);
+    e.wait("список сверху", || row_in_view(&e, 900));
+}
+
+fn enter_while_the_answer_is_on_its_way_does_not_ask_twice(jobs: &Jobs) {
+    let e = found_env("r-once", jobs);
+    open(&e);
+    hold(&e, "/api/task?");
+    paste(&e, "принтер");
+    e.wait("запрос дошёл", || e.lists().len() == 1);
+    press(&e, Key::Return);
+    release(&e);
+    answered(&e);
+    e.fence();
+    assert_eq!(e.lists().len(), 1, "второй раз не спрошено");
+}
+
+fn a_card_without_a_link_says_so(jobs: &Jobs) {
+    let e = boot("r-no-link", jobs, Setup { cards: vec![numberless(7, "Принтер", json!({}))], rows: vec![], ..Setup::default() });
+    searched(&e);
+    ctrl(&e, "o");
+    assert_eq!(e.app.window.get_palette().said, "у заявки нет ссылки");
+}
+
 #[test]
 fn what_the_reviewers_found() {
     run(&[
@@ -630,5 +666,8 @@ fn what_the_reviewers_found() {
         ("старый просмотр — снова", an_old_preview_is_read_again_on_reopening),
         ("итог закрытому слою", a_result_that_came_to_a_closed_layer_is_said_on_reopening),
         ("просмотр другой — сверху", another_preview_starts_from_its_top),
+        ("набрали — список сверху", typing_shows_the_new_list_from_its_top),
+        ("ответ в пути — Enter не спрашивает снова", enter_while_the_answer_is_on_its_way_does_not_ask_twice),
+        ("у карточки нет ссылки", a_card_without_a_link_says_so),
     ]);
 }

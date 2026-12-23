@@ -146,7 +146,7 @@ impl Palette {
         let id = self.number;
         let on_board = id.is_some_and(|id| st.on_board.contains(&id));
         let words = conditions::words(&self.line).join(" ").encode_utf16().count();
-        let conditions = conditions::typed(&self.line, &SearchFilter { words: String::new(), ..Default::default() }, &st.lists)
+        let conditions = conditions::typed(&self.line, &SearchFilter::default(), &st.lists)
             .map_or(true, |f| SearchFilter { words: String::new(), ..f } != SearchFilter::default());
         !on_board && (id.is_some() || words >= search::MIN_WORDS || conditions)
     }
@@ -760,11 +760,9 @@ impl Desk {
     fn hurry(&self) {
         let ask = {
             let mut st = self.state.borrow_mut();
-            let number = st.palette.number.is_some();
-            let waiting = matches!(st.palette.server, Server::Waiting);
-            let failed = matches!(st.palette.server, Server::Failed(_)); // не вышло в прошлый раз — ещё раз
-            st.palette.open_on_arrival = number && (waiting || failed);
-            waiting && st.palette.paused || failed
+            st.palette.open_on_arrival = true; // сработает, только если придёт заявка по номеру (`take_found`)
+            // не вышло в прошлый раз — ещё раз; ответ уже в пути — второй раз не спрашивать
+            st.palette.paused || matches!(st.palette.server, Server::Failed(_))
         };
         if ask {
             self.search();
