@@ -479,6 +479,126 @@ fn buttons_are_enabled_only_when_they_can_work(jobs: &Jobs) {
     assert_eq!(buttons(&e), [false, false, true, true], "только чтение — ни карточки, ни файла");
 }
 
+// ---------- проверка ведущего ----------
+
+fn looking_at_another_row_cancels_the_promised_opening(jobs: &Jobs) {
+    for (i, by_mouse) in [false, true].into_iter().enumerate() {
+        let e = boot(&format!("r-look-{i}"), jobs, Setup { cards: vec![mentions(911, 702185)], ..Setup::default() });
+        e.world.cards.lock().unwrap().push(row(702185));
+        open(&e);
+        hold(&e, "/api/task/702185");
+        paste(&e, "702185");
+        press(&e, Key::Return);
+        if by_mouse {
+            // карточка под слоем зовётся так же — строка списка ниже её
+            let both = find(&e.app.window, "#911 Похожая", Role::ListItem);
+            let (x, y) = both.iter().map(rect).find(|r| r.h < 40.0).expect("строка списка").centre();
+            click_at(e.app.window.window(), x, y);
+        } else {
+            press(&e, Key::DownArrow);
+        }
+        assert_eq!(number_at(&e, selected(&e)), "#911", "проверка сама: смотрят другую");
+        release(&e);
+        answered(&e);
+        assert!(is_open(&e) && !e.app.finder.window().is_visible(), "ничего само не открылось");
+        assert_eq!(e.app.window.get_selected_key(), "", "и карточка на доске не выбрана");
+        assert_eq!(number_at(&e, selected(&e)), "#911", "выбор — где его оставили");
+    }
+}
+
+fn a_failed_number_is_retried_even_when_a_card_mentions_it(jobs: &Jobs) {
+    let e = boot("r-retry-mention", jobs, Setup { cards: vec![mentions(911, 702185)], ..Setup::default() });
+    e.world.cards.lock().unwrap().push(row(702185));
+    e.world.errors.lock().unwrap().insert(702185, 500);
+    open(&e);
+    paste(&e, "702185");
+    e.wait("ошибка в списке", || shape(&e).iter().any(|r| r.contains("500")));
+    assert_eq!(selected(&e), -1, "карточка, что лишь упоминает номер, и теперь сама не выбирается");
+    e.world.errors.lock().unwrap().clear();
+    press(&e, Key::Return);
+    finder_shows(&e, 702185);
+}
+
+fn a_failed_preview_is_read_again_on_reopening_and_on_a_new_line(jobs: &Jobs) {
+    let e =
+        boot("r-preview-retry", jobs, Setup { cards: vec![card(901, "Inbox", "Принтер", json!({}))], rows: vec![], ..Setup::default() });
+    comment(&e, 901, "прочитано");
+    let failed = |e: &Env| !e.app.window.get_palette().failed.is_empty();
+    for (i, how) in ["открыли снова", "дописали строку"].into_iter().enumerate() {
+        e.world.errors.lock().unwrap().insert(901, 500);
+        if !is_open(&e) {
+            open(&e);
+        }
+        paste(&e, if i == 0 { "принт" } else { "прин" });
+        e.wait(&format!("{how}: не прочиталась"), || failed(&e));
+        e.world.errors.lock().unwrap().clear();
+        if i == 0 {
+            press(&e, Key::Escape);
+            open(&e);
+        } else {
+            press(&e, "т");
+        }
+        e.wait(&format!("{how}: прочитана"), || e.app.window.get_palette().note == "прочитано");
+        assert!(!failed(&e));
+        // к следующему кругу — просмотр другой: снова та же карточка читается заново
+        paste(&e, "ъ");
+    }
+}
+
+fn an_old_preview_is_read_again_on_reopening(jobs: &Jobs) {
+    let e = boot("r-preview-old", jobs, Setup { cards: vec![card(901, "Inbox", "Принтер", json!({}))], rows: vec![], ..Setup::default() });
+    comment(&e, 901, "вчерашний");
+    searched(&e);
+    e.wait("прочитана", || e.app.window.get_palette().note == "вчерашний");
+    comment(&e, 901, "сегодняшний");
+    press(&e, Key::Escape);
+    open(&e);
+    e.fence();
+    assert_eq!(e.app.window.get_palette().note, "вчерашний", "только что прочитанное не перечитывается");
+    press(&e, Key::Escape);
+    e.app.use_text_ttl(Duration::ZERO);
+    open(&e);
+    e.wait("старое — перечитано", || e.app.window.get_palette().note == "сегодняшний");
+}
+
+fn a_result_that_came_to_a_closed_layer_is_said_on_reopening(jobs: &Jobs) {
+    let e = boot("r-said", jobs, Setup { cards: vec![card(702185, "Inbox", "Та самая", json!({}))], ..Setup::default() });
+    open(&e);
+    paste(&e, "702185");
+    e.wait("просмотр прочитан", || !e.app.window.get_palette().busy);
+    e.world.errors.lock().unwrap().insert(702185, 500);
+    hold(&e, "/api/task/702185");
+    ctrl(&e, "e");
+    press(&e, Key::Escape);
+    let since = posted();
+    release(&e);
+    wait_posted("итог выгрузки", since, 1, Duration::from_secs(6));
+    e.wait("разобран", || e.jobs.lock().unwrap().is_empty());
+    open(&e);
+    let said = e.app.window.get_palette().said.to_string();
+    assert!(said.contains("500"), "чем кончилась выгрузка — сказано: «{said}»");
+    press(&e, "0");
+    assert_eq!(e.app.window.get_palette().said, "", "новая строка — прежнее сказанное ни к чему");
+}
+
+fn another_preview_starts_from_its_top(jobs: &Jobs) {
+    let long = "Не печатает с утра.\n".repeat(60);
+    let cards = (1..=2).map(|n| card(900 + n, "Inbox", &format!("Принтер {n}"), json!({"Description": long}))).collect();
+    let e = boot("r-top", jobs, Setup { cards, rows: vec![], ..Setup::default() });
+    e.app.use_client(None);
+    open(&e);
+    paste(&e, "принтер");
+    is_drawn(&e, "#901 Принтер 1");
+    let r = place(&e.app.window, "Быстрый поиск", Role::Search);
+    let position = LogicalPosition::new(r.right() - 100.0, r.y + 200.0);
+    look::move_to(e.app.window.window(), position.x, position.y);
+    e.app.window.window().dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -300.0 });
+    slint::platform::update_timers_and_animations();
+    assert!(!drawn(&e, "#901 Принтер 1"), "проверка сама: просмотр прокручен");
+    press(&e, Key::DownArrow);
+    is_drawn(&e, "#902 Принтер 2");
+}
+
 #[test]
 fn what_the_reviewers_found() {
     run(&[
@@ -504,5 +624,11 @@ fn what_the_reviewers_found() {
         ("другая учётная запись: просмотр пуст", another_account_empties_the_preview),
         ("выгрузка из окна поиска", an_export_from_the_search_window_updates_the_marks),
         ("кнопки", buttons_are_enabled_only_when_they_can_work),
+        ("смотрят другую — номер сам не открывается", looking_at_another_row_cancels_the_promised_opening),
+        ("номер не прочитался, а карточка его упоминает", a_failed_number_is_retried_even_when_a_card_mentions_it),
+        ("непрочитанный просмотр — снова", a_failed_preview_is_read_again_on_reopening_and_on_a_new_line),
+        ("старый просмотр — снова", an_old_preview_is_read_again_on_reopening),
+        ("итог закрытому слою", a_result_that_came_to_a_closed_layer_is_said_on_reopening),
+        ("просмотр другой — сверху", another_preview_starts_from_its_top),
     ]);
 }

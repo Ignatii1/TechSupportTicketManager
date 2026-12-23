@@ -80,6 +80,8 @@ pub(super) struct Palette {
     /// Чей просмотр: выбор сменился — он о другой.
     shown: Option<Pick>,
     page: Option<Result<Page, String>>,
+    /// Когда она прочитана.
+    page_at: Option<Instant>,
     reading: bool,
     page_generation: u64,
     said: String,
@@ -291,7 +293,11 @@ impl Palette {
         let waiting = matches!(self.server, Server::Waiting);
         // набран номер — его заявка, как придёт; карточка, что лишь упоминает его, сама не выбирается
         let asked = self.picks.iter().flatten().find(|p| self.number.is_some() && number(p) == self.number);
-        let first = || self.picks.iter().flatten().find(|p| !waiting || self.number.is_none() && matches!(p, Pick::Card(_)));
+        let unanswered = waiting || matches!(self.server, Server::Failed(_));
+        let first = || {
+            let fits = |p: &&Pick| if self.number.is_some() { !unanswered } else { !waiting || matches!(p, Pick::Card(_)) };
+            self.picks.iter().flatten().find(fits)
+        };
         self.selected = asked.or_else(first).cloned();
     }
 
@@ -303,8 +309,22 @@ impl Palette {
             Some(i) => i.saturating_add_signed(by).min(last),
             None => 0,
         };
-        self.selected = Some(picks[to].clone());
+        let to = picks[to].clone();
+        self.look_at(to);
+    }
+
+    /// Человек сам показал на строку: ответ сервера её не сменит, а обещанное «открыть, как придёт» — о прежнем.
+    fn look_at(&mut self, pick: Pick) {
+        self.selected = Some(pick);
         self.moved = true;
+        self.open_on_arrival = false;
+    }
+
+    /// Просмотр не прочитался или прочитан давно — при случае прочитать снова.
+    fn drop_old_page(&mut self, ttl: Duration) {
+        if matches!(self.page, Some(Err(_))) || self.page.is_some() && self.page_at.is_none_or(|at| at.elapsed() >= ttl) {
+            self.shown = None;
+        }
     }
 
     fn found(&self, id: i32) -> Option<&intraservice::Found> {
@@ -350,7 +370,12 @@ impl Desk {
             return;
         }
         w.set_palette_open(true);
-        self.state.borrow_mut().palette.open_on_arrival = false; // Enter прошлого раза
+        {
+            let mut st = self.state.borrow_mut();
+            let ttl = st.finder.text_ttl();
+            st.palette.open_on_arrival = false; // Enter прошлого раза
+            st.palette.drop_old_page(ttl);
+        }
         if let Some(s) = self.finder.upgrade() {
             App::read_references(&s, &self.state, &self.finder_inbox);
         }
@@ -390,8 +415,13 @@ impl Desk {
         let Some(w) = self.window.upgrade() else { return };
         let ask = {
             let mut st = self.state.borrow_mut();
-            st.palette.line = text.to_string();
-            st.palette.said.clear();
+            let ttl = st.finder.text_ttl();
+            // та же строка — слой открыли снова: чем кончилось начатое в прошлый раз, ещё не видели
+            if st.palette.line != text {
+                st.palette.said.clear();
+                st.palette.line = text.to_string();
+            }
+            st.palette.drop_old_page(ttl);
             st.palette.moved = false;
             let ask = with(&mut st, |p, around| {
                 let ask = p.read_line(around);
@@ -511,6 +541,7 @@ impl Desk {
                 }
                 st.palette.reading = false;
                 st.palette.page = Some(*page);
+                st.palette.page_at = Some(Instant::now());
             }
             Answer::Base { command, n, clipboard, account, me, answer, failure } => {
                 let text = {
@@ -600,18 +631,20 @@ impl Desk {
                 return;
             }
             let p = &mut st.palette;
+            // сказанное — о прежней строке; просмотр начат заново (`shown` нет) — строка та же
+            if !p.working && p.shown.is_some() {
+                p.said.clear();
+            }
             p.shown = p.selected.clone();
             next(&mut p.page_generation);
             (p.page, p.reading) = (None, false);
-            if !p.working {
-                p.said.clear();
-            }
             let cached = match &st.palette.shown {
                 Some(Pick::Ticket(id)) => st.palette.found(*id).and_then(|row| st.finder.cached(row)),
                 _ => None,
             };
             let has_number = ticket_of(st).is_some_and(|(id, _)| id.is_some());
             st.palette.reading = cached.is_none() && has_number && st.client.is_ok();
+            st.palette.page_at = cached.is_some().then(Instant::now);
             st.palette.page = cached.map(Ok);
             st.palette.reading.then(|| st.finder.preview_pause())
         };
@@ -688,8 +721,7 @@ impl Desk {
         {
             let mut st = self.state.borrow_mut();
             let Some(pick) = usize::try_from(index).ok().and_then(|i| st.palette.picks.get(i).cloned().flatten()) else { return };
-            st.palette.selected = Some(pick);
-            st.palette.moved = true;
+            st.palette.look_at(pick);
         }
         self.preview();
         self.show(&w);
@@ -802,6 +834,9 @@ impl Desk {
             let p = &mut st.palette;
             next(&mut p.page_generation);
             (p.selected, p.shown, p.page, p.reading) = (None, None, None, false);
+            if !p.working {
+                p.said.clear();
+            }
             p.forget_found();
         }
         let Some(w) = self.window.upgrade() else { return };
@@ -819,7 +854,8 @@ impl Desk {
         let st = self.state.borrow();
         let p = &st.palette;
         let index = p.picks.iter().position(|x| x.is_some() && *x == p.selected);
-        let mut data = PaletteData { selected: index.map_or(-1, |i| i as i32), said: p.said.as_str().into(), ..Default::default() };
+        let about = (p.page_generation % i32::MAX as u64) as i32;
+        let mut data = PaletteData { selected: index.map_or(-1, |i| i as i32), about, said: p.said.as_str().into(), ..Default::default() };
         let on_board = match &p.selected {
             Some(Pick::Card(_)) => true,
             Some(Pick::Ticket(id)) => st.board.numbers().contains(id),

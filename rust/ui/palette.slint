@@ -22,6 +22,8 @@ export struct PaletteRow {
 export struct PaletteData {
     // строка списка, -1 — ни одной
     selected: int,
+    // просмотр сменился — другое число: показать его сверху
+    about: int,
     title: string,
     meta: string,
     description: string,
@@ -209,6 +211,10 @@ export component QuickSearch inherits Rectangle {
     // над слоем — вопрос: закроют его, и строка снова берёт фокус
     in property <bool> covered;
     property <bool> fresh: true;
+    property <int> about: root.data.about;
+    changed about => {
+        view.content-y = 0px;
+    }
     callback edited(string);
     callback key(string);
     callback pick(int);

@@ -272,6 +272,11 @@ impl Finder {
         self.preview_delay.unwrap_or(PREVIEW_DELAY)
     }
 
+    /// Сколько прочитанная заявка годится без нового чтения.
+    pub(super) fn text_ttl(&self) -> Duration {
+        self.text_ttl.unwrap_or(TEXT_TTL)
+    }
+
     /// Справочники ещё читаются: условие по ним подождёт их (и у быстрого поиска тоже).
     pub(super) fn waits_for(&self, line: &str) -> bool {
         self.references_reading && conditions::waits_for_lists(line, &self.lists())
@@ -406,7 +411,7 @@ impl Finder {
 
     /// Текст строки из кэша: заявка не менялась (без «изменена» в строке — не доказать) и текст не старше срока.
     pub(super) fn cached(&self, row: &intraservice::Found) -> Option<Page> {
-        let ttl = self.text_ttl.unwrap_or(TEXT_TTL);
+        let ttl = self.text_ttl();
         let (changed, page, at) = self.texts.get(&row.id)?;
         (row.changed.as_ref() == Some(changed) && at.elapsed() < ttl).then(|| page.clone())
     }
