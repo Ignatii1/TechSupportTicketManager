@@ -30,6 +30,8 @@ pub(super) struct Centre {
     rows: HashMap<i32, intraservice::Found>,
     /// Галочка не записалась — почему.
     refused: String,
+    /// Отметка выгрузки закрытых, забытая этой галочкой: вернут — продолжить с того же места, а не с недели назад.
+    mark: Option<autoexport::SavedMark>,
     tiles: Rc<VecModel<TileData>>,
     open: Rc<VecModel<OpenRowData>>,
     lines: Rc<VecModel<JournalData>>,
@@ -249,7 +251,7 @@ impl App {
     fn switched(&self) {
         let w = &self.centre;
         let saved = {
-            let st = self.state.borrow();
+            let mut st = self.state.borrow_mut();
             if !writable(&st) {
                 return App::show_centre_in(&st);
             }
@@ -257,6 +259,15 @@ impl App {
             new.knowledge_open_tickets = w.get_keep_open();
             new.auto_export_closed = w.get_keep_closed();
             new.knowledge_git_push = w.get_push_itself();
+            match (st.settings.auto_export_closed, new.auto_export_closed) {
+                (true, false) => st.centre.mark = autoexport::SavedMark::of(&st.settings),
+                (false, true) => {
+                    if let Some(mark) = st.centre.mark.clone().filter(|mark| mark.serves(&new, &st.data_dir)) {
+                        mark.put_into(&mut new);
+                    }
+                }
+                _ => {}
+            }
             new.save(&st.data_dir).map(|()| new)
         };
         match saved {

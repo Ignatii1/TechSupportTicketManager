@@ -1920,6 +1920,13 @@ fn the_report_of_a_portion_says_there_is_more() {
     env.settings.auto_export_reach = ExportReach::Closed;
     let mut ax = env.export();
     env.line(&mut ax, now());
-    let part = closed_of(&mut ax);
+    let report = ax.take_report();
+    assert!(!report.everything, "зеркало закрытых — всё ещё закрытые");
+    let part = report.closed.expect("закрытая часть шла");
     assert_eq!((part.written.len(), part.more), (30, true));
+    // «Все заявки, и открытые» — в отчёте это сказано: закрытыми их не назвать
+    env.settings.auto_export_reach = ExportReach::All;
+    let mut ax = env.export();
+    env.line(&mut ax, now());
+    assert!(ax.take_report().everything);
 }

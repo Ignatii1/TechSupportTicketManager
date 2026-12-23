@@ -131,6 +131,33 @@ fn a_pass_with_nothing_new_is_one_quiet_line() {
     assert_eq!(said(&Report { git: Some(GitOutcome::NotRepo), ..Report::default() }), Vec::new(), "только отправка, а отправлять некуда");
 }
 
+#[test]
+fn the_full_mirror_does_not_call_open_tickets_closed() {
+    let r = Report { closed: part(vec![wrote(7, "Сканер", false)]), everything: true, ..Report::default() };
+    assert_eq!(said(&r), one(Tone::Plain, "#7 Сканер — обновлена"));
+    let r = Report { closed: part(many(6, 0)), everything: true, ..Report::default() };
+    assert_eq!(said(&r), one(Tone::Plain, "Зеркало: добавлено 6"));
+    let r = Report { closed: failed("нет связи"), everything: true, ..Report::default() };
+    assert_eq!(said(&r), one(Tone::Trouble, "Зеркало: не удалось — нет связи"));
+}
+
+#[test]
+fn a_pass_says_everything_is_fresh_only_when_it_looked() {
+    // включена одна отправка: заявок заход не смотрел
+    let only_git = Report { git: Some(GitOutcome::Nothing), ..Report::default() };
+    assert_eq!(said(&only_git), one(Tone::Quiet, "Отправлять нечего"));
+    // остановили посреди: закрытые проверены, открытые — нет
+    let cut = Report { closed: part(Vec::new()), cut: true, ..Report::default() };
+    assert_eq!(said(&cut), Vec::new());
+    let cut = Report {
+        closed: part(vec![wrote(7, "Сканер", true)]),
+        git: Some(GitOutcome::Pushed { commits: 1 }),
+        cut: true,
+        ..Report::default()
+    };
+    assert_eq!(said(&cut).len(), 2, "а сделанное остаётся");
+}
+
 // ---------- 2. журнал ----------
 
 fn texts(j: &Journal) -> Vec<String> {

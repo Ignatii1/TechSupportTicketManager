@@ -108,6 +108,24 @@ pub fn move_mark(settings: &mut Settings, own: Option<&SavedMark>, data_dir: &Pa
 }
 
 impl SavedMark {
+    /// Отметка, что стоит в настройках; папка не записана — нынешняя.
+    pub fn of(settings: &Settings) -> Option<SavedMark> {
+        Some(SavedMark {
+            folder: settings.auto_export_dir.clone().unwrap_or_else(|| settings.knowledge_dir.clone()),
+            account: account_key(settings),
+            reach: settings.auto_export_mark_reach.unwrap_or(ExportReach::Mine),
+            since: settings.auto_export_since?,
+            seen: settings.auto_export_seen.clone().unwrap_or_default(),
+        })
+    }
+
+    /// Годится этим настройкам: та же учётная запись и папка, охват не шире.
+    pub fn serves(&self, settings: &Settings, data_dir: &Path) -> bool {
+        self.account == account_key(settings)
+            && same_folder(&self.folder, &settings.knowledge_dir, data_dir)
+            && mark_serves(Some(self.reach), settings.auto_export_reach)
+    }
+
     /// Четыре поля отметки в настройках (`KeepMark`).
     pub fn put_into(&self, settings: &mut Settings) {
         (settings.auto_export_since, settings.auto_export_seen, settings.auto_export_dir, settings.auto_export_mark_reach) =
@@ -150,17 +168,7 @@ impl AutoExport {
     /// выключенную выгрузку забывает запуск окна (`ApplySettings`) — до этого отметки в настройках уже нет.
     pub fn new(settings: &Settings, data_dir: &Path, journal: Option<PathBuf>) -> AutoExport {
         // папка отметки не записана — годится любая (`AutoExportDir is { } markDir && …`); охват null — «мои»
-        let mark = settings.auto_export_since.filter(|_| {
-            settings.auto_export_dir.as_deref().is_none_or(|d| same_folder(d, &settings.knowledge_dir, data_dir))
-                && mark_serves(Some(settings.auto_export_mark_reach.unwrap_or(ExportReach::Mine)), settings.auto_export_reach)
-        });
-        let mark = mark.map(|since| SavedMark {
-            folder: settings.auto_export_dir.clone().unwrap_or_default(),
-            account: account_key(settings),
-            reach: settings.auto_export_mark_reach.unwrap_or(ExportReach::Mine),
-            since,
-            seen: settings.auto_export_seen.clone().unwrap_or_default(),
-        });
+        let mark = SavedMark::of(settings).filter(|mark| mark.serves(settings, data_dir));
         AutoExport {
             settings: settings.clone(),
             data_dir: data_dir.to_path_buf(),
@@ -289,6 +297,7 @@ impl AutoExport {
             }
         }
 
+        self.report.everything = reach == ExportReach::All;
         let scope = ExportScope { closed_status_ids: closed, me, closed_names, attachments: settings.knowledge_attachments, reach };
         let clock = Instant::now();
         let url = |id: i32| settings.ticket_url(id);
@@ -396,6 +405,10 @@ pub struct Report {
     pub closed: Option<Part>,
     pub open: Option<Part>,
     pub git: Option<GitOutcome>,
+    /// Первая часть брала все заявки, и открытые (`ExportReach::All`): «закрытыми» их не назвать.
+    pub everything: bool,
+    /// Заход остановили посреди: что сделано — сделано, а «всё свежее» он сказать не может.
+    pub cut: bool,
     /// Строки сервера открытых заявок этого захода: по ним окно смотрит, свежи ли файлы.
     pub rows: Vec<Found>,
 }

@@ -100,6 +100,43 @@ fn a_stopped_pass_that_did_nothing_says_nothing(jobs: &Jobs) {
     assert_eq!(said(&e), Vec::<String>::new());
 }
 
+/// Закрытые уже проверены (новых нет), открытые ждут сервера — и тут щелчок по галочке.
+fn a_pass_stopped_between_its_parts_does_not_say_all_is_fresh(jobs: &Jobs) {
+    let e = boot("cr-cut", jobs, Setup { settings: json!({"AutoExportClosed": true}), ..Setup::default() });
+    opened(&e);
+    synced(&e);
+    hold(&e, "/api/tasklifetime?taskid=901");
+    assert!(e.app.auto_export_now());
+    e.wait("открытая часть ждёт сервера", || e.count("/api/tasklifetime?taskid=901") > 0);
+    tick_box(&e, "В GitHub — сами");
+    release(&e);
+    pass_over(&e);
+    settle(&e.jobs, Duration::ZERO, || true);
+    assert!(!said(&e).iter().any(|l| l.contains("свежее")), "открытых заход не проверил: {:?}", said(&e));
+}
+
+/// Галочку закрытых сняли и вернули: выгрузка продолжает с того места, где была, а не с недели назад.
+fn off_and_on_again_goes_on_from_the_same_mark(jobs: &Jobs) {
+    let mark = "2026-09-01T10:00:00+03:00";
+    let settings = json!({"AutoExportClosed": true, "AutoExportSince": mark, "AutoExportSeen": [5], "AutoExportDir": "", "AutoExportMarkReach": "Mine"});
+    let e = boot("cr-mark", jobs, Setup { settings, ..Setup::default() });
+    apply(&e, |s| s.auto_export_dir = Some(s.knowledge_dir.clone()));
+    opened(&e);
+    let since = || e.settings()["AutoExportSince"].as_str().map(|d| chrono::DateTime::parse_from_rfc3339(d).unwrap());
+    let was = chrono::DateTime::parse_from_rfc3339(mark).unwrap();
+    assert_eq!(since(), Some(was), "проверка сама: отметка на месте");
+    tick_box(&e, "Мои закрытые");
+    assert_eq!(since(), None, "выключили — в настройках отметки нет");
+    tick_box(&e, "Мои закрытые");
+    assert_eq!(since(), Some(was), "вернули — с того же места");
+    assert_eq!(e.settings()["AutoExportSeen"], json!([5]));
+    // охват за это время другой (зеркало шире) — прежняя отметка ему не служит
+    tick_box(&e, "Мои закрытые");
+    apply(&e, |s| s.auto_export_reach = ticketboard::export::closed::ExportReach::All);
+    tick_box(&e, "Все заявки");
+    assert_eq!(since(), None, "другой охват начинает сам");
+}
+
 // ---------- свежий ли файл ----------
 
 fn the_table_tells_stale_missing_and_fresh_apart(jobs: &Jobs) {
@@ -352,6 +389,8 @@ fn centre_review() {
         ("галочка, пока заход отправляет", a_switch_while_a_pass_pushes_keeps_what_was_done),
         ("галочка, пока заход пишет", a_switch_while_a_pass_writes_keeps_what_was_written),
         ("остановлен, не успев ничего", a_stopped_pass_that_did_nothing_says_nothing),
+        ("остановлен между частями", a_pass_stopped_between_its_parts_does_not_say_all_is_fresh),
+        ("сняли и вернули галочку", off_and_on_again_goes_on_from_the_same_mark),
         ("устарела, нет, свежая", the_table_tells_stale_missing_and_fresh_apart),
         ("ручная выгрузка новее автообновления", a_manual_export_newer_than_the_last_sync_is_fresh),
         ("заходу сказать нечего", a_pass_with_nothing_to_say_still_reads_the_folder_again),

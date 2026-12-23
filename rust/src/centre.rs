@@ -51,16 +51,24 @@ fn line(tone: Tone, text: impl Into<String>) -> Line {
 pub fn lines(report: &Report) -> Vec<Line> {
     let mut out = Vec::new();
     if let Some(part) = &report.closed {
-        tell_part(&mut out, part, "Закрытые", "закрыта, ", "пропущено");
+        let (whose, closed) = if report.everything { ("Зеркало", "") } else { ("Закрытые", "закрыта, ") };
+        tell_part(&mut out, part, whose, closed, "пропущено");
     }
     if let Some(part) = &report.open {
         tell_part(&mut out, part, "Открытые", "", "не прочитано");
     }
-    match &report.git {
-        Some(outcome @ (GitOutcome::Pushed { .. } | GitOutcome::Failed(_))) => out.push(told_of_git(outcome)),
-        Some(GitOutcome::Nothing) if out.is_empty() => out.push(line(Tone::Quiet, "Всё свежее, отправлять нечего")),
-        _ if out.is_empty() && (report.closed.is_some() || report.open.is_some()) => out.push(line(Tone::Quiet, "Всё свежее")),
-        _ => {}
+    if let Some(outcome @ (GitOutcome::Pushed { .. } | GitOutcome::Failed(_))) = &report.git {
+        out.push(told_of_git(outcome));
+    }
+    // «всё свежее» — только когда заявки и правда смотрели, и до конца
+    if out.is_empty() && !report.cut {
+        let looked = report.closed.is_some() || report.open.is_some();
+        match (looked, report.git == Some(GitOutcome::Nothing)) {
+            (true, true) => out.push(line(Tone::Quiet, "Всё свежее, отправлять нечего")),
+            (true, false) => out.push(line(Tone::Quiet, "Всё свежее")),
+            (false, true) => out.push(line(Tone::Quiet, "Отправлять нечего")),
+            (false, false) => {}
+        }
     }
     out
 }

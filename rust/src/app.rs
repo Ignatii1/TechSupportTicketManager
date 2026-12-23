@@ -1365,7 +1365,7 @@ impl App {
                 state.borrow_mut().capture.answer(generation, result);
                 App::show_capture_in_window(c, &state.borrow());
             }
-            Message::AutoExport { line, mark, started, ran, stop, report } => {
+            Message::AutoExport { line, mark, started, ran, stop, mut report } => {
                 {
                     let mut st = state.borrow_mut();
                     // учётная запись или папка другие — итог захода уже ни к чему (`StillExporting`)
@@ -1373,6 +1373,7 @@ impl App {
                         return;
                     }
                     // что записано и отправлено — то сделано, даже если заход остановили (переключили галочку посреди него)
+                    report.cut = stop.load(Ordering::SeqCst);
                     st.centre.passed(report);
                     if stop.load(Ordering::SeqCst) || !export_can_run(&st) {
                         drop(st);
