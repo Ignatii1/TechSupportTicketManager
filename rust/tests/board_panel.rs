@@ -654,7 +654,10 @@ fn icon_buttons_work_from_the_keyboard(_: &Jobs) {
         }
         assert!(!k.app.settings.window().is_visible());
         k.key(press);
-        assert!(k.app.settings.window().is_visible(), "поиск → приоритет → «Найти везде» → «+ Заявка» → «Поиск заявок» → импорт → F5 → «Настройки»");
+        assert!(
+            k.app.settings.window().is_visible(),
+            "поиск → приоритет → «Найти везде» → «+ Заявка» → «Поиск заявок» → импорт → F5 → «Настройки»"
+        );
     }
 }
 
