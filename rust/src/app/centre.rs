@@ -315,9 +315,8 @@ impl App {
         self.finder.on_open_centre(open());
         let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
         w.on_refresh(move || {
-            let Some(w) = weak.upgrade() else { return };
-            let can = why_not(&state.borrow()).is_empty() && !busy(&state.borrow());
-            if can {
+            // можно ли — решило окно (`can-refresh`): серой кнопке и F5 сюда не попасть
+            if let Some(w) = weak.upgrade() {
                 App::tick_in(&w, &state, &inbox);
             }
         });
