@@ -19,6 +19,7 @@ use look::Role;
 use serde_json::json;
 use slint::platform::Key;
 use slint::{ComponentHandle, Model};
+#[cfg(unix)]
 use std::fs;
 use std::time::Duration;
 use world::{card_key, run};

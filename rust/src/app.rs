@@ -82,7 +82,7 @@ enum Message {
         /// Состояние, на котором заход шёл: после сохранения настроек оно уже не `st.export` — отметку надо отдать новому.
         ran: Arc<Mutex<AutoExport>>,
         /// Что заход сделал — окну «База знаний».
-        report: autoexport::Report,
+        report: Box<autoexport::Report>,
     },
     /// Отправка по кнопке окна «База знаний» кончилась (`app/centre.rs`).
     Pushed {
@@ -732,7 +732,7 @@ impl App {
             let (mark, report) = (export.take_unsent(), export.take_report());
             drop(export);
             if line.is_some() || mark.is_some() || !report.is_empty() {
-                ended.tell(Message::AutoExport { line, mark, started: began, ran, stop, report });
+                ended.tell(Message::AutoExport { line, mark, started: began, ran, stop, report: Box::new(report) });
             }
             drop(ended); // заход идёт, пока его итог не отправлен окну: иначе второй обгонит отметку первого
         });
@@ -1374,7 +1374,7 @@ impl App {
                     }
                     // что записано и отправлено — то сделано, даже если заход остановили (переключили галочку посреди него)
                     report.cut = stop.load(Ordering::SeqCst);
-                    st.centre.passed(report);
+                    st.centre.passed(*report);
                     if stop.load(Ordering::SeqCst) || !export_can_run(&st) {
                         drop(st);
                         return App::base_changed(state);
