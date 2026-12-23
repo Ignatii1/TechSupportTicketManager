@@ -602,14 +602,17 @@ fn another_preview_starts_from_its_top(jobs: &Jobs) {
 // ---------- что нашли мутанты и подложенные ошибки ----------
 
 fn typing_shows_the_new_list_from_its_top(jobs: &Jobs) {
-    let e = boot("r-list-top", jobs, Setup { rows: (900..940).collect(), ..Setup::default() });
+    // карточка доски остаётся выбранной и после правки: сама она список к началу не вернёт
+    let cards = vec![card(950, "Inbox", "Принтеры", json!({}))];
+    let e = boot("r-list-top", jobs, Setup { cards, rows: (900..940).collect(), ..Setup::default() });
     searched(&e);
     let (x, y) = place(&e.app.window, "#903 Заявка 903", Role::ListItem).centre();
     let position = LogicalPosition::new(x, y);
     look::move_to(e.app.window.window(), x, y);
     e.app.window.window().dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -300.0 });
     slint::platform::update_timers_and_animations();
-    assert!(!row_in_view(&e, 900), "проверка сама: список прокручен, выбор — на первой");
+    assert!(!row_in_view(&e, 900), "проверка сама: список прокручен");
+    assert_eq!(selected(&e), 1, "проверка сама: выбрана карточка доски");
     press(&e, "ы");
     answered(&e);
     e.wait("список сверху", || row_in_view(&e, 900));
