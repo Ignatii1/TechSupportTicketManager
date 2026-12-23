@@ -196,7 +196,7 @@ impl App {
                 now: now(),
             };
             let applied = apply::apply(&mut st.board, fetched, &mut memory, &ctx);
-            let note = news::note(&applied.news, &st.board, &closed, me.as_ref());
+            let note = news::note(&applied.news, &st.board, &closed, me.as_ref(), &st.settings.columns());
             st.sync.last =
                 Memory { synced_at: memory.synced_at, failed: memory.failed, closed: memory.closed.clone(), ..Memory::default() };
             st.sync.memory = Some(memory);
@@ -273,7 +273,8 @@ impl App {
                     return;
                 }
                 let text = crate::refresh::move_question(&st.board, &to_move, "");
-                App::ask(w, &mut st, Ask::MoveClosed(to_move), MOVE_TITLE, &text, "Перенести", "Оставить");
+                let title = crate::refresh::move_title(&st.settings.columns());
+                App::ask(w, &mut st, Ask::MoveClosed(to_move), &title, &text, "Перенести", "Оставить");
             }
             Some(Click::Reveal(key)) => {
                 App::reveal(w, state, inbox, timer, lookup, &key);

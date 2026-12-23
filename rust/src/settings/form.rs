@@ -26,6 +26,8 @@ pub struct Form {
     pub knowledge_attachments: AttachmentScope,
     pub knowledge_open_tickets: bool,
     pub knowledge_git_push: bool,
+    pub use_intraservice: bool,
+    pub column_titles: [String; 4],
 }
 
 impl Form {
@@ -52,6 +54,8 @@ impl Form {
             },
             knowledge_open_tickets: s.knowledge_open_tickets,
             knowledge_git_push: s.knowledge_git_push,
+            use_intraservice: true,
+            column_titles: Default::default(),
         }
     }
 }

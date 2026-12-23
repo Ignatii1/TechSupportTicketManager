@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 use ticketboard::app::App;
 use ticketboard::autostart;
+use ticketboard::board::Columns;
 use ticketboard::intraservice::Client;
 use ticketboard::settings::read_settings;
 use ticketboard::startup::minimized;
@@ -100,7 +101,7 @@ fn texts(menu: &[TrayItem]) -> Vec<String> {
 
 #[test]
 fn the_tray_menu_has_csharps_items_in_csharps_order() {
-    let menu = tray::menu("Ctrl+Alt+Space", false, false, false);
+    let menu = tray::menu("Ctrl+Alt+Space", true, false, false, false);
     assert_eq!(
         texts(&menu),
         [
@@ -122,7 +123,7 @@ fn the_tray_menu_has_csharps_items_in_csharps_order() {
 
 #[test]
 fn the_tray_items_do_what_their_texts_say() {
-    let menu = tray::menu("Ctrl+Alt+Space", false, false, false);
+    let menu = tray::menu("Ctrl+Alt+Space", true, false, false, false);
     let actions: Vec<_> = menu.iter().map(|i| i.action).collect();
     assert_eq!(
         actions,
@@ -145,42 +146,42 @@ fn the_tray_items_do_what_their_texts_say() {
 
 #[test]
 fn everything_is_enabled_when_nothing_is_running() {
-    let menu = tray::menu("Ctrl+Alt+Space", false, false, false);
+    let menu = tray::menu("Ctrl+Alt+Space", true, false, false, false);
     assert_eq!(menu.len(), 12, "в меню 12 строк");
     assert!(rows(&menu).iter().all(|r| r.1), "ничего не идёт — все пункты доступны: {:?}", rows(&menu));
 }
 
 #[test]
 fn import_is_grey_only_while_importing() {
-    let menu = tray::menu("Ctrl+Alt+Space", true, false, false);
+    let menu = tray::menu("Ctrl+Alt+Space", true, true, false, false);
     let grey: Vec<_> = rows(&menu).into_iter().filter(|r| !r.1).map(|r| r.0).collect();
     assert_eq!(grey, ["Импорт моих заявок"], "серый — только свой пункт");
 }
 
 #[test]
 fn refresh_is_grey_only_while_refreshing() {
-    let menu = tray::menu("Ctrl+Alt+Space", false, true, false);
+    let menu = tray::menu("Ctrl+Alt+Space", true, false, true, false);
     let grey: Vec<_> = rows(&menu).into_iter().filter(|r| !r.1).map(|r| r.0).collect();
     assert_eq!(grey, ["Обновить статусы\tF5"], "серый — только свой пункт");
 }
 
 #[test]
 fn both_are_grey_when_both_are_running() {
-    let menu = tray::menu("Ctrl+Alt+Space", true, true, false);
+    let menu = tray::menu("Ctrl+Alt+Space", true, true, true, false);
     let grey: Vec<_> = rows(&menu).into_iter().filter(|r| !r.1).map(|r| r.0).collect();
     assert_eq!(grey, ["Импорт моих заявок", "Обновить статусы\tF5"]);
 }
 
 #[test]
 fn the_capture_label_carries_the_hotkey_as_typed() {
-    let menu = tray::menu("Win+Shift+D1", false, false, false);
+    let menu = tray::menu("Win+Shift+D1", true, false, false, false);
     assert_eq!(item(&menu, 1).text, "Быстрое добавление\tWin+Shift+D1");
 }
 
 #[test]
 fn only_the_autostart_item_has_a_check_mark_and_it_follows_the_registry() {
-    let off = tray::menu("Ctrl+Alt+Space", false, false, false);
-    let on = tray::menu("Ctrl+Alt+Space", false, false, true);
+    let off = tray::menu("Ctrl+Alt+Space", true, false, false, false);
+    let on = tray::menu("Ctrl+Alt+Space", true, false, false, true);
     let marks = |m: &[TrayItem]| m.iter().map(|i| i.checked).collect::<Vec<_>>();
     let mut want = vec![None; 12];
     want[7] = Some(false);
@@ -447,7 +448,7 @@ fn slint_tray_menu() -> Vec<(Option<String>, bool, bool)> {
 #[test]
 fn the_tray_markup_lists_the_items_of_the_model_in_order() {
     use ticketboard::tray::menu;
-    let model = menu("Ctrl+Alt+Space", false, false, false);
+    let model = menu("Ctrl+Alt+Space", true, false, false, false);
     let drawn = slint_tray_menu();
     // текст «Быстрое добавление» в модели — с клавишей через табуляцию; в разметке — его начало
     let model_texts: Vec<Option<String>> = model.iter().map(|i| i.action.map(|_| i.text.split('\t').next().unwrap().to_string())).collect();
@@ -461,7 +462,7 @@ fn the_tray_markup_lists_the_items_of_the_model_in_order() {
     let want_checkable: Vec<bool> = model.iter().map(|i| i.checked.is_some()).collect();
     assert_eq!(checkable, want_checkable, "галочка — у пунктов, у которых её даёт модель");
     let greyable: Vec<bool> = drawn.iter().map(|d| d.2).collect();
-    let want_greyable: Vec<bool> = model.iter().zip(menu("x", true, true, false)).map(|(a, b)| a.enabled != b.enabled).collect();
+    let want_greyable: Vec<bool> = model.iter().zip(menu("x", true, true, true, false)).map(|(a, b)| a.enabled != b.enabled).collect();
     assert_eq!(greyable, want_greyable, "серыми разметка делает те же пункты, что модель");
 }
 
@@ -484,7 +485,7 @@ fn the_autostart_item_mark_is_bound_two_way_to_the_registry_property() {
 #[test]
 fn the_knowledge_base_item_follows_the_search_and_is_never_grey() {
     for (importing, refreshing) in [(false, false), (true, true)] {
-        let menu = tray::menu("Ctrl+Alt+Space", importing, refreshing, false);
+        let menu = tray::menu("Ctrl+Alt+Space", true, importing, refreshing, false);
         let at = menu.iter().position(|i| i.action == Some(TrayAction::Search)).expect("пункт поиска есть");
         let next = &menu[at + 1];
         assert_eq!((next.action, next.text.as_str()), (Some(TrayAction::Centre), "База знаний…"), "сразу после поиска");
@@ -541,34 +542,34 @@ fn units(s: &str) -> usize {
 
 #[test]
 fn the_tip_says_how_many_are_in_the_inbox() {
-    assert_eq!(tray::tip(badge(0, false), ""), "Заявки — входящих нет", "пусто — «входящих нет»");
-    assert_eq!(tray::tip(badge(1, false), ""), "Заявки — входящих: 1");
-    assert_eq!(tray::tip(badge(12, false), ""), "Заявки — входящих: 12", "число не обрезается до «9+»");
+    assert_eq!(tray::tip(badge(0, false), "", &Columns::default()), "Заявки — входящих нет", "пусто — «входящих нет»");
+    assert_eq!(tray::tip(badge(1, false), "", &Columns::default()), "Заявки — входящих: 1");
+    assert_eq!(tray::tip(badge(12, false), "", &Columns::default()), "Заявки — входящих: 12", "число не обрезается до «9+»");
 }
 
 #[test]
 fn the_tip_adds_the_overload_line_under_the_count() {
-    assert_eq!(tray::tip(badge(0, true), ""), "Заявки — входящих нет\n«В работе» больше лимита");
-    assert_eq!(tray::tip(badge(12, true), ""), "Заявки — входящих: 12\n«В работе» больше лимита");
+    assert_eq!(tray::tip(badge(0, true), "", &Columns::default()), "Заявки — входящих нет\n«В работе» больше лимита");
+    assert_eq!(tray::tip(badge(12, true), "", &Columns::default()), "Заявки — входящих: 12\n«В работе» больше лимита");
 }
 
 #[test]
 fn the_tip_adds_the_export_line_last_and_only_when_there_is_one() {
     let line = "база знаний: 12:05, выгружено 3";
-    assert_eq!(tray::tip(badge(1, false), line), format!("Заявки — входящих: 1\n{line}"));
+    assert_eq!(tray::tip(badge(1, false), line, &Columns::default()), format!("Заявки — входящих: 1\n{line}"));
     assert_eq!(
-        tray::tip(badge(12, true), line),
+        tray::tip(badge(12, true), line, &Columns::default()),
         format!("Заявки — входящих: 12\n«В работе» больше лимита\n{line}"),
         "порядок: входящие, перегруз, выгрузка"
     );
-    assert_eq!(tray::tip(badge(1, false), ""), "Заявки — входящих: 1", "пустая строка выгрузки — без «\\n» на конце");
+    assert_eq!(tray::tip(badge(1, false), "", &Columns::default()), "Заявки — входящих: 1", "пустая строка выгрузки — без «\\n» на конце");
 }
 
 #[test]
 fn the_tip_keeps_exactly_127_utf16_units() {
     let head = "Заявки — входящих нет";
     let export = "я".repeat(127 - units(head) - 1);
-    let tip = tray::tip(badge(0, false), &export);
+    let tip = tray::tip(badge(0, false), &export, &Columns::default());
     assert_eq!(units(&tip), 127, "собрано ровно 127 единиц");
     assert_eq!(tip, format!("{head}\n{export}"), "127 — не режется");
 }
@@ -577,7 +578,7 @@ fn the_tip_keeps_exactly_127_utf16_units() {
 fn the_tip_cuts_128_units_to_126_and_an_ellipsis() {
     let head = "Заявки — входящих нет";
     let export = "я".repeat(128 - units(head) - 1);
-    let tip = tray::tip(badge(0, false), &export);
+    let tip = tray::tip(badge(0, false), &export, &Columns::default());
     let kept = "я".repeat(126 - units(head) - 1);
     assert_eq!(tip, format!("{head}\n{kept}…"), "128 → первые 126 и «…»");
     assert_eq!(units(&tip), 127);
@@ -590,7 +591,7 @@ fn the_tip_counts_utf16_units_not_characters() {
     let pairs = (126 - units(head) - 1) / 2;
     let export = format!("{}яя", "𝟘".repeat(pairs));
     assert_eq!(units(head) + 1 + 2 * pairs, 126, "условие проверки: разрез падает между знаками");
-    assert_eq!(tray::tip(badge(0, false), &export), format!("{head}\n{}…", "𝟘".repeat(pairs)));
+    assert_eq!(tray::tip(badge(0, false), &export, &Columns::default()), format!("{head}\n{}…", "𝟘".repeat(pairs)));
 }
 
 // ---------- рисунок значка ----------

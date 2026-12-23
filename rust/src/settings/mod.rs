@@ -103,6 +103,10 @@ pub struct Settings {
     pub knowledge_open_tickets: bool,
     /// После захода — git commit и push папки базы, если она в git-репозитории (`KnowledgeGitPush`, своё); по умолчанию — да.
     pub knowledge_git_push: bool,
+    /// Работать с Интрасервисом (`UseIntraservice`, своё); выключено — доска сама по себе, без единого запроса. По умолчанию — да.
+    pub use_intraservice: bool,
+    /// Свои названия колонок (`ColumnTitles`, своё); пустая строка — обычное.
+    pub column_titles: [String; 4],
     /// Запомненные поиски окна (`SearchPresets`, своё); по умолчанию — ни одного.
     pub search_presets: Vec<crate::conditions::Ready>,
     /// Всё, что прототип не понимает, как прочитано: `ClaudeRelayEnabled`, `AllowIntraserviceWrite`,
@@ -139,6 +143,8 @@ impl Default for Settings {
             last_search: None,
             knowledge_open_tickets: true,
             knowledge_git_push: true,
+            use_intraservice: true,
+            column_titles: Default::default(),
             search_presets: Vec::new(),
             kept: BTreeMap::new(),
             unread: Unread::default(),
@@ -152,6 +158,10 @@ impl Settings {
     }
 
     /// Закрытые по названию — без пустых и пробелов, без учёта регистра (`AppSettings.ClosedNames`).
+    pub fn columns(&self) -> crate::board::Columns {
+        crate::board::Columns::default()
+    }
+
     pub fn closed_names(&self) -> crate::rules::ClosedNames {
         crate::rules::ClosedNames::new(&self.closed_status_names)
     }
@@ -524,6 +534,8 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         last_search: f.last_search,
         knowledge_open_tickets: f.knowledge_open_tickets.as_ref().and_then(Value::as_bool).unwrap_or(true),
         knowledge_git_push: f.knowledge_git_push.as_ref().and_then(Value::as_bool).unwrap_or(true),
+        use_intraservice: true,
+        column_titles: Default::default(),
         search_presets: match f.search_presets {
             Some(Value::Array(list)) => list.into_iter().filter_map(|p| serde_json::from_value(p).ok()).collect(),
             _ => Vec::new(),

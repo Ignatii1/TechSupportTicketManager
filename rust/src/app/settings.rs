@@ -107,6 +107,8 @@ fn read_form(w: &SettingsWindow) -> Form {
         knowledge_attachments: attachments_of(w.get_attachments_index()),
         knowledge_open_tickets: w.get_knowledge_open_tickets(),
         knowledge_git_push: w.get_knowledge_git_push(),
+        use_intraservice: true,
+        column_titles: Default::default(),
     }
 }
 

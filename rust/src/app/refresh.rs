@@ -148,7 +148,8 @@ impl App {
         if to_move.is_empty() {
             App::tell(w, &mut st, REFRESH_TITLE, &text);
         } else {
-            App::ask(w, &mut st, Ask::MoveClosed(to_move), MOVE_TITLE, &text, "Перенести", "Оставить");
+            let title = crate::refresh::move_title(&st.settings.columns());
+            App::ask(w, &mut st, Ask::MoveClosed(to_move), &title, &text, "Перенести", "Оставить");
         }
     }
 }

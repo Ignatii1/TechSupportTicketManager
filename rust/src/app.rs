@@ -8,7 +8,7 @@ use crate::board::{AgeState, Board, Date, Filter, Priority, Status, Step, Ticket
 use crate::capture::{self, Capture};
 use crate::keys;
 use crate::link::LinkParser;
-use crate::refresh::{IMPORT_TITLE, MOVE_TITLE, NOTHING_TO_REFRESH, READ_ONLY, REFRESH_TITLE};
+use crate::refresh::{IMPORT_TITLE, NOTHING_TO_REFRESH, READ_ONLY, REFRESH_TITLE};
 use crate::settings::{Settings, account_key, load_settings, read_settings};
 use crate::store::Store;
 use crate::{
@@ -357,7 +357,7 @@ impl State {
 
     /// Подсказка трея: значок и итог автовыгрузки.
     fn tray_tip(&self) -> String {
-        crate::tray::tip(self.tray_badge(), &self.export_line)
+        crate::tray::tip(self.tray_badge(), &self.export_line, &self.settings.columns())
     }
 
     /// Отдать трею значок и подсказку — после каждой смены доски и настроек (трей сам рисует, только если что-то изменилось).
@@ -798,7 +798,7 @@ impl App {
     /// Меню трея по состоянию: клавиша из настроек, идущие импорт и F5; `autostart` — запись в реестре (её читает main.rs).
     pub fn tray_menu(&self, autostart: bool) -> Vec<crate::tray::TrayItem> {
         let st = self.state.borrow();
-        crate::tray::menu(&st.settings.hotkey, st.importing, st.refreshing, autostart)
+        crate::tray::menu(&st.settings.hotkey, st.settings.use_intraservice, st.importing, st.refreshing, autostart)
     }
 
     /// Куда «Копировать» кладёт текст (проверки окна — вместо буфера обмена Windows): true — положено, false — буфер занят.

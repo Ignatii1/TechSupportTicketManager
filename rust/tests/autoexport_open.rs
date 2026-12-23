@@ -322,7 +322,7 @@ impl Env {
     }
 
     fn expected_open_md(&self, cards: &[OpenCard]) -> String {
-        open_index(cards, &|id| self.rel(id))
+        open_index(cards, &ticketboard::board::Columns::default(), &|id| self.rel(id))
     }
 }
 

@@ -546,7 +546,7 @@ impl AutoExport {
             let (path, place) = file_in_base(dir, row);
             matches!(place, Place::Present | Place::Stale).then_some(path)
         };
-        let text = knowledge::open_index(&work.cards, &path_of);
+        let text = knowledge::open_index(&work.cards, &self.settings.columns(), &path_of);
         let file = dir.join(OPEN_FILE);
         if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str())
             && let Err(e) = crate::disk::write_atomic(&file, &text)

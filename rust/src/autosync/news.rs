@@ -2,7 +2,7 @@
 //! `OneLine`, `ShowAutoSyncState`): одно уведомление на заход и строка в заголовке доски.
 
 use super::{Memory, News};
-use crate::board::{Board, Ticket};
+use crate::board::{Board, Columns, Ticket};
 use crate::intraservice::{Event, User};
 use crate::refresh::waits_to_move;
 use crate::rules::{ClosedNames, same_name};
@@ -27,7 +27,7 @@ pub struct Note {
 /// комментарии, снова открытые, переданные, новые; один раздел — его заголовок (для одной заявки — свой), несколько —
 /// «Заявки — …» из кратких; щелчок — первое действие по порядку разделов. Новостей нет — None. Карточку, которой уже нет
 /// на доске, пропускает. `closed` — закрытые названия захода (для щелчка по закрытым); `me` — себя в «кто теперь» не называем.
-pub fn note(news: &News, board: &Board, closed: &ClosedNames, me: Option<&User>) -> Option<Note> {
+pub fn note(news: &News, board: &Board, closed: &ClosedNames, me: Option<&User>, _columns: &Columns) -> Option<Note> {
     // сколько · заголовок для одной · для нескольких · кратко в общий заголовок · текст · щелчок
     struct Section {
         count: usize,
