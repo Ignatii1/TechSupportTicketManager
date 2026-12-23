@@ -74,7 +74,7 @@ impl Centre {
 
 /// Заход идёт — вместе с автообновлением, после которого он начнётся, — или идёт отправка.
 fn busy(st: &State) -> bool {
-    st.export_busy.load(Ordering::SeqCst) || (st.sync.memory.is_none() && st.sync.export_after)
+    st.export_busy.load(Ordering::SeqCst) || st.sync.export_after
 }
 
 /// Настройки базы можно менять, а базу — писать: доска своя и `settings.json` прочитан.
