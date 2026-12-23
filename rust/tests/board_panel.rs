@@ -649,14 +649,14 @@ fn icon_buttons_work_from_the_keyboard(_: &Jobs) {
     for press in [Key::Space, Key::Return] {
         let k = open("tab", &json(&[full("")]), None);
         click(k.w(), &k.app.window, "Поиск по доске", Role::TextInput);
-        for _ in 0..7 {
+        for _ in 0..8 {
             key(k.w(), Key::Tab, false);
         }
         assert!(!k.app.settings.window().is_visible());
         k.key(press);
         assert!(
             k.app.settings.window().is_visible(),
-            "поиск → приоритет → «Найти везде» → «+ Заявка» → «Поиск заявок» → импорт → F5 → «Настройки»"
+            "поиск → приоритет → «Найти везде» → «+ Заявка» → «Поиск заявок» → импорт → F5 → «База знаний» → «Настройки»"
         );
     }
 }

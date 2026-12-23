@@ -312,8 +312,12 @@ fn centre_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path) {
     w.set_folder("D:\\База знаний\\Заявки".into());
     w.set_server("origin/main".into());
     w.set_address("https://github.com/me/knowledge.git".into());
-    (w.set_can_refresh(true), w.set_can_push(true), w.set_can_switch(true));
-    (w.set_keep_open(true), w.set_keep_closed(true), w.set_push_itself(true));
+    w.set_can_refresh(true);
+    w.set_can_push(true);
+    w.set_can_switch(true);
+    w.set_keep_open(true);
+    w.set_keep_closed(true);
+    w.set_push_itself(true);
     w.set_closed_label("Мои закрытые".into());
     w.set_trouble("".into());
     settle();
@@ -329,7 +333,8 @@ fn centre_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path) {
                корнем своего репозитория или выключите «Отправлять базу в GitHub»";
     w.set_tiles(tiles(tile("GitHub", "—", "отправка не выйдет", 3, "захода ещё не было", 0)));
     w.set_trouble(format!("База не обновляется: автообновление выключено (период 0 минут в настройках)\nGitHub: {why}").into());
-    (w.set_can_refresh(false), w.set_busy(true));
+    w.set_can_refresh(false);
+    w.set_busy(true);
     settle();
     save(window, small, &out.join("centre-small.png"));
 }

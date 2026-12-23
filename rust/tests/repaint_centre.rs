@@ -56,7 +56,10 @@ fn fill(r: &Run) -> Data {
     w.set_journal(ModelRc::from(data.journal.clone()));
     w.set_folder("D:\\База знаний".into()); // у каждого приложения папка своя — картинки разнились бы
     w.set_trouble("".into());
-    (w.set_can_refresh(true), w.set_can_push(true), w.set_can_switch(true), w.set_busy(false));
+    w.set_can_refresh(true);
+    w.set_can_push(true);
+    w.set_can_switch(true);
+    w.set_busy(false);
     data
 }
 
