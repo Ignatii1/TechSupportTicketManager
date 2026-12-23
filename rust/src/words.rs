@@ -104,7 +104,7 @@ fn normal(raw: &str) -> Option<String> {
     if word.chars().nth(1).is_none() || short_number || STOP.contains(&word.as_str()) {
         return None;
     }
-    Some(if russian && !digit { stem(&word) } else { word })
+    Some(stem(&word)) // в латинском слове русских окончаний нет
 }
 
 /// Слова текста по порядку, с повторами: строчными, «ё» — «е», русские — основами. Слово — буквы и цифры подряд; латинские двойники в слове с

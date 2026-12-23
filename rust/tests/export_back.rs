@@ -218,9 +218,9 @@ fn broken_utf8_is_replaced_and_the_rest_is_read() {
 #[test]
 fn a_file_over_four_megabytes_is_not_read() {
     let dir = Tmp::new();
-    dir.put("tickets/small.md", &vec![b'a'; 3 * 1024 * 1024]);
-    dir.put("tickets/big.md", &vec![b'a'; 5 * 1024 * 1024]);
-    assert_eq!(read::text(&dir.0, "tickets/small.md").map(|t| t.len()), Some(3 * 1024 * 1024));
+    dir.put("tickets/small.md", &vec![b'a'; 4 * 1024 * 1024]);
+    dir.put("tickets/big.md", &vec![b'a'; 4 * 1024 * 1024 + 1]);
+    assert_eq!(read::text(&dir.0, "tickets/small.md").map(|t| t.len()), Some(4 * 1024 * 1024));
     assert!(read::text(&dir.0, "tickets/big.md").is_none(), "больше 4 МБ — не читается");
 }
 
@@ -290,6 +290,14 @@ fn plain_takes_off_exactly_what_the_export_added() {
         })
         .collect();
     assert!(wrong.is_empty(), "не вернулось как было: {}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Своё «\\» в начале строки — не наше: путь к сетевой папке остаётся путём.
+#[test]
+fn plain_leaves_the_backslashes_of_the_requester() {
+    for own in ["\\\\сервер\\отдел", "  \\папка", "\\n — перевод строки", "\\"] {
+        assert_eq!(read::plain(&escape(own)), own);
+    }
 }
 
 // ---------- описание и переписка ----------
@@ -368,6 +376,8 @@ fn no_correspondence_is_an_empty_list() {
 fn what_is_not_a_ticket_file_has_neither_description_nor_correspondence() {
     let events = [event("2026-10-12T09:42:00+03:00", "Мастер", "", Some("ответ"), true)];
     assert_eq!(read::comments(&file_of(&found("т", Some("есть")), &events)).len(), 1, "образец читается");
+    let foreign = file_of(&found("т", Some("есть")), &events).replace("source: intraservice", "source: other");
+    assert_eq!((read::description(&foreign), read::comments(&foreign)), (String::new(), Vec::new()), "свойства есть, но файл не наш");
     for text in ["", "просто заметки", "# Свой файл\n\n## Описание\n\nмоё\n\n## Переписка\n\n### вчера — я\n\nтекст\n"]
     {
         assert_eq!((read::description(text), read::comments(text)), (String::new(), Vec::new()), "{text:?}");

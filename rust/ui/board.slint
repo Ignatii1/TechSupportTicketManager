@@ -1098,8 +1098,7 @@ component SimilarRow inherits Rectangle {
                         font-size: 14px;
                         color: Theme.text-primary;
                         wrap: root.open ? word-wrap : no-wrap;
-                        // с `elide` наименьшая высота — одна строка, а прокрутка панели считает по ней: до низа было бы не доехать
-                        overflow: root.open ? clip : elide;
+                        overflow: elide;
                     }
 
                     // закрытая строка — начало ответа: чем кончилось, видно не раскрывая

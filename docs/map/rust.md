@@ -355,11 +355,12 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 - **When** (`App::show_similar`, called with every showing of the panel): the question (`Asked`: card, its words, the folder, closed statuses, open
   tickets, `base`) differs from the last one → a pause (`PANEL_PAUSE`), a thread, `Message::Similar`. A late answer is dropped by `generation` (search) and
   `page` (the opened ticket's comments). Another card or folder drops the rows at once; the same card keeps them until the new answer. Files of the base
-  changed → `App::similar_again` (a pass, an export, the folder, the settings).
-- `CommentRow` (board.slint) is one record of correspondence: the panel's and the opened ticket's. The answer already shown as «Чем закрыли» isn't
-  repeated among the comments (`last_said`).
+  changed → `App::similar_again` (a pass, an export, a folder picked in the search window). One reading at a time (`reading`): a dead network drive
+  doesn't pile up threads. No base last time → choosing the card or opening the panel asks again (`ask_anew`).
+- `CommentRow` (board.slint) is one record of correspondence: the panel's and the opened ticket's. The answer isn't repeated among the comments, and an opened
+  row shows it whole from the file: the table keeps 300 characters of it (`said_in`).
 - `SimilarRow.text-width` comes from the scroll area as a number: with a width from the layout the height of wrapped lines didn't reach the panel's
-  scroll range and its end couldn't be reached. A wrapped `Text` with `overflow: elide` has the least height of one line — the same effect.
+  scroll range and its end couldn't be reached.
 - Checks: `tests/words.rs`, `similar.rs`, `export_back.rs` (rules), `similar_window.rs`, `similar_layout.rs`, `repaint_similar.rs`.
 
 ## Notes and gotchas

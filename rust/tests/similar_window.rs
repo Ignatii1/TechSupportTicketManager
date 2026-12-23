@@ -659,6 +659,9 @@ fn the_last_three_comments_are_shown_oldest_first(jobs: &Jobs) {
         let line = beside(part);
         let has = |text: &str| line.iter().any(|t| t == text);
         assert!(has("Мастер") && has(when) && has("внутр.") == internal, "строка над «{part}»: {line:?}");
+        let y = where_is(&k.app.window, part).y;
+        let left = |text: &str| shown_texts(&k.app.window).into_iter().filter(|(t, r)| t == text && r.y < y).last().unwrap().1.x;
+        assert!(left(when) < left("Мастер"), "когда — слева, кто — за ним");
     }
     // ответ, которым закрыли, — только в «Чем закрыли», вторым разом не повторяется
     let solutions = shown_texts(&k.app.window).into_iter().filter(|(t, r)| t.contains("Решение 11") && r.y > y("Последние комментарии"));
