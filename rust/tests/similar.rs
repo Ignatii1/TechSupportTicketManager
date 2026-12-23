@@ -353,6 +353,13 @@ fn a_title_word_that_no_solved_ticket_has_counts_as_an_average_one() {
     assert_eq!(found(&ask("alpha zulu yankee xray"), &rows), Vec::<i32>::new(), "одно из четырёх — 0,25");
 }
 
+/// Чужое слово описания в счёт названия не идёт.
+#[test]
+fn an_unknown_word_of_the_description_does_not_lower_the_share() {
+    let rows = [ticket(1, "alpha one")];
+    assert_eq!(found(&described("alpha zulu yankee", "xray"), &rows), [1]);
+}
+
 /// Кабинет, инвентарный номер: в базе такого нет — о деле он ничего не говорит.
 #[test]
 fn a_number_that_no_solved_ticket_has_does_not_count() {
@@ -368,6 +375,26 @@ fn a_ticket_with_a_status_unknown_to_the_settings_is_solved_when_the_table_says_
     let row = |id: i32, ended: bool| Row { status: "Решена".into(), ended, ..ticket(id, "alpha") };
     assert_eq!(found(&ask("alpha"), &[row(1, true)]), [1]);
     assert_eq!(found(&ask("alpha"), &[row(1, false)]), Vec::<i32>::new());
+}
+
+/// Почти так же подходят несколько — показана последняя, хоть счёт у старой чуть выше.
+#[test]
+fn of_almost_equal_tickets_with_the_same_title_the_latest_is_shown() {
+    // третья — чтобы «delta» встречалось столько же раз, сколько слова названия
+    let third = solved(ticket(3, "other"), "delta");
+    let rows = [solved(ticket(1, "alpha bravo charlie"), "delta"), at(ticket(2, "alpha bravo charlie"), NEW), third];
+    let got = similar(&described("alpha bravo charlie", "delta"), &rows, &closed_names(), &no_files);
+    assert_eq!(ids(&got), [2], "0,14 от веса одного слова из трёх — в пределах десятой доли");
+}
+
+/// …а из них — та, где есть ответ.
+#[test]
+fn of_almost_equal_tickets_with_the_same_title_the_answered_one_is_shown() {
+    // без ответа ×0,8, тот же сервис ×1,25 — счёт как у второй
+    let rows = [solved(of_service(at(ticket(1, "alpha"), NEW), "Печать"), ""), ticket(2, "alpha")];
+    let question = Question { service: "Печать".into(), ..ask("alpha") };
+    let got = similar(&question, &rows, &closed_names(), &no_files);
+    assert_eq!(ids(&got), [2]);
 }
 
 /// Одинаковые названия — одной строкой, но показана та, что подошла: «Ошибка» бывает о разном.

@@ -5,12 +5,18 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-23)
 
+- **1.6.0 — «Похожие решённые» in the ticket panel: `v1.6.0`** (full release, exe @SIZE@). An open card shows up to five solved tickets of the
+  knowledge base that look like it and what closed them, from the base's own files: no server, no model, nothing leaves the PC. `src/similar.rs`,
+  `src/words.rs`, `src/export/read.rs`, `src/app/similar.rs` (`docs/map/rust.md` § 1.6.0). Reviews: correctness 6, tests 10, the lead's
+  `/code-review high` 5 — all fixed, each with a red check. The numbers of the ranking come from a made-up sample (`rust/tests/similar/`): real tickets
+  may ask for others (0ы). Not verified on Windows: rendering, speed on the real base. **Next:** 1.7.0 (personal tracker), 1.8.0 (search inside the
+  base from Ctrl+K).
 - **1.5.0 — the window «База знаний» (concept Б): `v1.5.0`** (full release, exe 17 482 752 bytes, +615 KB). One window about the base: tiles (tickets and
   size, open board tickets, GitHub, my closed), the open tickets with their state in the base and on GitHub, a journal of the passes, «Обновить
   базу» (`F5`), «Отправить в GitHub сейчас», the three switches. `src/centre.rs`, `src/app/centre.rs`, `ui/centre.slint`
   (`docs/map/rust.md` § 1.5.0). Reviews: correctness 6, tests 8, the lead's `/code-review high` 4 — all fixed, each with a red check;
   mutants: 307 of 322 caught, the rest got checks or simpler code (3 can't be staged). Not verified on Windows: rendering, a custom scale,
-  raising a window, focus, git from the tray. **Next:** the user's Windows checks (0ц, 0ч, 0ш, 0щ); the approved concepts are all built.
+  raising a window, focus, git from the tray. The user has no Windows PC at hand (2026-12-23): the checks 0ц, 0ч, 0ш, 0щ, 0ы wait.
 - **1.4.0 — quick search over the board, Ctrl+K (concept C): `v1.4.0`** (full release, exe 16 867 328 bytes, +593 KB). One line over the board: matching
   cards at once, Intraservice tickets after 400 ms, base marks, a preview, a key for each action (open, to the board, to the base, ask the
   base, in Intraservice), typed conditions with `Tab`. `src/app/palette.rs`, `ui/palette.slint` (`docs/map/rust.md` § 1.4.0); the request and
