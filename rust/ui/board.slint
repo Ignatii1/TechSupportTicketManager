@@ -1782,7 +1782,9 @@ export component MainWindow inherits Window {
                         return accept;
                     }
                     if event.text == "k" || event.text == "K" || event.text == "л" || event.text == "Л" {
-                        root.open-palette();
+                        if !event.repeat {
+                            root.open-palette();
+                        }
                         return accept;
                     }
                 }

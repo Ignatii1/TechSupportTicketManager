@@ -53,6 +53,8 @@ pub(super) struct Palette {
     /// Своя пауза у проверок окна (`App::use_palette_pause`).
     pub(super) pause: Option<Duration>,
     line: String,
+    /// Номер, если строка — он (или ссылка): нужна эта заявка, а не те, что её упоминают.
+    number: Option<i32>,
     /// Подошедшие карточки доски — ключами, все; показаны первые `BOARD_ROWS`.
     board: Vec<String>,
     server: Server,
@@ -138,8 +140,8 @@ pub(super) struct Desk {
 impl Palette {
     /// Карточки под строку и что с сервером — заново. true — его надо спросить.
     fn read_line(&mut self, st: &Around) -> bool {
-        let id = conditions::number_of(&self.line, st.parser);
         self.find_cards(st);
+        let id = self.number;
         let on_board = id.is_some_and(|id| st.on_board.contains(&id));
         let words = conditions::words(&self.line).join(" ").encode_utf16().count();
         let conditions = conditions::typed(&self.line, &SearchFilter { words: String::new(), ..Default::default() }, &st.lists)
@@ -148,8 +150,8 @@ impl Palette {
     }
 
     fn find_cards(&mut self, st: &Around) {
-        let id = conditions::number_of(&self.line, st.parser);
-        self.board = st.board.mentioning(&conditions::words(&self.line), id).iter().map(|t| t.id.clone()).collect();
+        self.number = conditions::number_of(&self.line, st.parser);
+        self.board = st.board.mentioning(&conditions::words(&self.line), self.number).iter().map(|t| t.id.clone()).collect();
     }
 
     /// Найденного на сервере больше нет.
@@ -286,8 +288,11 @@ impl Palette {
             }
         }
         self.moved = false;
-        let old = matches!(self.server, Server::Waiting);
-        self.selected = self.picks.iter().flatten().find(|p| !old || matches!(p, Pick::Card(_))).cloned();
+        let waiting = matches!(self.server, Server::Waiting);
+        // набран номер — его заявка, как придёт; карточка, что лишь упоминает его, сама не выбирается
+        let asked = self.picks.iter().flatten().find(|p| self.number.is_some() && number(p) == self.number);
+        let first = || self.picks.iter().flatten().find(|p| !waiting || self.number.is_none() && matches!(p, Pick::Card(_)));
+        self.selected = asked.or_else(first).cloned();
     }
 
     /// Стрелки: на `by` строк, через заголовки и пояснения; у края — остаться. Ничего не выбрано — первая.
@@ -345,6 +350,7 @@ impl Desk {
             return;
         }
         w.set_palette_open(true);
+        self.state.borrow_mut().palette.open_on_arrival = false; // Enter прошлого раза
         if let Some(s) = self.finder.upgrade() {
             App::read_references(&s, &self.state, &self.finder_inbox);
         }
@@ -426,7 +432,7 @@ impl Desk {
             let st = &mut *guard;
             st.palette.paused = false;
             let line = st.palette.line.clone();
-            let number = conditions::number_of(&line, &st.parser);
+            let number = st.palette.number;
             st.palette.wants_lists = number.is_none() && st.finder.waits_for(&line);
             let typed = match number {
                 Some(_) => Ok(SearchFilter::default()),
@@ -480,7 +486,9 @@ impl Desk {
                 }
                 let arrived = self.take_found(&filter, looked);
                 self.read_bases();
-                if arrived {
+                // слой закрыли или спросили о другом — уже не до неё: в списке она будет
+                if arrived && w.get_palette_open() && !w.get_dialog_open() {
+                    self.show(&w);
                     return self.open();
                 }
             }
@@ -720,11 +728,11 @@ impl Desk {
     fn hurry(&self) {
         let ask = {
             let mut st = self.state.borrow_mut();
-            let number = conditions::number_of(&st.palette.line, &st.parser).is_some();
+            let number = st.palette.number.is_some();
             let waiting = matches!(st.palette.server, Server::Waiting);
-            st.palette.open_on_arrival = number && waiting;
-            // не вышло в прошлый раз — ещё раз
-            waiting && st.palette.paused || matches!(st.palette.server, Server::Failed(_))
+            let failed = matches!(st.palette.server, Server::Failed(_)); // не вышло в прошлый раз — ещё раз
+            st.palette.open_on_arrival = number && (waiting || failed);
+            waiting && st.palette.paused || failed
         };
         if ask {
             self.search();
@@ -791,9 +799,10 @@ impl Desk {
     pub(super) fn forget(&self) {
         {
             let mut st = self.state.borrow_mut();
-            next(&mut st.palette.page_generation);
-            st.palette.shown = None;
-            st.palette.forget_found();
+            let p = &mut st.palette;
+            next(&mut p.page_generation);
+            (p.selected, p.shown, p.page, p.reading) = (None, None, None, false);
+            p.forget_found();
         }
         let Some(w) = self.window.upgrade() else { return };
         let line = self.state.borrow().palette.line.clone();
@@ -874,6 +883,14 @@ impl Desk {
 }
 
 impl App {
+    /// Справочники или база знаний сменились: открытый быстрый поиск — заново (`Desk::refresh`).
+    pub(super) fn tell_quick_search(state: &Rc<RefCell<State>>) {
+        let board = state.borrow().main.upgrade();
+        if let Some(w) = board {
+            w.invoke_palette_refresh();
+        }
+    }
+
     pub(super) fn desk(&self) -> Desk {
         Desk {
             window: self.window.as_weak(),

@@ -403,11 +403,32 @@ impl Env {
     }
 }
 
+thread_local! {
+    static WINDOWS: RefCell<Option<super::common::window::Windows>> = const { RefCell::new(None) };
+}
+
+/// Окно доски последнего открытого приложения, нарисованное сейчас (масштаб 1): точки строками и ширина.
+pub fn board_picture() -> (Vec<slint::platform::software_renderer::PremultipliedRgbaColor>, usize) {
+    let window = WINDOWS.with(|w| {
+        let all = w.borrow();
+        let all = all.as_ref().expect("окна ставит run").borrow();
+        all[all.len() - 4].clone() // четыре окна на приложение, доска — первое
+    });
+    let size = slint::platform::WindowAdapter::size(&*window);
+    let mut picture = vec![Default::default(); (size.width * size.height) as usize];
+    window.request_redraw();
+    window.draw_if_needed(|r| {
+        r.render(&mut picture, size.width as usize);
+    });
+    (picture, size.width as usize)
+}
+
 pub type Scenario = (&'static str, fn(&Jobs));
 
 /// Один `#[test]` на файл: платформа окна ставится раз; каждый сценарий под `catch_unwind`, упавший не прячет следующий.
 pub fn run(scenarios: &[Scenario]) {
-    let (_windows, jobs) = install();
+    let (windows, jobs) = install();
+    WINDOWS.with(|w| *w.borrow_mut() = Some(windows));
     let mut failed = Vec::new();
     for &(name, scenario) in scenarios {
         if catch_unwind(AssertUnwindSafe(|| scenario(&jobs))).is_err() {

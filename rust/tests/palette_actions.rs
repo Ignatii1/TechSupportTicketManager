@@ -2,25 +2,23 @@
 //! проверок (docs/HISTORY.md «1.4.0», карта 1.4.0-2). У C# этого нет; тексты отказов и итогов — те же, что у панели и окна поиска.
 
 mod common;
+#[path = "common/palette_kit.rs"]
+mod kit;
 #[path = "common/look.rs"]
 mod look;
 #[path = "common/finder_world.rs"]
 mod world;
 
 use chrono::TimeZone;
-use common::window::{Jobs, set_clipboard};
-use i_slint_backend_testing::ElementHandle;
-use look::{Rect, Role, click, find, key, one, place, rect};
-use serde_json::{Value, json};
+use common::window::Jobs;
+use kit::*;
+use look::{Rect, Role, click, find, one, place, rect};
+use serde_json::json;
 use slint::platform::Key;
-use slint::{ComponentHandle, Model, PhysicalSize};
+use slint::{ComponentHandle, Model};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
-use ticketboard::PaletteRow;
-use ticketboard::app::App;
-use ticketboard::export::run::{Options, Turn};
-use ticketboard::intraservice::Client;
 use world::{Env, Opts, card_key, row, run};
 
 const BUTTONS: [&str; 5] = [
@@ -37,129 +35,6 @@ const EXPORT_READ_ONLY: &str =
     "Доска только для чтения: выгрузка в файлы — только когда доска своя (пока её держит другая копия программы, ничего не пишется).";
 const NO_NUMBER: &str = "у заявки нет номера";
 const NO_API: &str = "API не настроен: трей → Настройки…";
-
-// ---------- помощники ----------
-
-/// Карточка доски: номер (и ключ) `n`, колонка, название и прочие поля `tickets.json`; без номера — `IntraserviceId` убран.
-fn card(n: i32, status: &str, title: &str, extra: Value) -> Value {
-    let mut c = json!({"Id": card_key(n), "Title": title, "Status": status, "IntraserviceId": n});
-    for (k, v) in extra.as_object().expect("поля карточки — объект") {
-        c[k] = v.clone();
-    }
-    c
-}
-
-fn numberless(n: i32, title: &str, extra: Value) -> Value {
-    let mut c = card(n, "Inbox", title, extra);
-    c.as_object_mut().unwrap().remove("IntraserviceId");
-    c
-}
-
-struct Setup {
-    cards: Vec<Value>,
-    /// Номера заявок, которые сервер отдаёт списком.
-    rows: Vec<i32>,
-    owner: bool,
-}
-
-impl Default for Setup {
-    fn default() -> Setup {
-        Setup { cards: Vec::new(), rows: vec![900, 901, 902], owner: true }
-    }
-}
-
-/// Доска со своими карточками (`Env::new` кладёт только «Карточка N», поэтому программа открывается заново), окно показано,
-/// паузы — ноль.
-#[track_caller]
-fn boot(name: &str, jobs: &Jobs, s: Setup) -> Env {
-    let mut e = Env::new(name, jobs, Opts { rows: s.rows, owner: s.owner, ..Opts::default() });
-    let _ = e.app.finder.hide();
-    for c in &s.cards {
-        if let Some(n) = c["IntraserviceId"].as_i64() {
-            e.world.cards.lock().unwrap().push(row(n as i32));
-        }
-    }
-    std::fs::write(e.dir.join("tickets.json"), Value::from(s.cards).to_string()).unwrap();
-    e.app = App::open(&e.dir, s.owner).unwrap();
-    e.app.use_client(Some(Client::new(&e.url, "me", "p", Duration::from_secs(20))));
-    e.app.use_export_options(Options { vanish_wait: Duration::ZERO, turn: Turn::private(), ..Options::default() });
-    let clip = e.clip.clone();
-    e.app.use_clipboard(move |text| {
-        clip.borrow_mut().push(text.to_string());
-        true
-    });
-    let seq = e.seq.clone();
-    e.app.use_clipboard_sequence(move || seq.get());
-    ready(&e, 1280, 720);
-    e
-}
-
-fn ready(e: &Env, width: u32, height: u32) {
-    e.app.use_palette_pause(Duration::ZERO);
-    e.app.use_preview_delay(Duration::ZERO);
-    e.app.window.show().unwrap();
-    resize(e, width, height);
-}
-
-fn resize(e: &Env, width: u32, height: u32) {
-    e.app.window.window().set_size(PhysicalSize::new(width, height));
-    slint::platform::update_timers_and_animations();
-}
-
-fn press(e: &Env, text: impl Into<slint::SharedString>) {
-    key(e.app.window.window(), text, false);
-}
-
-fn ctrl(e: &Env, text: impl Into<slint::SharedString>) {
-    key(e.app.window.window(), text, true);
-}
-
-fn is_open(e: &Env) -> bool {
-    e.app.window.get_palette_open()
-}
-
-fn line(e: &Env) -> String {
-    e.app.window.get_palette_line().to_string()
-}
-
-/// `Ctrl+K` с доски.
-#[track_caller]
-fn open(e: &Env) {
-    ctrl(e, "k");
-    assert!(is_open(e), "Ctrl+K открывает быстрый поиск поверх доски");
-}
-
-/// Заменить всю строку палитры вставкой: одна правка, как Ctrl+A, Ctrl+V у человека.
-#[track_caller]
-fn paste(e: &Env, text: &str) {
-    ctrl(e, "a");
-    set_clipboard(text);
-    ctrl(e, "v");
-    assert_eq!(line(e), text, "вставленное оказалось в строке быстрого поиска (фокус — в ней)");
-}
-
-fn rows(e: &Env) -> Vec<PaletteRow> {
-    e.app.window.get_palette_rows().iter().collect()
-}
-
-fn selected(e: &Env) -> i32 {
-    e.app.window.get_palette().selected
-}
-
-/// Ответ сервера пришёл и разобран: заголовок «Интрасервис · N», бледных строк нет.
-fn is_answered(e: &Env) -> bool {
-    let r = rows(e);
-    r.iter().any(|r| r.kind == 0 && r.title.starts_with("Интрасервис · ") && !r.title.contains("ищу")) && !r.iter().any(|r| r.stale)
-}
-
-#[track_caller]
-fn answered(e: &Env) {
-    e.wait("ответ Интрасервиса в списке", || is_answered(e));
-}
-
-fn layer(e: &Env) -> Vec<ElementHandle> {
-    find(&e.app.window, "Быстрый поиск", Role::Search)
-}
 
 fn plain(name: &str, jobs: &Jobs) -> Env {
     boot(name, jobs, Setup::default())

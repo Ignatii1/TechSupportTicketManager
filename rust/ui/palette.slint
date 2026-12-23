@@ -46,8 +46,16 @@ component Entry inherits Rectangle {
     in property <bool> current;
     callback clicked;
     callback double-clicked;
-    // стала выбранной — подвести под глаза
+    // стала выбранной — подвести под глаза; слой только что открыт — тоже, но таймером: места у строк ещё нет
     callback chosen;
+    in property <bool> fresh;
+    Timer {
+        running: root.fresh && root.current;
+        interval: 1ms;
+        triggered => {
+            root.chosen();
+        }
+    }
     property <bool> selectable: root.item.kind == 1 || root.item.kind == 3;
     height: root.item.kind == 0 ? 30px : root.item.kind == 2 ? note.preferred-height + 12px : 36px;
     changed current => {
@@ -200,6 +208,7 @@ export component QuickSearch inherits Rectangle {
     in property <[string]> chips;
     // над слоем — вопрос: закроют его, и строка снова берёт фокус
     in property <bool> covered;
+    property <bool> fresh: true;
     callback edited(string);
     callback key(string);
     callback pick(int);
@@ -290,7 +299,9 @@ export component QuickSearch inherits Rectangle {
                 }
                 if event.modifiers.control && !event.modifiers.alt {
                     if event.text == "k" || event.text == "K" || event.text == "л" || event.text == "Л" {
-                        root.close();
+                        if !event.repeat {
+                            root.close();
+                        }
                         return accept;
                     }
                     if event.text == "b" || event.text == "B" || event.text == "и" || event.text == "И" {
@@ -399,6 +410,7 @@ export component QuickSearch inherits Rectangle {
                                 for item[i] in root.rows: Entry {
                                     item: item;
                                     current: i == root.data.selected;
+                                    fresh: root.fresh;
                                     clicked => {
                                         root.pick(i);
                                     }
@@ -406,6 +418,7 @@ export component QuickSearch inherits Rectangle {
                                         root.key("open");
                                     }
                                     chosen => {
+                                        root.fresh = false;
                                         // первая — вместе с заголовком над ней
                                         if self.y < 48px {
                                             list.content-y = 0px;

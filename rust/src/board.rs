@@ -674,12 +674,13 @@ impl Board {
         (to != i).then(|| column[to].id.clone())
     }
 
-    /// Быстрый поиск: карточки, где есть все слова, и карточка заявки `id` (строка — номер или ссылка). Отбор доски и старые «Готово» ни
-    /// при чём: ищут по всем. Ни слов, ни номера — никого.
+    /// Быстрый поиск: карточка заявки `id` (строка — номер или ссылка) — первой, за ней карточки, где есть все слова: другие могут лишь
+    /// упоминать этот номер. Отбор доски и старые «Готово» ни при чём: ищут по всем. Ни слов, ни номера — никого.
     pub fn mentioning(&self, words: &[&str], id: Option<i32>) -> Vec<&Ticket> {
         let words: Vec<String> = words.iter().map(|w| plain(w)).collect();
-        let by_words = |t: &Ticket| !words.is_empty() && t.mentions(&words);
-        self.all().filter(|t| id.is_some() && t.intraservice_id == id || by_words(t)).collect()
+        let own = |t: &&Ticket| id.is_some() && t.intraservice_id == id;
+        let others = self.all().filter(|t| !own(t) && !words.is_empty() && t.mentions(&words));
+        self.all().filter(own).chain(others).collect()
     }
 
     /// ←/→ (`MoveSelected`): на delta колонок, у края — дальше некуда.

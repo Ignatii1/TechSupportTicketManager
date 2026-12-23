@@ -1546,13 +1546,9 @@ impl App {
                     let f = &*f;
                     show_choices(s, f);
                     set_form(s, &wanted, f);
-                    let board = st.main.upgrade();
                     drop(st);
                     App::show_finder_state(s, &state.borrow());
-                    // и быстрому поиску: условие в его строке могло ждать справочник
-                    if let Some(w) = board {
-                        w.invoke_palette_refresh();
-                    }
+                    App::tell_quick_search(state); // условие в его строке могло ждать справочник
                     return App::resume(s, state, inbox);
                 }
                 Found::Preview { generation, id, changed, me, page } => {
@@ -1628,6 +1624,7 @@ impl App {
                     f.work_message = summary + &std::mem::take(&mut f.folder_note);
                     drop(st);
                     App::show_finder_state(s, &state.borrow());
+                    App::tell_quick_search(state);
                     return App::read_bases(s, state, inbox); // выгруженные теперь свежие
                 }
                 Found::Started { generation } => {

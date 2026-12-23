@@ -570,5 +570,6 @@ fn quick_search_finds_cards_by_all_their_words() {
     assert_eq!(found(&["№702185"], None), [5], "«№» — тот же «#»");
     assert_eq!(found(&["https://hd.example/view/702185"], Some(702185)), [5], "ссылка — по номеру из неё");
     assert_eq!(found(&["7021"], Some(7021)), [1, 5], "номер ещё набирают");
+    assert_eq!(found(&["принтер"], Some(702185)), [5, 1, 4, 2, 3], "карточка самой заявки — первой, и не повторена");
     assert_eq!(found(&[], None), [0u32; 0], "слов нет — не вся доска");
 }
