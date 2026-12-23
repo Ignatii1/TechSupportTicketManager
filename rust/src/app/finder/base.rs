@@ -30,6 +30,7 @@ impl App {
         let handle = state.borrow().finder.handle.clone();
         App::tell_quick_search(state);
         App::look_at_base(state);
+        App::similar_again(state);
         let Some((s, inbox)) = handle.and_then(|(weak, inbox)| Some((weak.upgrade()?, inbox))) else { return };
         if s.window().is_visible() {
             App::show_base_line(&s, &state.borrow());

@@ -61,6 +61,17 @@ export struct PanelData {
     assets: string,
 }
 
+// Похожая решённая заявка из базы знаний: чем закрыли (`solution`), сколько ещё таких же, есть ли у неё ссылка.
+export struct SimilarData {
+    id: int,
+    number: string,
+    title: string,
+    closed: string,
+    repeats: string,
+    solution: string,
+    web: bool,
+}
+
 export struct ColumnData {
     title: string,
     count: int,
@@ -979,6 +990,217 @@ component Line inherits Rectangle {
     background: Theme.divider;
 }
 
+// запись переписки: рельс слева и заливка акцентом — чужие слова видны с одного взгляда; голая смена статуса — один рельс
+component CommentRow inherits Rectangle {
+    in property <CommentData> data;
+    border-radius: 4px;
+    background: root.data.text == "" ? transparent : Theme.accent-tint;
+    clip: true;
+    Rectangle {
+        x: 0px;
+        width: 3px;
+        background: Theme.accent;
+    }
+
+    VerticalLayout {
+        padding-left: 11px;
+        padding-right: 8px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 4px;
+        HorizontalLayout {
+            height: 18px;
+            spacing: 6px;
+            Text {
+                text: root.data.when;
+                font-family: "Consolas";
+                font-size: 12px;
+                color: Theme.text-tertiary;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: root.data.author;
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.text-secondary;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+
+            if root.data.internal: RowChip {
+                text: "внутр.";
+                fg: Theme.caution-fg;
+            }
+            if root.data.status != "": RowChip {
+                text: root.data.status;
+            }
+        }
+
+        if root.data.text != "": Selectable {
+            text: root.data.text;
+        }
+    }
+}
+
+// похожая решённая: тема, номер, когда закрыта и чем; щелчок раскрывает — ответ целиком, последние комментарии, где посмотреть
+component SimilarRow inherits Rectangle {
+    in property <SimilarData> data;
+    in property <bool> open;
+    in property <string> note;
+    in property <[CommentData]> comments;
+    callback toggle();
+    callback find();
+    callback web();
+    border-radius: 4px;
+    border-width: keys.has-focus ? 2px : root.open ? 1px : 0px;
+    border-color: keys.has-focus ? Theme.text-primary : Theme.card-stroke;
+    background: root.open || touch.has-hover ? Theme.subtle-fill : transparent;
+    VerticalLayout {
+        alignment: start;
+        head := Rectangle {
+            accessible-role: button;
+            accessible-label: root.data.number + " " + root.data.title;
+            accessible-expandable: true;
+            accessible-expanded: root.open;
+            accessible-action-default => {
+                root.toggle();
+            }
+            HorizontalLayout {
+                padding: 6px;
+                padding-right: 8px;
+                spacing: 6px;
+                VerticalLayout {
+                    padding-top: 3px;
+                    alignment: start;
+                    Image {
+                        source: root.open ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron.svg");
+                        colorize: Theme.text-tertiary;
+                        width: 12px;
+                        height: 12px;
+                        accessible-role: none;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: root.data.title;
+                        font-size: 14px;
+                        color: Theme.text-primary;
+                        wrap: root.open ? word-wrap : no-wrap;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+
+                    // закрытая строка — начало ответа: чем кончилось, видно не раскрывая
+                    if !root.open: Text {
+                        text: root.data.solution == "" ? "ответа в заявке нет" : root.data.solution;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: root.data.number;
+                            font-family: "Consolas";
+                            font-size: 12px;
+                            color: Theme.accent;
+                        }
+
+                        if root.data.closed != "": Text {
+                            text: root.data.closed;
+                            font-size: 12px;
+                            color: Theme.text-tertiary;
+                        }
+                        if root.data.repeats != "": Text {
+                            text: "· " + root.data.repeats;
+                            font-size: 12px;
+                            color: Theme.text-tertiary;
+                        }
+                    }
+                }
+            }
+
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.toggle();
+                }
+            }
+
+            keys := FocusScope {
+                x: 0;
+                width: 0px;
+                key-pressed(event) => {
+                    if event.text == Key.Space || event.text == Key.Return {
+                        root.toggle();
+                        return accept;
+                    }
+                    reject
+                }
+            }
+        }
+
+        if root.open: VerticalLayout {
+            padding-left: 24px;
+            padding-right: 8px;
+            padding-bottom: 8px;
+            spacing: 6px;
+            Text {
+                text: "Чем закрыли";
+                font-size: 12px;
+                color: Theme.text-tertiary;
+            }
+
+            Selectable {
+                text: root.data.solution == "" ? "ответа в заявке нет" : root.data.solution;
+            }
+
+            if root.comments.length > 0: Text {
+                text: "Последние комментарии";
+                font-size: 12px;
+                color: Theme.text-tertiary;
+            }
+
+            for c in root.comments: CommentRow {
+                data: c;
+            }
+
+            if root.note != "": Text {
+                text: root.note;
+                font-size: 12px;
+                color: Theme.text-tertiary;
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                SmallButton {
+                    text: "В окне поиска";
+                    clicked => {
+                        root.find();
+                    }
+                }
+
+                if root.data.web: SmallButton {
+                    text: "В браузере";
+                    clicked => {
+                        root.web();
+                    }
+                }
+            }
+        }
+    }
+}
+
 component Panel inherits Rectangle {
     in property <PanelData> panel;
     in property <bool> writable;
@@ -999,6 +1221,15 @@ component Panel inherits Rectangle {
     callback ask-base();
     in property <bool> exporting-to-base;
     in property <bool> asking-base;
+    // похожие решённые из базы знаний: строки, «похожих нет», какая раскрыта и что под ней
+    in property <[SimilarData]> similar;
+    in property <string> similar-message;
+    in property <int> similar-open;
+    in property <string> similar-note;
+    in property <[CommentData]> similar-comments;
+    callback similar-toggle(int);
+    callback similar-find(int);
+    callback similar-web(int);
     in property <[NoteData]> notes;
     in property <[AttachmentData]> attachments;
     in-out property <string> title-text;
@@ -1300,6 +1531,38 @@ component Panel inherits Rectangle {
                     }
                 }
 
+                // похожие решённые: базы нет — раздела нет; база есть, похожих нет — строкой
+                if root.similar-message != "": Text {
+                    text: root.similar-message;
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                }
+
+                if root.similar.length > 0: VerticalLayout {
+                    spacing: 4px;
+                    SectionHead {
+                        text: "Похожие решённые";
+                        count: root.similar.length;
+                    }
+
+                    for s in root.similar: SimilarRow {
+                        property <bool> mine: root.similar-open == s.id;
+                        data: s;
+                        open: self.mine;
+                        note: self.mine ? root.similar-note : "";
+                        comments: self.mine ? root.similar-comments : [];
+                        toggle => {
+                            root.similar-toggle(s.id);
+                        }
+                        find => {
+                            root.similar-find(s.id);
+                        }
+                        web => {
+                            root.similar-web(s.id);
+                        }
+                    }
+                }
+
                 Line { }
 
                 // вложения; занятую строку кнопки не блокируют — щелчок по ней игнорирует Rust (как у C#); нет вложений — раздела нет
@@ -1477,58 +1740,8 @@ component Panel inherits Rectangle {
                         color: Theme.text-tertiary;
                     }
 
-                    // запись: рельс слева и заливка акцентом — чужие слова видны с одного взгляда; голая смена статуса — один рельс
-                    for c in root.comments: Rectangle {
-                        border-radius: 4px;
-                        background: c.text == "" ? transparent : Theme.accent-tint;
-                        clip: true;
-                        Rectangle {
-                            x: 0px;
-                            width: 3px;
-                            background: Theme.accent;
-                        }
-
-                        VerticalLayout {
-                            padding-left: 11px;
-                            padding-right: 8px;
-                            padding-top: 6px;
-                            padding-bottom: 6px;
-                            spacing: 4px;
-                            HorizontalLayout {
-                                height: 18px;
-                                spacing: 6px;
-                                Text {
-                                    text: c.when;
-                                    font-family: "Consolas";
-                                    font-size: 12px;
-                                    color: Theme.text-tertiary;
-                                    vertical-alignment: center;
-                                }
-
-                                Text {
-                                    text: c.author;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    color: Theme.text-secondary;
-                                    overflow: elide;
-                                    min-width: 0px;
-                                    horizontal-stretch: 1;
-                                    vertical-alignment: center;
-                                }
-
-                                if c.internal: RowChip {
-                                    text: "внутр.";
-                                    fg: Theme.caution-fg;
-                                }
-                                if c.status != "": RowChip {
-                                    text: c.status;
-                                }
-                            }
-
-                            if c.text != "": Selectable {
-                                text: c.text;
-                            }
-                        }
+                    for c in root.comments: CommentRow {
+                        data: c;
                     }
 
                     if root.comments-truncated: Text {
@@ -1626,6 +1839,16 @@ export component MainWindow inherits Window {
     in property <bool> show-all-events;
     in property <string> comments-message;
     in property <bool> comments-truncated;
+    in property <[SimilarData]> similar;
+    in property <string> similar-message;
+    in property <int> similar-open;
+    in property <string> similar-note;
+    in property <[CommentData]> similar-comments;
+    // пауза после выбора прошла — искать; раскрыть или закрыть строку; показать заявку в окне поиска, в браузере
+    callback similar-due();
+    callback similar-toggle(int);
+    callback similar-find(int);
+    callback similar-web(int);
     callback refresh-comments();
     callback toggle-all-events();
     // две кнопки базы знаний (карточка Б2-3): каждая недоступна, пока идёт её команда
@@ -2164,6 +2387,20 @@ export component MainWindow inherits Window {
                             root.ask-base();
                         }
                         exporting-to-base: root.exporting-to-base;
+                        similar: root.similar;
+                        similar-message: root.similar-message;
+                        similar-open: root.similar-open;
+                        similar-note: root.similar-note;
+                        similar-comments: root.similar-comments;
+                        similar-toggle(id) => {
+                            root.similar-toggle(id);
+                        }
+                        similar-find(id) => {
+                            root.similar-find(id);
+                        }
+                        similar-web(id) => {
+                            root.similar-web(id);
+                        }
                         asking-base: root.asking-base;
                         notes: root.notes;
                         attachments: root.attachments;

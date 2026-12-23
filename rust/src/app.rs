@@ -29,6 +29,7 @@ mod panel;
 mod refresh;
 pub mod repaint;
 mod settings;
+mod similar;
 use chrono::Local;
 use dialog::{Ask, Dialog};
 use panel::open_url;
@@ -93,6 +94,8 @@ enum Message {
     ExportEnded,
     /// Итог «Спросить базу знаний» или «В базу знаний» (`app/ask.rs`).
     Base(ask::Done),
+    /// Похожие решённые или комментарии раскрытой (`app/similar.rs`).
+    Similar(similar::Answer),
     Imported(Box<intraservice::MyOpen>),
     Refreshed(Box<Refreshed>),
     /// Тихое чтение открытой карточки; `mark` — её отметка свежести (не прочиталась — прежняя обратно); `client` — кто
@@ -262,6 +265,8 @@ struct State {
     /// Строки переписки панели и глаз: записи без комментария видны, пока он открыт; живёт запуск (`ShowAllEvents`).
     comments: Rc<VecModel<CommentData>>,
     show_all_events: bool,
+    /// «Похожие решённые» в панели; панель рисуется по неизменяемому состоянию, а вопрос к базе ставится там же.
+    similar: RefCell<similar::Similar>,
     /// Вложения панели: строки за запуск, пробы размеров, оболочка Windows (`app/attachments.rs`).
     attachments: attachments::Attachments,
     capture: Capture,
@@ -608,6 +613,7 @@ impl App {
             syncing: HashSet::new(),
             sync_message: Default::default(),
             panel_of: Default::default(),
+            similar: Default::default(),
             asking: Ask::Nothing,
             waiting: VecDeque::new(),
             importing: false,
@@ -657,6 +663,7 @@ impl App {
         app.wire_palette();
         app.wire_settings();
         app.wire_centre();
+        app.wire_similar();
         Ok(app)
     }
 
@@ -1042,12 +1049,14 @@ impl App {
                     App::mark_seen(&w, &state, &timer);
                     let key = w.get_selected_key();
                     App::look_up(&w, &state, &inbox, &lookup, &key);
+                    App::show_similar(&w, &state.borrow());
                 });
                 return;
             }
             App::mark_seen(&w, &state, &timer);
             let key = w.get_selected_key();
             App::look_up(&w, &state, &inbox, &lookup, &key);
+            App::show_similar(&w, &state.borrow());
         });
         let state = self.state.clone();
         self.window.on_open_card(move |key| App::open_card_url(&state, &key));
@@ -1392,6 +1401,7 @@ impl App {
                 App::base_changed(state);
             }
             Message::Pushed { outcome, started } => App::push_done(state, &outcome, &started),
+            Message::Similar(answer) => App::similar_answered(w, state, answer),
             Message::ExportEnded => App::show_centre_in(&state.borrow()),
             Message::Imported(mine) => {
                 let report = {
