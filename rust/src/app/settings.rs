@@ -24,7 +24,7 @@ struct Checked {
 }
 
 /// Слабые ручки приложения для обратных вызовов окна: сильные дали бы круг (окно → обратный вызов → приложение → окно).
-struct WeakApp {
+pub(super) struct WeakApp {
     window: slint::Weak<MainWindow>,
     capture: slint::Weak<CaptureWindow>,
     finder: slint::Weak<SearchWindow>,
@@ -39,7 +39,7 @@ struct WeakApp {
 }
 
 impl WeakApp {
-    fn upgrade(&self) -> Option<App> {
+    pub(super) fn upgrade(&self) -> Option<App> {
         Some(App {
             window: self.window.upgrade()?,
             capture: self.capture.upgrade()?,
@@ -287,7 +287,7 @@ fn deliver(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec
 }
 
 impl App {
-    fn downgrade(&self) -> WeakApp {
+    pub(super) fn downgrade(&self) -> WeakApp {
         WeakApp {
             window: self.window.as_weak(),
             capture: self.capture.as_weak(),
@@ -306,6 +306,13 @@ impl App {
     /// Окно «Настройки» (шестерёнка, пункт трея): одно; открытое — вперёд, закрытое — с формой из сохранённого.
     pub fn show_settings(&self) {
         show_in(&self.settings, &self.state);
+    }
+
+    /// Галочки базы переключили в окне «База знаний»: форма «Настроек», если она открыта, показывает то же.
+    pub(super) fn show_knowledge_switches(&self, s: &Settings) {
+        self.settings.set_knowledge_open_tickets(s.knowledge_open_tickets);
+        self.settings.set_auto_export_closed(s.auto_export_closed);
+        self.settings.set_knowledge_git_push(s.knowledge_git_push);
     }
 
     /// Чем шифровать набранный пароль (проверки — вместо DPAPI: на Linux его нет); боевое — `dpapi::protect`.

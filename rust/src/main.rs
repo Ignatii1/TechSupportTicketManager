@@ -171,6 +171,8 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
             w.invoke_open_search();
         }
     });
+    let shown = app.clone();
+    tray.on_open_centre(move || shown.show_centre());
     let data = dir.clone();
     tray.on_data_folder(move || open_folder(&data));
     let toggled = autostart.clone();

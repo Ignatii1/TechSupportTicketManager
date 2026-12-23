@@ -1705,9 +1705,9 @@ export component MainWindow inherits Window {
     callback refresh-all();
     // поиск в Интрасервисе: кнопка шапки — окно как было; Enter в поле поиска доски — слова из поля и поиск сразу
     callback open-search();
-    // окно «Настройки» (шестерёнка шапки; доска только для чтения тоже открывает его)
     // окно «База знаний»
     callback open-centre();
+    // окно «Настройки» (шестерёнка шапки; доска только для чтения тоже открывает его)
     callback open-settings();
     callback server-search(string);
     // быстрый поиск поверх доски (Ctrl+K, `palette.slint`; правила — src/app/palette.rs)
@@ -1968,6 +1968,14 @@ export component MainWindow inherits Window {
                                 enabled: root.writable && !root.refreshing;
                                 clicked => {
                                     root.refresh-all();
+                                }
+                            }
+
+                            IconButton {
+                                icon: @image-url("icons/base.svg");
+                                label: "База знаний";
+                                clicked => {
+                                    root.open-centre();
                                 }
                             }
 
@@ -2965,6 +2973,13 @@ export component Tray inherits SystemTrayIcon {
             title: "Поиск заявок и выгрузка…";
             activated => {
                 root.open-search();
+            }
+        }
+
+        MenuItem {
+            title: "База знаний…";
+            activated => {
+                root.open-centre();
             }
         }
 

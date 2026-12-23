@@ -161,9 +161,14 @@ fn locate(dir: &Path, row: &Found, wanted: &HashSet<i32>, listed: &mut Listed) -
 /// `file_in_base(..).1` по каждой строке списка. Папку месяца просматривает один раз на все её строки: база бывает на
 /// сетевом диске, и обход на каждую из сотен строк был бы заметен.
 pub fn places_in_base(dir: &Path, rows: &[Found]) -> Vec<Place> {
+    files_in_base(dir, rows).into_iter().map(|(_, place)| place).collect()
+}
+
+/// `file_in_base` по каждой строке списка, папки — тоже по разу.
+pub fn files_in_base(dir: &Path, rows: &[Found]) -> Vec<(String, Place)> {
     let wanted = rows.iter().map(|r| r.id).collect();
     let mut listed = Listed::new();
-    rows.iter().map(|r| locate(dir, r, &wanted, &mut listed).1).collect()
+    rows.iter().map(|r| locate(dir, r, &wanted, &mut listed)).collect()
 }
 
 /// Дата изменения в файле совпала с датой заявки до секунды (доли отбрасываются, не округляются; сравнивается момент, а не пояс).

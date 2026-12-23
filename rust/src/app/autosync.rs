@@ -85,8 +85,15 @@ impl App {
     /// Тик таймера (`timer.Tick`): заход автообновления, если он может идти и не занят (идут импорт, F5 или прошлый заход —
     /// пропуск), а после его применения — заход автовыгрузки; не может — сразу автовыгрузка.
     pub fn auto_tick(&self) {
-        if !App::start_sync(&self.window, &self.state, &self.inbox, true) {
-            App::start_auto_export(&self.window, &self.state, &self.inbox);
+        App::tick_in(&self.window, &self.state, &self.inbox);
+    }
+
+    /// То же для кнопки «Обновить базу» окна «База знаний».
+    pub(super) fn tick_in(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
+        if App::start_sync(w, state, inbox, true) {
+            App::show_centre_in(&state.borrow()); // «Обновляю…» — уже с автообновления
+        } else {
+            App::start_auto_export(w, state, inbox);
         }
     }
 
@@ -269,19 +276,31 @@ impl App {
                 App::ask(w, &mut st, Ask::MoveClosed(to_move), MOVE_TITLE, &text, "Перенести", "Оставить");
             }
             Some(Click::Reveal(key)) => {
-                if state.borrow().board.find(&key).is_none() {
-                    return;
-                }
-                App::select_key(w, state, &key);
-                w.set_panel_open(true);
-                // выбрали её — её переписка из памяти (заход её только что прочитал), как при выборе карточки; нет — пусто
-                state.borrow_mut().conversations.select(&key);
-                App::show_panel_in(w, &state.borrow(), true);
-                App::mark_seen(w, state, timer);
-                App::look_up(w, state, inbox, lookup, &key); // как выбор: карточка, если не свежая, и переписка, если её нет
+                App::reveal(w, state, inbox, timer, lookup, &key);
             }
             None => {}
         }
+    }
+
+    /// Показать карточку (`Reveal`): выбрать, открыть панель, «прочитано»; её уже нет — ничего.
+    pub(super) fn reveal(
+        w: &MainWindow,
+        state: &Rc<RefCell<State>>,
+        inbox: &Arc<Mutex<Vec<Message>>>,
+        timer: &Rc<Timer>,
+        lookup: &Timer,
+        key: &str,
+    ) {
+        if state.borrow().board.find(key).is_none() {
+            return;
+        }
+        App::select_key(w, state, key);
+        w.set_panel_open(true);
+        // выбрали её — её переписка из памяти (заход её только что прочитал), как при выборе карточки; нет — пусто
+        state.borrow_mut().conversations.select(key);
+        App::show_panel_in(w, &state.borrow(), true);
+        App::mark_seen(w, state, timer);
+        App::look_up(w, state, inbox, lookup, key); // как выбор: карточка, если не свежая, и переписка, если её нет
     }
 
     /// «Прочитано» (`MarkCommentsSeen`): панель открыта, в ней — переписка выбранной карточки, и человек что-то сделал —

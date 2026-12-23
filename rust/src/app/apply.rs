@@ -62,6 +62,7 @@ impl App {
             let cleared = App::forget_account(st);
             if account_moved {
                 st.export_line.clear(); // строка прежней учётной записи в подсказке трея ни к чему (`ForgetExport`)
+                st.known_rows.clear(); // номера прежнего сервера — другие заявки
             }
             // выключили выгрузку — отметку забываем: включат — неделя назад, как обещает подсказка
             if !st.settings.auto_export_closed && st.settings.auto_export_since.is_some() {
@@ -70,6 +71,9 @@ impl App {
             }
             // заход автовыгрузки, что ещё идёт, не нужен, если выгрузка не может идти или учётная запись или папка другие
             let moved = account_moved || !autoexport::same_folder(&old.knowledge_dir, &st.settings.knowledge_dir, &st.data_dir);
+            if moved {
+                st.centre.forget();
+            }
             let switched = (old.auto_export_closed, old.knowledge_open_tickets, old.knowledge_git_push)
                 != (st.settings.auto_export_closed, st.settings.knowledge_open_tickets, st.settings.knowledge_git_push);
             if moved || switched || !export_can_run(st) {
@@ -114,6 +118,7 @@ impl App {
         if let Some(host) = host {
             host(&settings);
         }
+        App::look_at_base(&self.state);
     }
 
     /// Правило учётной записи: чужая «была моей», пропуски и отметка выгрузки забываются; новая — в настройки и, если адрес

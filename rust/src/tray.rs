@@ -44,6 +44,7 @@ pub fn menu(hotkey: &str, importing: bool, refreshing: bool, autostart: bool) ->
         item(TrayAction::Import, "Импорт моих заявок", !importing),
         item(TrayAction::Refresh, "Обновить статусы\tF5", !refreshing),
         item(TrayAction::Search, "Поиск заявок и выгрузка…", true),
+        item(TrayAction::Centre, "База знаний…", true),
         separator(),
         TrayItem { checked: Some(autostart), ..item(TrayAction::Autostart, "Запускать вместе с Windows", true) },
         item(TrayAction::DataFolder, "Открыть папку с данными", true),

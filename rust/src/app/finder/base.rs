@@ -29,6 +29,7 @@ impl App {
     pub(in crate::app) fn base_changed(state: &Rc<RefCell<State>>) {
         let handle = state.borrow().finder.handle.clone();
         App::tell_quick_search(state);
+        App::look_at_base(state);
         let Some((s, inbox)) = handle.and_then(|(weak, inbox)| Some((weak.upgrade()?, inbox))) else { return };
         if s.window().is_visible() {
             App::show_base_line(&s, &state.borrow());
@@ -79,6 +80,7 @@ impl App {
         }
         App::show_finder_state(s, &state.borrow());
         App::read_bases(s, state, inbox);
+        App::look_at_base(state);
     }
 
     /// «Спросить базу знаний» о показанной заявке: её текст уже прочитан, потоку остаётся найти её файл в базе; запрос — в буфер.

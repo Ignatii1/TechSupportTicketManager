@@ -222,7 +222,7 @@ pub fn tiles(journal: &Journal, look: Option<&Look>, open: &[OpenCard], settings
     let (value, note) = match look.map(|l| &l.git) {
         None => ("…".into(), line(Tone::Quiet, "спрашиваю git…")),
         Some(GitState::NotRepo) => ("—".into(), line(Tone::Quiet, "папка не в git-репозитории")),
-        Some(GitState::Refused(why)) => ("—".into(), line(Tone::Trouble, why)),
+        Some(GitState::Refused(_)) => ("—".into(), line(Tone::Trouble, "отправка не выйдет")), // почему — `troubles`
         Some(GitState::Repo { waiting, sent, .. }) => {
             let note = match (waiting.len() as i64, sent) {
                 (0, None) => line(Tone::Quiet, "отправлять нечего"),
@@ -329,6 +329,16 @@ pub fn why_not(writable: bool, client: Result<(), &str>, settings: &Settings) ->
         Ok(()) => return String::new(),
     };
     format!("База не обновляется: {why}")
+}
+
+/// Что не так, по строке на беду: настройка не записалась (`refused`), база не обновляется (`why_not`), git не отправит — если
+/// отправлять просили.
+pub fn troubles(refused: &str, why_not: &str, git: Option<&GitState>, settings: &Settings) -> String {
+    let git = match git {
+        Some(GitState::Refused(why)) if settings.knowledge_git_push => format!("GitHub: {why}"),
+        _ => String::new(),
+    };
+    [refused, why_not, &git].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
 /// Время по часам этого компьютера (пояс — у `now`): сегодня — «12:05», в этом году — «22.12 18:40», раньше — «22.12.2025».

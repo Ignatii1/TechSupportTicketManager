@@ -79,6 +79,16 @@ pub(super) fn keep(st: &mut State, n: i32, failure: Option<String>, me: Option<i
     }
 }
 
+/// Итог «В базу знаний» — в журнал окна «База знаний»; настройки с нажатия применили заново — может, это уже другая база.
+pub(super) fn tell_centre(st: &mut State, n: i32, said: &str, generation: u64) {
+    if st.sync.generation == generation {
+        st.centre.tell(!said.starts_with(IN_BASE), &format!("#{n}: {said}"));
+    }
+}
+
+/// Так начинается удачный итог «В базу знаний».
+const IN_BASE: &str = "в базе знаний";
+
 impl Job {
     /// Папка и настройки — как в миг нажатия.
     pub(super) fn of(st: &State, client: Arc<intraservice::Client>, n: i32, url: String) -> Job {
@@ -180,11 +190,7 @@ impl Job {
         }
         let (shard, name) = export::files::place_of(&self.dir.join(export::files::TICKETS_FOLDER), &row);
         let file = format!("{}/{shard}/{name}", export::files::TICKETS_FOLDER);
-        let said = if r.unchanged > 0 {
-            format!("в базе знаний уже свежая: {file}")
-        } else {
-            format!("в базе знаний: {file}")
-        };
+        let said = if r.unchanged > 0 { format!("{IN_BASE} уже свежая: {file}") } else { format!("{IN_BASE}: {file}") };
         (me, said + &notes, None)
     }
 }
@@ -252,6 +258,7 @@ impl App {
             Command::Ask => w.set_asking_base(false),
             Command::Export => {
                 w.set_exporting_to_base(false);
+                tell_centre(&mut state.borrow_mut(), done.n, &message, done.generation);
                 App::base_changed(state); // колонка окна поиска
             }
         }

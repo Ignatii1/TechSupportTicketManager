@@ -1,5 +1,5 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, palette-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, palette-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -233,6 +233,9 @@ fn main() {
     settle();
     save(&settings, full, &out.join("settings-full.png"));
 
+    let centre = windows.borrow()[4].clone();
+    centre_shots(&app, &centre, out);
+
     // пустая доска: подсказка с клавишей из настроек (второе приложение в другой папке — окна встают в список следом)
     let empty_dir = std::env::temp_dir().join(format!("tb-rs-shot-empty-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&empty_dir);
@@ -248,6 +251,87 @@ fn main() {
     std::fs::remove_dir_all(&empty_dir).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     tray_sheet(&out.join("tray.png"));
+}
+
+/// Окно «База знаний»: обычный день (светлая и тёмная), самое маленькое окно с отказом git, база не обновляется. Слова — те, что
+/// пишет centre.rs; карточки таблицы — с этой же доски.
+fn centre_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path) {
+    use ticketboard::{JournalData, OpenRowData, TileData};
+    let size = PhysicalSize::new(1120 * 2, 700 * 2);
+    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
+    window.set_size(size);
+    app.show_centre();
+    let w = &app.centre;
+    let tile = |title: &str, value: &str, note: &str, note_tone, detail: &str, detail_tone| TileData {
+        title: title.into(),
+        value: value.into(),
+        note: note.into(),
+        note_tone,
+        detail: detail.into(),
+        detail_tone,
+    };
+    let tiles = |git: TileData| {
+        ModelRc::new(VecModel::from(vec![
+            tile("В базе", "4\u{a0}312", "заявок · 1,8 ГБ с вложениями", 1, "", 0),
+            tile("Открытые с доски", "8", "устарело 1 · нет в базе 1", 3, "проверены: 12:04", 0),
+            git,
+            tile("Мои закрытые", "+2", "с запуска", 1, "заход: 11:59", 0),
+        ]))
+    };
+    w.set_tiles(tiles(tile("GitHub", "12:05", "ждут отправки 3 файла", 1, "проверено: 12:05", 0)));
+    let rows = [
+        (702180, "Не печатает принтер в бухгалтерии, 3 этаж", "Входящие", 1, 1),
+        (702191, "Новый сотрудник: учётная запись и почта", "Входящие", 1, 1),
+        (702205, "Медленно открывается 1С", "Входящие", 3, 0),
+        (702011, "Настроить VPN на ноутбуке руководителя", "В работе", 1, 1),
+        (702087, "Сканер в приёмной не сохраняет в папку", "В работе", 2, 2),
+        (702133, "Выдать права на папку «Договоры 2026»", "В работе", 1, 2),
+        (701954, "Не приходят письма с внешнего адреса", "Ждёт ответа", 1, 1),
+        (701990, "Заменить картридж — жду номер модели", "Ждёт ответа", 0, 0),
+    ];
+    let row = |&(id, title, column, base, sent): &(i32, &str, &str, i32, i32)| OpenRowData {
+        id,
+        number: format!("#{id}").into(),
+        title: title.into(),
+        column: column.into(),
+        base,
+        sent,
+    };
+    w.set_rows(ModelRc::new(VecModel::from(rows.iter().map(row).collect::<Vec<_>>())));
+    let journal = [
+        ("12:05", "Отправлено в GitHub", 2),
+        ("12:04", "#702180 Не печатает принтер в бухгалтерии, 3 этаж — обновлена", 1),
+        ("12:04", "#702133 Выдать права на папку «Договоры 2026» — добавлена", 1),
+        ("11:59", "#701876 Перенести ярлыки на новый ПК — закрыта, добавлена", 1),
+        ("11:44", "Всё свежее, отправлять нечего", 0),
+        ("10:12", "GitHub: не отправлено — git push: fatal: unable to access 'https://github.com/': Could not resolve host", 3),
+        ("22.12 18:40", "#702011: в базе знаний: tickets/2026-12/702011 — Настроить VPN на ноутбуке руководителя.md", 1),
+    ];
+    let line = |&(time, text, tone): &(&str, &str, i32)| JournalData { time: time.into(), text: text.into(), tone };
+    w.set_journal(ModelRc::new(VecModel::from(journal.iter().map(line).collect::<Vec<_>>())));
+    w.set_folder("D:\\База знаний\\Заявки".into());
+    w.set_server("origin/main".into());
+    w.set_address("https://github.com/me/knowledge.git".into());
+    (w.set_can_refresh(true), w.set_can_push(true), w.set_can_switch(true));
+    (w.set_keep_open(true), w.set_keep_closed(true), w.set_push_itself(true));
+    w.set_closed_label("Мои закрытые".into());
+    w.set_trouble("".into());
+    settle();
+    save(window, size, &out.join("centre-light.png"));
+    w.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
+    settle();
+    save(window, size, &out.join("centre-dark.png"));
+    w.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Light);
+    // самое маленькое окно: длинный отказ git, база не обновляется
+    let small = PhysicalSize::new(900 * 2, 560 * 2);
+    window.set_size(small);
+    let why = "папка базы — внутри репозитория C:/Work/Проекты, но не его корень и не хранилище Obsidian: не отправляю. Сделайте папку базы \
+               корнем своего репозитория или выключите «Отправлять базу в GitHub»";
+    w.set_tiles(tiles(tile("GitHub", "—", "отправка не выйдет", 3, "захода ещё не было", 0)));
+    w.set_trouble(format!("База не обновляется: автообновление выключено (период 0 минут в настройках)\nGitHub: {why}").into());
+    (w.set_can_refresh(false), w.set_busy(true));
+    settle();
+    save(window, small, &out.join("centre-small.png"));
 }
 
 /// Быстрый поиск поверх доски: карточки, найденное и просмотр (светлый и тёмный), пустая строка, самое маленькое окно. Строки — какими их

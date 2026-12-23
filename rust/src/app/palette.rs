@@ -549,6 +549,9 @@ impl Desk {
                     ask::Answer::Text(text) => text,
                     ask::Answer::Request(text) => ask::put_request(&self.state, clipboard, &text),
                 };
+                if command == Command::Export {
+                    ask::tell_centre(&mut self.state.borrow_mut(), n, &said, account);
+                }
                 {
                     let mut st = self.state.borrow_mut();
                     // выбрали уже другую — сказать, о какой это

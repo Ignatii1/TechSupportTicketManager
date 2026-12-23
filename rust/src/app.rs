@@ -81,7 +81,16 @@ enum Message {
         started: ExportStart,
         /// Состояние, на котором заход шёл: после сохранения настроек оно уже не `st.export` — отметку надо отдать новому.
         ran: Arc<Mutex<AutoExport>>,
+        /// Что заход сделал — окну «База знаний».
+        report: autoexport::Report,
     },
+    /// Отправка по кнопке окна «База знаний» кончилась (`app/centre.rs`).
+    Pushed {
+        outcome: crate::git::GitOutcome,
+        started: ExportStart,
+    },
+    /// Поток захода или отправки кончил, и «занято» снято — в том числе когда сказать было нечего.
+    ExportEnded,
     /// Итог «Спросить базу знаний» или «В базу знаний» (`app/ask.rs`).
     Base(ask::Done),
     Imported(Box<intraservice::MyOpen>),
@@ -129,12 +138,28 @@ struct ExportStart {
     folder: String,
 }
 
-/// Снимает «заход идёт», как бы поток ни кончил.
-struct BusyGuard(Arc<AtomicBool>);
+impl ExportStart {
+    fn of(st: &State) -> ExportStart {
+        ExportStart { account: account_key(&st.settings), folder: st.settings.knowledge_dir.trim().to_string() }
+    }
 
-impl Drop for BusyGuard {
+    /// Учётная запись и папка — те же.
+    fn still(&self, st: &State) -> bool {
+        account_key(&st.settings) == self.account && autoexport::same_folder(st.settings.knowledge_dir.trim(), &self.folder, &st.data_dir)
+    }
+}
+
+/// Снимает «заход идёт», как бы поток ни кончил, и говорит об этом окну.
+struct ExportEnd {
+    busy: Arc<AtomicBool>,
+    inbox: Arc<Mutex<Vec<Message>>>,
+    weak: slint::Weak<MainWindow>,
+}
+
+impl Drop for ExportEnd {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.busy.store(false, Ordering::SeqCst);
+        post(&self.inbox, &self.weak, Message::ExportEnded);
     }
 }
 
@@ -233,6 +258,8 @@ struct State {
     finder: finder::Finder,
     /// Быстрый поиск поверх доски (Ctrl+K).
     palette: palette::Palette,
+    /// Окно «База знаний»: журнал заходов и прочитанное о папке.
+    centre: centre::Centre,
     /// Запись в буфер обмена («Копировать»): `clipboard::set_text`; проверки окна подменяют её (`use_clipboard`).
     clipboard: Rc<dyn Fn(&str) -> bool>,
     /// Счётчик буфера обмена: `clipboard::sequence`; проверки окна подменяют (`use_clipboard_sequence`).
@@ -563,6 +590,7 @@ impl App {
             capture: Capture::default(),
             finder: finder::Finder::default(),
             palette: palette::Palette::default(),
+            centre: centre::Centre::default(),
             clipboard: Rc::new(clipboard::set_text),
             clipboard_sequence: Rc::new(clipboard::sequence),
             me: None,
@@ -619,6 +647,7 @@ impl App {
         app.wire_finder();
         app.wire_palette();
         app.wire_settings();
+        app.wire_centre();
         Ok(app)
     }
 
@@ -639,6 +668,12 @@ impl App {
 
     /// Начать заход автовыгрузки (`auto_export_now`, `auto_tick` после захода автообновления).
     fn start_auto_export(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) -> bool {
+        let began = App::begin_export(w, state, inbox);
+        App::show_centre_in(&state.borrow());
+        began
+    }
+
+    fn begin_export(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) -> bool {
         let (client, export, stop, options, busy, work) = {
             let st = state.borrow();
             let Ok(client) = st.client.clone() else { return false };
@@ -649,10 +684,7 @@ impl App {
             let rows = cards.iter().filter_map(|c| st.known_rows.get(&c.id).cloned()).collect();
             (client, st.export.clone(), st.export_stop.clone(), st.export_options.clone(), st.export_busy.clone(), OpenWork { cards, rows })
         };
-        let began = {
-            let st = state.borrow();
-            ExportStart { account: account_key(&st.settings), folder: st.settings.knowledge_dir.trim().to_string() }
-        };
+        let began = ExportStart::of(&state.borrow());
         // начало «неделя назад» — в settings.json до захода: пишет окно, заход ничего не пишет. Замок занят — заход идёт, а
         // значит, отметка у него уже есть
         let start = match export.try_lock() {
@@ -670,8 +702,9 @@ impl App {
         let (started, answer) = std::sync::mpsc::channel();
         busy.store(true, Ordering::SeqCst); // снимает поток, когда заход кончил (в том числе паникой — по `Drop`)
         let ran = export.clone();
+        let ended = ExportEnd { busy, inbox: inbox.clone(), weak: weak.clone() };
         std::thread::spawn(move || {
-            let busy = BusyGuard(busy);
+            let ended = ended;
             let mut export = match export.try_lock() {
                 Ok(guard) => guard,
                 Err(TryLockError::Poisoned(e)) => e.into_inner(),
@@ -684,12 +717,12 @@ impl App {
             let closed = export.pass(&client, now(), &stop, &options);
             let open = export.open_pass(&client, &work, now(), &stop, &options);
             let line = autoexport::pass_line(closed, open, now());
-            let mark = export.take_unsent();
+            let (mark, report) = (export.take_unsent(), export.take_report());
             drop(export);
             if line.is_some() || mark.is_some() {
-                post(&inbox, &weak, Message::AutoExport { line, mark, started: began, ran, stop });
+                post(&inbox, &weak, Message::AutoExport { line, mark, started: began, ran, stop, report });
             }
-            drop(busy); // заход идёт, пока его итог не отправлен окну: иначе второй обгонит отметку первого
+            drop(ended); // заход идёт, пока его итог не отправлен окну: иначе второй обгонит отметку первого
         });
         answer.recv().unwrap_or(false)
     }
@@ -1320,7 +1353,7 @@ impl App {
                 state.borrow_mut().capture.answer(generation, result);
                 App::show_capture_in_window(c, &state.borrow());
             }
-            Message::AutoExport { line, mark, started, ran, stop } => {
+            Message::AutoExport { line, mark, started, ran, stop, report } => {
                 {
                     let mut st = state.borrow_mut();
                     // выгрузку выключили, учётная запись или папка другие — итог захода уже ни к чему (`StillExporting`)
@@ -1341,10 +1374,13 @@ impl App {
                     if let Some(line) = line {
                         st.export_line = line;
                     }
+                    st.centre.passed(report);
                     st.feed_tray();
                 }
                 App::base_changed(state);
             }
+            Message::Pushed { outcome, started } => App::push_done(state, &outcome, &started),
+            Message::ExportEnded => App::show_centre_in(&state.borrow()),
             Message::Imported(mine) => {
                 let report = {
                     let mut st = state.borrow_mut();
@@ -1446,6 +1482,7 @@ impl App {
             App::show_panel_in(w, &state.borrow(), false);
         }
         w.invoke_palette_refresh(); // карточки быстрого поиска и пометки «на доске»
+        App::show_centre_in(&state.borrow()); // и таблица открытых окна «База знаний»
         // перенесли, оставили, F5 — счётчик закрытых в заголовке заново (`ShowAutoSyncState`)
         App::show_sync_state(w, &state.borrow());
         let (weak, state) = (w.as_weak(), state.clone());
@@ -1551,9 +1588,7 @@ const NO_API: &str = "API не настроен: трей → Настройки
 
 /// Итог захода автовыгрузки ещё нужен: выгрузка может идти, учётная запись и папка те же (`StillExporting`).
 fn still_exporting(st: &State, started: &ExportStart) -> bool {
-    export_can_run(st)
-        && account_key(&st.settings) == started.account
-        && autoexport::same_folder(st.settings.knowledge_dir.trim(), &started.folder, &st.data_dir)
+    export_can_run(st) && started.still(st)
 }
 
 /// Автовыгрузка может идти (`ExportCanRun`): включена (закрытые, открытые или отправка в GitHub), автообновление не на нуле, клиент есть, доска пишется.

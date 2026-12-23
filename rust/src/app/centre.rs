@@ -1,8 +1,342 @@
 //! Окно «База знаний» (`ui/centre.slint`): показать, что говорят правила (`centre.rs`), прочитать папку и git в потоке, передать нажатия.
+//! Что сделал заход, приходит от него самого (`Message::AutoExport`); заход и отправка идут и без окна — журнал ведётся всегда.
 
 use super::*;
+use crate::centre::{self, Journal, Look, OpenRow, Sent, Tone};
+use crate::export::ask::{Place, files_in_base};
+use crate::export::files::volume;
+use crate::git::{GitOutcome, GitState};
+use crate::knowledge::open_cards;
+use crate::{JournalData, OpenRowData, TileData};
+
+/// Прочитанное потоком: чужое поколение (папка с тех пор другая, спросили снова) отбрасывается.
+pub(super) struct Looked {
+    generation: u64,
+    look: Look,
+}
+
+type Inbox = Arc<Mutex<Vec<Looked>>>;
+
+/// Окно «База знаний» в состоянии приложения.
+#[derive(Default)]
+pub(super) struct Centre {
+    handle: Option<(slint::Weak<CentreWindow>, Inbox)>,
+    journal: Journal,
+    look: Option<Look>,
+    generation: u64,
+    /// Строки сервера, по которым заходы проверяли открытые заявки: про чужую карточку автообновление может ещё не знать.
+    rows: HashMap<i32, intraservice::Found>,
+    /// Галочка не записалась — почему.
+    refused: String,
+    tiles: Rc<VecModel<TileData>>,
+    open: Rc<VecModel<OpenRowData>>,
+    lines: Rc<VecModel<JournalData>>,
+}
+
+impl Centre {
+    /// Учётная запись или папка другие: прежние журнал, числа и ответы ни к чему.
+    pub fn forget(&mut self) {
+        (self.journal, self.look) = Default::default();
+        self.rows.clear();
+        self.generation += 1;
+    }
+
+    /// Заход кончился.
+    pub fn passed(&mut self, report: autoexport::Report) {
+        self.journal.pass(&report, now());
+        self.rows.extend(report.rows.into_iter().map(|row| (row.id, row)));
+    }
+
+    /// Отправка по кнопке кончилась.
+    pub fn pushed(&mut self, outcome: &GitOutcome) {
+        self.journal.pushed(outcome, now());
+    }
+
+    /// В базу записали не заходом: «В базу знаний», выгрузка из окна поиска.
+    pub fn tell(&mut self, failed: bool, text: &str) {
+        self.journal.tell(if failed { Tone::Trouble } else { Tone::Plain }, text, now());
+    }
+
+    fn window(&self) -> Option<CentreWindow> {
+        self.handle.as_ref()?.0.upgrade().filter(|w| w.window().is_visible())
+    }
+}
+
+/// Заход идёт — вместе с автообновлением, после которого он начнётся, — или идёт отправка.
+fn busy(st: &State) -> bool {
+    st.export_busy.load(Ordering::SeqCst) || (st.sync.memory.is_none() && st.sync.export_after)
+}
+
+/// Настройки базы можно менять, а базу — писать: доска своя и `settings.json` прочитан.
+fn writable(st: &State) -> bool {
+    st.store.is_some() && st.settings_problem.is_empty()
+}
+
+/// Почему база не обновляется; пусто — обновляется.
+fn why_not(st: &State) -> String {
+    let client = match &st.client {
+        _ if !st.settings_problem.is_empty() => Err(st.settings_problem.as_str()),
+        Err(why) => Err(why.as_str()),
+        Ok(_) => Ok(()),
+    };
+    centre::why_not(st.store.is_some(), client, &st.settings)
+}
+
+fn can_push(st: &State) -> bool {
+    let git = st.centre.look.as_ref().map(|look| &look.git);
+    writable(st) && !busy(st) && git.is_some_and(|git| *git != GitState::NotRepo)
+}
+
+fn tone(tone: Tone) -> i32 {
+    match tone {
+        Tone::Quiet => 0,
+        Tone::Plain => 1,
+        Tone::Good => 2,
+        Tone::Trouble => 3,
+    }
+}
+
+fn row_data(row: OpenRow) -> OpenRowData {
+    OpenRowData {
+        id: row.id,
+        number: format!("#{}", row.id).into(),
+        title: row.title.into(),
+        column: row.status.title().into(),
+        base: match row.place {
+            None => 0,
+            Some(Place::Present) => 1,
+            Some(Place::Stale) => 2,
+            Some(Place::Missing) => 3,
+            Some(Place::Unknown) => 4,
+        },
+        sent: match row.sent {
+            Sent::Unknown => 0,
+            Sent::Yes => 1,
+            Sent::Waits => 2,
+        },
+    }
+}
 
 impl App {
-    /// Окно «База знаний» (кнопка доски, трей, строка о базе в окне поиска): одно; открытое — вперёд.
-    pub fn show_centre(&self) {}
+    /// Окно «База знаний» (кнопка доски, трей, строка о базе в окне поиска): одно; открытое — вперёд. Прежние числа видны, пока
+    /// папка читается заново.
+    pub fn show_centre(&self) {
+        App::open_centre(&self.centre, &self.state);
+    }
+
+    fn open_centre(w: &CentreWindow, state: &Rc<RefCell<State>>) {
+        state.borrow_mut().centre.refused.clear();
+        let _ = w.show();
+        w.window().set_minimized(false);
+        w.bump(); // целиком (`repaint.rs`)
+        App::look_at_base(state);
+    }
+
+    /// Папка базы, git и файлы открытых заявок — заново, в потоке: базе бывает на сетевом диске. Закрытому окну не нужно.
+    pub(super) fn look_at_base(state: &Rc<RefCell<State>>) {
+        {
+            let mut guard = state.borrow_mut();
+            let st = &mut *guard;
+            if st.centre.window().is_none() {
+                return;
+            }
+            let Some((weak, inbox)) = st.centre.handle.clone() else { return };
+            st.centre.generation += 1;
+            let generation = st.centre.generation;
+            let known = |id: &i32| st.known_rows.get(id).or_else(|| st.centre.rows.get(id)).cloned();
+            let rows: Vec<intraservice::Found> = open_cards(&st.board).iter().filter_map(|c| known(&c.id)).collect();
+            let (settings, data_dir) = (st.settings.clone(), st.data_dir.clone());
+            std::thread::spawn(move || {
+                let dir = settings.knowledge_path(&data_dir);
+                let files = files_in_base(&dir, &rows).into_iter().map(|(path, place)| (place, path));
+                let look = Look {
+                    places: rows.iter().map(|r| r.id).zip(files).collect(),
+                    volume: volume(&dir),
+                    git: autoexport::git_state(&settings, &data_dir),
+                };
+                inbox.lock().unwrap_or_else(|e| e.into_inner()).push(Looked { generation, look });
+                let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver());
+            });
+        }
+        App::show_centre_in(&state.borrow());
+    }
+
+    /// Всё, что показывает окно, — из состояния; закрытое окно не трогаем.
+    pub(super) fn show_centre_in(st: &State) {
+        let Some(w) = st.centre.window() else { return };
+        let (c, now) = (&st.centre, now());
+        let (open, look) = (open_cards(&st.board), c.look.as_ref());
+        let tiles = centre::tiles(&c.journal, look, &open, &st.settings, now);
+        w.set_closed_label(tiles.last().map_or("", |t| t.title.as_str()).into());
+        let tile = |t: centre::Tile| TileData {
+            title: t.title.into(),
+            value: t.value.into(),
+            note: t.note.text.into(),
+            note_tone: tone(t.note.tone),
+            detail: t.detail.text.into(),
+            detail_tone: tone(t.detail.tone),
+        };
+        put(&c.tiles, tiles.into_iter().map(tile).collect());
+        put(&c.open, centre::rows(&open, look).into_iter().map(row_data).collect());
+        let line = |e: &centre::Entry| JournalData {
+            time: centre::moment(e.at, now).into(),
+            text: e.line.text.as_str().into(),
+            tone: tone(e.line.tone),
+        };
+        put(&c.lines, c.journal.entries().map(line).collect());
+        w.set_folder(st.settings.knowledge_path(&st.data_dir).to_string_lossy().as_ref().into());
+        let (server, address) = match look.map(|l| &l.git) {
+            Some(GitState::Repo { server, address, .. }) => (server.as_str(), address.as_str()),
+            _ => ("", ""),
+        };
+        w.set_server(server.into());
+        w.set_address(address.into());
+        let why = why_not(st);
+        w.set_busy(busy(st));
+        w.set_can_refresh(why.is_empty() && !busy(st));
+        w.set_can_push(can_push(st));
+        w.set_trouble(centre::troubles(&c.refused, &why, look.map(|l| &l.git), &st.settings).into());
+        w.set_can_switch(writable(st));
+        w.set_keep_open(st.settings.knowledge_open_tickets);
+        w.set_keep_closed(st.settings.auto_export_closed);
+        w.set_push_itself(st.settings.knowledge_git_push);
+    }
+
+    /// «Отправить в GitHub сейчас»: только git, в потоке; занято — как у захода, чтобы они не встретились в одной папке.
+    fn start_push(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
+        {
+            let st = state.borrow();
+            if !can_push(&st) {
+                return;
+            }
+            st.export_busy.store(true, Ordering::SeqCst);
+            let ended = ExportEnd { busy: st.export_busy.clone(), inbox: inbox.clone(), weak: w.as_weak() };
+            let (export, began) = (st.export.clone(), ExportStart::of(&st));
+            std::thread::spawn(move || {
+                let outcome = export.lock().unwrap_or_else(|e| e.into_inner()).push(now());
+                if let Some(outcome) = outcome {
+                    post(&ended.inbox, &ended.weak, Message::Pushed { outcome, started: began });
+                }
+            });
+        }
+        App::show_centre_in(&state.borrow());
+    }
+
+    /// Отправка кончилась: журнал, строка трея, числа; папка или учётная запись за это время другие — итог не о них.
+    pub(super) fn push_done(state: &Rc<RefCell<State>>, outcome: &GitOutcome, started: &ExportStart) {
+        {
+            let mut st = state.borrow_mut();
+            if !started.still(&st) {
+                return;
+            }
+            st.centre.pushed(outcome);
+            st.export_line = autoexport::with_git(&st.export_line, outcome);
+            st.feed_tray();
+        }
+        App::base_changed(state);
+    }
+
+    /// Галочка: в `settings.json` и в работу, как «Сохранить» окна «Настройки»; не записалась — назад, с причиной.
+    fn switched(&self) {
+        let w = &self.centre;
+        let saved = {
+            let st = self.state.borrow();
+            if !writable(&st) {
+                return App::show_centre_in(&st);
+            }
+            let mut new = st.settings.clone();
+            new.knowledge_open_tickets = w.get_keep_open();
+            new.auto_export_closed = w.get_keep_closed();
+            new.knowledge_git_push = w.get_push_itself();
+            new.save(&st.data_dir).map(|()| new)
+        };
+        match saved {
+            Err(why) => {
+                self.state.borrow_mut().centre.refused = format!("Не удалось сохранить: {why}");
+                App::show_centre_in(&self.state.borrow());
+            }
+            Ok(new) => {
+                self.state.borrow_mut().centre.refused.clear();
+                self.show_knowledge_switches(&new); // открытая форма «Настроек» не вернёт прежнего своим «Сохранить»
+                self.apply_settings(new);
+            }
+        }
+    }
+
+    pub(super) fn wire_centre(&self) {
+        let w = &self.centre;
+        let inbox: Inbox = Arc::default();
+        {
+            let c = &mut self.state.borrow_mut().centre;
+            c.handle = Some((w.as_weak(), inbox.clone()));
+            w.set_tiles(ModelRc::from(c.tiles.clone()));
+            w.set_rows(ModelRc::from(c.open.clone()));
+            w.set_journal(ModelRc::from(c.lines.clone()));
+        }
+        let state = self.state.clone();
+        w.on_deliver(move || {
+            for Looked { generation, look } in std::mem::take(&mut *inbox.lock().unwrap_or_else(|e| e.into_inner())) {
+                let c = &mut state.borrow_mut().centre;
+                if generation == c.generation {
+                    c.look = Some(look);
+                }
+            }
+            App::show_centre_in(&state.borrow());
+        });
+        let open = || {
+            let (weak, state) = (w.as_weak(), self.state.clone());
+            move || {
+                if let Some(w) = weak.upgrade() {
+                    App::open_centre(&w, &state);
+                }
+            }
+        };
+        self.window.on_open_centre(open());
+        self.finder.on_open_centre(open());
+        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
+        w.on_refresh(move || {
+            let Some(w) = weak.upgrade() else { return };
+            let can = why_not(&state.borrow()).is_empty() && !busy(&state.borrow());
+            if can {
+                App::tick_in(&w, &state, &inbox);
+            }
+        });
+        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
+        w.on_push(move || {
+            if let Some(w) = weak.upgrade() {
+                App::start_push(&w, &state, &inbox);
+            }
+        });
+        let app = self.downgrade();
+        w.on_switched(move || {
+            if let Some(app) = app.upgrade() {
+                app.switched();
+            }
+        });
+        let state = self.state.clone();
+        w.on_open_folder(move || {
+            let dir = {
+                let st = state.borrow();
+                st.settings.knowledge_path(&st.data_dir)
+            };
+            let opened = finder::open_folder_of(&dir, state.borrow().store.is_some());
+            state.borrow_mut().centre.refused = opened.err().unwrap_or_default();
+            App::show_centre_in(&state.borrow());
+        });
+        let weak = self.window.as_weak();
+        w.on_open_search(move || weak.upgrade().into_iter().for_each(|w| w.invoke_open_search()));
+        let weak = self.window.as_weak();
+        w.on_open_settings(move || weak.upgrade().into_iter().for_each(|w| w.invoke_open_settings()));
+        let app = self.downgrade();
+        w.on_open_ticket(move |id| {
+            let Some(app) = app.upgrade() else { return };
+            let key = app.state.borrow().board.all().find(|t| t.intraservice_id == Some(id)).map(|t| t.id.to_string());
+            if let Some(key) = key {
+                show_board(&app.window, true);
+                App::reveal(&app.window, &app.state, &app.inbox, &app.save_timer, &app.lookup_timer, &key);
+            }
+        });
+        let weak = w.as_weak();
+        w.on_cancel(move || weak.upgrade().into_iter().for_each(|w| drop(w.hide())));
+    }
 }

@@ -1391,19 +1391,9 @@ impl App {
         if !Path::new(&dir).is_absolute() {
             return;
         }
-        if let Some(part) = export::files::bad_folder_part(Path::new(&dir)) {
-            state.borrow_mut().finder.work_message = export::files::bad_folder_message(&part);
-            return App::show_finder_state(s, &state.borrow());
-        }
-        // доска только для чтения — прототип ничего не пишет, и папку не создаёт: открывает, только если она есть
         let writable = state.borrow().store.is_some();
-        let opened = if writable { std::fs::create_dir_all(&dir) } else { Ok(()) };
-        let opened = opened.and_then(|()| match Path::new(&dir).is_dir() {
-            true => open_in_explorer(Path::new(&dir)),
-            false => Err(std::io::Error::other("папки нет")),
-        });
-        if let Err(e) = opened {
-            state.borrow_mut().finder.work_message = format!("Не открыть папку: {e}");
+        if let Err(why) = open_folder_of(Path::new(&dir), writable) {
+            state.borrow_mut().finder.work_message = why;
             App::show_finder_state(s, &state.borrow());
         }
     }
@@ -1622,14 +1612,20 @@ impl App {
                         return;
                     }
                     // итог остановленной сменой клиента — показать, но «кто я» прежнего сервера не запоминать
-                    if client == f.references_generation {
+                    let same = client == f.references_generation;
+                    if same {
                         f.me = f.me.take().or(me);
                     }
                     f.exporting = false;
+                    let told = format!("Из окна поиска: {summary}");
                     f.work_message = summary + &std::mem::take(&mut f.folder_note);
+                    if same {
+                        st.centre.tell(false, &told);
+                    }
                     drop(st);
                     App::show_finder_state(s, &state.borrow());
                     App::tell_quick_search(state);
+                    App::look_at_base(state);
                     return App::read_bases(s, state, inbox); // выгруженные теперь свежие
                 }
                 Found::Started { generation } => {
@@ -1644,7 +1640,8 @@ impl App {
                     }
                     let note = remember_folder(&mut st, &dir);
                     st.finder.folder_note = note;
-                    return;
+                    drop(st);
+                    return App::look_at_base(state);
                 }
             }
             if let Some(mut filter) = remember {
@@ -1759,6 +1756,7 @@ fn remember_folder(st: &mut State, dir: &str) -> String {
         st.export_stop.store(true, Ordering::SeqCst);
         st.export_stop = Arc::default();
         st.export = Arc::new(Mutex::new(AutoExport::new(&st.settings, &st.data_dir, st.journal.clone())));
+        st.centre.forget();
     }
     // ponytail: запись — как `autosync::save_settings` (один писатель, это окно), но с текстом ошибки для итога; общий
     // `save_settings` отдаёт только «вышло или нет»
@@ -1771,6 +1769,20 @@ fn remember_folder(st: &mut State, dir: &str) -> String {
         ));
     }
     note
+}
+
+/// Папку базы — в Проводнике; нет её — создать. Доска только для чтения ничего не пишет и папку не создаёт: открывает, только
+/// если она есть. Не вышло — причина для человека.
+pub(super) fn open_folder_of(dir: &Path, writable: bool) -> Result<(), String> {
+    if let Some(part) = export::files::bad_folder_part(dir) {
+        return Err(export::files::bad_folder_message(&part));
+    }
+    let made = if writable { std::fs::create_dir_all(dir) } else { Ok(()) };
+    let opened = made.and_then(|()| match dir.is_dir() {
+        true => open_in_explorer(dir),
+        false => Err(std::io::Error::other("папки нет")),
+    });
+    opened.map_err(|e| format!("Не открыть папку: {e}"))
 }
 
 fn send(inbox: &Arc<Mutex<Vec<Found>>>, weak: &slint::Weak<SearchWindow>, m: Found) {

@@ -358,7 +358,11 @@ fn the_github_tile_says_what_is_there_and_what_waits() {
     assert_eq!(of(repo(&[], None)), ("—".into(), Tone::Quiet, "отправлять нечего".into()));
     assert_eq!(of(repo(&[path(1)], None)), ("—".into(), Tone::Plain, "ждёт отправки 1 файл".into()));
     assert_eq!(of(GitState::NotRepo), ("—".into(), Tone::Quiet, "папка не в git-репозитории".into()));
-    assert_eq!(of(GitState::Refused("нет ветки".into())), ("—".into(), Tone::Trouble, "нет ветки".into()));
+    assert_eq!(
+        of(GitState::Refused("нет ветки".into())),
+        ("—".into(), Tone::Trouble, "отправка не выйдет".into()),
+        "почему — строкой над плитками"
+    );
     let t = at(2, &Journal::default(), None, &[], &settings());
     assert_eq!((t.0, t.1, t.2), ("…".into(), Tone::Quiet, "спрашиваю git…".into()));
 }
@@ -447,6 +451,18 @@ fn the_first_reason_that_stops_the_base_is_named() {
     ] {
         assert_eq!(centre::why_not(true, Ok(()), &one), "", "включено одно — уже обновляется");
     }
+}
+
+#[test]
+fn every_trouble_has_its_own_line() {
+    let refused = GitState::Refused("нет ветки".into());
+    let off = Settings { knowledge_git_push: false, ..settings() };
+    assert_eq!(centre::troubles("", "", None, &settings()), "");
+    assert_eq!(centre::troubles("", "", Some(&repo(&[], None)), &settings()), "");
+    assert_eq!(centre::troubles("", "", Some(&refused), &settings()), "GitHub: нет ветки");
+    assert_eq!(centre::troubles("", "", Some(&refused), &off), "", "сама не отправляется — и просить чинить нечего");
+    assert_eq!(centre::troubles("не записалось", "не идёт", Some(&refused), &settings()), "не записалось\nне идёт\nGitHub: нет ветки");
+    assert_eq!(centre::troubles("не записалось", "", None, &settings()), "не записалось");
 }
 
 #[test]

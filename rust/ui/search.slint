@@ -514,12 +514,21 @@ export component SearchWindow inherits Window {
                     }
                 }
 
-                Text {
+                // щелчок — окно «База знаний»: там подробности
+                base-text := Text {
                     text: root.base-line;
                     font-size: 12px;
-                    color: root.base-state == 2 ? Theme.caution-fg : Theme.text-secondary;
+                    color: root.base-state == 2 ? Theme.caution-fg : base-touch.has-hover ? Theme.accent : Theme.text-secondary;
                     vertical-alignment: center;
                     overflow: elide;
+                    accessible-role: none;
+                    base-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        accessible-role: button;
+                        accessible-label: root.base-line;
+                        accessible-action-default => { root.open-centre(); }
+                        clicked => { root.open-centre(); }
+                    }
                 }
             }
 
