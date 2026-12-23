@@ -437,8 +437,11 @@ fn another_account_empties_the_preview(jobs: &Jobs) {
     comment(&e, 702185, "тайна прежнего сервера");
     searched(&e);
     e.wait("просмотр прочитан", || !e.app.window.get_palette().note.is_empty());
+    ctrl(&e, Key::Return);
+    e.wait("сказано", || e.app.window.get_palette().said.contains("в буфере"));
     e.app.use_client(None);
     let p = e.app.window.get_palette();
+    assert_eq!(p.said, "", "и сказанное — о прежнем сервере");
     assert_eq!((p.title.as_str(), p.description.as_str(), p.note.as_str(), p.busy), ("", "", "", false), "о прежней заявке — ничего");
 }
 

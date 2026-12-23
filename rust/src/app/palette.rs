@@ -842,7 +842,7 @@ impl Desk {
         let st = self.state.borrow();
         let p = &st.palette;
         let index = p.picks.iter().position(|x| x.is_some() && *x == p.selected);
-        let about = (p.page_generation % i32::MAX as u64) as i32;
+        let about = p.page_generation as i32; // лишь бы другое число у другого просмотра
         let mut data = PaletteData { selected: index.map_or(-1, |i| i as i32), about, said: p.said.as_str().into(), ..Default::default() };
         let on_board = match &p.selected {
             Some(Pick::Card(_)) => true,
