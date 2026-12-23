@@ -1,6 +1,7 @@
 //! Меню трея и тексты уведомлений у значка — как `SetupTray` и `ShowTrayNotification` у C# (`App.xaml.cs`). Чистые части:
 //! какие пункты, в каком порядке, какие серые; само меню рисует `Tray` из `ui/board.slint`, `main.rs` его наполняет.
 
+use crate::board::Columns;
 use crate::export::files;
 
 /// Что делает пункт меню.
@@ -37,7 +38,7 @@ fn separator() -> TrayItem {
 }
 
 /// Меню как у C#: импорт и «Обновить статусы» серые, пока идёт своё; `autostart` — запись в реестре есть.
-pub fn menu(hotkey: &str, importing: bool, refreshing: bool, autostart: bool) -> Vec<TrayItem> {
+pub fn menu(hotkey: &str, _intraservice: bool, importing: bool, refreshing: bool, autostart: bool) -> Vec<TrayItem> {
     vec![
         item(TrayAction::Open, "Открыть", true),
         item(TrayAction::Capture, &format!("Быстрое добавление\t{hotkey}"), true),
@@ -79,7 +80,7 @@ pub struct Badge {
 
 /// Подсказка значка — как у C# (`UpdateTrayIcon`): сколько во «Входящих», перегруз, итог автовыгрузки; не длиннее 127 единиц
 /// UTF-16, иначе первые 126 и «…».
-pub fn tip(badge: Badge, export: &str) -> String {
+pub fn tip(badge: Badge, export: &str, _columns: &Columns) -> String {
     let mut tip = if badge.inbox > 0 {
         format!("Заявки — входящих: {}", badge.inbox)
     } else {

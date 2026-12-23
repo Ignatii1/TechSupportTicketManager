@@ -55,6 +55,29 @@ impl Status {
     }
 }
 
+/// Названия колонок: свои из настроек, а где своего нет — обычные (1.7.0).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Columns([String; 4]);
+
+impl Columns {
+    /// Своё название — одной строкой, без пробелов по краям; пустое — обычное.
+    pub fn new(own: &[String; 4]) -> Columns {
+        Columns(own.each_ref().map(|name| name.split_whitespace().collect::<Vec<_>>().join(" ")))
+    }
+
+    pub fn title(&self, status: Status) -> &str {
+        match self.0[status.index()].as_str() {
+            "" => status.title(),
+            own => own,
+        }
+    }
+
+    /// Названа по-своему: в готовых фразах обычное название склоняется («во «Входящих»»), а своё — нет.
+    pub fn own(&self, status: Status) -> bool {
+        !self.0[status.index()].is_empty()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Priority {
     Low,

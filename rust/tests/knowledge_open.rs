@@ -1,7 +1,7 @@
 //! База знаний сама (1.1.0): какие карточки доски — открытые заявки для базы, текст `OPEN.md` (golden-файл — образец
 //! раунда, написан руками) и два новых флажка settings.json — нет поля = включено.
 
-use ticketboard::board::{Board, Priority, Status, Ticket, now};
+use ticketboard::board::{Board, Columns, Priority, Status, Ticket, now};
 use ticketboard::knowledge::{OPEN_FILE, OpenCard, open_cards, open_index};
 use ticketboard::settings::{Settings, parse_settings, settings_json};
 
@@ -56,13 +56,13 @@ fn the_open_index_is_the_golden_file() {
     };
     let golden = include_str!("golden/open.md");
     assert_eq!(OPEN_FILE, "OPEN.md");
-    let text = open_index(&cards, &path_of);
+    let text = open_index(&cards, &Columns::default(), &path_of);
     assert!(text == golden, "OPEN.md не как образец tests/golden/open.md:\n--- вышло ---\n{text}\n--- образец ---\n{golden}");
 }
 
 #[test]
 fn the_open_index_of_an_empty_board_names_every_column() {
-    let text = open_index(&[], &|_| None);
+    let text = open_index(&[], &Columns::default(), &|_| None);
     for header in ["## Входящие — 0", "## В работе — 0", "## Ждёт ответа — 0"] {
         assert!(text.contains(header), "нет «{header}»:\n{text}");
     }
@@ -101,7 +101,7 @@ fn the_new_switches_are_read_and_written_after_the_csharp_fields() {
 /// Строка `OPEN.md` одной карточки с этим названием: путь файла — всегда `tickets/2026-11/5.md`.
 fn line_of(title: &str) -> String {
     let cards = vec![card(5, title, Status::Inbox, Priority::Mid, 0)];
-    let text = open_index(&cards, &|_| Some("tickets/2026-11/5.md".into()));
+    let text = open_index(&cards, &Columns::default(), &|_| Some("tickets/2026-11/5.md".into()));
     text.lines().find(|l| l.starts_with("- ")).unwrap_or_default().to_string()
 }
 

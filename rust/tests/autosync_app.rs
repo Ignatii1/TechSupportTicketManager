@@ -31,7 +31,6 @@ use ticketboard::board::{Date, Status, Ticket, parse_tickets};
 use ticketboard::export::closed::ExportReach;
 use ticketboard::export::run::Options;
 use ticketboard::intraservice::{Client, parse};
-use ticketboard::refresh::MOVE_TITLE;
 use ticketboard::settings::{Settings, read_settings};
 
 // ---------- мелочи ----------
@@ -743,7 +742,7 @@ fn a_click_on_closed_asks_like_f5_and_accept_moves_them_to_done(jobs: &Jobs) {
     let env = closed_board("click-accept", jobs, &[102]);
     env.app.notification_clicked();
     let (heading, text, action, decline) = dialog(&env.app);
-    assert_eq!(heading, MOVE_TITLE);
+    assert_eq!(heading, "Перенести закрытые в «Готово»?");
     assert_eq!(text, "Закрыты в Интрасервисе (1):\n#102  Принтер 1", "вопрос — как у F5, без итога обновления");
     assert_eq!((action.as_str(), decline.as_str()), ("Перенести", "Оставить"));
     env.app.window.invoke_dialog_accept();
@@ -757,7 +756,7 @@ fn a_click_on_closed_asks_like_f5_and_accept_moves_them_to_done(jobs: &Jobs) {
 fn a_click_on_closed_with_keep_open_remembers_the_status_and_clears_the_counter(jobs: &Jobs) {
     let env = closed_board("click-decline", jobs, &[102]);
     env.app.notification_clicked();
-    assert_eq!(dialog(&env.app).0, MOVE_TITLE);
+    assert_eq!(dialog(&env.app).0, "Перенести закрытые в «Готово»?");
     env.app.window.invoke_dialog_decline();
     assert!(!env.app.window.get_dialog_open());
     assert_eq!(keys(&env.app, 0).len(), 2, "осталась во «Входящих»");
@@ -776,7 +775,7 @@ fn a_hand_move_to_done_drops_the_counter_and_the_click_skips_that_card(jobs: &Jo
     assert!(env.state().ends_with(CLOSED_TAIL), "руками перенесли одну — счётчик 1: «{}»", env.state());
     env.app.notification_clicked();
     let (heading, text, _, _) = dialog(&env.app);
-    assert_eq!(heading, MOVE_TITLE);
+    assert_eq!(heading, "Перенести закрытые в «Готово»?");
     assert_eq!(text, "Закрыты в Интрасервисе (1):\n#102  Принтер 1", "о перенесённой руками не спрашиваем");
 }
 
@@ -787,7 +786,7 @@ fn a_click_while_f5_runs_does_nothing(jobs: &Jobs) {
     env.app.notification_clicked();
     assert!(!env.app.window.get_dialog_open(), "идёт F5 — он спросит сам, щелчок молчит");
     until(jobs, "конец F5", || !env.app.window.get_refreshing());
-    assert_eq!(dialog(&env.app).0, MOVE_TITLE, "вопрос — F5");
+    assert_eq!(dialog(&env.app).0, "Перенести закрытые в «Готово»?", "вопрос — F5");
 }
 
 fn the_counter_is_recomputed_after_f5_keeps_a_ticket_open(jobs: &Jobs) {
@@ -795,7 +794,7 @@ fn the_counter_is_recomputed_after_f5_keeps_a_ticket_open(jobs: &Jobs) {
     assert!(env.state().ends_with(CLOSED_TAIL));
     env.app.window.invoke_refresh_all();
     until(jobs, "конец F5", || !env.app.window.get_refreshing());
-    assert_eq!(dialog(&env.app).0, MOVE_TITLE);
+    assert_eq!(dialog(&env.app).0, "Перенести закрытые в «Готово»?");
     env.app.window.invoke_dialog_decline();
     let state = env.state();
     assert!(state.starts_with("обновлено ") && !state.contains("закрыты"), "после F5 с «Оставить» счётчика нет: «{state}»");
@@ -1353,7 +1352,7 @@ fn f5_running_at_apply_time_means_no_closed_news(jobs: &Jobs) {
     until(jobs, "итог захода в заголовке", || !env.state().is_empty());
     assert!(env.notes.borrow().is_empty(), "во время F5 о закрытых не объявляем: {:?}", env.notes.borrow());
     until(jobs, "конец F5", || !env.app.window.get_refreshing());
-    assert_eq!(dialog(&env.app).0, MOVE_TITLE, "о закрытых спросил F5");
+    assert_eq!(dialog(&env.app).0, "Перенести закрытые в «Готово»?", "о закрытых спросил F5");
 }
 
 fn the_selected_cards_history_is_read_first_when_more_than_ten_are_due(jobs: &Jobs) {

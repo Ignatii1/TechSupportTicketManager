@@ -7,7 +7,7 @@ mod common;
 use chrono::{DateTime, Duration as Span};
 use ticketboard::autosync::news::{Click, Note, lines, note, one_line, state_line, who_now};
 use ticketboard::autosync::{Memory, News};
-use ticketboard::board::{Board, Date, Status, Ticket};
+use ticketboard::board::{Board, Columns, Date, Status, Ticket};
 use ticketboard::intraservice::{Event, User};
 use ticketboard::rules::ClosedNames;
 
@@ -50,7 +50,7 @@ fn commented(id: i32, author: &str, text: &str) -> (String, Vec<Event>) {
 
 /// Одно уведомление: заголовок, текст и что сделает щелчок.
 fn say(news: &News, board: &Board) -> Note {
-    note(news, board, &closed(), Some(&me())).expect("новости есть — уведомление есть")
+    note(news, board, &closed(), Some(&me()), &Columns::default()).expect("новости есть — уведомление есть")
 }
 
 fn reveal(id: i32) -> Option<Click> {
@@ -139,7 +139,7 @@ fn handed_over_tickets_are_counted_and_do_not_name_me() {
     assert_eq!(n.title, "Больше не на вас: 3");
     assert_eq!(n.text, "#1 Первая → теперь: Кузнецов К.\n#2 Вторая → теперь: группа «Вторая линия»\n#3 Третья → теперь: —");
     // «кто я» неизвестно — исполнители называются все
-    let n = note(&News { reassigned: keys(&[1]), ..Default::default() }, &b, &closed(), None).unwrap();
+    let n = note(&News { reassigned: keys(&[1]), ..Default::default() }, &b, &closed(), None, &Columns::default()).unwrap();
     assert_eq!(n.text, "#1 Первая → теперь: Иванов Иван Иванович, Кузнецов К.");
 }
 
@@ -308,7 +308,13 @@ fn a_ticket_that_is_gone_from_the_board_is_skipped() {
         "раздела закрытых нет: «Новые: » не нужно"
     );
     assert_eq!(
-        note(&News { added: keys(&[999]), commented: vec![commented(998, "С.", "x")], ..Default::default() }, &b, &closed(), None),
+        note(
+            &News { added: keys(&[999]), commented: vec![commented(998, "С.", "x")], ..Default::default() },
+            &b,
+            &closed(),
+            None,
+            &Columns::default()
+        ),
         None
     );
 }
@@ -316,7 +322,7 @@ fn a_ticket_that_is_gone_from_the_board_is_skipped() {
 #[test]
 fn no_news_no_notice() {
     let b = board(vec![card(1, "А")]);
-    assert_eq!(note(&News::default(), &b, &closed(), Some(&me())), None);
+    assert_eq!(note(&News::default(), &b, &closed(), Some(&me()), &Columns::default()), None);
 }
 
 // ---------- мелкие помощники ----------
