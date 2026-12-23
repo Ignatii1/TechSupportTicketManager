@@ -40,6 +40,14 @@ pub(super) fn comment_data(r: &conversation::Row) -> CommentData {
     }
 }
 
+/// Не длиннее `max` знаков: обрывается на границе слова, с «…».
+pub(super) fn shown_text(text: &str, max: usize) -> String {
+    let Some((end, _)) = text.char_indices().nth(max) else { return text.to_string() };
+    let head = &text[..end];
+    let head = head.rfind(char::is_whitespace).map_or(head, |i| &head[..i]);
+    format!("{}…", head.trim_end())
+}
+
 /// Ссылку — в браузер; только http(s): ссылку правят руками, а оболочка открыла бы и файл, и программу.
 #[cfg(windows)]
 pub(super) fn open_url(url: &str) {
@@ -73,6 +81,7 @@ impl App {
             st.notes.set_vec(Vec::new());
             st.comments.set_vec(Vec::new());
             App::show_attachments(st, None);
+            App::show_similar(w, st);
             return;
         };
         if st.panel_of.replace(key.clone()) != key {
@@ -100,6 +109,7 @@ impl App {
         w.set_sync_message(message.into());
         App::show_conversation(w, st, t);
         App::show_attachments(st, Some(t));
+        App::show_similar(w, st);
     }
 
     /// Переписка карточки в окне (`ShowComments`): строки по глазу, сколько записей без комментария скрыто, строка под

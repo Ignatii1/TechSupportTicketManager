@@ -1,0 +1,247 @@
+//! «Похожие решённые» в панели (1.6.0): что в базе знаний похоже на открытую карточку и чем это закрыли. Правила — `similar.rs`, файл заявки —
+//! `export/read.rs`; здесь — когда искать (пауза, поток, ответ не о той карточке) и что раскрыто.
+
+use super::panel::{is_web, shown_text};
+use super::*;
+use crate::SimilarData;
+use crate::export::read;
+use crate::similar::{self, Question, Similar as Solved};
+
+/// Сколько последних комментариев показать у раскрытой: чем кончилось — в них, а целиком заявка — в окне поиска.
+const LAST: usize = 3;
+/// Длиннее комментарий обрывается: в панели читают суть, письмо с цитатами — в окне поиска.
+const LONG: usize = 600;
+
+/// О чём спрошено: сменилось хоть что-то — искать снова.
+#[derive(Clone, PartialEq)]
+struct Asked {
+    key: String,
+    question: Question,
+    dir: PathBuf,
+    closed: crate::rules::ClosedNames,
+    /// Сколько раз база менялась (`similar_again`).
+    base: u64,
+}
+
+/// Что поток принёс окну.
+pub(super) enum Answer {
+    /// Похожие; None — базы в папке нет.
+    Found { generation: u64, found: Option<Vec<Solved>> },
+    /// Последние комментарии раскрытой; None — файла в базе уже нет.
+    Read { page: u64, comments: Option<Vec<read::Comment>> },
+}
+
+/// Раскрытая строка: номер заявки и что под ней.
+#[derive(Default)]
+struct Opened {
+    id: i32,
+    note: String,
+    comments: Vec<CommentData>,
+}
+
+#[derive(Default)]
+pub(super) struct Similar {
+    asked: Option<Asked>,
+    base: u64,
+    /// Номера последних вопроса и чтения: ответ на прежний не показывается.
+    generation: u64,
+    page: u64,
+    found: Option<Vec<Solved>>,
+    opened: Option<Opened>,
+    pause: Timer,
+    rows: Rc<VecModel<SimilarData>>,
+    comments: Rc<VecModel<CommentData>>,
+}
+
+impl Similar {
+    fn forget(&mut self) {
+        self.pause.stop();
+        self.generation += 1;
+        self.asked = None;
+        self.found = None;
+        self.close();
+    }
+
+    fn close(&mut self) {
+        self.page += 1;
+        self.opened = None;
+    }
+
+    fn solved(&self, id: i32) -> Option<&Solved> {
+        self.found.iter().flatten().find(|s| s.id == id)
+    }
+}
+
+fn row_data(s: &Solved) -> SimilarData {
+    SimilarData {
+        id: s.id,
+        number: format!("#{}", s.id).into(),
+        title: s.title.as_str().into(),
+        closed: s.closed.as_str().into(),
+        repeats: if s.repeats == 0 {
+            SharedString::default()
+        } else {
+            format!("ещё {} {}", s.repeats, plural(s.repeats as i64, "такая же", "такие же", "таких же")).into()
+        },
+        solution: s.solution.as_str().into(),
+        web: is_web(&s.url),
+    }
+}
+
+/// Последние комментарии: без пустых и без того, что уже показан как «чем закрыли» (там он одной строкой и мог быть обрезан).
+fn last_said(comments: Vec<read::Comment>, solution: &str) -> Vec<read::Comment> {
+    let start = solution.trim_end_matches('…').trim_end();
+    let answer = |c: &read::Comment| !start.is_empty() && !c.internal && crate::export::one_line(&c.text).starts_with(start);
+    let mut said: Vec<read::Comment> = comments.into_iter().filter(|c| !c.text.is_empty()).collect();
+    if let Some(i) = said.iter().rposition(answer) {
+        said.remove(i);
+    }
+    said.drain(..said.len().saturating_sub(LAST));
+    said
+}
+
+fn comment(c: read::Comment) -> CommentData {
+    CommentData {
+        when: c.when.into(),
+        author: c.author.into(),
+        text: shown_text(&c.text, LONG).into(),
+        internal: c.internal,
+        status: c.status.into(),
+    }
+}
+
+impl App {
+    /// Раздел панели по состоянию — вызывается с каждым показом панели (`show_panel_in`). Вопрос сменился — ищется снова, через паузу; сменилась
+    /// карточка — прежние строки уходят сразу. Закрытой панели искать незачем.
+    pub(super) fn show_similar(w: &MainWindow, st: &State) {
+        let key = w.get_selected_key().to_string();
+        let similar = &mut *st.similar.borrow_mut();
+        let asked = st.board.find(&key).filter(|_| w.get_panel_open()).map(|t| Asked {
+            key,
+            question: Question {
+                id: t.intraservice_id,
+                title: t.title.clone(),
+                description: t.description.clone(),
+                service: t.service.clone().unwrap_or_default(),
+                open: st.board.all().filter(|t| t.status != Status::Done).filter_map(|t| t.intraservice_id).collect(),
+            },
+            dir: st.settings.knowledge_path(&st.data_dir),
+            closed: st.settings.closed_names(),
+            base: similar.base,
+        });
+        match asked {
+            None => similar.forget(),
+            Some(asked) if similar.asked.as_ref() != Some(&asked) => {
+                if similar.asked.as_ref().is_none_or(|a| a.key != asked.key || a.dir != asked.dir) {
+                    similar.forget();
+                }
+                similar.generation += 1; // ответ на прежний вопрос уже не нужен
+                similar.asked = Some(asked);
+                let weak = w.as_weak();
+                similar.pause.start(TimerMode::SingleShot, PANEL_PAUSE, move || {
+                    if let Some(w) = weak.upgrade() {
+                        w.invoke_similar_due();
+                    }
+                });
+            }
+            Some(_) => {}
+        }
+        put(&similar.rows, similar.found.iter().flatten().map(row_data).collect());
+        w.set_similar_message(if similar.found.as_ref().is_some_and(Vec::is_empty) { "в базе знаний похожих нет" } else { "" }.into());
+        let opened = similar.opened.as_ref();
+        w.set_similar_open(opened.map_or(0, |o| o.id));
+        w.set_similar_note(opened.map_or("", |o| o.note.as_str()).into());
+        put(&similar.comments, opened.map_or(Vec::new(), |o| o.comments.clone()));
+    }
+
+    /// Файлы базы сменились (заход, выгрузка, другая папка): открытой карточке ищется снова.
+    pub(super) fn similar_again(state: &Rc<RefCell<State>>) {
+        let st = state.borrow();
+        st.similar.borrow_mut().base += 1;
+        if let Some(w) = st.main.upgrade() {
+            App::show_similar(&w, &st);
+        }
+    }
+
+    /// Пауза прошла: таблица и файлы базы читаются в потоке (база бывает на сетевом диске).
+    fn look_for_similar(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
+        let st = state.borrow();
+        let similar = st.similar.borrow();
+        let Some(asked) = similar.asked.clone() else { return };
+        let (generation, weak, inbox) = (similar.generation, w.as_weak(), inbox.clone());
+        std::thread::spawn(move || {
+            let found = similar::look(&asked.dir, &asked.question, &asked.closed);
+            post(&inbox, &weak, Message::Similar(Answer::Found { generation, found }));
+        });
+    }
+
+    /// Щелчок по строке: раскрыть (прежняя закроется) или закрыть.
+    fn toggle_similar(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, id: i32) {
+        let st = state.borrow();
+        {
+            let similar = &mut *st.similar.borrow_mut();
+            let again = similar.opened.as_ref().is_some_and(|o| o.id == id);
+            similar.close();
+            let place = similar.asked.as_ref().map(|a| a.dir.clone()).zip(similar.solved(id).map(|s| (s.file.clone(), s.solution.clone())));
+            if let Some((dir, (file, solution))) = place.filter(|_| !again) {
+                similar.opened = Some(Opened { id, note: "читаю…".into(), comments: Vec::new() });
+                let (page, weak, inbox) = (similar.page, w.as_weak(), inbox.clone());
+                std::thread::spawn(move || {
+                    let comments = read::text(&dir, &file).map(|text| last_said(read::comments(&text), &solution));
+                    post(&inbox, &weak, Message::Similar(Answer::Read { page, comments }));
+                });
+            }
+        }
+        App::show_similar(w, &st);
+    }
+
+    /// Ответ потока; о прежнем вопросе — не нужен.
+    pub(super) fn similar_answered(w: &MainWindow, state: &Rc<RefCell<State>>, answer: Answer) {
+        let st = state.borrow();
+        {
+            let similar = &mut *st.similar.borrow_mut();
+            match answer {
+                Answer::Found { generation, found } if generation == similar.generation => {
+                    similar.found = found;
+                    if similar.opened.as_ref().is_some_and(|o| similar.solved(o.id).is_none()) {
+                        similar.close();
+                    }
+                }
+                Answer::Read { page, comments } if page == similar.page => {
+                    if let Some(o) = &mut similar.opened {
+                        o.note = match &comments {
+                            None => "файла заявки в базе уже нет",
+                            Some(said) if said.is_empty() => "других комментариев нет",
+                            Some(_) => "",
+                        }
+                        .into();
+                        o.comments = comments.into_iter().flatten().map(comment).collect();
+                    }
+                }
+                _ => return,
+            }
+        }
+        App::show_similar(w, &st);
+    }
+
+    pub(super) fn wire_similar(&self) {
+        let w = &self.window;
+        {
+            let st = self.state.borrow();
+            let similar = st.similar.borrow();
+            w.set_similar(ModelRc::from(similar.rows.clone()));
+            w.set_similar_comments(ModelRc::from(similar.comments.clone()));
+        }
+        let (weak, state, inbox) = (w.as_weak(), self.state.clone(), self.inbox.clone());
+        w.on_similar_due(move || weak.upgrade().into_iter().for_each(|w| App::look_for_similar(&w, &state, &inbox)));
+        let (weak, state, inbox) = (w.as_weak(), self.state.clone(), self.inbox.clone());
+        w.on_similar_toggle(move |id| weak.upgrade().into_iter().for_each(|w| App::toggle_similar(&w, &state, &inbox, id)));
+        let weak = w.as_weak();
+        w.on_similar_find(move |id| weak.upgrade().into_iter().for_each(|w| w.invoke_server_search(id.to_string().into())));
+        let state = self.state.clone();
+        w.on_similar_web(move |id| {
+            let url = state.borrow().similar.borrow().solved(id).map(|s| s.url.clone());
+            App::open_web(&state, &url.unwrap_or_default());
+        });
+    }
+}

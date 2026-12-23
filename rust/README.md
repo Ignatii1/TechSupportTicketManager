@@ -89,6 +89,8 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   `tests/capture.rs`, `tests/finder_rows.rs`, `tests/finder_copy.rs`.
 - С 1.0.1: значок exe — `ui/app.ico` (тот же, что у C#); `src/winres.rs` делает из него `.res`, как `rc.exe`, `build.rs`
   отдаёт его компоновщику MSVC. Проверка — `tests/winres.rs` (golden `tests/golden/app.res` от `llvm-rc`).
+- С 1.6.0: «Похожие решённые» в панели — правила `src/similar.rs` и `src/words.rs` (основы слов), чтение файлов базы обратно —
+  `src/export/read.rs` и `export::table::read`, окно — `src/app/similar.rs`. Образец, по которому подобраны числа, — `tests/similar/`.
 - С 1.5.0: окно «База знаний» — правила `src/centre.rs`, окно `src/app/centre.rs` и `ui/centre.slint`; состояние git без записи — `Git::state`,
   итог захода числами — `autoexport::Report`, объём папки — `export::files::volume`. Проверки — `tests/centre*.rs`, `tests/repaint_centre.rs`,
   `tests/git_sync.rs`.

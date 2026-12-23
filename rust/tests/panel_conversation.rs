@@ -716,7 +716,8 @@ fn the_panel_markup_has_the_headings_notes_and_buttons_of_the_csharp_panel() {
     need("подсказка «Показать все события»", panel.contains("Показать все события"));
     need("подсказка «Скрыть записи без комментария»", panel.contains("Скрыть записи без комментария"));
     need("число скрытых — hidden-events", panel.contains("root.hidden-events"));
-    need("чип «внутр.»", panel.contains(r#""внутр.""#));
+    // запись — свой компонент: такая же показывается у раскрытой похожей заявки (1.6.0)
+    need("чип «внутр.»", panel.contains("in root.comments: CommentRow {") && source.contains(r#""внутр.""#));
     need("сообщение — comments-message", panel.contains("root.comments-message"));
     need("«показаны последние 50 записей»", panel.contains("показаны последние 50 записей") && panel.contains("root.comments-truncated"));
     need("строки идут из модели comments", panel.contains("in root.comments"));

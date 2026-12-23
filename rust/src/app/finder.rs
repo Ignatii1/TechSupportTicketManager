@@ -1628,6 +1628,7 @@ impl App {
                     App::show_finder_state(s, &state.borrow());
                     App::tell_quick_search(state);
                     App::look_at_base(state);
+                    App::similar_again(state);
                     return App::read_bases(s, state, inbox); // выгруженные теперь свежие
                 }
                 Found::Started { generation } => {
@@ -1643,6 +1644,7 @@ impl App {
                     let note = remember_folder(&mut st, &dir);
                     st.finder.folder_note = note;
                     drop(st);
+                    App::similar_again(state);
                     return App::look_at_base(state);
                 }
             }

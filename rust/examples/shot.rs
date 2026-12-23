@@ -172,6 +172,43 @@ fn main() {
         ]))
         .into(),
     );
+    // похожие решённые из базы знаний: одна раскрыта (снимок — без базы)
+    let solved = |id: i32, title: &str, closed: &str, repeats: &str, solution: &str| ticketboard::SimilarData {
+        id,
+        number: format!("#{id}").into(),
+        title: title.into(),
+        closed: closed.into(),
+        repeats: repeats.into(),
+        solution: solution.into(),
+        web: true,
+    };
+    app.window.set_similar(
+        Rc::new(slint::VecModel::from(vec![
+            solved(
+                698214,
+                "Не печатает принтер на складе",
+                "14.10.2026",
+                "ещё 4 такие же",
+                "Очередь зависла: очистили и перезапустили службу печати.",
+            ),
+            solved(
+                700377,
+                "Принтер в приёмной не реагирует на печать",
+                "02.11.2026",
+                "",
+                "Сменился адрес принтера — перенастроили порт. Проверено, печатает.",
+            ),
+            solved(691005, "Документы висят в очереди печати", "21.08.2026", "", ""),
+        ]))
+        .into(),
+    );
+    app.window.set_similar_comments(
+        Rc::new(slint::VecModel::from(vec![
+            comment("02.11.2026 11:20", "Иванов И. И.", "Принтер получил новый адрес после замены роутера.", true, "В работе"),
+            comment("02.11.2026 11:48", "Сидорова О.", "Да, утром меняли роутер на этаже.", false, ""),
+        ]))
+        .into(),
+    );
     save(&window, size, &out.join("board-light.png"));
     app.window.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
     settle();
@@ -179,10 +216,12 @@ fn main() {
     app.window.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Light);
 
     // панель целиком, без прокрутки, и доска при размерах окна по умолчанию (1280)
-    let tall = PhysicalSize::new(1280 * 2, 1240 * 2);
+    let tall = PhysicalSize::new(1280 * 2, 1560 * 2);
+    app.window.set_similar_open(700377);
     window.set_size(tall);
     settle();
     save(&window, tall, &out.join("board-tall.png"));
+    app.window.set_similar_open(0);
     // узкое окно: панель поверх доски
     let narrow = PhysicalSize::new(1000 * 2, 720 * 2);
     window.set_size(narrow);

@@ -126,6 +126,7 @@ impl App {
             host(&settings);
         }
         App::look_at_base(&self.state);
+        App::similar_again(&self.state);
     }
 
     /// Правило учётной записи: чужая «была моей», пропуски и отметка выгрузки забываются; новая — в настройки и, если адрес
