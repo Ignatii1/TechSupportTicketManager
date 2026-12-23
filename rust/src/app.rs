@@ -1503,10 +1503,7 @@ impl App {
                 Scope::Board => App::refresh_in(&mut st, now()),
             }
         }
-        match scope {
-            Scope::Nothing => App::show_similar(w, &state.borrow()), // описание правили — и похожие могут быть другие
-            _ => App::show_panel_in(w, &state.borrow(), false),
-        }
+        App::show_panel_in(w, &state.borrow(), false); // и после правки описания: похожие решённые могут быть другие
         w.invoke_palette_refresh(); // карточки быстрого поиска и пометки «на доске»
         App::show_centre_in(&state.borrow()); // и таблица открытых окна «База знаний»
         // перенесли, оставили, F5 — счётчик закрытых в заголовке заново (`ShowAutoSyncState`)

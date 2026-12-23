@@ -993,6 +993,8 @@ component Line inherits Rectangle {
 // запись переписки: рельс слева и заливка акцентом — чужие слова видны с одного взгляда; голая смена статуса — один рельс
 component CommentRow inherits Rectangle {
     in property <CommentData> data;
+    // фокус — в тексте записи (её выделяют мышью)
+    callback text-focused(bool);
     border-radius: 4px;
     background: root.data.text == "" ? transparent : Theme.accent-tint;
     clip: true;
@@ -1040,6 +1042,7 @@ component CommentRow inherits Rectangle {
         }
 
         if root.data.text != "": Selectable {
+            changed has-focus => { root.text-focused(self.has-focus); }
             text: root.data.text;
         }
     }
@@ -1059,6 +1062,9 @@ component SimilarRow inherits Rectangle {
     callback toggle();
     callback find();
     callback web();
+    // щёлкнули по строке: фокус из раскрытого (там выделяют текст) — доске, иначе он пропал бы вместе с полем, а с ним и клавиши
+    callback leave-field();
+    callback text-focused(bool);
     border-radius: 4px;
     border-width: keys.has-focus ? 2px : root.open ? 1px : 0px;
     border-color: keys.has-focus ? Theme.text-primary : Theme.card-stroke;
@@ -1137,6 +1143,7 @@ component SimilarRow inherits Rectangle {
             touch := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
+                    root.leave-field();
                     root.toggle();
                 }
             }
@@ -1167,6 +1174,7 @@ component SimilarRow inherits Rectangle {
 
             Selectable {
                 width: root.text-width;
+                changed has-focus => { root.text-focused(self.has-focus); }
                 text: root.answer != "" ? root.answer : root.data.solution == "" ? "ответа в заявке нет" : root.data.solution;
             }
 
@@ -1178,6 +1186,7 @@ component SimilarRow inherits Rectangle {
 
             for c in root.comments: CommentRow {
                 data: c;
+                text-focused(is) => { root.text-focused(is); }
             }
 
             if root.note != "": Text {
@@ -1234,6 +1243,7 @@ component Panel inherits Rectangle {
     in property <string> similar-note;
     in property <string> similar-answer;
     in property <[CommentData]> similar-comments;
+    in-out property <bool> similar-focused;
     callback similar-toggle(int);
     callback similar-find(int);
     callback similar-web(int);
@@ -1569,6 +1579,12 @@ component Panel inherits Rectangle {
                         web => {
                             root.similar-web(s.id);
                         }
+                        leave-field => {
+                            root.leave-field();
+                        }
+                        text-focused(is) => {
+                            root.similar-focused = is;
+                        }
                     }
                 }
 
@@ -1854,7 +1870,11 @@ export component MainWindow inherits Window {
     in property <string> similar-note;
     in property <string> similar-answer;
     in property <[CommentData]> similar-comments;
+    in-out property <bool> similar-focused;
     // пауза после выбора прошла — искать; раскрыть или закрыть строку; показать заявку в окне поиска, в браузере
+    public function focus-board() {
+        keys.focus();
+    }
     callback similar-due();
     callback similar-toggle(int);
     callback similar-find(int);
@@ -2403,6 +2423,7 @@ export component MainWindow inherits Window {
                         similar-note: root.similar-note;
                         similar-answer: root.similar-answer;
                         similar-comments: root.similar-comments;
+                        similar-focused <=> root.similar-focused;
                         similar-toggle(id) => {
                             root.similar-toggle(id);
                         }

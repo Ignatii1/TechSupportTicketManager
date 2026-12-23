@@ -31,6 +31,7 @@ fn ticket(id: i32, title: &str) -> Row {
         title: title.into(),
         service: String::new(),
         status: "Закрыта".into(),
+        ended: false,
         closed: OLD.into(),
         solution: "ok".into(),
         url: format!("https://is.example/Task/View/{id}"),
@@ -344,11 +345,40 @@ fn tickets_that_are_not_candidates_do_not_change_how_frequent_a_word_is() {
     assert_eq!(found(&question, &rows), [1, 2], "открытые, открытые на доске и сама карточка в счёте не участвуют");
 }
 
+/// Слово, которого в базе нет, доли убавляет — но не больше обычного слова названия, а не как самое редкое.
 #[test]
-fn a_title_word_that_no_solved_ticket_has_still_counts_against_the_share() {
+fn a_title_word_that_no_solved_ticket_has_counts_as_an_average_one() {
     let rows = [ticket(1, "alpha one")];
-    assert_eq!(found(&ask("alpha"), &rows), [1], "образец находится");
-    assert_eq!(found(&ask("alpha zulu"), &rows), Vec::<i32>::new());
+    assert_eq!(found(&ask("alpha zulu yankee"), &rows), [1], "одно из трёх — 0,33");
+    assert_eq!(found(&ask("alpha zulu yankee xray"), &rows), Vec::<i32>::new(), "одно из четырёх — 0,25");
+}
+
+/// Кабинет, инвентарный номер: в базе такого нет — о деле он ничего не говорит.
+#[test]
+fn a_number_that_no_solved_ticket_has_does_not_count() {
+    let rows = [ticket(1, "alpha one"), ticket(2, "bravo 104512")];
+    assert_eq!(found(&ask("alpha 305 каб77 инв99107"), &rows), [1]);
+    assert_eq!(found(&ask("alpha 104512"), &rows), [2, 1], "а который есть — слово как слово");
+    assert_eq!(found(&described("305", "alpha"), &rows), Vec::<i32>::new(), "в названии одни чужие номера — сравнивать нечем");
+}
+
+/// Закрывающий статус может называться как угодно: в базу такую заявку положила сама выгрузка, и видно это по таблице.
+#[test]
+fn a_ticket_with_a_status_unknown_to_the_settings_is_solved_when_the_table_says_so() {
+    let row = |id: i32, ended: bool| Row { status: "Решена".into(), ended, ..ticket(id, "alpha") };
+    assert_eq!(found(&ask("alpha"), &[row(1, true)]), [1]);
+    assert_eq!(found(&ask("alpha"), &[row(1, false)]), Vec::<i32>::new());
+}
+
+/// Одинаковые названия — одной строкой, но показана та, что подошла: «Ошибка» бывает о разном.
+#[test]
+fn of_tickets_with_the_same_title_the_one_that_fits_is_shown() {
+    let mut rows = vec![of_service(solved(ticket(1, "alpha"), "отчёт исправлен"), "1С")];
+    rows.extend((2..=6).map(|n| of_service(at(ticket(n, "alpha"), NEW), "Печать")));
+    let question = Question { service: "1С".into(), ..described("alpha", "отчёт") };
+    let got = similar(&question, &rows, &closed_names(), &no_files);
+    assert_eq!(ids(&got), [1], "подошла она, а не последняя с тем же названием");
+    assert_eq!(got[0].repeats, 5);
 }
 
 #[test]
@@ -429,14 +459,14 @@ fn among_the_same_titles_without_answers_the_latest_is_shown() {
 #[test]
 fn a_line_of_same_titles_stands_where_its_best_member_would() {
     let rows = [
-        // показана эта (последняя с ответом), а счёт группе даёт старая того же сервиса
+        // счёт группе даёт старая того же сервиса — её и показывают, а не эту, хоть она и свежее
         at(ticket(1, "alpha bravo"), MID),
         of_service(ticket(2, "alpha bravo"), "Печать"),
         at(ticket(3, "alpha bravo delta"), NEW),
     ];
     let question = Question { service: "Печать".into(), ..ask("alpha bravo") };
     let got = similar(&question, &rows, &closed_names(), &no_files);
-    assert_eq!(ids(&got), [1, 3], "место группы — по лучшему счёту, показана последняя с ответом");
+    assert_eq!(ids(&got), [2, 3], "место группы — по лучшему счёту, показана та, что его дала");
     assert_eq!(got[0].repeats, 1);
 }
 
@@ -592,6 +622,9 @@ const CHATTER: &str = "кабинет телефон компьютер сооб
                        нужно срочно можно посмотреть ответ программа экран кнопка сотрудник документ система включить выбрать открыть снова сделать";
 
 /// Описание с двенадцатью такими словами, у каждой заявки своими.
+/// Хвосты названий, каких в базе нет: фамилии, кабинеты, номера.
+const TAILS: [&str; 6] = ["Петрова инв 104512", "Сидоренко", "каб 1105", "Кузнецова А.В. 2 этаж", "#48213", "Рыбаков инв 99107 каб 77"];
+
 fn chatty(description: &str, n: usize) -> String {
     let words: Vec<&str> = CHATTER.split_whitespace().collect();
     (0..12).fold(description.to_string(), |text, j| format!("{text} {}", words[(n * 7 + j * 5) % words.len()]))
@@ -601,7 +634,7 @@ fn chatty(description: &str, n: usize) -> String {
 type Answered = (&'static str, &'static str, Vec<(&'static str, String)>);
 
 /// Ответы на вопросы образца. `chat` — описания с болтовнёй.
-fn sample(chat: bool) -> Vec<Answered> {
+fn sample(chat: bool, tails: bool) -> Vec<Answered> {
     let solved = fields(include_str!("similar/solved.tsv"), 5);
     let asked = fields(include_str!("similar/asked.tsv"), 4);
     assert!(asked.len() >= 40 && solved.len() >= 90, "образец прочитан не весь: {} и {}", asked.len(), solved.len());
@@ -617,7 +650,8 @@ fn sample(chat: bool) -> Vec<Answered> {
     }
     let answer = |(n, q): (usize, &Vec<&'static str>)| {
         // у вопросов слова свои: сдвиг на 9 — не то же, что у заявки с тем же номером
-        let question = Question { service: q[2].into(), ..described(q[1], &said(q[3], n + 9)) };
+        let title = if tails { format!("{} {}", q[1], TAILS[n % TAILS.len()]) } else { q[1].to_string() };
+        let question = Question { service: q[2].into(), ..described(&title, &said(q[3], n + 9)) };
         let got = similar(&question, &rows, &closed_names(), &|f| files.get(f).cloned());
         (q[0], q[1], got.iter().map(|s| (topics[&s.id], s.title.clone())).collect())
     };
@@ -638,7 +672,7 @@ fn stray(answers: &[Answered]) -> Vec<String> {
 
 #[test]
 fn on_the_sample_base_every_question_gets_its_topic_first_and_a_stray_one_gets_nothing() {
-    let answers = sample(false);
+    let answers = sample(false, false);
     assert_eq!(led_astray(&answers), Vec::<String>::new());
     assert_eq!(stray(&answers), Vec::<String>::new());
 }
@@ -647,12 +681,20 @@ fn on_the_sample_base_every_question_gets_its_topic_first_and_a_stray_one_gets_n
 /// заявки похожими.
 #[test]
 fn words_common_to_all_descriptions_do_not_make_tickets_alike() {
-    let answers = sample(true);
+    let answers = sample(true, false);
     // замер до кода (docs/HISTORY.md, 1.6.0): с болтовнёй верных первых 36–38 из 38; без поправки на частые слова — хуже
     let astray = led_astray(&answers);
     assert!(astray.len() <= 2, "первая не своей темы у {}: {astray:#?}", astray.len());
     let stray = stray(&answers);
     assert!(stray.len() <= 3, "на вопросы ни о чём показано {}: {stray:#?}", stray.len());
+}
+
+/// «Не печатает принтер Петрова инв 104512»: имя и номер не мешают найти «Не печатает принтер».
+#[test]
+fn names_and_numbers_in_the_title_do_not_hide_the_answer() {
+    let answers = sample(false, true);
+    assert_eq!(led_astray(&answers), Vec::<String>::new());
+    assert_eq!(stray(&answers), Vec::<String>::new());
 }
 
 /// Насколько часто слово в описаниях, видно по тридцати заявкам вразброс — не по лучшим: те похожи на вопрос, и слова по делу

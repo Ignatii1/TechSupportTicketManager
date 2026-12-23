@@ -19,6 +19,9 @@ use ticketboard::similar::{Question, look};
 pub const HEAD: &str = "Похожие решённые";
 pub const NONE: &str = "в базе знаний похожих нет";
 
+/// Статус открытой: у такой в базе нет ни даты закрытия, ни ответа, которым закрыли.
+pub const OPEN: &str = "В работе";
+
 /// Запись переписки в файле заявки.
 #[derive(Clone)]
 pub struct Said {
@@ -79,6 +82,7 @@ pub fn file_of(base: &Path, id: i32) -> PathBuf {
 /// Только файл заявки, как его пишет выгрузка; таблица не трогается.
 pub fn put_file(base: &Path, t: &Tk) {
     let closed = date(&format!("{}T12:00:00+03:00", t.day));
+    let open = t.status == OPEN;
     let found = Found {
         id: t.id,
         name: t.title.clone(),
@@ -86,7 +90,7 @@ pub fn put_file(base: &Path, t: &Tk) {
         description: Some("описание".into()),
         created: Some(date("2026-01-02T09:00:00+03:00")),
         creator: Some("Заявитель".into()),
-        extra: Some(Extra { closed: Some(closed), service: Some(t.service.clone()), ..Extra::default() }),
+        extra: Some(Extra { closed: (!open).then_some(closed), service: Some(t.service.clone()), ..Extra::default() }),
         ..Found::default()
     };
     let mut events: Vec<Event> = t
@@ -106,7 +110,7 @@ pub fn put_file(base: &Path, t: &Tk) {
         status: t.status.clone(),
         comment: (!t.solution.is_empty()).then(|| t.solution.clone()),
         is_public: Some(true),
-        is_final: true,
+        is_final: !open,
         ..Event::default()
     });
     // как с сервера: свежие сверху

@@ -47,6 +47,8 @@ const READ: usize = 60;
 /// По скольким заявкам вразброс видно, насколько часто слово в описаниях.
 const SPREAD: usize = 30;
 const SHOWN: usize = 5;
+/// Одинаковые названия — одна строка; показать в ней можно ту, чей счёт не ниже этой доли от лучшего среди них.
+const AS_GOOD: f64 = 0.9;
 
 /// Решённая под вопросом.
 struct Candidate<'a> {
@@ -97,7 +99,7 @@ pub fn similar(question: &Question, table: &[Row], closed: &ClosedNames, text_of
     let mut found_in = vec![0usize; weights.len()];
     let candidates: Vec<Candidate> = table
         .iter()
-        .filter(|r| closed.contains(&r.status) && question.id != Some(r.id) && !question.open.contains(&r.id))
+        .filter(|r| (r.ended || closed.contains(&r.status)) && question.id != Some(r.id) && !question.open.contains(&r.id))
         .map(|row| {
             let mut title = words(&row.title);
             let mut hits = BTreeMap::new();
@@ -153,7 +155,14 @@ pub fn similar(question: &Question, table: &[Row], closed: &ClosedNames, text_of
     ranked.sort_by(best_first);
 
     let Some(&(best, _)) = ranked.first() else { return Vec::new() };
-    let whole: f64 = idf[..in_title].iter().sum();
+    // слово названия, которого в базе нет, — фамилия, кабинет, инвентарный номер: число не в счёт, прочее — не больше обычного слова
+    let known: Vec<f64> = (0..in_title).filter(|&i| found_in[i] > 0).map(|i| idf[i]).collect();
+    let usual = if known.is_empty() { f64::MAX } else { known.iter().sum::<f64>() / known.len() as f64 };
+    let strange = asked.iter().filter(|(word, i)| **i < in_title && found_in[**i] == 0 && !word.contains(|c: char| c.is_ascii_digit()));
+    let whole = known.iter().sum::<f64>() + strange.map(|(_, &i)| idf[i].min(usual)).sum::<f64>();
+    if whole <= 0.0 {
+        return Vec::new();
+    }
     let mut taken = HashSet::new();
     ranked
         .iter()
@@ -161,14 +170,16 @@ pub fn similar(question: &Question, table: &[Row], closed: &ClosedNames, text_of
         // название без единого слова ни с чем не складывается
         .filter(|(_, c)| c.title.is_empty() || taken.insert(c.title.as_str()))
         .take(SHOWN)
-        .map(|&(_, first)| line(first, &candidates))
+        .map(|&(points, first)| line(first, points, &ranked, &candidates))
         .collect()
 }
 
-/// Строка списка за все решённые с тем же названием: показана последняя с ответом, нет таких — последняя.
-fn line(first: &Candidate, all: &[Candidate]) -> Similar {
-    let same = || all.iter().filter(|c| std::ptr::eq(c.row, first.row) || !first.title.is_empty() && c.title == first.title);
-    let shown = same().max_by_key(|c| (!c.row.solution.trim().is_empty(), c.closed, c.row.id)).unwrap_or(first);
+/// Строка списка за все решённые с тем же названием. Показана подошедшая: из тех, чей счёт почти как у лучшей (`points` у `first`), — последняя с
+/// ответом, нет таких — последняя.
+fn line(first: &Candidate, points: f64, ranked: &[(f64, &Candidate)], all: &[Candidate]) -> Similar {
+    let same = |c: &Candidate| std::ptr::eq(c.row, first.row) || !first.title.is_empty() && c.title == first.title;
+    let fit = ranked.iter().filter(|(p, c)| *p >= AS_GOOD * points && same(c)).map(|(_, c)| *c);
+    let shown = fit.max_by_key(|c| (!c.row.solution.trim().is_empty(), c.closed, c.row.id)).unwrap_or(first);
     Similar {
         id: shown.row.id,
         title: shown.row.title.clone(),
@@ -176,7 +187,7 @@ fn line(first: &Candidate, all: &[Candidate]) -> Similar {
         solution: shown.row.solution.clone(),
         url: shown.row.url.clone(),
         file: shown.row.file.clone(),
-        repeats: same().count() - 1,
+        repeats: all.iter().filter(|c| same(c)).count() - 1,
     }
 }
 

@@ -386,6 +386,8 @@ pub struct Row {
     pub title: String,
     pub service: String,
     pub status: String,
+    /// Закрыта, каким бы словом ни назывался её статус: есть дата закрытия или ответ, которым закрыли (его выгрузка пишет только закрытой).
+    pub ended: bool,
     /// Когда закрыта (нет — решена, нет — менялась), как в таблице: `гггг-мм-ддTчч:мм:сс±чч:мм`.
     pub closed: String,
     pub solution: String,
@@ -417,12 +419,14 @@ pub fn read(dir: &Path) -> Option<Vec<Row>> {
         let [id, title, service, status, closed, resolved, changed, solution, url, file] =
             at.map(|i| i.and_then(|i| cells.get_mut(i)).map(mem::take).unwrap_or_default());
         let Some(id) = id.parse().ok().filter(|id| *id > 0) else { continue };
+        let ended = !closed.is_empty() || !solution.is_empty();
         let closed = [closed, resolved, changed].into_iter().find(|d| !d.is_empty()).unwrap_or_default();
         rows.push(Row {
             id,
             title: value(title),
             service: value(service),
             status: value(status),
+            ended,
             closed: value(closed),
             solution: value(solution),
             url: value(url),

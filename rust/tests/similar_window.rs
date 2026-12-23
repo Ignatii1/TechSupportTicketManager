@@ -330,6 +330,54 @@ fn a_base_that_was_not_there_is_asked_again_when_the_card_is_chosen_again(jobs: 
     }
 }
 
+/// Сетевой диск отвалился, пока раздел читают: прочитанное остаётся, раскрытая — раскрыта; вернулся — щелчок по карточке спрашивает снова.
+fn a_base_that_went_away_does_not_take_the_section_with_it(jobs: &Jobs) {
+    use common::window::posted;
+    let k = opened("went-away", jobs, Tk { more: vec![said("2026-03-10T10:00", "комментарий")], ..tk(11, "alpha bravo") });
+    let away = k.dir.join("away");
+    fs::rename(base(&k), &away).unwrap();
+    let since = posted();
+    k.app.window.invoke_edit_description("ещё слово".into());
+    assert!(until(jobs, || posted() > since), "ответ без базы пришёл");
+    until(jobs, || true);
+    assert_eq!(open_rows(&k.app.window), ["#11 alpha bravo"], "раздел и раскрытая строка на месте");
+    assert!(sees(&k.app.window, "комментарий"));
+    fs::rename(&away, base(&k)).unwrap();
+    write_base(&base(&k), &[tk(33, "alpha bravo")]);
+    k.select(&id(1));
+    shows(jobs, &k, &["#33 alpha bravo"], "диск вернулся — щелчок спросил снова");
+}
+
+/// Выделили текст ответа мышью и свернули строку: клавиши снова слышит доска.
+fn closing_a_row_with_the_focus_inside_gives_the_keys_back_to_the_board(jobs: &Jobs) {
+    for (what, async_) in [("свернули щелчком", false), ("строка ушла сама", true)] {
+        let k = opened(if async_ { "focus-gone" } else { "focus" }, jobs, tk(11, "alpha bravo"));
+        let answer = inputs(&k.app.window).into_iter().find(|(v, _)| v == "Решение 11").expect("ответ раскрытой").1;
+        click_at(k.w(), answer.x + 10.0, answer.centre().1);
+        if async_ {
+            k.app.window.invoke_edit_title("charlie".into());
+            shows(jobs, &k, &[], "похожих больше нет");
+        } else {
+            press_row(&k, "#11 alpha bravo");
+        }
+        assert_eq!(open_rows(&k.app.window), Vec::<String>::new(), "проверка сама: строка закрыта");
+        look::key(k.w(), Key::Escape, false);
+        assert!(!k.app.window.get_panel_open(), "{what}: Esc закрывает панель — доска слышит клавиши");
+    }
+}
+
+/// Печатают заметку, а строка раздела в это время закрылась сама: курсор остаётся в поле.
+fn a_row_that_closes_by_itself_does_not_take_the_focus_from_a_field(jobs: &Jobs) {
+    let k = opened("typing", jobs, tk(11, "alpha bravo"));
+    let note = look::input_asking(&k.app.window, "Что сделано — Enter добавит запись");
+    click_at(k.w(), note.centre().0, note.centre().1);
+    look::key(k.w(), "а", false);
+    k.app.window.invoke_edit_title("charlie".into());
+    shows(jobs, &k, &[], "похожих больше нет");
+    look::key(k.w(), "б", false);
+    assert!(inputs(&k.app.window).iter().any(|(v, _)| v == "аб"), "печатают дальше в том же поле: {:?}", inputs(&k.app.window));
+}
+
 /// Диск не отвечает: пролистывают карточки — потоки не копятся, спрашивают по одному, и последним — о той, что открыта.
 #[cfg(target_os = "linux")]
 fn one_reading_of_the_base_at_a_time(jobs: &Jobs) {
@@ -426,12 +474,17 @@ fn only_closed_tickets_and_not_the_card_itself(jobs: &Jobs) {
         t.status = status.into();
         t
     };
-    let tickets = [done(tk(702180, "alpha one"), "Сделано"), done(tk(11, "alpha two"), "Сделано"), tk(22, "alpha three")];
+    let tickets = [
+        done(tk(702180, "alpha one"), "Сделано"),
+        done(tk(11, "alpha two"), "Сделано"),
+        done(tk(22, "alpha three"), OPEN),
+        tk(33, "alpha four"),
+    ];
     let cards = [card(1, "alpha", "Inbox", r#", "IntraserviceId": 702180"#)];
     let k = setup("closed", &cards, &tickets, Some(r#"{"ClosedStatusNames": ["Сделано"]}"#), true);
-    rules_give(&base(&k), "alpha", &["Сделано"], &[702180, 11]);
+    rules_give(&base(&k), "alpha", &["Сделано"], &[702180, 33, 11]);
     k.select(&id(1));
-    shows(jobs, &k, &["#11 alpha two"], "только закрытые по настройке и не сама карточка");
+    shows(jobs, &k, &["#33 alpha four", "#11 alpha two"], "закрытые — по настройке или по таблице; ни открытой, ни самой карточки");
 }
 
 fn a_read_only_board_gets_the_section_too(jobs: &Jobs) {
@@ -660,7 +713,7 @@ fn the_last_three_comments_are_shown_oldest_first(jobs: &Jobs) {
         let has = |text: &str| line.iter().any(|t| t == text);
         assert!(has("Мастер") && has(when) && has("внутр.") == internal, "строка над «{part}»: {line:?}");
         let y = where_is(&k.app.window, part).y;
-        let left = |text: &str| shown_texts(&k.app.window).into_iter().filter(|(t, r)| t == text && r.y < y).last().unwrap().1.x;
+        let left = |text: &str| shown_texts(&k.app.window).into_iter().rfind(|(t, r)| t == text && r.y < y).unwrap().1.x;
         assert!(left(when) < left("Мастер"), "когда — слева, кто — за ним");
     }
     // ответ, которым закрыли, — только в «Чем закрыли», вторым разом не повторяется
@@ -841,6 +894,9 @@ fn similar_solved_tickets_in_the_panel() {
         ("без ссылки нет кнопки", a_ticket_without_a_web_url_has_no_browser_button),
         ("другая папка в окне поиска", another_folder_chosen_in_the_search_window_is_asked_about_again),
         ("не прочиталось — спросить снова", a_base_that_was_not_there_is_asked_again_when_the_card_is_chosen_again),
+        ("базы не стало — раздел на месте", a_base_that_went_away_does_not_take_the_section_with_it),
+        ("фокус был в раскрытой", closing_a_row_with_the_focus_inside_gives_the_keys_back_to_the_board),
+        ("закрылась сама, а печатают заметку", a_row_that_closes_by_itself_does_not_take_the_focus_from_a_field),
         ("выгрузка из окна поиска", an_export_from_the_search_window_is_asked_about_again),
         ("раскрытая — не у другой карточки", an_open_row_does_not_come_along_to_another_card),
         #[cfg(target_os = "linux")]

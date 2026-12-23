@@ -25,8 +25,8 @@ struct Asked {
 
 /// Что поток принёс окну.
 pub(super) enum Answer {
-    /// Похожие; None — базы в папке нет.
-    Found { generation: u64, found: Option<Vec<Solved>> },
+    /// Похожие; None — базы в папке нет; `unread` — а может, и есть, но не прочиталась (сетевой диск отвалился, таблица переписывается).
+    Found { generation: u64, found: Option<Vec<Solved>>, unread: bool },
     /// Сказанное в раскрытой; None — файла в базе уже нет.
     Read { page: u64, said: Option<Said> },
 }
@@ -54,8 +54,8 @@ pub(super) struct Similar {
     generation: u64,
     page: u64,
     found: Option<Vec<Solved>>,
-    /// Ответ на последний вопрос пришёл — и если базы не нашлось, повторный выбор карточки спросит снова (`ask_anew`).
-    answered: bool,
+    /// Последнему вопросу ответа нет: базы не нашлось. Повторный выбор карточки спросит снова (`ask_anew`).
+    unanswered: bool,
     /// Поток читает базу: второй не начинается, пока диск отвечает первому.
     reading: bool,
     opened: Option<Opened>,
@@ -162,7 +162,7 @@ impl App {
                     similar.forget();
                 }
                 similar.generation += 1; // ответ на прежний вопрос уже не нужен
-                similar.answered = false;
+                similar.unanswered = false;
                 similar.asked = Some(asked);
                 let weak = w.as_weak();
                 similar.pause.start(TimerMode::SingleShot, PANEL_PAUSE, move || {
@@ -194,7 +194,7 @@ impl App {
     /// Карточку выбрали или открыли панель: базы в прошлый раз не нашлось (сетевой диск отвалился, таблица переписывалась) — спросить снова.
     pub(super) fn ask_anew(st: &State) {
         let similar = &mut *st.similar.borrow_mut();
-        if similar.answered && similar.found.is_none() {
+        if similar.unanswered {
             similar.asked = None;
         }
     }
@@ -214,7 +214,8 @@ impl App {
             // паника потока оставила бы раздел «читающим» навсегда
             let look = || similar::look(&asked.dir, &asked.question, &asked.closed);
             let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(look)).unwrap_or(None);
-            post(&inbox, &weak, Message::Similar(Answer::Found { generation, found }));
+            let unread = found.is_none() && (!asked.dir.is_dir() || asked.dir.join(crate::export::table::TABLE_FILE).exists());
+            post(&inbox, &weak, Message::Similar(Answer::Found { generation, found, unread }));
         });
     }
 
@@ -240,14 +241,25 @@ impl App {
             let st = state.borrow();
             let similar = &mut *st.similar.borrow_mut();
             match answer {
-                Answer::Found { generation, found } => {
+                Answer::Found { generation, found, unread } => {
                     similar.reading = false;
                     late = generation != similar.generation;
                     if !late {
-                        (similar.found, similar.answered) = (found, true);
+                        similar.unanswered = found.is_none();
+                    }
+                    // не прочиталась — показанное остаётся: ту же карточку и папку уже спрашивали
+                    if !late && !unread {
+                        similar.found = found;
                         match similar.opened.as_ref().map(|o| similar.solved(o.id).is_some()) {
                             Some(true) => similar.read_opened(w, inbox), // заявку могли выгрузить снова; прочитанное видно, пока читается
-                            Some(false) => similar.close(),
+                            Some(false) => {
+                                similar.close();
+                                // поле, где выделяли текст, исчезнет вместе со строкой — клавиши должна слышать доска
+                                if w.get_similar_focused() {
+                                    w.set_similar_focused(false);
+                                    w.invoke_focus_board();
+                                }
+                            }
                             None => {}
                         }
                     }

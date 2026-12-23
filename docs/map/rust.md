@@ -350,13 +350,16 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 - **Rules** (`similar.rs`; the numbers and why — `docs/HISTORY.md` 1.6.0): words without endings (`words.rs`: Snowball Russian, held by
   `tests/golden/stems.tsv` — answers of the reference stemmer), IDF over the solved tickets, two passes (table, then descriptions of the best 60),
   thresholds 0.3 of the title's weight and 0.4 of the best. A word only the question's description has is judged by 30 tickets spread over the base
-  (`SPREAD`): the table knows nothing about descriptions, and «кабинет» would count as the rarest word. **Change a number only with the sample**: `tests/similar/*.tsv` — every
+  (`SPREAD`): the table knows nothing about descriptions, and «кабинет» would count as the rarest word. A title word no solved ticket has: a number
+  isn't counted, another word counts as the average of the known ones — a surname or an inventory number must not hide the match. Same titles
+  are one line showing a member that scores as the best one (`AS_GOOD`). Solved = `ClosedStatusNames` or `Row::ended` (a closing date or answer). **Change a number only with the sample**: `tests/similar/*.tsv` — every
   question's first answer is right, a question about nothing gets nothing. The sample is made up; real tickets may ask for other numbers.
 - **When** (`App::show_similar`, called with every showing of the panel): the question (`Asked`: card, its words, the folder, closed statuses, open
   tickets, `base`) differs from the last one → a pause (`PANEL_PAUSE`), a thread, `Message::Similar`. A late answer is dropped by `generation` (search) and
   `page` (the opened ticket's comments). Another card or folder drops the rows at once; the same card keeps them until the new answer. Files of the base
   changed → `App::similar_again` (a pass, an export, a folder picked in the search window). One reading at a time (`reading`): a dead network drive
-  doesn't pile up threads. No base last time → choosing the card or opening the panel asks again (`ask_anew`).
+  doesn't pile up threads. No base last time → choosing the card or opening the panel asks again (`ask_anew`); a base that couldn't be read
+  (`unread`: the folder is gone or the table is there but unreadable) leaves the shown rows alone.
 - `CommentRow` (board.slint) is one record of correspondence: the panel's and the opened ticket's. The answer isn't repeated among the comments, and an opened
   row shows it whole from the file: the table keeps 300 characters of it (`said_in`).
 - `SimilarRow.text-width` comes from the scroll area as a number: with a width from the layout the height of wrapped lines didn't reach the panel's

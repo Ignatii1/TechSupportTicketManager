@@ -113,6 +113,7 @@ fn the_table_of_a_real_export_is_read_back_without_the_markup_it_added() {
         title: title.into(),
         service: "Печать <x>".into(),
         status: "Закрыта".into(),
+        ended: true,
         closed: "2026-10-02T10:00:00+03:00".into(),
         solution: "нажал <Enter> и $=2".into(),
         url: "https://is.example/Task/View/5".into(),
@@ -174,6 +175,14 @@ fn an_unclosed_quote_means_a_broken_table() {
     let good = csv(&["id", "title", "url"], &[&["1", "a"]]);
     assert!(read_csv(&good).is_some(), "образец читается");
     assert_eq!(read_csv(&format!("{good}2;\"оборвано\r\n3;c\r\n")), None);
+}
+
+#[test]
+fn a_ticket_is_ended_by_its_closing_date_or_its_closing_answer() {
+    let header = ["id", "title", "changed", "resolved", "closed", "closing_comment"];
+    let rows = [&["1", "a", "изм", "реш", "закр", ""][..], &["2", "b", "изм", "реш", "", "ответ"], &["3", "c", "изм", "реш", "", ""]];
+    let got: Vec<bool> = read_csv(&csv(&header, &rows)).unwrap().iter().map(|r| r.ended).collect();
+    assert_eq!(got, [true, true, false], "дата решения одна ничего не значит: заявку могли открыть снова");
 }
 
 /// Имя файла в таблице — как на диске: тема с «&lt;» остаётся в нём буквально.
