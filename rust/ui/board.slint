@@ -6,7 +6,7 @@
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, TextEdit, Palette } from "std-widgets.slint";
 import { AttachmentData, Badge, CommentData, Counter, IconButton, Kbd, SearchField, SmallButton, Theme, Toggle } from "common.slint";
 
-import { PaletteData, PaletteRow } from "palette.slint";
+import { PaletteData, PaletteRow, QuickSearch } from "palette.slint";
 
 // окно «Поиск заявок» — в своём файле
 export * from "search.slint";
@@ -877,8 +877,11 @@ component SectionHead inherits HorizontalLayout {
     }
 }
 
-// главная кнопка панели кнопок: «+ Заявка» и клавиша N
-component PrimaryButton inherits Rectangle {
+// кнопка панели кнопок с клавишей: главная — «+ Заявка» N; тихая (`quiet`) — «Найти везде» Ctrl+K
+component KeyButton inherits Rectangle {
+    in property <image> icon: @image-url("icons/add.svg");
+    in property <bool> quiet;
+    property <color> fg: root.quiet ? Theme.text-primary : Theme.on-accent;
     in property <string> text;
     in property <string> key;
     in property <string> label;
@@ -888,9 +891,9 @@ component PrimaryButton inherits Rectangle {
     width: line.preferred-width;
     horizontal-stretch: 0;
     border-radius: 4px;
-    background: Theme.accent;
-    border-width: focus.has-focus ? 2px : 0px;
-    border-color: Theme.text-primary;
+    background: root.quiet ? Theme.card : Theme.accent;
+    border-width: focus.has-focus ? 2px : root.quiet ? 1px : 0px;
+    border-color: focus.has-focus ? Theme.text-primary : Theme.card-stroke;
     opacity: root.enabled ? 1.0 : 0.4;
     accessible-role: button;
     accessible-label: root.label;
@@ -902,7 +905,8 @@ component PrimaryButton inherits Rectangle {
     }
     Rectangle {
         border-radius: 4px;
-        background: touch.pressed ? #ffffff33 : touch.has-hover && root.enabled ? #ffffff1a : transparent;
+        background: root.quiet ? (touch.has-hover && root.enabled ? Theme.subtle-fill : transparent)
+            : touch.pressed ? #ffffff33 : touch.has-hover && root.enabled ? #ffffff1a : transparent;
     }
 
     line := HorizontalLayout {
@@ -912,8 +916,8 @@ component PrimaryButton inherits Rectangle {
         Rectangle {
             width: 16px;
             Image {
-                source: @image-url("icons/add.svg");
-                colorize: Theme.on-accent;
+                source: root.icon;
+                colorize: root.fg;
                 width: 16px;
                 height: 16px;
                 accessible-role: none;
@@ -923,8 +927,8 @@ component PrimaryButton inherits Rectangle {
         Text {
             text: root.text;
             font-size: 14px;
-            font-weight: 600;
-            color: Theme.on-accent;
+            font-weight: root.quiet ? 400 : 600;
+            color: root.fg;
             vertical-alignment: center;
             accessible-role: none;
         }
@@ -932,16 +936,16 @@ component PrimaryButton inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 18px;
+                width: max(18px, key.preferred-width + 8px);
                 height: 16px;
                 border-radius: 3px;
                 border-width: 1px;
-                border-color: Theme.on-accent;
-                opacity: 0.7;
-                Text {
+                border-color: root.quiet ? Theme.control-stroke : Theme.on-accent;
+                opacity: root.quiet ? 1.0 : 0.7;
+                key := Text {
                     text: root.key;
                     font-size: 11px;
-                    color: Theme.on-accent;
+                    color: root.quiet ? Theme.text-tertiary : Theme.on-accent;
                     accessible-role: none;
                 }
             }
@@ -1716,6 +1720,11 @@ export component MainWindow inherits Window {
     callback palette-key(string);
     // щелчок по строке списка
     callback palette-pick(int);
+    // таймеры: пауза после набора, пауза просмотра; потоки: пришёл ответ; доска, база или справочники сменились (app.rs)
+    callback palette-search();
+    callback palette-read();
+    callback palette-deliver();
+    callback palette-refresh();
     // поток прислал ответ — забрать (app.rs: очередь сообщений)
     callback deliver();
     // Ctrl+русская буква сочетания — подать её латиницей (keys.rs); true — подали
@@ -1725,7 +1734,15 @@ export component MainWindow inherits Window {
     // полями) — фокус снова у доски, иначе окно не слышит ничего, и Esc тоже. Вопрос открылся — тоже ей: набранное под ним не уходит в поле
     forward-focus: keys;
     changed dialog-open => {
-        keys.focus();
+        // вопрос закрыли поверх быстрого поиска — фокус его строке (она берёт его сама)
+        if root.dialog-open || !root.palette-open {
+            keys.focus();
+        }
+    }
+    changed palette-open => {
+        if !root.palette-open {
+            keys.focus();
+        }
     }
 
     // Ctrl+V, C, X, A, Z, Y на русской раскладке — та же клавиша латиницей (keys.rs): Slint узнаёт их по букве, а у
@@ -1762,6 +1779,10 @@ export component MainWindow inherits Window {
                     }
                     if event.text == "n" || event.text == "N" || event.text == "т" || event.text == "Т" {
                         root.new-ticket();
+                        return accept;
+                    }
+                    if event.text == "k" || event.text == "K" || event.text == "л" || event.text == "Л" {
+                        root.open-palette();
                         return accept;
                     }
                 }
@@ -1889,11 +1910,22 @@ export component MainWindow inherits Window {
                             }
                         }
 
+                        KeyButton {
+                            quiet: true;
+                            icon: @image-url("icons/search.svg");
+                            text: "Найти везде";
+                            key: "Ctrl+K";
+                            label: "Найти везде (Ctrl+K)";
+                            clicked => {
+                                root.open-palette();
+                            }
+                        }
+
                         Rectangle {
                             horizontal-stretch: 1;
                         }
 
-                        PrimaryButton {
+                        KeyButton {
                             text: "Заявка";
                             key: "N";
                             label: "Новая заявка";
@@ -2190,6 +2222,27 @@ export component MainWindow inherits Window {
                         wrap: word-wrap;
                     }
                 }
+            }
+        }
+
+        // быстрый поиск поверх доски; вопрос — поверх него
+        if root.palette-open: QuickSearch {
+            line <=> root.palette-line;
+            data: root.palette;
+            rows: root.palette-rows;
+            chips: root.palette-chips;
+            covered: root.dialog-open;
+            edited(text) => {
+                root.palette-edited(text);
+            }
+            key(name) => {
+                root.palette-key(name);
+            }
+            pick(i) => {
+                root.palette-pick(i);
+            }
+            close => {
+                root.palette-open = false;
             }
         }
 

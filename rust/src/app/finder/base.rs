@@ -27,7 +27,10 @@ impl App {
 
     /// В базе новое (кончился заход автовыгрузки или «В базу знаний» из панели) — строка о базе и колонка окна поиска, если оно показано.
     pub(in crate::app) fn base_changed(state: &Rc<RefCell<State>>) {
-        let handle = state.borrow().finder.handle.clone();
+        let (handle, board) = (state.borrow().finder.handle.clone(), state.borrow().main.upgrade());
+        if let Some(w) = board {
+            w.invoke_palette_refresh(); // и пометки быстрого поиска
+        }
         let Some((s, inbox)) = handle.and_then(|(weak, inbox)| Some((weak.upgrade()?, inbox))) else { return };
         if s.window().is_visible() {
             App::show_base_line(&s, &state.borrow());

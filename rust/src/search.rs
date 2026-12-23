@@ -722,7 +722,7 @@ pub fn thousands(n: i32) -> String {
 }
 
 /// Общее число найденного: «1 000+», когда сервер досчитал до потолка и дальше не считал.
-fn found_num(total: i32) -> String {
+pub fn found_num(total: i32) -> String {
     if capped(total) { format!("{}+", thousands(total)) } else { thousands(total) }
 }
 

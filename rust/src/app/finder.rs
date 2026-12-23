@@ -112,7 +112,7 @@ pub(super) struct Finder {
     /// строки. None — по умолчанию; проверки окна ставят свой (`App::use_text_ttl`).
     text_ttl: Option<Duration>,
     /// Кто я — для роли в тексте (`MeAsync` у C#): прочитан раз для клиента; не прочитался — спросим при следующем тексте.
-    me: Option<intraservice::User>,
+    pub(super) me: Option<intraservice::User>,
     /// «Копировать»: идёт, номер (смена клиента его меняет — ответ прежнего сервера в буфер не кладём), ход и итог.
     copying: bool,
     copy_generation: u64,
@@ -143,8 +143,8 @@ pub(super) struct Finder {
 #[derive(Clone, Default)]
 pub(super) struct Page {
     text: String,
-    description: String,
-    comments: Vec<crate::conversation::Row>,
+    pub(super) description: String,
+    pub(super) comments: Vec<crate::conversation::Row>,
     files: Vec<intraservice::TaskFile>,
 }
 
@@ -267,6 +267,21 @@ impl Selection {
 }
 
 impl Finder {
+    /// Сколько ждать перед чтением для просмотра.
+    pub(super) fn preview_pause(&self) -> Duration {
+        self.preview_delay.unwrap_or(PREVIEW_DELAY)
+    }
+
+    /// Справочники ещё читаются: условие по ним подождёт их (и у быстрого поиска тоже).
+    pub(super) fn waits_for(&self, line: &str) -> bool {
+        self.references_reading && conditions::waits_for_lists(line, &self.lists())
+    }
+
+    /// Пояснение про вложенные сервисы: список сервисов неполный — вошли не все (`children_note`).
+    pub(super) fn children_note(&self, f: &SearchFilter) -> Option<String> {
+        search::children_note(f, self.services.is_some(), self.services_partial)
+    }
+
     /// Модель строк — по списку: изменившиеся (отмечена / на доске / вид статуса / в базе) правятся на месте, новые дописываются.
     /// Строки списка не убывают: короче он становится только с новой моделью.
     fn sync_rows(&self, on_board: &HashSet<i32>, closed: &crate::rules::ClosedNames) {
@@ -390,14 +405,14 @@ impl Finder {
     }
 
     /// Текст строки из кэша: заявка не менялась (без «изменена» в строке — не доказать) и текст не старше срока.
-    fn cached(&self, row: &intraservice::Found) -> Option<Page> {
+    pub(super) fn cached(&self, row: &intraservice::Found) -> Option<Page> {
         let ttl = self.text_ttl.unwrap_or(TEXT_TTL);
         let (changed, page, at) = self.texts.get(&row.id)?;
         (row.changed.as_ref() == Some(changed) && at.elapsed() < ttl).then(|| page.clone())
     }
 
     /// Положить заявку в кэш; на 60-й записи кэш стирается целиком (`_texts.Clear()`).
-    fn cache(&mut self, id: i32, changed: intraservice::Date, page: Page) {
+    pub(super) fn cache(&mut self, id: i32, changed: intraservice::Date, page: Page) {
         if self.texts.len() >= MAX_TEXTS {
             self.texts.clear();
         }
@@ -466,21 +481,35 @@ const MAX_TEXTS: usize = 60;
 
 /// Текст заявки для агента — что нужно потоку (`TextOfAsync` и `ContextAsync` у C#): клиент, строка, ссылка, закрытые
 /// названия из настроек и «я», если уже знаем.
-struct TextJob {
+pub(super) struct TextJob {
     client: Arc<intraservice::Client>,
     row: intraservice::Found,
+    /// У строки — только номер (карточка доски): всё остальное — из прочитанной карточки.
+    bare: bool,
     url: String,
     closed: crate::rules::ClosedNames,
     me: Option<intraservice::User>,
 }
 
 impl TextJob {
-    fn of(st: &State, client: Arc<intraservice::Client>, row: intraservice::Found) -> TextJob {
-        TextJob { url: st.settings.ticket_url(row.id), closed: st.settings.closed_names(), me: st.finder.me.clone(), client, row }
+    pub(super) fn of(st: &State, client: Arc<intraservice::Client>, row: intraservice::Found) -> TextJob {
+        TextJob {
+            url: st.settings.ticket_url(row.id),
+            closed: st.settings.closed_names(),
+            me: st.finder.me.clone(),
+            client,
+            row,
+            bare: false,
+        }
+    }
+
+    /// Заявка карточки доски: строки списка у неё нет.
+    pub(super) fn of_number(st: &State, client: Arc<intraservice::Client>, id: i32) -> TextJob {
+        TextJob { bare: true, ..TextJob::of(st, client, intraservice::Found { id, ..Default::default() }) }
     }
 
     /// В потоке: «я» не знаем — спросить (не вышло — текст без роли, не ошибка), потом текст.
-    fn run(self) -> (Option<intraservice::User>, Result<Page, String>) {
+    pub(super) fn run(self) -> (Option<intraservice::User>, Result<Page, String>) {
         let me = self.me.clone().or_else(|| self.client.get_current_user().ok());
         let page = self.page(&me);
         (me, page)
@@ -492,7 +521,7 @@ impl TextJob {
         let context = export::Context { me: me.clone(), closed: self.closed.clone(), attachments: export::AttachmentScope::None };
         let task = self.client.get_task(self.row.id)?;
         let (events, truncated) = self.client.read_lifetime(self.row.id, export::MAX_LIFETIME_PAGES)?;
-        let full = export::with_details(&self.row, &task);
+        let full = if self.bare { export::row_of(&task) } else { export::with_details(&self.row, &task) };
         Ok(Page {
             text: export::format(&full, &events, &self.url, &crate::board::now(), truncated, &context),
             description: full.description.unwrap_or_default().trim().to_string(),
@@ -502,9 +531,70 @@ impl TextJob {
     }
 }
 
+/// Что спросить у сервера по строке: заявку с этим номером или первую страницу по условиям — всё, что нужно потоку. Одно на окно
+/// поиска и быстрый поиск поверх доски (`palette.rs`).
+pub(super) struct Query {
+    client: Arc<intraservice::Client>,
+    filter: SearchFilter,
+    number: Option<i32>,
+    sort: &'static str,
+    statuses: Option<Vec<intraservice::Status>>,
+    services: Vec<Ref>,
+    closed: crate::rules::ClosedNames,
+}
+
+/// Что сервер ответил: заявка по номеру — или прочитанные заодно статусы, условия запросом (или ошибка в них) и первая страница.
+pub(super) enum Looked {
+    Number(Box<intraservice::Found>),
+    Page {
+        statuses: Option<Result<Vec<intraservice::Status>, String>>,
+        resolved: Result<Box<Resolved>, String>,
+        page: Option<Result<intraservice::SearchPage, String>>,
+    },
+}
+
+impl Query {
+    pub(super) fn of(
+        st: &State,
+        client: Arc<intraservice::Client>,
+        filter: SearchFilter,
+        number: Option<i32>,
+        sort: &'static str,
+    ) -> Query {
+        let f = &st.finder;
+        let (statuses, services) = (f.statuses.clone(), f.services.clone().unwrap_or_default());
+        Query { client, filter, number, sort, statuses, services, closed: st.settings.closed_names() }
+    }
+
+    /// В потоке.
+    pub(super) fn run(mut self) -> Looked {
+        let mut note = None;
+        if let Some(n) = self.number {
+            match self.client.get_task(n) {
+                Ok(task) => return Looked::Number(Box::new(export::row_of(&task))),
+                // нет такой заявки или не видна мне — может, это не номер, а число из текста
+                Err(e) if matches!(intraservice::errors::http_code(&e), Some(404 | 403)) => {
+                    self.filter.words = n.to_string();
+                    note = Some(format!("Заявки #{n} нет — ищу это число в словах"));
+                }
+                Err(e) => return Looked::Page { statuses: None, resolved: Err(e), page: None },
+            }
+        }
+        // «открытые» и «закрытые» без справочника не определить: не читали — читаем (не вышло — пробуем при следующем)
+        let read = (self.filter.status != SearchStatus::Any && self.statuses.is_none()).then(|| self.client.get_statuses());
+        let statuses = self.statuses.or_else(|| read.as_ref().and_then(|r| r.as_ref().ok().cloned())).unwrap_or_default();
+        let resolved = search::resolve(&self.client, &self.filter, &statuses, &self.services, &self.closed).map(|mut r| {
+            r.notes.splice(0..0, note);
+            Box::new(r)
+        });
+        let page = resolved.as_ref().ok().map(|r| self.client.find_tasks(&line::sorted(&r.query, self.sort), 1));
+        Looked::Page { statuses: read, resolved, page }
+    }
+}
+
 /// Следующий номер: всегда новый (только растёт) — ответ на любой прежний запрос с ним не совпадёт. Одно место, где
 /// номера меняются, — его и ловят проверки устаревших ответов.
-fn next(n: &mut u64) {
+pub(super) fn next(n: &mut u64) {
     *n += 1;
 }
 
@@ -707,7 +797,7 @@ fn row_of(f: &intraservice::Found) -> FoundRow {
 impl App {
     /// Показать окно поиска. С доски (`words`) — слова из поля, остальное по умолчанию, поиск сразу; кнопкой и из трея —
     /// окно как было, а спрятанное после быстрого поиска — с прежними условиями (`ShowSearch`/`OpenAsync(restoreQuick)`).
-    fn show_search_in(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, words: Option<&str>) {
+    pub(super) fn show_search_in(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, words: Option<&str>) {
         {
             let mut st = state.borrow_mut();
             // папка выгрузки — из настроек (`KnowledgePath`); правка в окне живёт до выхода, в настройки её кладёт выгрузка
@@ -745,7 +835,7 @@ impl App {
     }
 
     /// Справочники окна, которых нет (`EnsureReferencesAsync`): все сразу, каждый своим потоком; ответ — `References`.
-    fn read_references(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>) {
+    pub(super) fn read_references(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>) {
         let ready = {
             let mut st = state.borrow_mut();
             let st = &mut *st;
@@ -817,58 +907,31 @@ impl App {
         let ready = {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
-            let f = &mut st.finder;
-            f.start_over();
-            f.sort = line::sort_of(s.get_sort_index());
-            f.searched = Some((filter.clone(), by_user));
+            st.finder.start_over();
+            st.finder.sort = line::sort_of(s.get_sort_index());
+            st.finder.searched = Some((filter.clone(), by_user));
             match st.client.clone() {
                 Ok(client) => {
-                    f.busy = true;
-                    f.message.clear();
-                    Some((
-                        client,
-                        f.generation,
-                        f.sort,
-                        f.statuses.clone(),
-                        f.services.clone().unwrap_or_default(),
-                        st.settings.closed_names(),
-                    ))
+                    st.finder.busy = true;
+                    st.finder.message.clear();
+                    Some((Query::of(st, client, filter, number, st.finder.sort), st.finder.generation))
                 }
                 Err(why) => {
-                    f.busy = false;
-                    f.message = why;
+                    st.finder.busy = false;
+                    st.finder.message = why;
                     None
                 }
             }
         };
         App::show_finder_in(s, &state.borrow());
-        let Some((client, generation, sort, cached, services, closed)) = ready else { return };
+        let Some((query, generation)) = ready else { return };
         let (weak, inbox) = (s.as_weak(), inbox.clone());
         std::thread::spawn(move || {
-            let mut asked = filter;
-            let mut note = None;
-            if let Some(n) = number {
-                match client.get_task(n) {
-                    Ok(task) => return send(&inbox, &weak, Found::Number { generation, row: Box::new(export::row_of(&task)) }),
-                    // нет такой заявки или не видна мне — может, это не номер, а число из текста
-                    Err(e) if matches!(intraservice::errors::http_code(&e), Some(404 | 403)) => {
-                        asked.words = n.to_string();
-                        note = Some(format!("Заявки #{n} нет — ищу это число в словах"));
-                    }
-                    Err(e) => {
-                        return send(&inbox, &weak, Found::Page { generation, statuses: None, resolved: Some(Err(e)), page: None });
-                    }
-                }
-            }
-            // «открытые» и «закрытые» без справочника не определить: не читали — читаем (не вышло — пробуем при следующем)
-            let read = (asked.status != SearchStatus::Any && cached.is_none()).then(|| client.get_statuses());
-            let statuses = cached.or_else(|| read.as_ref().and_then(|r| r.as_ref().ok().cloned())).unwrap_or_default();
-            let resolved = search::resolve(&client, &asked, &statuses, &services, &closed).map(|mut r| {
-                r.notes.splice(0..0, note);
-                Box::new(r)
-            });
-            let page = resolved.as_ref().ok().map(|r| client.find_tasks(&line::sorted(&r.query, sort), 1));
-            send(&inbox, &weak, Found::Page { generation, statuses: read, resolved: Some(resolved), page });
+            let answer = match query.run() {
+                Looked::Number(row) => Found::Number { generation, row },
+                Looked::Page { statuses, resolved, page } => Found::Page { generation, statuses, resolved: Some(resolved), page },
+            };
+            send(&inbox, &weak, answer);
         });
     }
 
@@ -917,7 +980,7 @@ impl App {
                 }
                 (Ok(_), None) => {
                     f.preview_busy = true;
-                    Some((f.preview_delay.unwrap_or(PREVIEW_DELAY), f.preview_generation))
+                    Some((f.preview_pause(), f.preview_generation))
                 }
             }
         };
@@ -1404,7 +1467,7 @@ impl App {
                             f.resolved = Some(*r);
                             if let Some((searched, by_user)) = f.searched.take() {
                                 // вложенные берутся из списка сервисов: неполный или не загрузился — сказать, что вошли не все
-                                if let Some(note) = search::children_note(&searched, f.services.is_some(), f.services_partial) {
+                                if let Some(note) = f.children_note(&searched) {
                                     f.notes = if f.notes.is_empty() { note } else { format!("{}\n{note}", f.notes) };
                                 }
                                 // пока искали, условия могли поменять — и вернуть как было: «изменены» — по сравнению
@@ -1483,8 +1546,13 @@ impl App {
                     let f = &*f;
                     show_choices(s, f);
                     set_form(s, &wanted, f);
+                    let board = st.main.upgrade();
                     drop(st);
                     App::show_finder_state(s, &state.borrow());
+                    // и быстрому поиску: условие в его строке могло ждать справочник
+                    if let Some(w) = board {
+                        w.invoke_palette_refresh();
+                    }
                     return App::resume(s, state, inbox);
                 }
                 Found::Preview { generation, id, changed, me, page } => {
@@ -1992,7 +2060,7 @@ impl App {
     }
 
     /// Найденная заявка — карточкой наверху «Входящих»; ответ — её ключ.
-    fn put_on_board(st: &mut State, f: &intraservice::Found) -> String {
+    pub(super) fn put_on_board(st: &mut State, f: &intraservice::Found) -> String {
         let mut t = Ticket::new(now());
         t.priority = Priority::Mid;
         t.intraservice_id = Some(f.id);
@@ -2064,7 +2132,9 @@ impl App {
     }
 
     /// Сколько быстрый поиск ждёт после последней буквы, прежде чем спросить сервер (400 мс; проверки окна — свой срок).
-    pub fn use_palette_pause(&self, _pause: Duration) {}
+    pub fn use_palette_pause(&self, pause: Duration) {
+        self.state.borrow_mut().palette.pause = Some(pause);
+    }
 
     /// Сколько ждать перед чтением заявки для просмотра, пока выбор не сменили (`PreviewDelay` у C#, 250 мс; проверки окна — свой срок).
     pub fn use_preview_delay(&self, delay: Duration) {
@@ -2121,6 +2191,9 @@ impl App {
         let wanted = form_of(&self.finder, &st.finder);
         show_choices(&self.finder, &st.finder);
         set_form(&self.finder, &wanted, &st.finder);
+        drop(st);
+        self.desk().forget();
+        let st = self.state.borrow();
         // просмотр и вопрос сейчас уйдут, фокус мог стоять в них — окно перестало бы слышать клавиши
         if self.finder.window().is_visible() {
             self.finder.invoke_focus_words();

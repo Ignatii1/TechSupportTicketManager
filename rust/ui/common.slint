@@ -275,6 +275,95 @@ export component SmallButton inherits Rectangle {
     }
 }
 
+// строка ввода без рамки: подсказка, пока пусто, прокрутка за курсором, меню правой кнопки, как в полях Windows
+export component LineInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <string> label;
+    in property <length> font-size: 14px;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+    public function select-all() {
+        input.select-all();
+    }
+    // курсор — в конец
+    public function to-end() {
+        input.set-selection-offsets(1000000, 1000000);
+    }
+
+    clip: true;
+    forward-focus: input;
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Вырезать";
+                activated => {
+                    input.cut();
+                }
+            }
+            MenuItem {
+                title: "Копировать";
+                activated => {
+                    input.copy();
+                }
+            }
+            MenuItem {
+                title: "Вставить";
+                activated => {
+                    input.paste();
+                }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Выделить всё";
+                activated => {
+                    input.select-all();
+                }
+            }
+        }
+
+        if root.text == "": Text {
+            x: 0px;
+            width: parent.width;
+            text: root.placeholder;
+            font-size: root.font-size;
+            color: Theme.text-tertiary;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        input := TextInput {
+            property <length> shift;
+            x: min(0px, max(root.width - self.width - self.text-cursor-width, self.shift));
+            width: max(root.width - self.text-cursor-width, self.preferred-width);
+            height: 100%;
+            text <=> root.text;
+            single-line: true;
+            font-size: root.font-size;
+            color: Theme.text-primary;
+            vertical-alignment: center;
+            accessible-role: text-input;
+            accessible-label: root.label;
+            accessible-placeholder-text: root.placeholder;
+            edited => {
+                root.edited(self.text);
+            }
+            accepted => {
+                root.accepted(self.text);
+            }
+            cursor-position-changed(at) => {
+                if at.x + self.shift < 16px {
+                    self.shift = 16px - at.x;
+                } else if at.x + self.shift > root.width - 16px - self.text-cursor-width {
+                    self.shift = root.width - at.x - 16px - self.text-cursor-width;
+                }
+            }
+        }
+    }
+}
+
 // поле поиска с лупой (ui:TextBox у C#): справа — клавиша, которой сюда попадают, а с текстом — крестик
 export component SearchField inherits Rectangle {
     in-out property <string> text;
@@ -323,78 +412,17 @@ export component SearchField inherits Rectangle {
         }
     }
 
-    // вырезать, копировать, вставить мышью — как в полях Windows
-    ContextMenuArea {
-        Menu {
-            MenuItem {
-                title: "Вырезать";
-                activated => {
-                    input.cut();
-                }
-            }
-            MenuItem {
-                title: "Копировать";
-                activated => {
-                    input.copy();
-                }
-            }
-            MenuItem {
-                title: "Вставить";
-                activated => {
-                    input.paste();
-                }
-            }
-            MenuSeparator { }
-            MenuItem {
-                title: "Выделить всё";
-                activated => {
-                    input.select-all();
-                }
-            }
+    input := LineInput {
+        x: 34px;
+        width: parent.width - 34px - 30px;
+        text <=> root.text;
+        placeholder: root.placeholder;
+        label: root.label;
+        edited(text) => {
+            root.edited(text);
         }
-
-        box := Rectangle {
-            x: 34px;
-            width: parent.width - 34px - 30px;
-            clip: true;
-            if root.text == "": Text {
-                x: 0px;
-                width: parent.width;
-                text: root.placeholder;
-                font-size: 14px;
-                color: Theme.text-tertiary;
-                vertical-alignment: center;
-                overflow: elide;
-                accessible-role: none;
-            }
-
-            input := TextInput {
-                property <length> shift;
-                x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.shift));
-                width: max(parent.width - self.text-cursor-width, self.preferred-width);
-                height: 100%;
-                text <=> root.text;
-                single-line: true;
-                font-size: 14px;
-                color: Theme.text-primary;
-                vertical-alignment: center;
-                accessible-role: text-input;
-                accessible-label: root.label;
-                accessible-placeholder-text: root.placeholder;
-                edited => {
-                    root.edited(self.text);
-                }
-                accepted => {
-                    root.accepted(self.text);
-                }
-                cursor-position-changed(at) => {
-                    if at.x + self.shift < 16px {
-                        self.shift = 16px - at.x;
-                    } else if at.x + self.shift > parent.width - 16px - self.text-cursor-width {
-                        self.shift = parent.width - at.x - 16px - self.text-cursor-width;
-                    }
-                }
-            }
+        accepted(text) => {
+            root.accepted(text);
         }
     }
 

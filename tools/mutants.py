@@ -31,6 +31,8 @@ CHECKS = {
     "src/app.rs": ["board_look", "board_panel", "ui", "capture", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "shown_again", "startup_once",
                    "readonly_corrupt", "settings_readonly", "settings_apply", "settings_window", "tray", "finder_memory", "panel_files", "panel_files_save", "card_menu", "panel_conversation", "panel_ask", "panel_export", "tray_board", "board_window",
                    "open_app", "settings_knowledge", "settings_knowledge_midpass"],
+    "src/app/palette.rs": ["palette", "palette_actions"],
+    "src/app/ask.rs": ["panel_ask", "panel_export", "palette_actions"],
     "src/app/panel.rs": ["board_panel", "ui", "finder_ticks", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "panel_files", "panel_files_save", "panel_conversation", "panel_ask", "panel_export"],
     "src/app/attachments.rs": ["panel_files", "panel_files_save", "finder_preview"],
     "src/shell.rs": ["panel_files", "panel_files_save"],

@@ -39,7 +39,7 @@ pub(super) struct Done {
 }
 
 /// Всё, что потоку нужно от состояния, снятое в миг нажатия.
-struct Job {
+pub(super) struct Job {
     client: Arc<intraservice::Client>,
     n: i32,
     url: String,
@@ -49,7 +49,53 @@ struct Job {
     options: export::run::Options,
 }
 
+/// Почему команду не начать: у карточки нет номера, доска только для чтения, нет API. None — можно.
+pub(super) fn refusal(st: &State, n: Option<i32>, command: Command) -> Option<String> {
+    match (n, &st.client) {
+        (None, _) => Some(NO_NUMBER.to_string()),
+        // «В базу знаний» пишет файлы, а доска только для чтения ничего не пишет; «Спросить» — только в буфер
+        _ if command == Command::Export && st.store.is_none() => Some(finder::EXPORT_READ_ONLY.to_string()),
+        (_, Err(_)) => Some(NO_API.to_string()),
+        _ => None,
+    }
+}
+
+/// Что сказано, пока команда идёт.
+pub(super) fn started(command: Command) -> &'static str {
+    match command {
+        Command::Ask => "готовлю запрос агенту…",
+        Command::Export => "выгружаю в базу знаний…",
+    }
+}
+
 impl Job {
+    /// Папка и настройки — как в миг нажатия.
+    pub(super) fn of(st: &State, client: Arc<intraservice::Client>, n: i32, url: String) -> Job {
+        Job {
+            client,
+            n,
+            url,
+            dir: st.settings.knowledge_path(&st.data_dir),
+            settings: st.settings.clone(),
+            me: st.me.clone(),
+            options: st.export_options.clone(),
+        }
+    }
+
+    /// В потоке: «кто я» (если узнали), ответ и сбой папки базы — в журнал.
+    pub(super) fn run(&self, command: Command) -> (Option<intraservice::User>, Answer, Option<String>) {
+        match command {
+            Command::Ask => {
+                let (me, answer) = self.ask();
+                (me, answer, None)
+            }
+            Command::Export => {
+                let (me, text, failure) = self.export();
+                (me, Answer::Text(text), failure)
+            }
+        }
+    }
+
     /// «Кто я»: запомненный или запросом; не узнали — причина.
     fn me(&self) -> Result<intraservice::User, String> {
         self.me.clone().map_or_else(|| self.client.get_current_user(), Ok)
@@ -154,56 +200,25 @@ impl App {
         let st = &mut *guard;
         let running = if command == Command::Ask { w.get_asking_base() } else { w.get_exporting_to_base() };
         let Some(t) = st.board.find(&key).filter(|_| !running) else { return };
-        let refusal = match (t.intraservice_id, st.client.clone()) {
-            (None, _) => Some(NO_NUMBER.to_string()),
-            // «В базу знаний» пишет файлы, а доска только для чтения ничего не пишет; «Спросить» — только в буфер
-            (_, _) if command == Command::Export && st.store.is_none() => Some(finder::EXPORT_READ_ONLY.to_string()),
-            (_, Err(_)) => Some(NO_API.to_string()),
-            _ => None,
-        };
+        let refusal = refusal(st, t.intraservice_id, command);
         let (Some(n), Ok(client), None) = (t.intraservice_id, st.client.clone(), &refusal) else {
             st.sync_message = (key, refusal.unwrap_or_default());
             drop(guard);
             return App::show_panel_in(w, &state.borrow(), false);
         };
         let url = if t.url.trim().is_empty() { st.settings.ticket_url(n) } else { t.url.clone() };
-        let job = Job {
-            client,
-            n,
-            url,
-            dir: st.settings.knowledge_path(&st.data_dir), // папка — как в миг нажатия
-            settings: st.settings.clone(),
-            me: st.me.clone(),
-            options: st.export_options.clone(),
-        };
+        let job = Job::of(st, client, n, url);
         let (clipboard, generation) = ((st.clipboard_sequence)(), st.sync.generation);
         match command {
             Command::Ask => w.set_asking_base(true),
             Command::Export => w.set_exporting_to_base(true),
         }
-        st.sync_message = (
-            key.clone(),
-            if command == Command::Ask {
-                "готовлю запрос агенту…"
-            } else {
-                "выгружаю в базу знаний…"
-            }
-            .into(),
-        );
+        st.sync_message = (key.clone(), started(command).into());
         drop(guard);
         App::show_panel_in(w, &state.borrow(), false);
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
-            let (me, answer, failure) = match command {
-                Command::Ask => {
-                    let (me, answer) = job.ask();
-                    (me, answer, None)
-                }
-                Command::Export => {
-                    let (me, text, failure) = job.export();
-                    (me, Answer::Text(text), failure)
-                }
-            };
+            let (me, answer, failure) = job.run(command);
             post(&inbox, &weak, Message::Base(Done { command, key, n, clipboard, generation, me, answer, failure }));
         });
     }

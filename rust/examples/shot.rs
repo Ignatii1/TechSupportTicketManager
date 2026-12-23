@@ -1,9 +1,9 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, palette-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize};
+use slint::{ComponentHandle, LogicalPosition, ModelRc, PhysicalSize, SharedString, VecModel};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -190,6 +190,8 @@ fn main() {
     save(&window, narrow, &out.join("board-narrow.png"));
     window.set_size(size);
 
+    palette_shots(&app, &window, out, size);
+
     // широкое окно (как у пользователя, ~1900 px): панель шире, длинное описание — целиком
     let wide = PhysicalSize::new(1900, 1000);
     window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.0 });
@@ -246,6 +248,74 @@ fn main() {
     std::fs::remove_dir_all(&empty_dir).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     tray_sheet(&out.join("tray.png"));
+}
+
+/// Быстрый поиск поверх доски: карточки, найденное и просмотр (светлый и тёмный), пустая строка, самое маленькое окно. Строки — какими их
+/// собирает palette.rs; карточки — с этой же доски.
+fn palette_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size: PhysicalSize) {
+    use ticketboard::{PaletteData, PaletteRow};
+    let w = &app.window;
+    let panel = w.get_panel_open();
+    w.set_panel_open(false);
+    let normal = PhysicalSize::new(1280 * 2, 720 * 2);
+    window.set_size(normal);
+    w.invoke_open_palette();
+    settle();
+    save(window, normal, &out.join("palette-empty.png"));
+    let row = |kind: i32, number: &str, title: &str, place: &str, tone: i32| PaletteRow {
+        kind,
+        number: number.into(),
+        title: title.into(),
+        place: place.into(),
+        tone,
+        stale: false,
+    };
+    let rows = vec![
+        row(0, "", "На доске · 2", "", 0),
+        row(1, "#702180", "Не печатает принтер в бухгалтерии, 3 этаж", "Входящие", 0),
+        row(1, "#701990", "Заменить картридж — жду номер модели", "Ждёт ответа", 0),
+        row(0, "", "Интрасервис · 1\u{A0}000+", "", 0),
+        row(1, "#702185", "Принтер не печатает на складе", "в базе", 1),
+        row(1, "#702140", "Принтер в бухгалтерии: замятие бумаги", "в базе устарела", 2),
+        row(1, "#701977", "Сетевой принтер не виден после смены IP-адреса", "нет в базе", 0),
+        row(1, "#701934", "Не печатает на МФУ в приёмной", "на доске", 0),
+        row(1, "#701880", "Печать с ПК кассы: пустые листы", "в базе", 1),
+        row(1, "#701812", "Картридж: полосы при печати", "в базе", 1),
+        row(1, "#701790", "Принтер этикеток печатает со сдвигом", "нет в базе", 0),
+        row(3, "", "Все результаты — в окне поиска", "", 0),
+    ];
+    w.set_palette_line("принтер исп: я статус: закрытые".into());
+    w.set_palette_chips(ModelRc::new(VecModel::from(vec![SharedString::from("Исполнитель: я"), "Статус: закрытые".into()])));
+    w.set_palette_rows(ModelRc::new(VecModel::from(rows)));
+    w.set_palette(PaletteData {
+        selected: 4,
+        title: "#702185 Принтер не печатает на складе".into(),
+        meta: "Закрыта · Печать · автор: Петрова А. · исполнители: Иванов И. И. · изменена 06.11.2026".into(),
+        description: "Не печатает с утра, в очереди висят задания.".into(),
+        note_head: "Последний комментарий · Иванов И. И. · 06.11.2026 11:30".into(),
+        note: "Переустановил драйвер, очистил очередь — печатает.".into(),
+        open_label: "Открыть в окне поиска".into(),
+        can_add: true,
+        can_export: true,
+        can_ask: true,
+        can_browse: true,
+        said: "запрос агенту в буфере (2\u{A0}140 знаков) — вставьте в сессию с базой знаний".into(),
+        ..Default::default()
+    });
+    settle();
+    save(window, normal, &out.join("palette-light.png"));
+    w.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
+    settle();
+    save(window, normal, &out.join("palette-dark.png"));
+    w.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Light);
+    let small = PhysicalSize::new(960 * 2, 480 * 2);
+    window.set_size(small);
+    settle();
+    save(window, small, &out.join("palette-small.png"));
+    w.set_palette_open(false);
+    w.set_panel_open(panel);
+    window.set_size(size);
+    settle();
 }
 
 /// Окно поиска: найденное с галочками и просмотр (светлое и тёмное), панель «Условия», «Всё найденное», узкое окно и пустое до

@@ -5,13 +5,16 @@
 //! каждого щелчка картинки равны. Одна проверка на процесс — платформа ставится раз.
 
 mod common;
+#[path = "common/repaint_kit.rs"]
+mod kit;
 #[path = "common/look.rs"]
 mod look;
 
 use common::window::{install, pump_until};
+use kit::{Run, same_everywhere, three_boards};
 use slint::platform::WindowEvent;
-use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
-use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::{LogicalPosition, Model, PhysicalSize};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::time::Duration;
@@ -24,65 +27,6 @@ fn tasks(count: i32) -> common::Reply {
         r#"{{"Tasks":[{}],"Statuses":[{{"Id":28,"Name":"Закрыта"}}],"Paginator":{{"Count":{count},"Page":1,"PageCount":1}}}}"#,
         rows.join(",")
     ))
-}
-
-type Screen = Vec<PremultipliedRgbaColor>;
-
-/// Одно приложение: окно (поиска или доски) и его буфер(ы) — два, если буферы меняются по очереди. Тип отрисовки — на каждый кадр, как
-/// у Slint на Windows (`i-slint-backend-winit` `renderer/sw.rs`: по возрасту буфера): новый буфер — с нуля, прежний — на
-/// месте (`mode`).
-struct Run {
-    app: App,
-    search: Rc<MinimalSoftwareWindow>,
-    mode: RepaintBufferType,
-    screens: Vec<Screen>,
-    fresh: Vec<bool>,
-    frame: usize,
-}
-
-impl Run {
-    fn draw(&mut self, size: PhysicalSize) -> &Screen {
-        let (width, n) = (size.width as usize, self.screens.len());
-        if self.screens[0].len() != width * size.height as usize {
-            // окно стало другого размера — буферы новые (возраст 0)
-            self.screens = vec![vec![PremultipliedRgbaColor::default(); width * size.height as usize]; n];
-            self.fresh = vec![true; n];
-        }
-        let i = self.frame % n;
-        let (screen, fresh, mode) = (&mut self.screens[i], &mut self.fresh[i], self.mode);
-        self.search.draw_if_needed(|r| {
-            r.set_repaint_buffer_type(if *fresh { RepaintBufferType::NewBuffer } else { mode });
-            r.render(screen, width);
-            *fresh = false;
-        });
-        self.frame += 1;
-        &self.screens[i]
-    }
-}
-
-/// Сколько ступеней цвета (из 255) не считаем разницей: скруглённый угол, который разрезала граница перерисовки, Slint сглаживает
-/// чуть иначе (до 7 ступеней на 8 точек у кнопок готовых поисков, 1.2.0) — глазом не видно. Забытая линия и старая заливка
-/// строки — это от двадцати.
-const SAME: u8 = 8;
-
-fn other(x: &PremultipliedRgbaColor, y: &PremultipliedRgbaColor) -> bool {
-    [(x.red, y.red), (x.green, y.green), (x.blue, y.blue), (x.alpha, y.alpha)].iter().any(|(a, b)| a.abs_diff(*b) > SAME)
-}
-
-fn differ(a: &Screen, b: &Screen) -> usize {
-    a.iter().zip(b).filter(|(x, y)| other(x, y)).count()
-}
-
-/// Где картинки разошлись: (x0, y0, x1, y1) в пикселях окна — в сообщении проверки (на CI картинок не посмотреть).
-fn where_differ(a: &Screen, b: &Screen, width: usize) -> Option<(usize, usize, usize, usize)> {
-    let mut boxed: Option<(usize, usize, usize, usize)> = None;
-    for (i, (x, y)) in a.iter().zip(b).enumerate() {
-        if other(x, y) {
-            let (px, py) = (i % width, i / width);
-            boxed = Some(boxed.map_or((px, py, px, py), |(x0, y0, x1, y1)| (x0.min(px), y0.min(py), x1.max(px), y1.max(py))));
-        }
-    }
-    boxed
 }
 
 fn open(windows: &common::window::Windows, url: &str, n: usize) -> (App, Rc<MinimalSoftwareWindow>) {
@@ -98,66 +42,9 @@ fn open(windows: &common::window::Windows, url: &str, n: usize) -> (App, Rc<Mini
     (app, search)
 }
 
-/// Нарисованное на месте — то же, что с нуля.
-#[track_caller]
-fn same_everywhere(runs: &mut [Run], size: PhysicalSize, at: &str) {
-    let reference = runs[0].draw(size).clone();
-    for (i, name) in [(1, "на месте"), (2, "два буфера")] {
-        let screen = runs[i].draw(size);
-        assert_eq!(
-            differ(screen, &reference),
-            0,
-            "{at}: {name} нарисовано не то, что с нуля, место {:?} из {}×{}",
-            where_differ(screen, &reference, size.width as usize),
-            size.width,
-            size.height
-        );
-    }
-}
-
-/// Доска: двенадцать карточек в двух колонках (во «Входящих» — девять, колонка прокручивается), одна просрочена.
-fn open_board(windows: &common::window::Windows, n: usize) -> (App, Rc<MinimalSoftwareWindow>) {
-    let dir = std::env::temp_dir().join(format!("tb-rs-repaint-board-{n}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let cards: Vec<String> = (1..=12)
-        .map(|i| {
-            let status = if i <= 9 { "Inbox" } else { "InProgress" };
-            let old = if i == 2 { r#", "StatusChangedAt": "2025-01-01T09:00:00+03:00""# } else { "" };
-            // у десятой — номер, ссылка, длинное описание и двадцать заметок: панель есть куда прокрутить при любом шрифте (у Windows он уже,
-            // и одного описания на это не хватало)
-            let text = "Не печатает с утра, перезагрузка не помогла. ".repeat(12);
-            let notes: Vec<String> =
-                (100..120).map(|n| format!(r#"{{"Id": "00000000-0000-4000-8000-{n:012}", "Text": "звонок {n}"}}"#)).collect();
-            let full = if i == 10 {
-                let notes = notes.join(",");
-                format!(r#", "IntraserviceId": 702180, "Url": "https://hd.example/1", "Description": "{text}", "Notes": [{notes}]"#)
-            } else {
-                String::new()
-            };
-            format!(r#"{{"Id": "00000000-0000-4000-8000-{i:012}", "Title": "Заявка {i}: принтер не печатает", "Status": "{status}"{old}{full}}}"#)
-        })
-        .collect();
-    std::fs::write(dir.join("tickets.json"), format!("[{}]", cards.join(","))).unwrap();
-    let at = windows.borrow().len();
-    let app = App::open(&dir, true).unwrap();
-    app.window.show().unwrap();
-    let window = windows.borrow()[at].clone();
-    (app, window)
-}
-
 /// Мышь по карточкам, выбор и прокрутка колонки колесом на дробных масштабах — как целый кадр.
 fn the_board_is_repainted_where_it_stands(windows: &common::window::Windows) {
-    use RepaintBufferType::*;
-    let mut runs: Vec<Run> = [NewBuffer, ReusedBuffer, SwappedBuffers]
-        .into_iter()
-        .enumerate()
-        .map(|(n, mode)| {
-            let (app, search) = open_board(windows, n);
-            let count = if mode == SwappedBuffers { 2 } else { 1 };
-            Run { app, search, mode, screens: vec![Vec::new(); count], fresh: vec![true; count], frame: 0 }
-        })
-        .collect();
+    let mut runs = three_boards(windows);
     for scale in [1.1f32, 1.25, 1.5, 1.75] {
         let size = PhysicalSize::new((1100.0 * scale) as u32, (720.0 * scale) as u32);
         for r in &mut runs {
@@ -261,7 +148,7 @@ fn picked_rows_are_repainted_where_they_stand(windows: &common::window::Windows,
         .map(|(n, mode)| {
             let (app, search) = open(windows, &url, n);
             let count = if mode == SwappedBuffers { 2 } else { 1 };
-            Run { app, search, mode, screens: vec![Vec::new(); count], fresh: vec![true; count], frame: 0 }
+            Run { app, search, mode, screens: vec![Vec::new(); count], fresh: vec![true; count], frame: 0, shown: 0 }
         })
         .collect();
 

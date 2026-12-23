@@ -34,6 +34,7 @@ struct WeakApp {
     inbox: Arc<Mutex<Vec<Message>>>,
     save_timer: Rc<Timer>,
     lookup_timer: Rc<Timer>,
+    palette_tools: Rc<palette::Tools>,
 }
 
 impl WeakApp {
@@ -48,6 +49,7 @@ impl WeakApp {
             inbox: self.inbox.clone(),
             save_timer: self.save_timer.clone(),
             lookup_timer: self.lookup_timer.clone(),
+            palette_tools: self.palette_tools.clone(),
         })
     }
 }
@@ -294,6 +296,7 @@ impl App {
             inbox: self.inbox.clone(),
             save_timer: self.save_timer.clone(),
             lookup_timer: self.lookup_timer.clone(),
+            palette_tools: self.palette_tools.clone(),
         }
     }
 

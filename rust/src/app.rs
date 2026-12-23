@@ -23,6 +23,7 @@ mod autosync;
 mod conversations;
 mod dialog;
 mod finder;
+mod palette;
 mod panel;
 mod refresh;
 pub mod repaint;
@@ -229,6 +230,8 @@ struct State {
     capture: Capture,
     /// Окно поиска: условия до быстрого поиска, найденное, просмотр.
     finder: finder::Finder,
+    /// Быстрый поиск поверх доски (Ctrl+K).
+    palette: palette::Palette,
     /// Запись в буфер обмена («Копировать»): `clipboard::set_text`; проверки окна подменяют её (`use_clipboard`).
     clipboard: Rc<dyn Fn(&str) -> bool>,
     /// Счётчик буфера обмена: `clipboard::sequence`; проверки окна подменяют (`use_clipboard_sequence`).
@@ -382,6 +385,8 @@ pub struct App {
     save_timer: Rc<Timer>,
     /// Пауза тихого чтения: один таймер — каждый выбор начинает её заново.
     lookup_timer: Rc<Timer>,
+    /// Быстрый поиск: ответы его потоков и его паузы.
+    palette_tools: Rc<palette::Tools>,
 }
 
 fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> CardData {
@@ -552,6 +557,7 @@ impl App {
             attachments,
             capture: Capture::default(),
             finder: finder::Finder::default(),
+            palette: palette::Palette::default(),
             clipboard: Rc::new(clipboard::set_text),
             clipboard_sequence: Rc::new(clipboard::sequence),
             me: None,
@@ -597,6 +603,7 @@ impl App {
             inbox: Arc::default(),
             save_timer: Rc::default(),
             lookup_timer: Rc::default(),
+            palette_tools: Rc::default(),
         };
         app.refresh();
         app.show_panel(true);
@@ -604,6 +611,7 @@ impl App {
         app.update_metrics();
         app.wire();
         app.wire_finder();
+        app.wire_palette();
         app.wire_settings();
         Ok(app)
     }
@@ -1403,6 +1411,7 @@ impl App {
             st.attachments.restart();
         }
         w.set_selected_key(key.into());
+        w.set_palette_open(false); // выбрали карточку — её и показать, а не слой поверх неё
         changed
     }
 
@@ -1430,6 +1439,7 @@ impl App {
         if !matches!(scope, Scope::Nothing) {
             App::show_panel_in(w, &state.borrow(), false);
         }
+        w.invoke_palette_refresh(); // карточки быстрого поиска и пометки «на доске»
         // перенесли, оставили, F5 — счётчик закрытых в заголовке заново (`ShowAutoSyncState`)
         App::show_sync_state(w, &state.borrow());
         let (weak, state) = (w.as_weak(), state.clone());

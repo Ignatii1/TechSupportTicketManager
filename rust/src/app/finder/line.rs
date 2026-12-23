@@ -16,8 +16,15 @@ pub(super) fn sorted(q: &TaskQuery, sort: &str) -> TaskQuery {
     TaskQuery { sort: sort.to_string(), ..q.clone() }
 }
 
-fn lists(f: &Finder) -> Lists<'_> {
-    Lists { statuses: f.statuses.as_deref(), services: f.services.as_deref(), types: f.types.as_deref(), filters: f.filters.as_deref() }
+impl Finder {
+    pub(in crate::app) fn lists(&self) -> Lists<'_> {
+        Lists {
+            statuses: self.statuses.as_deref(),
+            services: self.services.as_deref(),
+            types: self.types.as_deref(),
+            filters: self.filters.as_deref(),
+        }
+    }
 }
 
 /// Готовые поиски и за ними свои — в порядке кнопок окна.
@@ -35,7 +42,7 @@ impl App {
         if plain {
             return Ok(form);
         }
-        let typed = conditions::typed(&form.words, &form, &lists(f))?;
+        let typed = conditions::typed(&form.words, &form, &f.lists())?;
         // и пробелы по краям: в поле — ровно то, что ищется, иначе «условия изменены» не сходило бы со списка
         if typed != form {
             apply_form(s, &typed, f);
@@ -47,7 +54,7 @@ impl App {
     pub(super) fn show_line(s: &SearchWindow, st: &State) {
         let f = &st.finder;
         let form = wanted_of(s, f);
-        let chips = conditions::chips(&form, &lists(f));
+        let chips = conditions::chips(&form, &f.lists());
         put(&f.chips, chips.into_iter().map(|c| ChipData { key: c.key.name().into(), text: c.text.into() }).collect());
         let all = all_ready(st);
         let own_from = all.len() - st.settings.search_presets.len();
@@ -63,8 +70,8 @@ impl App {
         s.set_can_save_ready(st.store.is_some() && new);
         s.set_can_forget_ready(st.store.is_some());
         // имя — по тому, что запомнится: условия, что ещё в строке, — условиями
-        let named = conditions::typed(&form.words, &form, &lists(f)).unwrap_or(form);
-        s.set_suggested_name(conditions::suggested_name(&named, &lists(f)).into());
+        let named = conditions::typed(&form.words, &form, &f.lists()).unwrap_or(form);
+        s.set_suggested_name(conditions::suggested_name(&named, &f.lists()).into());
     }
 
     /// × у фишки: условие убрано; список на экране (или ищется) — сразу новый поиск, иначе ждёт «Найти».
@@ -155,7 +162,7 @@ impl App {
 
     /// Условие строки ждёт справочник, который сейчас читается.
     pub(super) fn waits(s: &SearchWindow, f: &Finder) -> bool {
-        f.references_reading && conditions::waits_for_lists(&s.get_words(), &lists(f))
+        f.waits_for(&s.get_words())
     }
 
     pub(super) fn wire_line(&self) {

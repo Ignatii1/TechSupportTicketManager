@@ -82,6 +82,10 @@ impl Platform for Headless {
     fn duration_since_start(&self) -> Duration {
         self.start.elapsed()
     }
+    /// Курсор в поле не мигает: картинки, снятые в разное время, иначе отличались бы на него (`repaint_palette.rs`).
+    fn cursor_flash_cycle(&self) -> Duration {
+        Duration::ZERO
+    }
     fn new_event_loop_proxy(&self) -> Option<Box<dyn EventLoopProxy>> {
         Some(Box::new(Queue(self.jobs.clone())))
     }

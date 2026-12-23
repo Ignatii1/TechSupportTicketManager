@@ -269,12 +269,15 @@ impl App {
 
     /// Открыть ссылку карточки, если она веб-адрес. Состояние отпущено до вызова оболочки.
     pub(super) fn open_card_url(state: &Rc<RefCell<State>>, key: &str) {
-        let (url, opener) = {
-            let st = state.borrow();
-            (st.board.find(key).filter(|t| is_web(&t.url)).map(|t| t.url.trim().to_string()), st.opener.clone())
-        };
-        if let Some(url) = url {
-            opener(&url);
+        let url = state.borrow().board.find(key).map(|t| t.url.clone());
+        App::open_web(state, &url.unwrap_or_default());
+    }
+
+    /// Открыть ссылку, если она веб-адрес.
+    pub(super) fn open_web(state: &Rc<RefCell<State>>, url: &str) {
+        let opener = state.borrow().opener.clone();
+        if is_web(url) {
+            opener(url.trim());
         }
     }
 

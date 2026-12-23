@@ -1,0 +1,914 @@
+//! Быстрый поиск поверх доски (Ctrl+K, 1.4.0; `ui/palette.slint`): строка → карточки доски сразу и заявки Интрасервиса после паузы,
+//! просмотр выбранной и действия над ней. Решения — `docs/HISTORY.md` 2026-12-23. Правила строки — `conditions.rs`, запрос и чтение
+//! заявки — те же, что у окна поиска (`finder::{Query, TextJob}`), база знаний — что у панели (`ask::Job`).
+
+use super::ask::{Command, Job};
+use super::finder::{ADD_READ_ONLY, Found as FinderAnswer, Looked, Page, Query, TextJob, next};
+use super::*;
+use crate::conditions;
+use crate::export::ask::{Place, places_in_base};
+use crate::intraservice::query::DEFAULT_SORT;
+use crate::search::{self, Results, SearchFilter};
+use crate::{PaletteData, PaletteRow, SearchWindow};
+
+/// Пауза после последней буквы: сервер спрашивается один раз на слово, а не на каждую букву.
+const PAUSE: Duration = Duration::from_millis(400);
+/// Столько карточек доски показано: под ними — найденное на сервере, оно не должно уехать за край.
+const BOARD_ROWS: usize = 6;
+/// На сколько строк двигают PageUp и PageDown.
+const PAGE: usize = 8;
+
+/// Виды строк (`PaletteRow.kind`).
+const HEAD: i32 = 0;
+const TICKET: i32 = 1;
+const NOTE: i32 = 2;
+const ALL: i32 = 3;
+
+/// Что за строкой списка; выбор помнит её саму, а не место: список меняется под ним.
+#[derive(Clone, Debug, PartialEq)]
+enum Pick {
+    /// Карточка доски — ключом.
+    Card(String),
+    /// Найденная на сервере — номером.
+    Ticket(i32),
+    /// «Все результаты — в окне поиска».
+    All,
+}
+
+/// Что с сервером.
+#[derive(Default)]
+enum Server {
+    /// Спрашивать нечего: строка пуста, коротка или её номер уже на доске.
+    #[default]
+    Idle,
+    /// Ждём паузу, справочник или ответ.
+    Waiting,
+    Done,
+    /// Условие не понято, нет API или ответ — ошибка.
+    Failed(String),
+}
+
+#[derive(Default)]
+pub(super) struct Palette {
+    /// Своя пауза у проверок окна (`App::use_palette_pause`).
+    pub(super) pause: Option<Duration>,
+    line: String,
+    /// Подошедшие карточки доски — ключами, все; показаны первые `BOARD_ROWS`.
+    board: Vec<String>,
+    server: Server,
+    /// Строка сменилась — у ответа на прежнюю другой номер.
+    generation: u64,
+    /// Пауза ещё идёт (а не ответ): Enter спросит, не дожидаясь.
+    paused: bool,
+    /// Условие строки ждёт справочник.
+    wants_lists: bool,
+    /// Enter раньше ответа на номер: придёт — открыть.
+    open_on_arrival: bool,
+    results: Results,
+    notes: Vec<String>,
+    chips: Rc<VecModel<SharedString>>,
+    bases: HashMap<i32, Place>,
+    base_generation: u64,
+    rows: Rc<VecModel<PaletteRow>>,
+    /// Что за каждой строкой `rows`; None — заголовок и пояснение.
+    picks: Vec<Option<Pick>>,
+    selected: Option<Pick>,
+    /// Выбор сдвинул человек: ответ сервера его не трогает.
+    moved: bool,
+    /// Чей просмотр: выбор сменился — он о другой.
+    shown: Option<Pick>,
+    page: Option<Result<Page, String>>,
+    reading: bool,
+    page_generation: u64,
+    said: String,
+    /// Идёт «В базу знаний» или «Спросить базу знаний».
+    working: bool,
+}
+
+/// Ответ потока.
+pub(super) enum Answer {
+    Looked {
+        generation: u64,
+        filter: Box<SearchFilter>,
+        looked: Looked,
+    },
+    Bases {
+        generation: u64,
+        places: HashMap<i32, Place>,
+    },
+    Page {
+        generation: u64,
+        id: i32,
+        changed: Option<intraservice::Date>,
+        me: Option<intraservice::User>,
+        page: Box<Result<Page, String>>,
+    },
+    Base {
+        command: Command,
+        n: i32,
+        clipboard: u32,
+        account: u64,
+        me: Option<intraservice::User>,
+        answer: ask::Answer,
+        failure: Option<String>,
+    },
+}
+
+/// Ответы потоков и паузы — живут с приложением.
+#[derive(Default)]
+pub(super) struct Tools {
+    answers: Arc<Mutex<Vec<Answer>>>,
+    search: Timer,
+    read: Timer,
+}
+
+/// Всё, что нужно быстрому поиску вокруг: окна, состояние, очереди. Обработчики окна держат свою копию; таймеры — только слабую ссылку
+/// на окно и зовут его обработчик.
+#[derive(Clone)]
+pub(super) struct Desk {
+    window: slint::Weak<MainWindow>,
+    finder: slint::Weak<SearchWindow>,
+    state: Rc<RefCell<State>>,
+    inbox: Arc<Mutex<Vec<Message>>>,
+    finder_inbox: Arc<Mutex<Vec<FinderAnswer>>>,
+    save_timer: Rc<Timer>,
+    tools: Rc<Tools>,
+}
+
+impl Palette {
+    /// Карточки под строку и что с сервером — заново. true — его надо спросить.
+    fn read_line(&mut self, st: &Around) -> bool {
+        let id = conditions::number_of(&self.line, st.parser);
+        self.find_cards(st);
+        let on_board = id.is_some_and(|id| st.on_board.contains(&id));
+        let words = conditions::words(&self.line).join(" ").encode_utf16().count();
+        let conditions = conditions::typed(&self.line, &SearchFilter { words: String::new(), ..Default::default() }, &st.lists)
+            .map_or(true, |f| SearchFilter { words: String::new(), ..f } != SearchFilter::default());
+        !on_board && (id.is_some() || words >= search::MIN_WORDS || conditions)
+    }
+
+    fn find_cards(&mut self, st: &Around) {
+        let id = conditions::number_of(&self.line, st.parser);
+        self.board = st.board.mentioning(&conditions::words(&self.line), id).iter().map(|t| t.id.clone()).collect();
+    }
+
+    /// Найденного на сервере больше нет.
+    fn forget_found(&mut self) {
+        next(&mut self.generation);
+        next(&mut self.base_generation);
+        self.server = Server::Idle;
+        self.paused = false;
+        self.wants_lists = false;
+        self.open_on_arrival = false;
+        self.results = Results::default();
+        self.notes.clear();
+        self.bases.clear();
+        put(&self.chips, Vec::new());
+    }
+
+    fn fail(&mut self, why: String) {
+        self.forget_found();
+        self.server = Server::Failed(why);
+    }
+
+    /// Список: группа «На доске», за ней «Интрасервис»; выбор — по нему.
+    fn arrange(&mut self, st: &Around) {
+        let mut rows: Vec<(PaletteRow, Option<Pick>)> = Vec::new();
+        let line = |kind, title: String| (PaletteRow { kind, title: title.into(), ..Default::default() }, None);
+        let cards: Vec<&Ticket> = self.board.iter().filter_map(|key| st.board.find(key)).collect();
+        if !cards.is_empty() {
+            rows.push(line(HEAD, format!("На доске · {}", search::thousands(cards.len() as i32))));
+        }
+        let shown = &cards[..cards.len().min(BOARD_ROWS)];
+        rows.extend(shown.iter().map(|t| {
+            let row = PaletteRow {
+                kind: TICKET,
+                number: if t.intraservice_id.is_some() { t.number().into() } else { SharedString::new() },
+                title: if t.title.trim().is_empty() { "без названия".into() } else { t.title.as_str().into() },
+                place: t.status.title().into(),
+                ..Default::default()
+            };
+            (row, Some(Pick::Card(t.id.clone())))
+        }));
+        if cards.len() > shown.len() {
+            rows.push(line(NOTE, format!("ещё {} — уточните слова", cards.len() - shown.len())));
+        }
+        let above: HashSet<i32> = shown.iter().filter_map(|t| t.intraservice_id).collect();
+        let stale = matches!(self.server, Server::Waiting);
+        let found: Vec<_> = self
+            .results
+            .rows
+            .iter()
+            .filter(|f| !above.contains(&f.id))
+            .map(|f| {
+                let (place, tone) = self.place_of(f.id, st.on_board);
+                let row = PaletteRow {
+                    kind: TICKET,
+                    number: format!("#{}", f.id).into(),
+                    title: f.name.as_str().into(),
+                    place: place.into(),
+                    tone,
+                    stale,
+                };
+                (row, Some(Pick::Ticket(f.id)))
+            })
+            .collect();
+        match &self.server {
+            Server::Idle if cards.is_empty() && !self.line.trim().is_empty() => {
+                rows.push(line(
+                    NOTE,
+                    format!("На доске нет; в Интрасервисе ищу от {} букв", ["", "одной", "двух", "трёх"][search::MIN_WORDS]),
+                ));
+            }
+            Server::Idle => {}
+            Server::Waiting => {
+                rows.push(line(HEAD, "Интрасервис · ищу…".into()));
+                rows.extend(found);
+            }
+            Server::Failed(why) => {
+                rows.push(line(HEAD, "Интрасервис".into()));
+                rows.push(line(NOTE, why.clone()));
+            }
+            Server::Done => {
+                rows.push(line(HEAD, format!("Интрасервис · {}", search::found_num(self.results.total))));
+                rows.extend(self.notes.iter().map(|n| line(NOTE, n.clone())));
+                if self.results.rows.is_empty() {
+                    rows.push(line(NOTE, "Ничего не найдено".into()));
+                } else {
+                    if found.is_empty() {
+                        rows.push(line(NOTE, "Все найденные — выше, на доске".into()));
+                    }
+                    rows.extend(found);
+                    rows.push((
+                        PaletteRow {
+                            kind: ALL, title: "Все результаты — в окне поиска".into(), ..Default::default()
+                        },
+                        Some(Pick::All),
+                    ));
+                }
+            }
+        }
+        let (rows, picks) = rows.into_iter().unzip();
+        put(&self.rows, rows);
+        self.picks = picks;
+        self.choose(st.board);
+    }
+
+    /// Где найденная заявка: на доске или что с ней в базе знаний (ещё не известно — пусто).
+    fn place_of(&self, id: i32, on_board: &HashSet<i32>) -> (&'static str, i32) {
+        if on_board.contains(&id) {
+            return ("на доске", 0);
+        }
+        match self.bases.get(&id) {
+            Some(Place::Present) => ("в базе", 1),
+            Some(Place::Stale) => ("в базе устарела", 2),
+            Some(Place::Missing) => ("нет в базе", 0),
+            Some(Place::Unknown) | None => ("", 0),
+        }
+    }
+
+    /// Выбор: сдвинутый человеком остаётся на своей заявке — и когда та перешла из найденных в карточки доски (Ctrl+B), просмотр тогда
+    /// тот же; иначе — первая строка. Найденное по прежней строке само не выбирается: Enter открыл бы не то, что набрано.
+    fn choose(&mut self, board: &Board) {
+        let number = |p: &Pick| match p {
+            Pick::Card(key) => board.find(key).and_then(|t| t.intraservice_id),
+            Pick::Ticket(id) => Some(*id),
+            Pick::All => None,
+        };
+        if let Some(old) = self.selected.as_ref().filter(|_| self.moved) {
+            let same = |p: &&Pick| *p == old || number(p).is_some() && number(p) == number(old);
+            if let Some(now) = self.picks.iter().flatten().find(same).cloned() {
+                if self.shown.as_ref() == Some(old) {
+                    self.shown = Some(now.clone());
+                }
+                self.selected = Some(now);
+                return;
+            }
+        }
+        self.moved = false;
+        let old = matches!(self.server, Server::Waiting);
+        self.selected = self.picks.iter().flatten().find(|p| !old || matches!(p, Pick::Card(_))).cloned();
+    }
+
+    /// Стрелки: на `by` строк, через заголовки и пояснения; у края — остаться. Ничего не выбрано — первая.
+    fn walk(&mut self, by: isize) {
+        let picks: Vec<&Pick> = self.picks.iter().flatten().collect();
+        let Some(last) = picks.len().checked_sub(1) else { return };
+        let to = match picks.iter().position(|p| Some(*p) == self.selected.as_ref()) {
+            Some(i) => i.saturating_add_signed(by).min(last),
+            None => 0,
+        };
+        self.selected = Some(picks[to].clone());
+        self.moved = true;
+    }
+
+    fn found(&self, id: i32) -> Option<&intraservice::Found> {
+        self.results.rows.iter().find(|f| f.id == id)
+    }
+}
+
+/// Что палитре нужно знать о доске и окне поиска — взято рядом с ней, чтобы править её саму.
+struct Around<'a> {
+    board: &'a Board,
+    on_board: &'a HashSet<i32>,
+    parser: &'a LinkParser,
+    lists: conditions::Lists<'a>,
+}
+
+/// Палитру — с тем, что вокруг неё.
+fn with<T>(st: &mut State, act: impl FnOnce(&mut Palette, &Around) -> T) -> T {
+    let on_board = st.board.numbers();
+    let State { palette, board, finder, parser, .. } = st;
+    act(palette, &Around { board, on_board: &on_board, parser, lists: finder.lists() })
+}
+
+/// Заявка выбранной строки: номер (нет — у карточки без номера) и ссылка.
+fn ticket_of(st: &State) -> Option<(Option<i32>, String)> {
+    match st.palette.selected.as_ref()? {
+        Pick::All => None,
+        Pick::Ticket(id) => Some((Some(*id), st.settings.ticket_url(*id))),
+        Pick::Card(key) => st.board.find(key).map(|t| {
+            let own = !t.url.trim().is_empty();
+            (t.intraservice_id, if own { t.url.clone() } else { t.intraservice_id.map_or(String::new(), |n| st.settings.ticket_url(n)) })
+        }),
+    }
+}
+
+impl Desk {
+    /// Ctrl+K: открыть (под вопросом — нет) или закрыть. Строка и найденное — с прошлого раза; доска за это время могла измениться.
+    fn toggle(&self) {
+        let Some(w) = self.window.upgrade() else { return };
+        if w.get_palette_open() {
+            return w.set_palette_open(false);
+        }
+        if w.get_dialog_open() {
+            return;
+        }
+        w.set_palette_open(true);
+        if let Some(s) = self.finder.upgrade() {
+            App::read_references(&s, &self.state, &self.finder_inbox);
+        }
+        // ответа в прошлый раз не было (ошибка, нет API) или он забыт (сменили сервер) — спросить; был — список с прошлого раза и есть
+        let line = {
+            let p = &self.state.borrow().palette;
+            matches!(p.server, Server::Idle | Server::Failed(_)).then(|| p.line.clone())
+        };
+        match line {
+            Some(line) => self.edited(&line),
+            None => self.refresh(),
+        }
+    }
+
+    /// Доска, база знаний или справочники сменились (или слой только что открыт): карточки и пометки — заново. Закрытому — не нужно.
+    fn refresh(&self) {
+        let Some(w) = self.window.upgrade().filter(|w| w.get_palette_open()) else { return };
+        let again = {
+            let mut st = self.state.borrow_mut();
+            with(&mut st, |p, around| {
+                p.find_cards(around);
+                p.arrange(around);
+            });
+            // условие ждало справочник, и тот пришёл (или не загрузился — поиск об этом и скажет)
+            st.palette.wants_lists && !st.finder.waits_for(&st.palette.line)
+        };
+        if again {
+            return self.search();
+        }
+        self.read_bases();
+        self.preview();
+        self.show(&w);
+    }
+
+    /// Набрали: карточки — сразу, сервер — через паузу.
+    fn edited(&self, text: &str) {
+        let Some(w) = self.window.upgrade() else { return };
+        let ask = {
+            let mut st = self.state.borrow_mut();
+            st.palette.line = text.to_string();
+            st.palette.said.clear();
+            st.palette.moved = false;
+            let ask = with(&mut st, |p, around| {
+                let ask = p.read_line(around);
+                if ask {
+                    // найденное по прежней строке пока видно, но бледно; ответ на неё уже не нужен
+                    next(&mut p.generation);
+                    p.server = Server::Waiting;
+                    p.paused = true;
+                    p.wants_lists = false;
+                    p.open_on_arrival = false;
+                } else {
+                    p.forget_found();
+                }
+                p.arrange(around);
+                ask
+            });
+            ask.then(|| st.palette.pause.unwrap_or(PAUSE))
+        };
+        self.tools.search.stop();
+        if let Some(pause) = ask {
+            let weak = self.window.clone();
+            self.tools.search.start(TimerMode::SingleShot, pause, move || {
+                if let Some(w) = weak.upgrade() {
+                    w.invoke_palette_search();
+                }
+            });
+        }
+        self.preview();
+        self.show(&w);
+    }
+
+    /// Пауза прошла (или Enter её не ждёт): условия строки — запросом, в потоке.
+    fn search(&self) {
+        let Some(w) = self.window.upgrade() else { return };
+        self.tools.search.stop();
+        let ready = {
+            let mut guard = self.state.borrow_mut();
+            let st = &mut *guard;
+            st.palette.paused = false;
+            let line = st.palette.line.clone();
+            let number = conditions::number_of(&line, &st.parser);
+            st.palette.wants_lists = number.is_none() && st.finder.waits_for(&line);
+            let typed = match number {
+                Some(_) => Ok(SearchFilter::default()),
+                None => conditions::typed(&line, &SearchFilter::default(), &st.finder.lists()),
+            };
+            match (st.palette.wants_lists, typed, st.client.clone()) {
+                (true, ..) => None,
+                (_, Err(why), _) | (_, _, Err(why)) => {
+                    st.palette.fail(why);
+                    None
+                }
+                (_, Ok(filter), Ok(client)) => {
+                    let chips = conditions::chips(&filter, &st.finder.lists()).into_iter().map(|c| c.text.into()).collect();
+                    put(&st.palette.chips, chips);
+                    next(&mut st.palette.generation);
+                    st.palette.server = Server::Waiting;
+                    Some((Query::of(st, client, filter.clone(), number, DEFAULT_SORT), filter, st.palette.generation))
+                }
+            }
+        };
+        with(&mut self.state.borrow_mut(), |p, around| p.arrange(around));
+        self.preview();
+        self.show(&w);
+        let Some((query, filter, generation)) = ready else { return };
+        self.spawn(move || Answer::Looked { generation, filter: Box::new(filter), looked: query.run() });
+    }
+
+    /// В поток; ответ — в очередь и разбудить окно.
+    fn spawn(&self, work: impl FnOnce() -> Answer + Send + 'static) {
+        let (weak, answers) = (self.window.clone(), self.tools.answers.clone());
+        std::thread::spawn(move || {
+            let answer = work();
+            answers.lock().unwrap_or_else(|e| e.into_inner()).push(answer);
+            let _ = weak.upgrade_in_event_loop(|w| w.invoke_palette_deliver());
+        });
+    }
+
+    fn deliver(&self) {
+        let answers = std::mem::take(&mut *self.tools.answers.lock().unwrap_or_else(|e| e.into_inner()));
+        for answer in answers {
+            self.receive(answer);
+        }
+    }
+
+    fn receive(&self, answer: Answer) {
+        let Some(w) = self.window.upgrade() else { return };
+        match answer {
+            Answer::Looked { generation, filter, looked } => {
+                if self.state.borrow().palette.generation != generation {
+                    return;
+                }
+                let arrived = self.take_found(&filter, looked);
+                self.read_bases();
+                if arrived {
+                    return self.open();
+                }
+            }
+            Answer::Bases { generation, places } => {
+                let mut st = self.state.borrow_mut();
+                if st.palette.base_generation != generation {
+                    return;
+                }
+                st.palette.bases = places;
+                with(&mut st, |p, around| p.arrange(around));
+            }
+            Answer::Page { generation, id, changed, me, page } => {
+                let mut st = self.state.borrow_mut();
+                if st.palette.page_generation != generation {
+                    return;
+                }
+                st.finder.me = st.finder.me.take().or(me);
+                if let (Ok(page), Some(changed)) = (&*page, changed) {
+                    st.finder.cache(id, changed, page.clone());
+                }
+                st.palette.reading = false;
+                st.palette.page = Some(*page);
+            }
+            Answer::Base { command, n, clipboard, account, me, answer, failure } => {
+                let text = {
+                    let mut st = self.state.borrow_mut();
+                    if let Some(error) = &failure {
+                        log(&st, &format!("«В базу знаний» #{n}: {error}"));
+                    }
+                    // настройки сохранили, пока шёл запрос, — «кто я» мог быть с прежнего сервера
+                    if st.me.is_none() && st.sync.generation == account {
+                        st.me = me;
+                    }
+                    answer
+                };
+                let said = match text {
+                    ask::Answer::Text(text) => text,
+                    ask::Answer::Request(text) => ask::put_request(&self.state, clipboard, &text),
+                };
+                {
+                    let mut st = self.state.borrow_mut();
+                    // выбрали уже другую — сказать, о какой это
+                    let same = ticket_of(&st).is_some_and(|(id, _)| id == Some(n));
+                    st.palette.said = if same { said } else { format!("#{n}: {said}") };
+                    st.palette.working = false;
+                }
+                if command == Command::Export {
+                    App::base_changed(&self.state); // пометки здесь и колонка окна поиска
+                }
+            }
+        }
+        self.preview();
+        self.show(&w);
+    }
+
+    /// Ответ на строку — в список. true — это номер, который просили открыть, не дожидаясь.
+    fn take_found(&self, filter: &SearchFilter, looked: Looked) -> bool {
+        let mut st = self.state.borrow_mut();
+        let nested = st.finder.children_note(filter);
+        with(&mut st, |p, around| {
+            let open = std::mem::take(&mut p.open_on_arrival) && matches!(looked, Looked::Number(_));
+            p.results = Results::default();
+            p.bases.clear();
+            p.notes.clear();
+            match looked {
+                Looked::Number(row) => {
+                    p.results.rows.push(*row);
+                    p.results.total = 1;
+                    p.server = Server::Done;
+                }
+                Looked::Page { resolved: Err(why), .. } | Looked::Page { page: Some(Err(why)), .. } => p.fail(why),
+                Looked::Page { resolved: Ok(r), page: Some(Ok(page)), .. } => {
+                    p.results.add_page(page, &r.query);
+                    p.notes = r.notes;
+                    p.notes.extend(nested);
+                    p.notes.extend(Some(p.results.warning.clone()).filter(|w| !w.is_empty()));
+                    p.server = Server::Done;
+                }
+                // условия поняты — страницу спрашивали всегда
+                Looked::Page { resolved: Ok(_), page: None, .. } => p.fail(String::new()),
+            }
+            p.arrange(around);
+            open
+        })
+    }
+
+    /// Что из найденного в базе знаний: файлы ищутся в её папке, в потоке (она может быть и на сетевом диске).
+    fn read_bases(&self) {
+        let (generation, rows, dir) = {
+            let mut st = self.state.borrow_mut();
+            if st.palette.results.rows.is_empty() {
+                return;
+            }
+            next(&mut st.palette.base_generation);
+            (st.palette.base_generation, st.palette.results.rows.clone(), st.settings.knowledge_path(&st.data_dir))
+        };
+        self.spawn(move || {
+            let places = places_in_base(&dir, &rows);
+            Answer::Bases { generation, places: rows.iter().map(|r| r.id).zip(places).collect() }
+        });
+    }
+
+    /// Просмотр — о выбранной: та же — ничего; из памяти — сразу; иначе — читать после паузы, пока стрелки идут мимо.
+    fn preview(&self) {
+        let pause = {
+            let mut guard = self.state.borrow_mut();
+            let st = &mut *guard;
+            if st.palette.selected == st.palette.shown {
+                return;
+            }
+            let p = &mut st.palette;
+            p.shown = p.selected.clone();
+            next(&mut p.page_generation);
+            (p.page, p.reading) = (None, false);
+            if !p.working {
+                p.said.clear();
+            }
+            let cached = match &st.palette.shown {
+                Some(Pick::Ticket(id)) => st.palette.found(*id).and_then(|row| st.finder.cached(row)),
+                _ => None,
+            };
+            let has_number = ticket_of(st).is_some_and(|(id, _)| id.is_some());
+            st.palette.reading = cached.is_none() && has_number && st.client.is_ok();
+            st.palette.page = cached.map(Ok);
+            st.palette.reading.then(|| st.finder.preview_pause())
+        };
+        self.tools.read.stop();
+        if let Some(pause) = pause {
+            let weak = self.window.clone();
+            self.tools.read.start(TimerMode::SingleShot, pause, move || {
+                if let Some(w) = weak.upgrade() {
+                    w.invoke_palette_read();
+                }
+            });
+        }
+    }
+
+    /// Пауза просмотра прошла: карточка и переписка — в потоке.
+    fn read(&self) {
+        let (job, id, changed, generation) = {
+            let st = self.state.borrow();
+            let Ok(client) = st.client.clone() else { return };
+            let row = match &st.palette.shown {
+                Some(Pick::Ticket(id)) => st.palette.found(*id).cloned(),
+                _ => None,
+            };
+            let (id, changed) = match (&row, ticket_of(&st)) {
+                (Some(row), _) => (row.id, row.changed),
+                (None, Some((Some(id), _))) => (id, None),
+                _ => return,
+            };
+            let job = row.map_or_else(|| TextJob::of_number(&st, client.clone(), id), |row| TextJob::of(&st, client.clone(), row));
+            (job, id, changed, st.palette.page_generation)
+        };
+        self.spawn(move || {
+            let (me, page) = job.run();
+            Answer::Page { generation, id, changed, me, page: Box::new(page) }
+        });
+    }
+
+    fn key(&self, key: &str) {
+        let Some(w) = self.window.upgrade() else { return };
+        match key {
+            "open" => return self.open(),
+            "add" => self.add(&w),
+            "export" => self.base(Command::Export),
+            "ask" => self.base(Command::Ask),
+            "browse" => self.browse(),
+            "tab" => {
+                let line = {
+                    let st = self.state.borrow();
+                    conditions::complete(&st.palette.line, &st.finder.lists())
+                };
+                if let Some(line) = line {
+                    w.set_palette_line(line.as_str().into());
+                    return self.edited(&line);
+                }
+            }
+            _ => {
+                let by = match key {
+                    "up" => -1,
+                    "down" => 1,
+                    "page-up" => -(PAGE as isize),
+                    "page-down" => PAGE as isize,
+                    _ => return,
+                };
+                self.state.borrow_mut().palette.walk(by);
+            }
+        }
+        self.preview();
+        self.show(&w);
+    }
+
+    /// Щелчок по строке: показать её.
+    fn pick(&self, index: i32) {
+        let Some(w) = self.window.upgrade() else { return };
+        {
+            let mut st = self.state.borrow_mut();
+            let Some(pick) = usize::try_from(index).ok().and_then(|i| st.palette.picks.get(i).cloned().flatten()) else { return };
+            st.palette.selected = Some(pick);
+            st.palette.moved = true;
+        }
+        self.preview();
+        self.show(&w);
+    }
+
+    /// Enter: карточка — на доске, чужая — в окне поиска; выбирать нечего — спросить сервер сразу, а номер и открыть, как придёт.
+    fn open(&self) {
+        let Some(w) = self.window.upgrade() else { return };
+        let (selected, key, line) = {
+            let st = self.state.borrow();
+            let selected = st.palette.selected.clone();
+            let key = match &selected {
+                Some(Pick::Card(key)) => Some(key.clone()),
+                Some(Pick::Ticket(id)) => st.board.all().find(|t| t.intraservice_id == Some(*id)).map(|t| t.id.clone()),
+                _ => None,
+            };
+            (selected, key, st.palette.line.clone())
+        };
+        let words = match (selected, key) {
+            (_, Some(key)) => {
+                w.set_palette_open(false);
+                w.invoke_select(key.as_str().into());
+                return w.set_reveal(true);
+            }
+            (Some(Pick::Ticket(id)), _) => id.to_string(),
+            (Some(Pick::All), _) => line,
+            _ => return self.hurry(),
+        };
+        w.set_palette_open(false);
+        if let Some(s) = self.finder.upgrade() {
+            App::show_search_in(&s, &self.state, &self.finder_inbox, Some(&words));
+        }
+    }
+
+    /// Enter раньше ответа.
+    fn hurry(&self) {
+        let ask = {
+            let mut st = self.state.borrow_mut();
+            let number = conditions::number_of(&st.palette.line, &st.parser).is_some();
+            let waiting = matches!(st.palette.server, Server::Waiting);
+            st.palette.open_on_arrival = number && waiting;
+            // не вышло в прошлый раз — ещё раз
+            waiting && st.palette.paused || matches!(st.palette.server, Server::Failed(_))
+        };
+        if ask {
+            self.search();
+        }
+    }
+
+    /// Ctrl+B: наверх «Входящих»; слой остаётся — рядом могут быть ещё.
+    fn add(&self, w: &MainWindow) {
+        let key = {
+            let mut guard = self.state.borrow_mut();
+            let st = &mut *guard;
+            let row = match &st.palette.selected {
+                Some(Pick::Ticket(id)) if !st.board.numbers().contains(id) => st.palette.found(*id).cloned(),
+                Some(Pick::Ticket(_) | Pick::Card(_)) => {
+                    st.palette.said = "Уже на доске".into();
+                    return;
+                }
+                _ => return,
+            };
+            if st.store.is_none() {
+                st.palette.said = ADD_READ_ONLY.into();
+                return;
+            }
+            let Some(row) = row else { return };
+            st.palette.said = "На доске, во «Входящих»".into();
+            st.palette.moved = true; // карточка может встать в группу «На доске» — выбор остаётся на этой заявке
+            App::put_on_board(st, &row)
+        };
+        App::changed_all(w, &self.state, &self.save_timer, Scope::Board, std::slice::from_ref(&key));
+        App::sync_new(w, &self.state, &self.inbox, &[key]);
+    }
+
+    /// Ctrl+E и Ctrl+Enter — то же, что кнопки панели; вторая, пока идёт первая, не начинается.
+    fn base(&self, command: Command) {
+        let (job, n, clipboard, account) = {
+            let mut guard = self.state.borrow_mut();
+            let st = &mut *guard;
+            let Some((id, url)) = ticket_of(st).filter(|_| !st.palette.working) else { return };
+            if let Some(why) = ask::refusal(st, id, command) {
+                st.palette.said = why;
+                return;
+            }
+            let (Some(n), Ok(client)) = (id, st.client.clone()) else { return };
+            st.palette.said = ask::started(command).into();
+            st.palette.working = true;
+            (Job::of(st, client, n, url), n, (st.clipboard_sequence)(), st.sync.generation)
+        };
+        self.spawn(move || {
+            let (me, answer, failure) = job.run(command);
+            Answer::Base { command, n, clipboard, account, me, answer, failure }
+        });
+    }
+
+    fn browse(&self) {
+        let ticket = ticket_of(&self.state.borrow());
+        match ticket {
+            Some((_, url)) if panel::is_web(&url) => App::open_web(&self.state, &url),
+            Some(_) => self.state.borrow_mut().palette.said = "у заявки нет ссылки".into(),
+            None => {}
+        }
+    }
+
+    /// Другой сервер или учётная запись: найденное и прочитанное — о прежних; открытый слой спрашивает новый.
+    pub(super) fn forget(&self) {
+        {
+            let mut st = self.state.borrow_mut();
+            next(&mut st.palette.page_generation);
+            st.palette.shown = None;
+            st.palette.forget_found();
+        }
+        let Some(w) = self.window.upgrade() else { return };
+        let line = self.state.borrow().palette.line.clone();
+        if w.get_palette_open() {
+            if let Some(s) = self.finder.upgrade() {
+                App::read_references(&s, &self.state, &self.finder_inbox);
+            }
+            self.edited(&line);
+        }
+    }
+
+    /// Выбранная строка и просмотр — в окно.
+    fn show(&self, w: &MainWindow) {
+        let st = self.state.borrow();
+        let p = &st.palette;
+        let index = p.picks.iter().position(|x| x.is_some() && *x == p.selected);
+        let mut data = PaletteData { selected: index.map_or(-1, |i| i as i32), said: p.said.as_str().into(), ..Default::default() };
+        let on_board = match &p.selected {
+            Some(Pick::Card(_)) => true,
+            Some(Pick::Ticket(id)) => st.board.numbers().contains(id),
+            _ => false,
+        };
+        match &p.selected {
+            Some(Pick::Card(key)) => {
+                if let Some(t) = st.board.find(key) {
+                    let title = if t.title.trim().is_empty() { "без названия" } else { t.title.as_str() };
+                    data.title = if t.intraservice_id.is_some() { format!("{} {title}", t.number()) } else { title.to_string() }.into();
+                    let status = t.external_status.clone().unwrap_or_default();
+                    let meta = [t.status.title().to_string(), t.context(), status.trim().to_string()];
+                    data.meta = meta.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ").into();
+                    data.description = t.description.trim().into();
+                    if let Some(n) = t.notes.first().filter(|_| t.intraservice_id.is_none()) {
+                        data.note_head = format!("Последняя заметка · {}", panel::shown(&n.created_at)).into();
+                        data.note = n.text.as_str().into();
+                    }
+                }
+            }
+            Some(Pick::Ticket(id)) => {
+                if let Some(f) = p.found(*id) {
+                    data.title = format!("#{} {}", f.id, f.name).into();
+                    data.meta = search::about(f).into();
+                    data.description = f.description.as_deref().or(f.cut_description.as_deref()).unwrap_or_default().trim().into();
+                }
+            }
+            Some(Pick::All) => {
+                data.title = "Все результаты".into();
+                data.description = "Откроется окно «Поиск заявок» с этой же строкой: весь список, галочки и выгрузка в базу знаний.".into();
+            }
+            None => {}
+        }
+        match &p.page {
+            Some(Ok(page)) => {
+                data.description = page.description.as_str().into();
+                if let Some((c, text)) = page.comments.iter().find_map(|c| Some((c, c.text.as_ref()?))) {
+                    let when = c.date.map_or("—".to_string(), |d| d.format("%d.%m.%Y %H:%M").to_string());
+                    data.note_head = format!("Последний комментарий · {} · {when}", c.author).into();
+                    data.note = text.trim().into();
+                }
+            }
+            Some(Err(e)) => data.failed = format!("Не удалось прочитать заявку:\n{e}").into(),
+            None => data.busy = p.reading,
+        }
+        let ticket = ticket_of(&st);
+        let numbered = ticket.as_ref().is_some_and(|(id, _)| id.is_some());
+        data.open_label = match &p.selected {
+            Some(_) if on_board => "Открыть на доске",
+            Some(_) => "Открыть в окне поиска",
+            None => "",
+        }
+        .into();
+        let writable = st.store.is_some();
+        data.can_add = matches!(p.selected, Some(Pick::Ticket(_))) && !on_board && writable;
+        data.can_export = numbered && writable && !p.working;
+        data.can_ask = numbered && !p.working;
+        data.can_browse = ticket.is_some_and(|(_, url)| panel::is_web(&url));
+        w.set_palette(data);
+    }
+}
+
+impl App {
+    pub(super) fn desk(&self) -> Desk {
+        Desk {
+            window: self.window.as_weak(),
+            finder: self.finder.as_weak(),
+            state: self.state.clone(),
+            inbox: self.inbox.clone(),
+            finder_inbox: self.finder_inbox.clone(),
+            save_timer: self.save_timer.clone(),
+            tools: self.palette_tools.clone(),
+        }
+    }
+
+    pub(super) fn wire_palette(&self) {
+        let w = &self.window;
+        {
+            let st = self.state.borrow();
+            w.set_palette_rows(ModelRc::from(st.palette.rows.clone()));
+            w.set_palette_chips(ModelRc::from(st.palette.chips.clone()));
+        }
+        w.set_palette(PaletteData { selected: -1, ..Default::default() });
+        let desk = self.desk();
+        w.on_open_palette(move || desk.toggle());
+        let desk = self.desk();
+        w.on_palette_edited(move |text| desk.edited(&text));
+        let desk = self.desk();
+        w.on_palette_key(move |key| desk.key(&key));
+        let desk = self.desk();
+        w.on_palette_pick(move |i| desk.pick(i));
+        let desk = self.desk();
+        w.on_palette_search(move || desk.search());
+        let desk = self.desk();
+        w.on_palette_read(move || desk.read());
+        let desk = self.desk();
+        w.on_palette_refresh(move || desk.refresh());
+        let desk = self.desk();
+        w.on_palette_deliver(move || desk.deliver());
+    }
+}
