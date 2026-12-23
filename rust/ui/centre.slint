@@ -144,10 +144,10 @@ component Box inherits Rectangle {
     border-color: Theme.card-stroke;
     background: Theme.layer;
     VerticalLayout {
-        // рамка — на своём месте: содержимое её не закрывает
-        padding: 1px;
+        // рамка — на своём месте: содержимое её не закрывает; высоты — целые пиксели экрана: список под шапкой обрезается по целому
+        padding: Math.ceil(1px / 1phx) * 1phx;
         HorizontalLayout {
-            height: 40px;
+            height: Math.round(40px / 1phx) * 1phx;
             padding-left: 16px;
             padding-right: 12px;
             Text {
@@ -216,11 +216,10 @@ export component CentreWindow inherits Window {
     property <int> current: -1;
     // высота строки — целые пиксели экрана: линии между строками не мажутся
     property <length> row-height: Math.round(36px / 1phx) * 1phx;
-    // справа от левой полосы; журналу — треть, таблице — остальное
-    property <length> room: root.width - 220px - 2 * 20px;
-    property <length> journal-width: Math.round(max(230px, root.room * 0.34) / 1phx) * 1phx;
     // узкое окно: колонку доски и так видно на доске
-    property <bool> narrow: root.width < 1000px;
+    // (не связью: от неё зависела бы раскладка, а от раскладки — ширина)
+    property <bool> narrow;
+    changed width => { root.narrow = root.width < 1000px; }
     function go(to: int) {
         root.current = max(0, min(root.rows.length - 1, to));
         // выбранная — на виду
@@ -366,14 +365,22 @@ export component CentreWindow inherits Window {
                     }
                 }
 
-                HorizontalLayout {
+                // места — не раскладкой: доли от ширины окна были бы для неё кольцом
+                body := Rectangle {
+                    // журналу — треть, таблице — остальное; границы — на целых пикселях экрана
+                    property <length> journal-width: Math.round(max(230px, self.width * 0.34) / 1phx) * 1phx;
+                    property <length> top: Math.round(self.absolute-position.y / 1phx) * 1phx - self.absolute-position.y;
+                    property <length> tall: Math.floor((self.height - self.top) / 1phx) * 1phx;
                     vertical-stretch: 1;
-                    spacing: 12px;
+                    min-height: 140px;
                     Box {
                         title: "Открытые в работе";
-                        width: root.room - root.journal-width - 12px;
+                        x: 0px;
+                        width: parent.width - body.journal-width - 12px;
+                        y: body.top;
+                        height: body.tall;
                         HorizontalLayout {
-                            height: 24px;
+                            height: Math.round(24px / 1phx) * 1phx;
                             padding-left: 16px;
                             padding-right: 12px;
                             spacing: 8px;
@@ -415,72 +422,85 @@ export component CentreWindow inherits Window {
                             list := ScrollView {
                                 content-width: self.visible-width;
                                 content-height: root.rows.length * root.row-height;
-                                for line[i] in root.rows: Rectangle {
-                                    y: i * root.row-height;
-                                    width: list.visible-width;
-                                    height: root.row-height;
-                                    background: i == root.current && list-keys.has-focus ? Theme.accent-tint : touch.has-hover ? Theme.subtle-fill : transparent;
-                                    accessible-role: list-item;
-                                    accessible-label: line.number + " " + line.title;
-                                    accessible-item-selectable: true;
-                                    accessible-item-selected: i == root.current;
-                                    accessible-action-default => { root.open-ticket(line.id); }
-                                    touch := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => {
-                                            root.current = i;
-                                            root.open-ticket(line.id);
-                                        }
-                                    }
-
-                                    HorizontalLayout {
-                                        padding-left: 16px;
-                                        padding-right: 12px;
-                                        spacing: 8px;
-                                        Text {
-                                            text: line.number;
-                                            width: 64px;
-                                            font-size: 13px;
-                                            color: Theme.accent;
-                                            vertical-alignment: center;
-                                            overflow: elide;
+                                // строки — с целого пикселя экрана, как бы ни стоял список и куда бы ни прокрутили: край строки посреди пикселя
+                                // перерисовка на месте оставляла бы старым (как в search.slint; tests/repaint_centre.rs)
+                                Rectangle {
+                                    property <length> at: list.absolute-position.y + list.content-y;
+                                    y: Math.round(self.at / 1phx) * 1phx - self.at;
+                                    height: root.rows.length * root.row-height;
+                                    for line[i] in root.rows: Rectangle {
+                                        y: i * root.row-height;
+                                        width: list.visible-width;
+                                        height: root.row-height;
+                                        accessible-role: list-item;
+                                        accessible-label: line.number + " " + line.title;
+                                        accessible-item-selectable: true;
+                                        accessible-item-selected: i == root.current;
+                                        accessible-action-default => { root.open-ticket(line.id); }
+                                        // заливка — не до самого низа строки: соседняя, перерисовываясь, стирает и пиксель на границе
+                                        Rectangle {
+                                            y: 0px;
+                                            height: parent.height - Math.ceil(1px / 1phx) * 1phx;
+                                            background: i == root.current && list-keys.has-focus ? Theme.accent-tint : touch.has-hover ? Theme.subtle-fill : transparent;
                                         }
 
-                                        Text {
-                                            text: line.title;
-                                            horizontal-stretch: 1;
-                                            preferred-width: 0px;
-                                            font-size: 13px;
-                                            color: Theme.text-primary;
-                                            vertical-alignment: center;
-                                            overflow: elide;
+                                        touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.current = i;
+                                                root.open-ticket(line.id);
+                                            }
                                         }
 
-                                        if !root.narrow: Text {
-                                            text: line.column;
-                                            width: 84px;
-                                            font-size: 12px;
-                                            color: Theme.text-secondary;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                        }
+                                        HorizontalLayout {
+                                            padding-left: 16px;
+                                            padding-right: 12px;
+                                            spacing: 8px;
+                                            Text {
+                                                text: line.number;
+                                                width: 64px;
+                                                font-size: 13px;
+                                                color: Theme.accent;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
 
-                                        Text {
-                                            text: line.base == 1 ? "● свежая" : line.base == 2 ? "◐ устарела" : line.base == 3 ? "— нет" : line.base == 4 ? "? не проверить" : "—";
-                                            width: 88px;
-                                            font-size: 12px;
-                                            color: line.base == 1 ? Theme.success-fg : line.base == 2 || line.base == 3 ? Theme.caution-fg : Theme.text-tertiary;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                        }
+                                            Text {
+                                                text: line.title;
+                                                horizontal-stretch: 1;
+                                                preferred-width: 0px;
+                                                font-size: 13px;
+                                                color: Theme.text-primary;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
 
-                                        Text {
-                                            text: line.sent == 1 ? "✓" : line.sent == 2 ? "ждёт" : "—";
-                                            width: 48px;
-                                            font-size: 12px;
-                                            color: line.sent == 1 ? Theme.success-fg : line.sent == 2 ? Theme.text-secondary : Theme.text-tertiary;
-                                            vertical-alignment: center;
-                                            overflow: elide;
+                                            if !root.narrow: Text {
+                                                text: line.column;
+                                                width: 84px;
+                                                font-size: 12px;
+                                                color: Theme.text-secondary;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+
+                                            Text {
+                                                text: line.base == 1 ? "● свежая" : line.base == 2 ? "◐ устарела" : line.base == 3 ? "— нет" : line.base == 4 ? "? не проверить" : "—";
+                                                width: 88px;
+                                                font-size: 12px;
+                                                color: line.base == 1 ? Theme.success-fg : line.base == 2 || line.base == 3 ? Theme.caution-fg : Theme.text-tertiary;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+
+                                            Text {
+                                                text: line.sent == 1 ? "✓" : line.sent == 2 ? "ждёт" : "—";
+                                                width: 48px;
+                                                font-size: 12px;
+                                                color: line.sent == 1 ? Theme.success-fg : line.sent == 2 ? Theme.text-secondary : Theme.text-tertiary;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
                                         }
                                     }
                                 }
@@ -496,34 +516,35 @@ export component CentreWindow inherits Window {
 
                     Box {
                         title: "Журнал";
-                        width: root.journal-width;
+                        x: parent.width - self.width;
+                        width: body.journal-width;
+                        y: body.top;
+                        height: body.tall;
                         Rectangle {
                             vertical-stretch: 1;
                             log := ScrollView {
                                 content-width: self.visible-width;
                                 VerticalLayout {
-                                    width: log.visible-width;
                                     padding-left: 16px;
                                     padding-right: 16px;
                                     padding-bottom: 12px;
                                     spacing: 6px;
                                     alignment: start;
                                     for line in root.journal: HorizontalLayout {
+                                        // с датой — шире
+                                        property <length> time-width: line.time.character-count > 5 ? 76px : 40px;
                                         spacing: 8px;
                                         Text {
                                             text: line.time;
-                                            // с датой — шире
-                                            width: line.time.character-count > 5 ? 76px : 40px;
+                                            width: time-width;
                                             font-size: 12px;
                                             color: Theme.text-tertiary;
                                         }
 
                                         Text {
                                             text: line.text;
-                                            horizontal-stretch: 1;
-                                            // путь к файлу — длиннее строки: режется по знакам, а не раздвигает её
-                                            min-width: 0px;
-                                            preferred-width: 0px;
+                                            // ширина — числом: по ней считается высота строк, а путь к файлу, что длиннее, режется по знакам
+                                            width: log.visible-width - 2 * 16px - time-width - 8px;
                                             font-size: 12px;
                                             color: line.tone == 1 ? Theme.text-primary : Tones.of(line.tone);
                                             wrap: word-wrap;

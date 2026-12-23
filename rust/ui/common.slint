@@ -70,17 +70,20 @@ export component Badge inherits Rectangle {
     }
 }
 
-// линия между частями: сама — на целых пикселях экрана и в целом пикселе от соседей, иначе на дробном масштабе её стирала бы (или
-// сдвигала) их перерисовка (docs/map/rust.md → «Repaint in place»)
+// линия между частями: сама становится на целый пиксель экрана, где бы ни стояла (в раскладке место бывает дробным), и в целом пикселе от
+// соседей — иначе на дробном масштабе её стирала бы (или сдвигала) их перерисовка (docs/map/rust.md → «Repaint in place»)
 export component Divider inherits Rectangle {
     in property <bool> upright;
     property <length> gap: Math.ceil(1px / 1phx) * 1phx;
     property <length> thick: max(1phx, Math.round(1px / 1phx) * 1phx);
     // толщина вместе с просветами — её ставит тот, кто кладёт линию
     out property <length> room: root.thick + 2 * root.gap;
+    pure function whole(at: length) -> length {
+        Math.round(at / 1phx) * 1phx
+    }
     Rectangle {
-        x: root.upright ? root.gap : 0px;
-        y: root.upright ? 0px : root.gap;
+        x: root.upright ? root.whole(root.absolute-position.x + root.gap) - root.absolute-position.x : 0px;
+        y: root.upright ? 0px : root.whole(root.absolute-position.y + root.gap) - root.absolute-position.y;
         width: root.upright ? root.thick : parent.width;
         height: root.upright ? parent.height : root.thick;
         background: Theme.divider;

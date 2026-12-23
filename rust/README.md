@@ -7,7 +7,7 @@
 cd rust
 cargo test                         # все проверки (~5 с после сборки); окно — программной отрисовкой, без экрана
 cargo clippy --all-targets         # и под Windows: --target x86_64-pc-windows-gnu (DPAPI, реестр, память, клавиша)
-cargo run --example shot -- <папка>  # снимки: board-*.png (light, dark, wide, tall, narrow), palette-*.png, drag.png, capture.png, search*.png
+cargo run --example shot -- <папка>  # снимки: board-*.png (light, dark, wide, tall, narrow), palette-*.png, centre-*.png, drag.png, capture.png, search*.png
 cargo build --release              # exe: target/release/TicketBoard(.exe)
 ```
 
@@ -89,6 +89,9 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   `tests/capture.rs`, `tests/finder_rows.rs`, `tests/finder_copy.rs`.
 - С 1.0.1: значок exe — `ui/app.ico` (тот же, что у C#); `src/winres.rs` делает из него `.res`, как `rc.exe`, `build.rs`
   отдаёт его компоновщику MSVC. Проверка — `tests/winres.rs` (golden `tests/golden/app.res` от `llvm-rc`).
+- С 1.5.0: окно «База знаний» — правила `src/centre.rs`, окно `src/app/centre.rs` и `ui/centre.slint`; состояние git без записи — `Git::state`,
+  итог захода числами — `autoexport::Report`, объём папки — `export::files::volume`. Проверки — `tests/centre*.rs`, `tests/repaint_centre.rs`,
+  `tests/git_sync.rs`.
 - С 1.4.0: быстрый поиск поверх доски (Ctrl+K) — `src/app/palette.rs`, `ui/palette.slint`; запрос и чтение заявки — общие с окном поиска
   (`finder::{Query, TextJob}`), база знаний — с панелью (`ask::Job`), `Tab` и слова строки — `src/conditions.rs`. Проверки —
   `tests/palette.rs`, `tests/palette_actions.rs`, `tests/repaint_palette.rs` (общее с `repaint.rs` — `tests/common/repaint_kit.rs`).

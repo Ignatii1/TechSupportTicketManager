@@ -314,6 +314,27 @@ A layer in the board's window (as the question is), not a window. Decisions: `do
 - Checks: `tests/palette.rs` (opening, list, selection), `tests/palette_actions.rs` (actions, preview, sizes), `tests/conditions.rs` and
   `tests/board.rs` (last ones). Pictures: `palette-*.png`.
 
+## 1.5.0: the window «База знаний» (`src/centre.rs`, `src/app/centre.rs`, `ui/centre.slint`)
+
+The fifth window of the app (created last: checks count windows by five). Decisions: `docs/HISTORY.md` 2026-12-23 1.5.0.
+- **Words and numbers are pure rules** (`src/centre.rs`): `lines` (a pass → journal lines), `Journal` (newest first, 200, an empty pass that
+  says the same only moves the time), `tiles`, `rows`, `why_not`, `troubles`, `moment`. The window only paints `Tone`s.
+- **A pass reports what it did**: `AutoExport` fills `Report` (`Part { written, error, skipped, more }` for closed and open, the git
+  outcome, the server rows it checked by) next to the tray line, whose words stay as they were. `written` is what `export_rows` wrote
+  **and** what is now current: a ticket whose attachment doesn't come is rewritten every pass and would be «обновлена» forever.
+- `Message::ExportEnded` — posted by the thread's guard after «busy» is off, also when the pass had nothing to say (and on a panic): the
+  window's buttons come back by it, not by the outcome. «Busy» includes the auto-sync stage before the pass (`export_after`).
+- «Отправить в GitHub сейчас» — `AutoExport::push`: `Git::sync` by the same rules and the same refusals, the switch may be off; shares the
+  «busy» flag with a pass, so the two never meet in one folder. Its outcome corrects only the GitHub part of the tray line (`with_git`).
+- **Reading** (`look_at_base`): a thread walks the folder (`files::volume`), finds the open tickets' files (`files_in_base`) and asks git
+  (`Git::state`: `status`, unsent commits, the last commit on the server — no lock on the index, no network). On opening, after a pass, a
+  push, an export, new settings; never for a hidden window. `generation` drops an answer about a former folder; `Centre::forget` — another
+  account or folder: journal, numbers and rows go.
+- The three switches are the settings themselves: saved, then `apply_settings`, and shown in an open «Настройки» form — its «Сохранить»
+  would bring the old value back.
+- Checks: `tests/centre.rs` (rules), `centre_folder.rs`, `git_sync.rs` (state), `autoexport_{app,open}.rs` (reports, push), `centre_window.rs`,
+  `centre_pass.rs`, `centre_push.rs`, `centre_settings.rs`, `centre_layout.rs`, `repaint_centre.rs`. Pictures: `centre-*.png`.
+
 ## Notes and gotchas
 
 - **Keys under the Russian layout** (0.9.1, `src/keys.rs`, `tests/keys.rs`): Slint matches Ctrl+V/C/X/A/Z/Y by the key's

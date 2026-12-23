@@ -109,6 +109,7 @@ fn the_tray_menu_has_csharps_items_in_csharps_order() {
             "Импорт моих заявок",
             "Обновить статусы\tF5",
             "Поиск заявок и выгрузка…",
+            "База знаний…",
             "---",
             "Запускать вместе с Windows",
             "Открыть папку с данными",
@@ -131,6 +132,7 @@ fn the_tray_items_do_what_their_texts_say() {
             Some(TrayAction::Import),
             Some(TrayAction::Refresh),
             Some(TrayAction::Search),
+            Some(TrayAction::Centre),
             None,
             Some(TrayAction::Autostart),
             Some(TrayAction::DataFolder),
@@ -144,7 +146,7 @@ fn the_tray_items_do_what_their_texts_say() {
 #[test]
 fn everything_is_enabled_when_nothing_is_running() {
     let menu = tray::menu("Ctrl+Alt+Space", false, false, false);
-    assert_eq!(menu.len(), 11, "в меню 11 строк");
+    assert_eq!(menu.len(), 12, "в меню 12 строк");
     assert!(rows(&menu).iter().all(|r| r.1), "ничего не идёт — все пункты доступны: {:?}", rows(&menu));
 }
 
@@ -180,10 +182,10 @@ fn only_the_autostart_item_has_a_check_mark_and_it_follows_the_registry() {
     let off = tray::menu("Ctrl+Alt+Space", false, false, false);
     let on = tray::menu("Ctrl+Alt+Space", false, false, true);
     let marks = |m: &[TrayItem]| m.iter().map(|i| i.checked).collect::<Vec<_>>();
-    let mut want = vec![None; 11];
-    want[6] = Some(false);
+    let mut want = vec![None; 12];
+    want[7] = Some(false);
     assert_eq!(marks(&off), want, "выключен — пункт с пустой галочкой, у остальных галочки нет");
-    want[6] = Some(true);
+    want[7] = Some(true);
     assert_eq!(marks(&on), want, "включён — галочка стоит");
 }
 
@@ -240,7 +242,7 @@ fn dir(tag: &str) -> std::path::PathBuf {
 /// Подпись или галочка пункта по номеру: меню короче — это провал проверки, а не паника индекса.
 #[track_caller]
 fn item(menu: &[TrayItem], n: usize) -> &TrayItem {
-    assert_eq!(menu.len(), 11, "в меню 11 строк (с двумя разделителями): {menu:?}");
+    assert_eq!(menu.len(), 12, "в меню 12 строк (с двумя разделителями): {menu:?}");
     &menu[n]
 }
 
@@ -312,8 +314,8 @@ fn a_refresh_in_progress_greys_only_the_refresh_item(jobs: &Jobs) {
 
 fn the_menu_passes_the_autostart_mark_through(_: &Jobs) {
     let (app, _d) = open("mark", "{}", "[]");
-    assert_eq!(item(&app.tray_menu(true), 6).checked, Some(true));
-    assert_eq!(item(&app.tray_menu(false), 6).checked, Some(false));
+    assert_eq!(item(&app.tray_menu(true), 7).checked, Some(true));
+    assert_eq!(item(&app.tray_menu(false), 7).checked, Some(false));
 }
 
 fn a_broken_settings_file_gives_the_problem_text_for_the_notification(_: &Jobs) {
@@ -477,6 +479,21 @@ fn the_autostart_item_mark_is_bound_two_way_to_the_registry_property() {
     let end = lines[at..].iter().position(|l| l.starts_with("MenuItem") || l.starts_with("MenuSeparator")).map_or(lines.len(), |n| at + n);
     let checked = lines[at..end].iter().find(|l| l.starts_with("checked")).expect("у пункта автозапуска есть checked");
     assert_eq!(*checked, "checked <=> root.autostart;", "галочка пункта привязана двусторонне к свойству");
+}
+
+#[test]
+fn the_knowledge_base_item_follows_the_search_and_is_never_grey() {
+    for (importing, refreshing) in [(false, false), (true, true)] {
+        let menu = tray::menu("Ctrl+Alt+Space", importing, refreshing, false);
+        let at = menu.iter().position(|i| i.action == Some(TrayAction::Search)).expect("пункт поиска есть");
+        let next = &menu[at + 1];
+        assert_eq!((next.action, next.text.as_str()), (Some(TrayAction::Centre), "База знаний…"), "сразу после поиска");
+        assert!(next.enabled && next.checked.is_none(), "«База знаний…» доступна всегда: {next:?}");
+    }
+    // и в нарисованном меню значка
+    let drawn: Vec<String> = slint_tray_menu().into_iter().filter_map(|d| d.0).collect();
+    let at = drawn.iter().position(|t| t == "Поиск заявок и выгрузка…").expect("пункт поиска нарисован");
+    assert_eq!(drawn.get(at + 1).map(String::as_str), Some("База знаний…"), "в board.slint — там же: {drawn:?}");
 }
 
 // ---------- подсказка значка (карточка В1-1; `App.xaml.cs` 206-209) ----------

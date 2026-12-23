@@ -3,7 +3,7 @@
 //! `i-slint-backend-winit` `renderer/sw.rs`) и выводит на экран только эти куски (`present_with_damage`); скрытое окно
 //! Windows картинку теряет, а Slint об этом не знает (обход у Slint 1.18.1 — только для свёртывания: размер 0). Здесь —
 //! то же без экрана: кадр, окно спрятано, показано нашим путём; следующий кадр обязан вывести всё окно, а не ничего.
-//! Три окна: доска (трей, клавиша), быстрое добавление, поиск. Одна проверка на процесс — платформа ставится раз.
+//! Окна: доска (трей, клавиша), быстрое добавление, поиск, «База знаний» (1.5.0). Одна проверка на процесс — платформа ставится раз.
 //!
 //! Второй путь (1.0.2) — окно развернули из панели задач: мимо нашего кода, winit шлёт `Resized` прежнего размера
 //! (свёрнутое — `Resized(0,0)`, `Occluded` на Windows не бывает). Slint на нулевой размер сбрасывает буфер (`occluded`), и
@@ -132,6 +132,10 @@ fn a_window_shown_again_is_drawn_whole() {
 
     // развёрнуто из панели задач: в свёрнутом окне поменялось поле
     let settings = windows.borrow()[3].clone();
+    let centre = windows.borrow()[4].clone();
+    scenario("база знаний", &mut || {
+        whole_after_show_again(centre.clone(), SIZE, &|| app.centre.hide().unwrap(), &|| app.show_centre());
+    });
     scenario("доска: развёрнута из панели задач", &mut || {
         whole_after_restore(&app.window, board.clone(), SIZE, &|| app.window.set_search_text("свёрнуто".into()));
     });
@@ -143,6 +147,9 @@ fn a_window_shown_again_is_drawn_whole() {
     });
     scenario("настройки: развёрнуты из панели задач", &mut || {
         whole_after_restore(&app.settings, settings.clone(), SIZE, &|| app.settings.set_base_url("свёрнуто".into()));
+    });
+    scenario("база знаний: развёрнута из панели задач", &mut || {
+        whole_after_restore(&app.centre, centre.clone(), SIZE, &|| app.centre.set_folder("свёрнуто".into()));
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
