@@ -67,14 +67,12 @@ pub(super) struct Similar {
 impl Similar {
     fn forget(&mut self) {
         self.pause.stop();
-        self.generation += 1;
         self.asked = None;
         self.found = None;
         self.close();
     }
 
     fn close(&mut self) {
-        self.page += 1;
         self.opened = None;
     }
 

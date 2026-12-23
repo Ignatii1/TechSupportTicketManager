@@ -146,21 +146,14 @@ fn another_card_takes_the_former_rows_away_at_once(jobs: &Jobs) {
 
 #[cfg(target_os = "linux")]
 fn a_late_answer_about_the_former_card_is_dropped(jobs: &Jobs) {
-    use common::window::{posted, wait_posted};
     let k = plain("late", &[inbox(1, "alpha bravo"), inbox(2, "charlie delta")], &alpha_and_charlie());
     let gate = Gate::new(&base(&k).join("tickets.csv"));
     k.select(&id(1));
     let reader = asked_for(jobs, &gate, "чтение базы для первой карточки");
     gate.restore(&gate.bytes);
     k.select(&id(2));
-    // программа может читать для второй и не дожидаясь первой, и после неё
-    let early = until(jobs, || rows(&k.app.window) == ["#22 charlie delta"]);
-    let since = posted();
+    // ответ о первой приходит, пока у второй ещё идёт пауза (что он отброшен и позже — «одно чтение за раз»)
     give(reader, &gate.bytes);
-    if early {
-        wait_posted("поздний ответ о первой карточке", since, 1, std::time::Duration::from_secs(5));
-        until(jobs, || true);
-    }
     shows(jobs, &k, &["#22 charlie delta"], "поздний ответ о прежней карточке отброшен");
 }
 
@@ -429,6 +422,21 @@ fn an_export_from_the_search_window_is_asked_about_again(jobs: &Jobs) {
         "выгрузка кончилась — спросили снова: {:?}",
         rows(&e.app.window)
     );
+}
+
+/// Ничего не изменилось — базу больше не читают: ни сами по себе, ни когда панель перерисовали.
+#[cfg(target_os = "linux")]
+fn an_answered_question_is_not_asked_again(jobs: &Jobs) {
+    let k = plain("once", &[inbox(1, "alpha bravo")], &alpha_and_charlie());
+    k.select(&id(1));
+    shows(jobs, &k, &["#11 alpha bravo"], "проверка сама");
+    let gate = Gate::new(&base(&k).join("tickets.csv"));
+    k.app.window.invoke_add_note("заметка".into());
+    k.app.window.invoke_set_priority(2);
+    let since = std::time::Instant::now();
+    until(jobs, || since.elapsed() > 2 * ticketboard::app::PANEL_PAUSE);
+    assert!(gate.reader().is_none(), "вопрос прежний — читать незачем");
+    gate.restore(&gate.bytes);
 }
 
 /// Печатают название — базу не читают на каждую букву.
@@ -901,6 +909,8 @@ fn similar_solved_tickets_in_the_panel() {
         ("раскрытая — не у другой карточки", an_open_row_does_not_come_along_to_another_card),
         #[cfg(target_os = "linux")]
         ("пауза и после правки", a_typed_title_waits_for_the_pause_too),
+        #[cfg(target_os = "linux")]
+        ("спрошено раз", an_answered_question_is_not_asked_again),
         ("раскрытую перечитывают", an_open_row_reads_its_file_again_after_a_new_answer),
         ("короткий ответ", a_short_answer_does_not_hide_a_comment_that_begins_like_it),
         #[cfg(target_os = "linux")]
