@@ -4,6 +4,7 @@
 use super::files::{
     FILES_FOLDER, INDEX_FILE, LFS_FOLDER, MonthOnDisk, NO_DATE_FOLDER, Props, TICKETS_FOLDER, month_entries, ours_props, prop,
 };
+use super::read::unentity;
 use crate::disk::{write_atomic, write_atomic_from_start};
 use crate::intraservice::Date;
 use crate::rules::fold;
@@ -378,7 +379,7 @@ fn read_text(path: &Path) -> io::Result<String> {
     Ok(text)
 }
 
-/// Заявка из таблицы базы — то, по чему ищут похожие. Разметка выгрузки снята (`read::plain`).
+/// Заявка из таблицы базы — то, по чему ищут похожие. Разметка выгрузки снята (`read::unentity`: в свойствах файла другой нет).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Row {
     pub id: i32,
@@ -392,9 +393,43 @@ pub struct Row {
     pub file: String,
 }
 
+/// Значение ячейки без того, что добавила выгрузка: «'» против формул Excel (`push_cell`) и замены в свойствах файла.
+fn value(cell: String) -> String {
+    let bare = cell.strip_prefix('\'').filter(|rest| rest.starts_with(['=', '+', '-', '@', '\t']));
+    unentity(bare.unwrap_or(&cell))
+}
+
 /// Таблица базы строками; None — её нет, она не наша, не прочиталась или испорчена.
-pub fn read(_dir: &Path) -> Option<Vec<Row>> {
-    None
+pub fn read(dir: &Path) -> Option<Vec<Row>> {
+    let path = dir.join(TABLE_FILE);
+    if !ours(&path).ok()? {
+        return None;
+    }
+    let text = read_text(&path).ok()?;
+    let mut records = Records(text.chars().peekable());
+    let header = records.next()?.ok()?;
+    // по именам: в прежней таблице какой-то колонки может не быть — поле пустое
+    let at = ["id", "title", "service", "status", "closed", "resolved", "changed", "closing_comment", "url", "file"]
+        .map(|name| header.iter().position(|h| h == name));
+    let mut rows = Vec::new();
+    for record in records {
+        let mut cells = record.ok()?;
+        let [id, title, service, status, closed, resolved, changed, solution, url, file] =
+            at.map(|i| i.and_then(|i| cells.get_mut(i)).map(mem::take).unwrap_or_default());
+        let Some(id) = id.parse().ok().filter(|id| *id > 0) else { continue };
+        let closed = [closed, resolved, changed].into_iter().find(|d| !d.is_empty()).unwrap_or_default();
+        rows.push(Row {
+            id,
+            title: value(title),
+            service: value(service),
+            status: value(status),
+            closed: value(closed),
+            solution: value(solution),
+            url: value(url),
+            file: value(file),
+        });
+    }
+    Some(rows)
 }
 
 /// Таблица после выгрузки: тронутые месяцы (как записаны), месяцы на диске; «» — записана или писать нечего, иначе почему не

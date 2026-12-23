@@ -1,6 +1,9 @@
 //! Файл заявки из базы — обратно в слова человека: описание и комментарии, разметка снята (`export::escape` наоборот).
 
-use std::path::Path;
+use super::{SOURCE_NAME, containers, letter};
+use std::fs::File;
+use std::io::Read;
+use std::path::{Component, Path};
 
 /// Запись переписки из файла заявки.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -14,22 +17,123 @@ pub struct Comment {
     pub text: String,
 }
 
+/// Файл больше этого — не файл заявки: читать незачем.
+const LIMIT: u64 = 4 * 1024 * 1024;
+
 /// Текст файла заявки по пути от корня базы; путь вон из базы, нет файла, не прочитать — None.
-pub fn text(_dir: &Path, _file: &str) -> Option<String> {
-    None
+pub fn text(dir: &Path, file: &str) -> Option<String> {
+    // путь берётся из таблицы, а она приезжает по git: только вниз от корня и только .md
+    let path = Path::new(file);
+    if !file.ends_with(".md") || !path.components().all(|c| matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    File::open(dir.join(path)).ok()?.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > LIMIT {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    Some(text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_string())
+}
+
+/// Без замен, что прячут html и команды плагинов (`inert`): только они есть и в свойствах файла, а значит и в таблице.
+pub(super) fn unentity(text: &str) -> String {
+    text.replace("&lt;", "<").replace("%&#37;", "%%").replace("&#36;=", "$=")
+}
+
+/// Без «\» перед «#слово» и без замен `inert`.
+fn inline(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let tag = c == '\\' && chars.peek() == Some(&'#') && chars.clone().nth(1).is_some_and(letter);
+        if !tag {
+            out.push(c);
+        }
+    }
+    unentity(&out)
+}
+
+/// Без «\», что `escape` ставит по началу строки: перед «#», оградой кода и чертой «---».
+fn unstarted(line: &str) -> String {
+    let body = line.trim_start();
+    if let Some(rest) = body.strip_prefix('\\')
+        && rest.starts_with('#')
+        && !rest[1..].starts_with(letter)
+    {
+        return format!("{}{rest}", &line[..line.len() - body.len()]);
+    }
+    let inner = &body[containers(body)..];
+    if inner.starts_with("\\```") || inner.starts_with("\\~~~") {
+        return format!("{}{}", &line[..line.len() - inner.len()], &inner[1..]);
+    }
+    match line.strip_prefix('\\') {
+        Some(rest) if matches!(rest.trim(), "---" | "***" | "___") => rest.to_string(),
+        _ => line.to_string(),
+    }
 }
 
 /// Без разметки, что добавила выгрузка.
 pub fn plain(text: &str) -> String {
-    text.to_string()
+    let lines: Vec<String> = text.split('\n').map(|l| inline(&unstarted(l))).collect();
+    lines.join("\n")
+}
+
+/// Строки раздела «## name» — только у нашего файла заявки (`source` в свойствах). Свой «## » в тексте заявки экранирован.
+fn section<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
+    let mut lines = text.lines();
+    let source = format!("source: {SOURCE_NAME}");
+    let mut ours = false;
+    if lines.next() != Some("---") {
+        return Vec::new();
+    }
+    for line in lines.by_ref().take_while(|l| *l != "---") {
+        ours |= line == source;
+    }
+    if !ours {
+        return Vec::new();
+    }
+    let heading = format!("## {name}");
+    lines.skip_while(|l| *l != heading).skip(1).take_while(|l| !l.starts_with("## ")).collect()
 }
 
 /// Раздел «Описание»; описания нет — пусто.
-pub fn description(_text: &str) -> String {
-    String::new()
+pub fn description(text: &str) -> String {
+    let body = section(text, "Описание").join("\n");
+    match body.trim() {
+        "_Описания нет._" => String::new(),
+        body => plain(body),
+    }
+}
+
+/// Запись по заголовку («когда — кто (внутренний) · статус «…»») и строкам под ним.
+fn comment(head: &str, body: &[&str]) -> Comment {
+    let (when, mut author) = head.split_once(" — ").unwrap_or((head, ""));
+    let mut status = "";
+    if let Some((before, after)) = author.rsplit_once(" · статус «")
+        && let Some(name) = after.strip_suffix('»')
+    {
+        (author, status) = (before, name);
+    }
+    let internal = author.strip_suffix(" (внутренний)");
+    Comment {
+        when: when.to_string(),
+        author: inline(internal.unwrap_or(author)),
+        internal: internal.is_some(),
+        status: inline(status),
+        text: plain(body.join("\n").trim()),
+    }
 }
 
 /// Раздел «Переписка» по порядку файла.
-pub fn comments(_text: &str) -> Vec<Comment> {
-    Vec::new()
+pub fn comments(text: &str) -> Vec<Comment> {
+    let mut records: Vec<(&str, Vec<&str>)> = Vec::new();
+    for line in section(text, "Переписка") {
+        if let Some(head) = line.strip_prefix("### ") {
+            records.push((head, Vec::new()));
+        } else if let Some((_, body)) = records.last_mut() {
+            body.push(line);
+        }
+    }
+    records.iter().map(|(head, body)| comment(head, body)).collect()
 }
