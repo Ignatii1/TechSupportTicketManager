@@ -556,29 +556,79 @@ fn fields(table: &'static str, count: usize) -> Vec<Vec<&'static str>> {
         .collect()
 }
 
-#[test]
-fn on_the_sample_base_every_question_gets_its_topic_first_and_a_stray_one_gets_nothing() {
+/// Слова, что есть в описании чего угодно.
+const CHATTER: &str = "кабинет телефон компьютер сообщение окно работа вопрос отдел сегодня вчера утром коллеги проблема ошибка появляется \
+                       нужно срочно можно посмотреть ответ программа экран кнопка сотрудник документ система включить выбрать открыть снова сделать";
+
+/// Описание с двенадцатью такими словами, у каждой заявки своими.
+fn chatty(description: &str, n: usize) -> String {
+    let words: Vec<&str> = CHATTER.split_whitespace().collect();
+    (0..12).fold(description.to_string(), |text, j| format!("{text} {}", words[(n * 7 + j * 5) % words.len()]))
+}
+
+/// Ответы на вопросы образца: (тема вопроса, что спросили, темы и названия показанных). `chat` — описания с болтовнёй.
+fn sample(chat: bool) -> Vec<(&'static str, &'static str, Vec<(&'static str, String)>)> {
     let solved = fields(include_str!("similar/solved.tsv"), 5);
     let asked = fields(include_str!("similar/asked.tsv"), 4);
+    assert!(asked.len() >= 40 && solved.len() >= 90, "образец прочитан не весь: {} и {}", asked.len(), solved.len());
+    let said = |text: &str, n: usize| if chat { chatty(text, n) } else { text.to_string() };
     let (mut rows, mut files, mut topics) = (Vec::new(), HashMap::new(), HashMap::new());
     for (n, s) in solved.iter().enumerate() {
         let id = 1000 + n as i32;
         let closed = format!("2026-{:02}-{:02}T10:00:00+03:00", 1 + n / 28, 1 + n % 28);
         let row = Row { solution: s[4].into(), closed, ..of_service(ticket(id, s[1]), s[2]) };
-        files.insert(row.file.clone(), file_text(id, s[1], s[3]));
+        files.insert(row.file.clone(), file_text(id, s[1], &said(s[3], n)));
         topics.insert(id, s[0]);
         rows.push(row);
     }
-    let mut wrong = Vec::new();
-    for q in &asked {
-        let question = Question { service: q[2].into(), ..described(q[1], q[3]) };
+    let answer = |(n, q): (usize, &Vec<&'static str>)| {
+        // у вопросов слова свои: сдвиг на 9 — не то же, что у заявки с тем же номером
+        let question = Question { service: q[2].into(), ..described(q[1], &said(q[3], n + 9)) };
         let got = similar(&question, &rows, &closed_names(), &|f| files.get(f).cloned());
-        let shown: Vec<String> = got.iter().map(|s| format!("{} «{}»", topics[&s.id], s.title)).collect();
-        let right = if q[0] == "-" { got.is_empty() } else { got.first().is_some_and(|s| topics[&s.id] == q[0]) };
-        if !right {
-            wrong.push(format!("{} «{}»: {}", q[0], q[1], if shown.is_empty() { "пусто".to_string() } else { shown.join("; ") }));
-        }
-    }
-    assert!(asked.len() >= 40 && rows.len() >= 90, "образец прочитан не весь: {} и {}", asked.len(), rows.len());
-    assert!(wrong.is_empty(), "неверных ответов: {} из {}\n{}", wrong.len(), asked.len(), wrong.join("\n"));
+        (q[0], q[1], got.iter().map(|s| (topics[&s.id], s.title.clone())).collect())
+    };
+    asked.iter().enumerate().map(answer).collect()
+}
+
+/// У каких вопросов первая — не своей темы.
+fn led_astray(answers: &[(&str, &str, Vec<(&str, String)>)]) -> Vec<String> {
+    let wrong = answers.iter().filter(|(topic, _, got)| *topic != "-" && got.first().is_none_or(|(t, _)| t != topic));
+    wrong.map(|(topic, asked, got)| format!("{topic} «{asked}»: {got:?}")).collect()
+}
+
+/// Что показано на вопросы ни о чём.
+fn stray(answers: &[(&str, &str, Vec<(&str, String)>)]) -> Vec<String> {
+    let lines = answers.iter().filter(|a| a.0 == "-").flat_map(|(_, asked, got)| got.iter().map(move |g| format!("«{asked}»: {g:?}")));
+    lines.collect()
+}
+
+#[test]
+fn on_the_sample_base_every_question_gets_its_topic_first_and_a_stray_one_gets_nothing() {
+    let answers = sample(false);
+    assert_eq!(led_astray(&answers), Vec::<String>::new());
+    assert_eq!(stray(&answers), Vec::<String>::new());
+}
+
+/// Слово, что есть в описании каждой второй заявки, а в названиях не встречается, — не редкое: общие «кабинет» и «сообщение» не делают
+/// заявки похожими.
+#[test]
+fn words_common_to_all_descriptions_do_not_make_tickets_alike() {
+    let answers = sample(true);
+    // замер до кода (docs/HISTORY.md, 1.6.0): с болтовнёй верных первых 36–38 из 38; без поправки на частые слова — хуже
+    let astray = led_astray(&answers);
+    assert!(astray.len() <= 2, "первая не своей темы у {}: {astray:#?}", astray.len());
+    let stray = stray(&answers);
+    assert!(stray.len() <= 3, "на вопросы ни о чём показано {}: {stray:#?}", stray.len());
+}
+
+/// Насколько часто слово в описаниях, видно по тридцати заявкам вразброс — не по лучшим: те похожи на вопрос, и слова по делу
+/// выглядели бы частыми. Описание вопроса пусто — читать их незачем.
+#[test]
+fn thirty_files_spread_over_the_base_tell_how_common_a_word_of_the_description_is() {
+    let rows: Vec<Row> = (0..300).map(|n| ticket(1 + n, &format!("other{n}"))).chain([ticket(900, "alpha")]).collect();
+    assert_eq!(read_files(&rows, &ask("alpha")), files_of([&rows[300]]));
+    let read = read_files(&rows, &described("alpha", "bravo"));
+    assert_eq!(read.len(), 31, "похожая и тридцать вразброс, каждая — раз");
+    let numbers: Vec<i32> = rows.iter().filter(|r| read.contains(&r.file) && r.id < 900).map(|r| r.id).collect();
+    assert!(numbers.windows(2).all(|w| (8..=12).contains(&(w[1] - w[0]))), "по всей базе ровно: {numbers:?}");
 }

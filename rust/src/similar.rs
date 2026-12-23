@@ -5,6 +5,7 @@ use crate::export::table::{self, Row};
 use crate::rules::{ClosedNames, fold};
 use crate::words::words;
 use chrono::{DateTime, FixedOffset};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
@@ -43,6 +44,8 @@ const DESCRIPTION: f64 = 0.35;
 const DESCRIPTION_WORDS: usize = 60;
 /// У скольких лучших по таблице читается файл.
 const READ: usize = 60;
+/// По скольким заявкам вразброс видно, насколько часто слово в описаниях.
+const SPREAD: usize = 30;
 const SHOWN: usize = 5;
 
 /// Решённая под вопросом.
@@ -113,18 +116,37 @@ pub fn similar(question: &Question, table: &[Row], closed: &ClosedNames, text_of
         .collect();
 
     let n = candidates.len() as f64;
-    let idf: Vec<f64> = found_in.iter().map(|&df| (1.0 + (n - df as f64 + 0.5) / (df as f64 + 0.5)).ln()).collect();
+    let rarity = |df: f64| (1.0 + (n - df + 0.5) / (df + 0.5)).ln();
+    let mut idf: Vec<f64> = found_in.iter().map(|&df| rarity(df as f64)).collect();
+    // описаний в таблице нет: они в файлах, каждый читается раз
+    let read = RefCell::new(HashMap::new());
+    let described = |row: &Row| -> Option<Vec<String>> {
+        let mut read = read.borrow_mut();
+        let words = read.entry(row.id).or_insert_with(|| Some(distinct(&read::description(&text_of(&row.file)?), DESCRIPTION_WORDS)));
+        words.clone()
+    };
+    // слово из описания вопроса в названиях могло и не встретиться, а в описаниях быть в каждом втором («кабинет», «сообщение»): редким его
+    // считать нельзя. Как часто оно там — по заявкам вразброс: лучшие похожи на вопрос, и по ним частыми вышли бы слова по делу
+    if weights.len() > in_title {
+        let step = (candidates.len() as f64 / SPREAD as f64).max(1.0);
+        let spread: Vec<Vec<String>> =
+            (0..SPREAD).filter_map(|k| candidates.get((k as f64 * step) as usize)).filter_map(|c| described(c.row)).collect();
+        for (word, &i) in asked.iter().filter(|(_, i)| **i >= in_title) {
+            let share = spread.iter().filter(|d| d.contains(word)).count() as f64 / spread.len().max(1) as f64;
+            idf[i] = idf[i].min(rarity(share * n));
+        }
+    }
     let score = |hits: &BTreeMap<usize, f64>, factor: f64| hits.iter().map(|(&i, &c)| idf[i] * weights[i] * c).sum::<f64>() * factor;
     let best_first = |a: &(f64, &Candidate), b: &(f64, &Candidate)| {
         b.0.total_cmp(&a.0).then_with(|| (b.1.closed, b.1.row.id).cmp(&(a.1.closed, a.1.row.id)))
     };
     let mut ranked: Vec<(f64, &Candidate)> = candidates.iter().map(|c| (score(&c.hits, c.factor), c)).filter(|r| r.0 > 0.0).collect();
     ranked.sort_by(best_first);
-    // описаний в таблице нет — у лучших читается файл, и счёт заново
+    // у лучших — ещё и по описанию, счёт заново
     for (points, candidate) in ranked.iter_mut().take(READ) {
-        if let Some(text) = text_of(&candidate.row.file) {
+        if let Some(description) = described(candidate.row) {
             let mut hits = candidate.hits.clone();
-            hit(&mut hits, &asked, &distinct(&read::description(&text), DESCRIPTION_WORDS), DESCRIPTION);
+            hit(&mut hits, &asked, &description, DESCRIPTION);
             *points = score(&hits, candidate.factor);
         }
     }

@@ -83,7 +83,8 @@ fn row_data(s: &Solved) -> SimilarData {
         } else {
             format!("ещё {} {}", s.repeats, plural(s.repeats as i64, "такая же", "такие же", "таких же")).into()
         },
-        solution: s.solution.as_str().into(),
+        // выгрузка пишет ответ одной строкой, но таблицу правят и руками
+        solution: crate::export::one_line(&s.solution).into(),
         web: is_web(&s.url),
     }
 }
@@ -166,7 +167,10 @@ impl App {
     /// Пауза прошла: таблица и файлы базы читаются в потоке (база бывает на сетевом диске).
     fn look_for_similar(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
         let st = state.borrow();
-        let similar = st.similar.borrow();
+        let mut similar = st.similar.borrow_mut();
+        if !w.get_panel_open() {
+            return similar.forget(); // закрыли, пока шла пауза: откроют — спросим
+        }
         let Some(asked) = similar.asked.clone() else { return };
         let (generation, weak, inbox) = (similar.generation, w.as_weak(), inbox.clone());
         std::thread::spawn(move || {

@@ -346,10 +346,11 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 
 - **Everything comes from the base's own files**: `tickets.csv` (`table::read` — by column names, `None` = no table of ours) and the ticket files
   (`export::read` — `text` refuses a path out of the base; `description`, `comments`, `plain` = `export::escape` undone). No server, no model, no index
-  and no cache: one table read and at most 60 small files per question, in a thread (20 000 tickets — 0.45 s in release).
+  and no cache: one table read and at most 90 small files per question, in a thread (20 000 tickets — 0.45 s in release).
 - **Rules** (`similar.rs`; the numbers and why — `docs/HISTORY.md` 1.6.0): words without endings (`words.rs`: Snowball Russian, held by
   `tests/golden/stems.tsv` — answers of the reference stemmer), IDF over the solved tickets, two passes (table, then descriptions of the best 60),
-  thresholds 0.3 of the title's weight and 0.4 of the best. **Change a number only with the sample**: `tests/similar/*.tsv` — every
+  thresholds 0.3 of the title's weight and 0.4 of the best. A word only the question's description has is judged by 30 tickets spread over the base
+  (`SPREAD`): the table knows nothing about descriptions, and «кабинет» would count as the rarest word. **Change a number only with the sample**: `tests/similar/*.tsv` — every
   question's first answer is right, a question about nothing gets nothing. The sample is made up; real tickets may ask for other numbers.
 - **When** (`App::show_similar`, called with every showing of the panel): the question (`Asked`: card, its words, the folder, closed statuses, open
   tickets, `base`) differs from the last one → a pause (`PANEL_PAUSE`), a thread, `Message::Similar`. A late answer is dropped by `generation` (search) and
@@ -357,6 +358,8 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   changed → `App::similar_again` (a pass, an export, the folder, the settings).
 - `CommentRow` (board.slint) is one record of correspondence: the panel's and the opened ticket's. The answer already shown as «Чем закрыли» isn't
   repeated among the comments (`last_said`).
+- `SimilarRow.text-width` comes from the scroll area as a number: with a width from the layout the height of wrapped lines didn't reach the panel's
+  scroll range and its end couldn't be reached. A wrapped `Text` with `overflow: elide` has the least height of one line — the same effect.
 - Checks: `tests/words.rs`, `similar.rs`, `export_back.rs` (rules), `similar_window.rs`, `similar_layout.rs`, `repaint_similar.rs`.
 
 ## Notes and gotchas

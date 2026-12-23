@@ -125,9 +125,10 @@ fn the_section_scrolls_with_the_panel(jobs: &Jobs) {
     slint::platform::update_timers_and_animations();
     until(jobs, || rows(&k.app.window).contains(&labels[2]));
     assert!(rows(&k.app.window).contains(&labels[2]), "колесо над панелью доводит до конца раздела");
-    assert!(!sees(&k.app.window, "Приоритет"), "и верх панели уехал: раздел прокручивается вместе с ней, а не своим списком");
+    assert!(!sees(&k.app.window, "Добавлена"), "и верх панели уехал: раздел прокручивается вместе с ней, а не своим списком");
     let (last, notes) = (row_place(&k.app.window, &labels[2]), place(&k.app.window, "Заметки", Role::Text));
     assert!(last.bottom() <= notes.y + 0.5, "за разделом — заметки: {last:?} и {notes:?}");
+    assert!(sees(&k.app.window, "Удалить с доски"), "и до самого низа панели");
 }
 
 #[test]

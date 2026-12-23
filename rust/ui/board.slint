@@ -1051,6 +1051,9 @@ component SimilarRow inherits Rectangle {
     in property <bool> open;
     in property <string> note;
     in property <[CommentData]> comments;
+    // ширина текста — числом от окна прокрутки: по ширине из раскладки высота переносимых строк в прокрутку не попадала, и до низа панели
+    // было не доехать (docs/map/rust.md → 1.6.0; tests/similar_layout.rs)
+    in property <length> text-width;
     callback toggle();
     callback find();
     callback web();
@@ -1089,11 +1092,12 @@ component SimilarRow inherits Rectangle {
                     spacing: 2px;
                     Text {
                         text: root.data.title;
+                        width: root.text-width;
                         font-size: 14px;
                         color: Theme.text-primary;
                         wrap: root.open ? word-wrap : no-wrap;
-                        overflow: elide;
-                        min-width: 0px;
+                        // с `elide` наименьшая высота — одна строка, а прокрутка панели считает по ней: до низа было бы не доехать
+                        overflow: root.open ? clip : elide;
                     }
 
                     // закрытая строка — начало ответа: чем кончилось, видно не раскрывая
@@ -1161,10 +1165,11 @@ component SimilarRow inherits Rectangle {
             }
 
             Selectable {
+                width: root.text-width;
                 text: root.data.solution == "" ? "ответа в заявке нет" : root.data.solution;
             }
 
-            if root.comments.length > 0: Text {
+            Text {
                 text: "Последние комментарии";
                 font-size: 12px;
                 color: Theme.text-tertiary;
@@ -1548,6 +1553,7 @@ component Panel inherits Rectangle {
                     for s in root.similar: SimilarRow {
                         property <bool> mine: root.similar-open == s.id;
                         data: s;
+                        text-width: scroll.visible-width - 2 * 16px - 32px;
                         open: self.mine;
                         note: self.mine ? root.similar-note : "";
                         comments: self.mine ? root.similar-comments : [];
