@@ -5,12 +5,18 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-23)
 
+- **1.5.0 — the window «База знаний» (concept Б): `v1.5.0`** (full release, exe @SIZE@). One window about the base: tiles (tickets and
+  size, open board tickets, GitHub, my closed), the open tickets with their state in the base and on GitHub, a journal of the passes, «Обновить
+  базу» (`F5`), «Отправить в GitHub сейчас», the three switches. `src/centre.rs`, `src/app/centre.rs`, `ui/centre.slint`
+  (`docs/map/rust.md` § 1.5.0). Reviews: correctness 6, tests 8, the lead's `/code-review high` 4 — all fixed, each with a red check;
+  mutants: 307 of 322 caught, the rest got checks or simpler code (3 can't be staged). Not verified on Windows: rendering, a custom scale,
+  raising a window, focus, git from the tray. **Next:** the user's Windows checks (0ц, 0ч, 0ш, 0щ); the approved concepts are all built.
 - **1.4.0 — quick search over the board, Ctrl+K (concept C): `v1.4.0`** (full release, exe 16 867 328 bytes, +593 KB). One line over the board: matching
   cards at once, Intraservice tickets after 400 ms, base marks, a preview, a key for each action (open, to the board, to the base, ask the
   base, in Intraservice), typed conditions with `Tab`. `src/app/palette.rs`, `ui/palette.slint` (`docs/map/rust.md` § 1.4.0); the request and
   the reading are the search window's, the base commands are the panel's. Reviews: correctness 6, tests 8, the lead's `/code-review high`
   5 — all fixed, each with a red check; mutants: 239 of 254 caught, the rest got checks or simpler code. Not verified on Windows: rendering, focus and keys, a custom scale, a live
-  server. **Next:** the user's Windows checks (0ц, 0ч, 0ш); of the approved concepts only «Б» is left (below).
+  server.
 - **1.3.0 — the board as in C#: `v1.3.0`** (full release, exe 16 273 920 bytes, +663 KB — icons and the window's generated code, no new
   dependencies in the exe). The look from the XAML (toolbar with icon buttons, even
   columns with count pills, two-line titles, the red frame, the panel at the right edge, over the board below 1100 px), ↑/↓/Home/End,
