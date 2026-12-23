@@ -3,15 +3,21 @@
 Read before starting, update before finishing. Code map: `docs/map/` (index and the rules for everyone: `AGENTS.md`). Past rounds and their reasons: `docs/HISTORY.md` —
 add a short entry there when you finish; don't read it unless you need the why.
 
-## Current state (2026-12-22)
+## Current state (2026-12-23)
 
+- **1.4.0 — quick search over the board, Ctrl+K (concept C): `v1.4.0`** (full release, exe size — after the release run). One line over the board: matching
+  cards at once, Intraservice tickets after 400 ms, base marks, a preview, a key for each action (open, to the board, to the base, ask the
+  base, in Intraservice), typed conditions with `Tab`. `src/app/palette.rs`, `ui/palette.slint` (`docs/map/rust.md` § 1.4.0); the request and
+  the reading are the search window's, the base commands are the panel's. Reviews: correctness 6, tests 8, the lead's `/code-review high`
+  5 — all fixed, each with a red check; mutants: the run is still going. Not verified on Windows: rendering, focus and keys, a custom scale, a live
+  server. **Next:** the user's Windows checks (0ц, 0ч, 0ш); of the approved concepts only «Б» is left (below).
 - **1.3.0 — the board as in C#: `v1.3.0`** (full release, exe 16 273 920 bytes, +663 KB — icons and the window's generated code, no new
   dependencies in the exe). The look from the XAML (toolbar with icon buttons, even
   columns with count pills, two-line titles, the red frame, the panel at the right edge, over the board below 1100 px), ↑/↓/Home/End,
   a card dropped where the line shows (within a column too), the status line only when there is something to say, version and numbers in
   the settings window. `ui/board.slint`, `Board::place`, `Board::neighbour` (`docs/map/rust.md` § 1.3.0). Reviews: tests, correctness and
   the lead's `/code-review high`, each fix with a red check; mutants: 53 of 55 caught, the other two were equivalent and are gone. Not verified on Windows: icons and tooltips, drag with
-  the mouse, focus, a custom scale. **Next:** 1.4.0 — Ctrl+K over the board (concept C).
+  the mouse, focus, a custom scale.
 - **1.2.0 — the search window «как в почте» (concept A): `v1.2.0`** (full release, exe 15 610 880 bytes,
   +1.1 MB — the generated code of the new window, no new dependencies). One line with the conditions as chips and typed keys (`исп:`,
   `статус:`, …), a bare number opens the ticket, ready searches and «Запомнить этот поиск» (`SearchPresets`), a table
@@ -482,7 +488,13 @@ add a short entry there when you finish; don't read it unless you need the why.
   (3) Сразу после запуска `↓` выбирает карточку; `↑` `↓` `Home` `End`, `Esc`, `Enter` под вопросом. (4) Панель: приоритет цветом, вложения,
   ⟳ и глаз; окно уже 1100 — панель поверх доски, щелчок рядом закрывает. (5) Выделить слово в переписке и дождаться автообновления —
   выделение на месте. (6) «Настройки», внизу — версия 1.3.0 и цифры. **Прислать:** снимок доски, если что-то выглядит не так.
-- [ ] **1.4.0: Ctrl+K поверх доски** (концепция «В») — следующий раунд.
+- [ ] **Концепция «Б» — центр базы знаний** (принята с остальными 2026-12-19, не начата): окно с обзором базы — сколько в ней, открытые
+  карточки и что с каждой в базе и на GitHub, журнал заходов, «Отправить сейчас», «Обновить базу». Часть уже есть: строка базы и колонка в
+  окне поиска, `OPEN.md`, подсказка трея — перед раундом решить, что из окна ещё нужно.
+- [ ] **1.4.0 на рабочем ПК** — 0ш. (1) `Ctrl+K` с доски и из поля, на русской раскладке; `Esc` — и доска слышит клавиши. (2) Слово: карточки
+  сразу, заявки Интрасервиса — следом; `принтер исп: я статус: закрытые`, `Tab` дописывает. (3) Номер и сразу `Enter` — заявка в окне
+  поиска. (4) `Ctrl+B`, `Ctrl+E`, `Ctrl+Enter`, `Ctrl+O` на найденной. (5) Строки и линии на своём масштабе экрана не пропадают, пока
+  печатаешь и ходишь стрелками. **Прислать:** снимок, если что-то выглядит не так, и не слишком ли часто или редко ищет.
 - [ ] **C#: повтор записи занятого файла не проверен** (найдено мутантами 4.2): `KnowledgeExport.WriteAtomic` повторяет
   запись временного и подмену после пауз `WriteRetryDelays`, но самопроверка ни разу не проходит по этой ветке (на
   Linux занятый файл не устроить). У Rust — шов `write_atomic_with` и шесть проверок; C# — тот же шов (запись и подмена
