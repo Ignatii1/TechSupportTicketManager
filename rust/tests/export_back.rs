@@ -176,6 +176,14 @@ fn an_unclosed_quote_means_a_broken_table() {
     assert_eq!(read_csv(&format!("{good}2;\"оборвано\r\n3;c\r\n")), None);
 }
 
+/// Имя файла в таблице — как на диске: тема с «&lt;» остаётся в нём буквально.
+#[test]
+fn the_path_of_a_file_is_left_as_it_is() {
+    let path = "tickets/2026-10/1 — FW &lt;без темы&gt; %&#37;.md";
+    let rows = read_csv(&csv(&["id", "title", "file"], &[&["1", "FW &lt;без темы>", path]])).unwrap();
+    assert_eq!((rows[0].title.as_str(), rows[0].file.as_str()), ("FW <без темы>", path));
+}
+
 #[test]
 fn semicolons_quotes_and_line_breaks_in_a_cell_survive() {
     let got = read_csv(&csv(&["id", "title", "url"], &[&["1", "a;b \"c\"\r\nd"]]));

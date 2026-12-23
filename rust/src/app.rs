@@ -1016,6 +1016,7 @@ impl App {
             if changed {
                 state.borrow_mut().conversations.select(&key);
             }
+            App::ask_anew(&state.borrow());
             App::show_panel_in(&w, &state.borrow(), true);
             App::mark_seen(&w, &state, &timer); // выбрали — значит, смотрят: переписка, если уже на экране, прочитана
             if changed && !key.is_empty() {
@@ -1049,6 +1050,7 @@ impl App {
                     App::mark_seen(&w, &state, &timer);
                     let key = w.get_selected_key();
                     App::look_up(&w, &state, &inbox, &lookup, &key);
+                    App::ask_anew(&state.borrow());
                     App::show_similar(&w, &state.borrow());
                 });
                 return;
@@ -1056,6 +1058,7 @@ impl App {
             App::mark_seen(&w, &state, &timer);
             let key = w.get_selected_key();
             App::look_up(&w, &state, &inbox, &lookup, &key);
+            App::ask_anew(&state.borrow());
             App::show_similar(&w, &state.borrow());
         });
         let state = self.state.clone();
@@ -1401,7 +1404,7 @@ impl App {
                 App::base_changed(state);
             }
             Message::Pushed { outcome, started } => App::push_done(state, &outcome, &started),
-            Message::Similar(answer) => App::similar_answered(w, state, answer),
+            Message::Similar(answer) => App::similar_answered(w, state, inbox, answer),
             Message::ExportEnded => App::show_centre_in(&state.borrow()),
             Message::Imported(mine) => {
                 let report = {

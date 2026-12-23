@@ -14,7 +14,7 @@ mod similar_kit;
 #[path = "common/finder_world.rs"]
 mod world;
 
-use board::{Kit, Section, card, folder, id, json, launch, run_sections};
+use board::{Kit, card, folder, id, json, launch, run_sections};
 use common::window::Jobs;
 use look::{Role, click, click_at, find, inputs};
 use serde_json::{Value, json};
@@ -290,6 +290,68 @@ fn another_folder_in_the_settings_is_asked_about_again(jobs: &Jobs) {
     shows(jobs, &k, &["#33 alpha bravo"], "похожие из новой папки");
 }
 
+/// «Сменить…» в окне поиска: папка у базы одна, и панель узнаёт о новой сразу.
+fn another_folder_chosen_in_the_search_window_is_asked_about_again(jobs: &Jobs) {
+    let k = plain("chosen", &[inbox(1, "alpha bravo")], &alpha_and_charlie());
+    let other = k.dir.join("other-base");
+    write_base(&other, &[tk(33, "alpha bravo")]);
+    k.select(&id(1));
+    shows(jobs, &k, &["#11 alpha bravo"], "проверка сама: прежняя папка");
+    let chosen = other.display().to_string();
+    k.app.use_folder_picker(move |_| Some(chosen.clone()));
+    k.app.finder.invoke_choose_folder();
+    slint::platform::update_timers_and_animations();
+    assert_eq!(rows(&k.app.window), Vec::<String>::new(), "другая папка — строки прежней ушли сразу");
+    shows(jobs, &k, &["#33 alpha bravo"], "похожие из новой папки");
+}
+
+/// Сетевой диск мигнул, таблица как раз переписывалась: вернулась — тот же щелчок по карточке спрашивает снова.
+fn a_base_that_was_not_there_is_asked_again_when_the_card_is_chosen_again(jobs: &Jobs) {
+    use common::window::posted;
+    let k = plain("came-back", &[inbox(1, "alpha bravo")], &alpha_and_charlie());
+    let (table, away) = (base(&k).join("tickets.csv"), base(&k).join("away"));
+    for (what, again) in [("щелчок по карточке", true), ("панель закрыли и открыли", false)] {
+        fs::rename(&table, &away).unwrap();
+        k.select("");
+        let since = posted();
+        k.select(&id(1));
+        assert!(until(jobs, || posted() > since), "ответ без базы пришёл");
+        until(jobs, || true);
+        assert_eq!(rows(&k.app.window), Vec::<String>::new(), "проверка сама: базы нет");
+        fs::rename(&away, &table).unwrap();
+        if again {
+            k.select(&id(1));
+        } else {
+            k.app.window.set_panel_open(false);
+            slint::platform::update_timers_and_animations();
+            k.app.window.set_panel_open(true);
+        }
+        shows(jobs, &k, &["#11 alpha bravo"], what);
+    }
+}
+
+/// Диск не отвечает: пролистывают карточки — потоки не копятся, спрашивают по одному, и последним — о той, что открыта.
+#[cfg(target_os = "linux")]
+fn one_reading_of_the_base_at_a_time(jobs: &Jobs) {
+    let k = plain("one-reader", &[inbox(1, "alpha bravo"), inbox(2, "charlie delta")], &alpha_and_charlie());
+    let table = base(&k).join("tickets.csv");
+    let first = Gate::new(&table);
+    k.select(&id(1));
+    let reader = asked_for(jobs, &first, "чтение базы для первой карточки");
+    first.restore(&first.bytes);
+    let second = Gate::new(&table);
+    k.select(&id(2));
+    // пауза прошла — с запасом: на медленной машине проверка лишь мягче
+    let selected = std::time::Instant::now();
+    until(jobs, || selected.elapsed() > 2 * ticketboard::app::PANEL_PAUSE);
+    assert!(second.reader().is_none(), "пока читают для первой, второе чтение не начинается");
+    give(reader, &first.bytes);
+    let reader = asked_for(jobs, &second, "первое кончилось — читают для открытой");
+    second.restore(&second.bytes);
+    give(reader, &second.bytes);
+    shows(jobs, &k, &["#22 charlie delta"], "похожие — на открытую");
+}
+
 // ---------- есть ли раздел ----------
 
 fn without_a_table_there_is_neither_section_nor_line(jobs: &Jobs) {
@@ -539,6 +601,28 @@ fn a_long_solution_is_not_repeated_among_the_comments(jobs: &Jobs) {
     assert_eq!(again.count(), 0, "длинный ответ, которым закрыли, среди комментариев не повторяется");
 }
 
+/// «Да» — начало слова «Данные», но не тот же ответ.
+fn a_short_answer_does_not_hide_a_comment_that_begins_like_it(jobs: &Jobs) {
+    let more = vec![said("2026-03-10T10:00", "Проверьте порт"), said("2026-03-17T10:00", "Данные так и не появились")];
+    let k = opened("short-answer", jobs, Tk { solution: "Да".into(), more, ..tk(11, "alpha bravo") });
+    sees_after(jobs, &k, "Данные так и не появились", "сказанное после ответа");
+    let heading = where_is(&k.app.window, "Последние комментарии").y;
+    let again = shown_texts(&k.app.window).into_iter().filter(|(t, r)| t == "Да" && r.y > heading);
+    assert_eq!(again.count(), 0, "сам ответ среди комментариев не повторяется");
+}
+
+/// Заявку выгрузили снова, пока строка раскрыта: под ней — новое, а не прочитанное в первый раз.
+fn an_open_row_reads_its_file_again_after_a_new_answer(jobs: &Jobs) {
+    let first = Tk { more: vec![said("2026-03-10T10:00", "комментарий прежний")], ..tk(11, "alpha bravo") };
+    let k = opened("reread", jobs, first.clone());
+    sees_after(jobs, &k, "комментарий прежний", "раскрытая");
+    let more = vec![said("2026-03-10T10:00", "комментарий прежний"), said("2026-03-16T10:00", "комментарий новый")];
+    write_base(&base(&k), &[Tk { more, ..first }]);
+    k.app.window.invoke_edit_description("снова".into());
+    sees_after(jobs, &k, "комментарий новый", "спросили снова");
+    assert_eq!(open_rows(&k.app.window), ["#11 alpha bravo"], "строка всё это время раскрыта");
+}
+
 fn a_ticket_with_no_other_comments_says_so(jobs: &Jobs) {
     let k = opened("alone", jobs, Tk { more: vec![said("2026-03-10T10:00", "")], ..tk(11, "alpha bravo") });
     sees_after(jobs, &k, "других комментариев нет", "кроме решения ничего");
@@ -638,7 +722,7 @@ fn a_ticket_without_a_web_url_has_no_browser_button(jobs: &Jobs) {
 
 #[test]
 fn similar_solved_tickets_in_the_panel() {
-    let mut scenarios: Vec<Section> = vec![
+    run_sections(&[
         ("раздел появляется сам", the_section_appears_by_itself_when_a_card_is_selected),
         ("другая карточка — прежние строки ушли", another_card_takes_the_former_rows_away_at_once),
         ("правка названия", a_typed_title_is_asked_about_again),
@@ -668,17 +752,21 @@ fn similar_solved_tickets_in_the_panel() {
         ("в окне поиска", the_search_button_opens_the_search_window_on_the_number),
         ("в браузере", the_browser_button_opens_the_url_through_the_opener),
         ("без ссылки нет кнопки", a_ticket_without_a_web_url_has_no_browser_button),
-    ];
-    #[cfg(target_os = "linux")]
-    {
-        let held: [Section; 5] = [
-            ("пауза перед чтением", the_base_is_read_only_after_the_panel_pause),
-            ("закрытая панель", a_closed_panel_asks_nothing_and_opening_it_asks),
-            ("поздний ответ о прежней карточке", a_late_answer_about_the_former_card_is_dropped),
-            ("прежние строки, пока спрашивают снова", the_former_rows_stay_while_the_same_card_is_asked_again),
-            ("«читаю…»", the_note_says_reading_until_the_file_is_read),
-        ];
-        scenarios.extend(held);
-    }
-    run_sections(&scenarios);
+        ("другая папка в окне поиска", another_folder_chosen_in_the_search_window_is_asked_about_again),
+        ("не прочиталось — спросить снова", a_base_that_was_not_there_is_asked_again_when_the_card_is_chosen_again),
+        ("раскрытую перечитывают", an_open_row_reads_its_file_again_after_a_new_answer),
+        ("короткий ответ", a_short_answer_does_not_hide_a_comment_that_begins_like_it),
+        #[cfg(target_os = "linux")]
+        ("пауза перед чтением", the_base_is_read_only_after_the_panel_pause),
+        #[cfg(target_os = "linux")]
+        ("закрытая панель", a_closed_panel_asks_nothing_and_opening_it_asks),
+        #[cfg(target_os = "linux")]
+        ("поздний ответ о прежней карточке", a_late_answer_about_the_former_card_is_dropped),
+        #[cfg(target_os = "linux")]
+        ("прежние строки, пока спрашивают снова", the_former_rows_stay_while_the_same_card_is_asked_again),
+        #[cfg(target_os = "linux")]
+        ("«читаю…»", the_note_says_reading_until_the_file_is_read),
+        #[cfg(target_os = "linux")]
+        ("одно чтение за раз", one_reading_of_the_base_at_a_time),
+    ]);
 }

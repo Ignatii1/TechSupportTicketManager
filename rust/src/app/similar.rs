@@ -47,6 +47,10 @@ pub(super) struct Similar {
     generation: u64,
     page: u64,
     found: Option<Vec<Solved>>,
+    /// Ответ на последний вопрос пришёл — и если базы не нашлось, повторный выбор карточки спросит снова (`ask_anew`).
+    answered: bool,
+    /// Поток читает базу: второй не начинается, пока диск отвечает первому.
+    reading: bool,
     opened: Option<Opened>,
     pause: Timer,
     rows: Rc<VecModel<SimilarData>>,
@@ -70,6 +74,19 @@ impl Similar {
     fn solved(&self, id: i32) -> Option<&Solved> {
         self.found.iter().flatten().find(|s| s.id == id)
     }
+
+    /// Последние комментарии раскрытой — из её файла, в потоке.
+    fn read_opened(&mut self, w: &MainWindow, inbox: &Arc<Mutex<Vec<Message>>>) {
+        self.page += 1;
+        let Some(solved) = self.opened.as_ref().and_then(|o| self.solved(o.id)) else { return };
+        let Some(dir) = self.asked.as_ref().map(|a| a.dir.clone()) else { return };
+        let (file, solution) = (solved.file.clone(), solved.solution.clone());
+        let (page, weak, inbox) = (self.page, w.as_weak(), inbox.clone());
+        std::thread::spawn(move || {
+            let comments = read::text(&dir, &file).map(|text| last_said(read::comments(&text), &solution));
+            post(&inbox, &weak, Message::Similar(Answer::Read { page, comments }));
+        });
+    }
 }
 
 fn row_data(s: &Solved) -> SimilarData {
@@ -89,10 +106,12 @@ fn row_data(s: &Solved) -> SimilarData {
     }
 }
 
-/// Последние комментарии: без пустых и без того, что уже показан как «чем закрыли» (там он одной строкой и мог быть обрезан).
+/// Последние комментарии: без пустых и без того, что уже показан как «чем закрыли» (там он одной строкой, а длинный — обрезан, с «…»).
 fn last_said(comments: Vec<read::Comment>, solution: &str) -> Vec<read::Comment> {
-    let start = solution.trim_end_matches('…').trim_end();
-    let answer = |c: &read::Comment| !start.is_empty() && !c.internal && crate::export::one_line(&c.text).starts_with(start);
+    let answer = |c: &read::Comment| {
+        let text = crate::export::one_line(&c.text);
+        !c.internal && solution.strip_suffix('…').map_or(text == solution, |start| text.starts_with(start.trim_end()))
+    };
     let mut said: Vec<read::Comment> = comments.into_iter().filter(|c| !c.text.is_empty()).collect();
     if let Some(i) = said.iter().rposition(answer) {
         said.remove(i);
@@ -137,6 +156,7 @@ impl App {
                     similar.forget();
                 }
                 similar.generation += 1; // ответ на прежний вопрос уже не нужен
+                similar.answered = false;
                 similar.asked = Some(asked);
                 let weak = w.as_weak();
                 similar.pause.start(TimerMode::SingleShot, PANEL_PAUSE, move || {
@@ -164,17 +184,29 @@ impl App {
         }
     }
 
-    /// Пауза прошла: таблица и файлы базы читаются в потоке (база бывает на сетевом диске).
+    /// Карточку выбрали или открыли панель: базы в прошлый раз не нашлось (сетевой диск отвалился, таблица переписывалась) — спросить снова.
+    pub(super) fn ask_anew(st: &State) {
+        let similar = &mut *st.similar.borrow_mut();
+        if similar.answered && similar.found.is_none() {
+            similar.asked = None;
+        }
+    }
+
+    /// Пауза прошла: таблица и файлы базы читаются в потоке (база бывает на сетевом диске). Одно чтение за раз: диск не отвечает, а карточки
+    /// листают — потоки копились бы, и нужный ответ ждал бы всех прежних.
     fn look_for_similar(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
         let st = state.borrow();
         let mut similar = st.similar.borrow_mut();
         if !w.get_panel_open() {
             return similar.forget(); // закрыли, пока шла пауза: откроют — спросим
         }
-        let Some(asked) = similar.asked.clone() else { return };
+        let Some(asked) = similar.asked.clone().filter(|_| !similar.reading) else { return };
+        similar.reading = true;
         let (generation, weak, inbox) = (similar.generation, w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
-            let found = similar::look(&asked.dir, &asked.question, &asked.closed);
+            // паника потока оставила бы раздел «читающим» навсегда
+            let look = || similar::look(&asked.dir, &asked.question, &asked.closed);
+            let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(look)).unwrap_or(None);
             post(&inbox, &weak, Message::Similar(Answer::Found { generation, found }));
         });
     }
@@ -186,29 +218,31 @@ impl App {
             let similar = &mut *st.similar.borrow_mut();
             let again = similar.opened.as_ref().is_some_and(|o| o.id == id);
             similar.close();
-            let place = similar.asked.as_ref().map(|a| a.dir.clone()).zip(similar.solved(id).map(|s| (s.file.clone(), s.solution.clone())));
-            if let Some((dir, (file, solution))) = place.filter(|_| !again) {
+            if !again && similar.solved(id).is_some() {
                 similar.opened = Some(Opened { id, note: "читаю…".into(), comments: Vec::new() });
-                let (page, weak, inbox) = (similar.page, w.as_weak(), inbox.clone());
-                std::thread::spawn(move || {
-                    let comments = read::text(&dir, &file).map(|text| last_said(read::comments(&text), &solution));
-                    post(&inbox, &weak, Message::Similar(Answer::Read { page, comments }));
-                });
+                similar.read_opened(w, inbox);
             }
         }
         App::show_similar(w, &st);
     }
 
     /// Ответ потока; о прежнем вопросе — не нужен.
-    pub(super) fn similar_answered(w: &MainWindow, state: &Rc<RefCell<State>>, answer: Answer) {
-        let st = state.borrow();
+    pub(super) fn similar_answered(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, answer: Answer) {
+        let mut late = false;
         {
+            let st = state.borrow();
             let similar = &mut *st.similar.borrow_mut();
             match answer {
-                Answer::Found { generation, found } if generation == similar.generation => {
-                    similar.found = found;
-                    if similar.opened.as_ref().is_some_and(|o| similar.solved(o.id).is_none()) {
-                        similar.close();
+                Answer::Found { generation, found } => {
+                    similar.reading = false;
+                    late = generation != similar.generation;
+                    if !late {
+                        (similar.found, similar.answered) = (found, true);
+                        match similar.opened.as_ref().map(|o| similar.solved(o.id).is_some()) {
+                            Some(true) => similar.read_opened(w, inbox), // заявку могли выгрузить снова; прочитанное видно, пока читается
+                            Some(false) => similar.close(),
+                            None => {}
+                        }
                     }
                 }
                 Answer::Read { page, comments } if page == similar.page => {
@@ -222,10 +256,15 @@ impl App {
                         o.comments = comments.into_iter().flatten().map(comment).collect();
                     }
                 }
-                _ => return,
+                Answer::Read { .. } => {}
             }
+            // пока читали, спросили о другом, и пауза могла уже пройти впустую — ждёт своей или читается сейчас
+            late = late && !similar.pause.running();
         }
-        App::show_similar(w, &st);
+        if late {
+            App::look_for_similar(w, state, inbox);
+        }
+        App::show_similar(w, &state.borrow());
     }
 
     pub(super) fn wire_similar(&self) {

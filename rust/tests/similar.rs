@@ -566,8 +566,11 @@ fn chatty(description: &str, n: usize) -> String {
     (0..12).fold(description.to_string(), |text, j| format!("{text} {}", words[(n * 7 + j * 5) % words.len()]))
 }
 
-/// Ответы на вопросы образца: (тема вопроса, что спросили, темы и названия показанных). `chat` — описания с болтовнёй.
-fn sample(chat: bool) -> Vec<(&'static str, &'static str, Vec<(&'static str, String)>)> {
+/// Тема вопроса («-» — ни о чём), что спросили, темы и названия показанных.
+type Answered = (&'static str, &'static str, Vec<(&'static str, String)>);
+
+/// Ответы на вопросы образца. `chat` — описания с болтовнёй.
+fn sample(chat: bool) -> Vec<Answered> {
     let solved = fields(include_str!("similar/solved.tsv"), 5);
     let asked = fields(include_str!("similar/asked.tsv"), 4);
     assert!(asked.len() >= 40 && solved.len() >= 90, "образец прочитан не весь: {} и {}", asked.len(), solved.len());
@@ -591,13 +594,13 @@ fn sample(chat: bool) -> Vec<(&'static str, &'static str, Vec<(&'static str, Str
 }
 
 /// У каких вопросов первая — не своей темы.
-fn led_astray(answers: &[(&str, &str, Vec<(&str, String)>)]) -> Vec<String> {
+fn led_astray(answers: &[Answered]) -> Vec<String> {
     let wrong = answers.iter().filter(|(topic, _, got)| *topic != "-" && got.first().is_none_or(|(t, _)| t != topic));
     wrong.map(|(topic, asked, got)| format!("{topic} «{asked}»: {got:?}")).collect()
 }
 
 /// Что показано на вопросы ни о чём.
-fn stray(answers: &[(&str, &str, Vec<(&str, String)>)]) -> Vec<String> {
+fn stray(answers: &[Answered]) -> Vec<String> {
     let lines = answers.iter().filter(|a| a.0 == "-").flat_map(|(_, asked, got)| got.iter().map(move |g| format!("«{asked}»: {g:?}")));
     lines.collect()
 }

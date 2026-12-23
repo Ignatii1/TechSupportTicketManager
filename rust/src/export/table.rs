@@ -426,7 +426,8 @@ pub fn read(dir: &Path) -> Option<Vec<Row>> {
             closed: value(closed),
             solution: value(solution),
             url: value(url),
-            file: value(file),
+            // путь — как на диске: в нём выгрузка ничего не заменяет
+            file,
         });
     }
     Some(rows)

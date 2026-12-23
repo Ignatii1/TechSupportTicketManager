@@ -82,6 +82,7 @@ impl App {
         App::show_finder_state(s, &state.borrow());
         App::read_bases(s, state, inbox);
         App::look_at_base(state);
+        App::similar_again(state);
     }
 
     /// «Спросить базу знаний» о показанной заявке: её текст уже прочитан, потоку остаётся найти её файл в базе; запрос — в буфер.
