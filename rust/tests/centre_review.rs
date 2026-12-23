@@ -18,6 +18,7 @@ use slint::platform::Key;
 use slint::{ComponentHandle, Model};
 use std::fs;
 use std::time::Duration;
+use ticketboard::{JournalData, TileData};
 use world::{Env, card_key, run};
 
 const PUSH: &str = "Отправить в GitHub сейчас";
@@ -89,7 +90,8 @@ fn a_switch_while_a_pass_writes_keeps_what_was_written(jobs: &Jobs) {
 
 /// Посреди захода сменили одно из двух: учётную запись или папку. Записанное прежним заходом — не о том, что теперь в окне.
 fn a_pass_of_another_account_or_folder_is_not_told(jobs: &Jobs) {
-    let changes: [(&str, fn(&mut ticketboard::settings::Settings)); 2] =
+    type Change = fn(&mut ticketboard::settings::Settings);
+    let changes: [(&str, Change); 2] =
         [("учётная запись", |s| s.login = "другой".into()), ("папка", |s| s.knowledge_dir = "другая база".into())];
     for (n, (what, change)) in changes.into_iter().enumerate() {
         let cards = vec![card(901, "InProgress"), card(902, "InProgress")];
@@ -193,6 +195,52 @@ fn a_row_tells_its_state_in_words(jobs: &Jobs) {
     let second = rows(&e)[1].clone();
     look::one(centre, &row_name(&second), Role::ListItem).invoke_accessible_default_action();
     assert_eq!(e.app.window.get_selected_key().as_str(), card_key(second.id));
+}
+
+/// Что окно получило — плитка, журнал, папка, адрес, — то на экране и написано.
+fn what_the_window_is_given_is_written_on_it(jobs: &Jobs) {
+    let e = boot("cr-given", jobs, Setup::default());
+    opened(&e);
+    let centre = &e.app.centre;
+    let written = |text: &str| !look::find(centre, text, Role::Text).is_empty();
+    assert!(written("С запуска заходов ещё не было"), "пустой журнал говорит, что пуст");
+    let tile = TileData {
+        title: "Плитка".into(),
+        value: "42".into(),
+        note: "заметка".into(),
+        note_tone: 1,
+        detail: "подробность".into(),
+        detail_tone: 0,
+    };
+    centre.get_tiles().set_row_data(0, tile);
+    centre.set_journal(slint::ModelRc::new(slint::VecModel::from(vec![JournalData {
+        time: "11:42".into(),
+        text: "строка журнала".into(),
+        tone: 1,
+    }])));
+    centre.set_folder("Папка базы".into());
+    centre.set_server("origin/main".into());
+    centre.set_address("https://git.example/kb".into());
+    slint::platform::update_timers_and_animations();
+    let missing: Vec<&str> = [
+        "Плитка",
+        "42",
+        "заметка",
+        "подробность",
+        "11:42",
+        "строка журнала",
+        "Папка базы",
+        "GitHub: origin/main",
+        "https://git.example/kb",
+    ]
+    .into_iter()
+    .filter(|text| !written(text))
+    .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+    assert!(!written("С запуска заходов ещё не было") && !written("Открытых заявок на доске нет"));
+    centre.set_rows(slint::ModelRc::default());
+    slint::platform::update_timers_and_animations();
+    assert!(written("Открытых заявок на доске нет"), "пустая таблица говорит, что пуста");
 }
 
 fn a_manual_export_newer_than_the_last_sync_is_fresh(jobs: &Jobs) {
@@ -445,6 +493,7 @@ fn centre_review() {
         ("сняли и вернули галочку", off_and_on_again_goes_on_from_the_same_mark),
         ("устарела, нет, свежая", the_table_tells_stale_missing_and_fresh_apart),
         ("состояния строки словами", a_row_tells_its_state_in_words),
+        ("что дали окну, то написано", what_the_window_is_given_is_written_on_it),
         ("ручная выгрузка новее автообновления", a_manual_export_newer_than_the_last_sync_is_fresh),
         ("заходу сказать нечего", a_pass_with_nothing_to_say_still_reads_the_folder_again),
         ("выгрузка окна поиска в прежнюю папку", a_window_export_into_the_old_folder_is_not_told_in_the_new_one),

@@ -76,6 +76,32 @@ fn still() {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum Tint {
+    Grey,
+    Green,
+    Amber,
+}
+
+/// Каким цветом написан текст (тёмная тема или светлая — всё равно): самая цветная точка внутри его места.
+fn tint(screen: &kit::Screen, width: usize, scale: f32, r: look::Rect) -> Tint {
+    let px = |v: f32| (v * scale) as usize;
+    let dots = (px(r.y)..px(r.bottom())).flat_map(|y| (px(r.x)..px(r.right())).map(move |x| y * width + x));
+    let (mut green, mut amber) = (0, 0);
+    for dot in dots.map(|i| screen[i]) {
+        let (r, g, b) = (dot.red as i32, dot.green as i32, dot.blue as i32);
+        green = green.max(g - r.max(b));
+        amber = amber.max(r - b);
+    }
+    if amber > 60 {
+        Tint::Amber
+    } else if green > 30 {
+        Tint::Green
+    } else {
+        Tint::Grey
+    }
+}
+
 #[test]
 fn the_knowledge_base_window_is_repainted_where_it_stands() {
     use RepaintBufferType::*;
@@ -135,6 +161,12 @@ fn the_knowledge_base_window_is_repainted_where_it_stands() {
         }
         still();
         same_everywhere(&mut runs, size, &at("заход кончился"));
+        let screen = runs[0].draw(size).clone();
+        let tints = |text: &str| tint(&screen, size.width as usize, scale, look::place(&runs[0].app.centre, text, look::Role::Text));
+        assert_eq!(tints("Закрытые: не удалось — сервер не ответил за 10 с"), Tint::Amber, "{}", at("беда в журнале"));
+        assert_eq!(tints("Отправлено в GitHub"), Tint::Green, "{}", at("удача в журнале"));
+        assert_eq!(tints("с запуска"), Tint::Grey, "{}", at("обычная строка плитки"));
+        assert_eq!(tints("все свежие"), Tint::Green, "{}", at("удача на плитке"));
         all(&runs, |r| r.app.centre.set_trouble("База не обновляется: API не настроен\nGitHub: у ветки нет ветки на сервере".into()));
         still();
         same_everywhere(&mut runs, size, &at("полоса с бедой"));
