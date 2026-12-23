@@ -91,7 +91,7 @@ fn row_data(s: &Solved) -> SimilarData {
 /// Последние комментарии: без пустых и без того, что уже показан как «чем закрыли» (там он одной строкой и мог быть обрезан).
 fn last_said(comments: Vec<read::Comment>, solution: &str) -> Vec<read::Comment> {
     let start = solution.trim_end_matches('…').trim_end();
-    let answer = |c: &read::Comment| !start.is_empty() && !c.internal && one_line(&c.text).starts_with(start);
+    let answer = |c: &read::Comment| !start.is_empty() && !c.internal && crate::export::one_line(&c.text).starts_with(start);
     let mut said: Vec<read::Comment> = comments.into_iter().filter(|c| !c.text.is_empty()).collect();
     if let Some(i) = said.iter().rposition(answer) {
         said.remove(i);
