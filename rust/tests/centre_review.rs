@@ -1,0 +1,368 @@
+//! Окно «База знаний» (1.5.0): находки двух рецензентов — каждая сначала красной проверкой. Переключили галочку посреди захода — сделанное не
+//! пропадает; ручная выгрузка новее, чем знает автообновление; папку сменили посреди выгрузки; выбранная строка — заявка, а не место;
+//! отказ git, папка базы, устаревшие и пропавшие файлы — в самом окне, а не только в правилах.
+
+mod common;
+#[path = "common/centre_kit.rs"]
+mod kit;
+#[path = "common/look.rs"]
+mod look;
+#[path = "common/finder_world.rs"]
+mod world;
+
+use common::window::Jobs;
+use kit::*;
+use look::Role;
+use serde_json::json;
+use slint::platform::Key;
+use std::fs;
+use std::time::Duration;
+use world::{Env, card_key, run};
+
+const PUSH: &str = "Отправить в GitHub сейчас";
+const NEWER: &str = "2026-10-14T15:30:00+03:00";
+
+fn hold(e: &Env, path: &str) {
+    e.world.holds.lock().unwrap().push(path.into());
+}
+
+fn release(e: &Env) {
+    e.world.holds.lock().unwrap().clear();
+}
+
+/// На сервере заявку изменили.
+fn changed(e: &Env, id: i32) {
+    e.world.cards.lock().unwrap().iter_mut().find(|r| r.id == id).expect("заявка есть на сервере").changed = NEWER.into();
+}
+
+fn base_of(e: &Env, id: i32) -> i32 {
+    rows(e).iter().find(|r| r.id == id).unwrap_or_else(|| panic!("#{id} нет в таблице")).base
+}
+
+/// Заход кнопкой, до конца; файл заявки 901 лёг и свежий.
+fn exported(e: &Env) {
+    press(e, Key::F5);
+    pass_over(e);
+    e.wait("файл заявки в базе и свежий", || base_of(e, 901) == 1);
+}
+
+/// Автообновление без захода: строки сервера — новые, базу никто не трогал.
+fn synced(e: &Env) {
+    assert!(e.app.auto_sync_now(), "проверка сама: автообновление началось");
+    e.wait("автообновление кончилось", || !e.app.auto_sync_running());
+}
+
+// ---------- переключили посреди захода ----------
+
+#[cfg(unix)]
+fn a_switch_while_a_pass_pushes_keeps_what_was_done(jobs: &Jobs) {
+    let e = boot("cr-switch-push", jobs, Setup { settings: json!({"KnowledgeGitPush": true}), ..Setup::default() });
+    let rig = Rig::new(&e);
+    let hold = Hold::new(&e, &rig);
+    opened(&e);
+    press(&e, Key::F5);
+    hold.reached(&e);
+    tick_box(&e, "Мои закрытые");
+    hold.release();
+    pass_over(&e);
+    assert_eq!(hold.pushes(), 1, "проверка сама: заход отправлял");
+    e.wait("GitHub перечитан", || tiles(&e)[2].1 == "всё отправлено");
+    let said = said(&e);
+    assert_eq!(said.first().map(String::as_str), Some("Отправлено в GitHub"), "отправка — в журнале: {said:?}");
+    assert!(said.iter().any(|l| l == "#901 Заявка 901 — добавлена"), "и записанная заявка: {said:?}");
+}
+
+fn a_switch_while_a_pass_writes_keeps_what_was_written(jobs: &Jobs) {
+    let e = boot("cr-switch-write", jobs, Setup { cards: vec![card(901, "InProgress"), card(902, "InProgress")], ..Setup::default() });
+    opened(&e);
+    synced(&e); // строки известны: заход не читает карточки по одной заранее
+    hold(&e, "/api/tasklifetime?taskid=902");
+    assert!(e.app.auto_export_now(), "проверка сама: заход начался");
+    e.wait("файл первой заявки лёг, вторая ждёт сервера", || !e.base_files().is_empty());
+    tick_box(&e, "Мои закрытые");
+    release(&e);
+    pass_over(&e);
+    e.wait("в журнале — записанное", || said(&e).iter().any(|l| l == "#901 Заявка 901 — добавлена"));
+    assert!(!said(&e).iter().any(|l| l.contains("Всё свежее")), "остановленный заход не говорит «всё свежее»: {:?}", said(&e));
+}
+
+fn a_stopped_pass_that_did_nothing_says_nothing(jobs: &Jobs) {
+    let e = boot("cr-stop-idle", jobs, Setup::default());
+    opened(&e);
+    synced(&e);
+    hold(&e, "/api/tasklifetime?taskid=901");
+    assert!(e.app.auto_export_now());
+    e.wait("заход ждёт сервера", || e.count("/api/tasklifetime?taskid=901") > 0);
+    tick_box(&e, "Мои закрытые");
+    release(&e);
+    pass_over(&e);
+    settle(&e.jobs, Duration::ZERO, || true);
+    assert_eq!(said(&e), Vec::<String>::new());
+}
+
+// ---------- свежий ли файл ----------
+
+fn the_table_tells_stale_missing_and_fresh_apart(jobs: &Jobs) {
+    let e = boot("cr-stale", jobs, Setup { cards: vec![card(901, "InProgress"), card(902, "InProgress")], ..Setup::default() });
+    opened(&e);
+    exported(&e);
+    e.wait("и вторая", || base_of(&e, 902) == 1);
+    // автообновление узнало новую дату, а заход её не выгружал: строка захода (прежняя) не должна победить
+    changed(&e, 901);
+    synced(&e);
+    let file = e.base_files().into_iter().find(|n| n.starts_with("902")).expect("файл второй заявки");
+    let month = e.base.join("tickets").join("2026-10");
+    fs::remove_file(month.join(file)).unwrap();
+    open(&e);
+    e.wait("устарела и пропала — разные", || base_of(&e, 901) == 2 && base_of(&e, 902) == 3);
+    assert_eq!((tiles(&e)[1].1.as_str(), tiles(&e)[1].2), ("устарело 1 · нет в базе 1", 3));
+}
+
+fn a_manual_export_newer_than_the_last_sync_is_fresh(jobs: &Jobs) {
+    let e = boot("cr-manual", jobs, Setup::default());
+    opened(&e);
+    synced(&e);
+    changed(&e, 901); // комментарий пришёл после автообновления — затем и жмут «В базу знаний»
+    e.app.window.invoke_select(card_key(901).into());
+    e.app.window.set_panel_open(true);
+    e.app.window.invoke_export_to_base();
+    e.wait("выгрузка из панели кончилась", || !e.app.window.get_exporting_to_base());
+    e.wait("папка прочитана заново", || value(&e, 0) == "1");
+    assert_eq!(base_of(&e, 901), 1, "файл новее, чем знает автообновление, — он свежий, а не «устарела»");
+}
+
+fn a_pass_with_nothing_to_say_still_reads_the_folder_again(jobs: &Jobs) {
+    let e = boot("cr-silent", jobs, Setup::default());
+    opened(&e);
+    exported(&e);
+    // включена одна отправка, а папка — не репозиторий: заходу сказать нечего
+    apply(&e, |s| (s.knowledge_open_tickets, s.knowledge_git_push) = (false, true));
+    e.wait("окно прочитало папку", || base_of(&e, 901) == 1);
+    let before = said(&e);
+    changed(&e, 901);
+    press(&e, Key::F5);
+    pass_over(&e);
+    assert_eq!(said(&e), before, "проверка сама: сказать было нечего");
+    e.wait("обновили — и видно, что файл устарел", || base_of(&e, 901) == 2);
+}
+
+// ---------- папку сменили посреди выгрузки ----------
+
+fn choose(e: &Env, name: &str) -> String {
+    let other = e.dir.join(name);
+    fs::create_dir_all(&other).unwrap();
+    let folder = other.display().to_string();
+    let chosen = folder.clone();
+    e.app.use_folder_picker(move |_| Some(chosen.clone()));
+    e.app.finder.invoke_choose_folder();
+    folder
+}
+
+fn a_window_export_into_the_old_folder_is_not_told_in_the_new_one(jobs: &Jobs) {
+    let e = boot("cr-old-export", jobs, Setup::default());
+    for by_settings in [true, false] {
+        *e.world.rows.lock().unwrap() = vec![world::row(905)];
+        opened(&e);
+        e.app.window.invoke_open_search();
+        e.find("");
+        hold(&e, "/api/task/905");
+        e.app.finder.invoke_toggle_all();
+        let asked = e.count("/api/task/905");
+        e.app.finder.invoke_export_selected();
+        e.wait("выгрузка ждёт сервера", || e.count("/api/task/905") > asked);
+        if by_settings {
+            let other = e.dir.join("new-base").display().to_string();
+            apply(&e, |s| s.knowledge_dir = other);
+        } else {
+            choose(&e, "picked");
+        }
+        let chosen = e.settings()["KnowledgeDir"].clone();
+        release(&e);
+        e.wait("выгрузка кончилась", || !e.app.finder.get_working());
+        settle(&e.jobs, Duration::ZERO, || true);
+        assert_eq!(said(&e), Vec::<String>::new(), "журнал новой папки (настройками: {by_settings}) — не о прежней");
+        assert_eq!(e.settings()["KnowledgeDir"], chosen, "выбор человека, сделанный позже, начатая выгрузка не отменяет");
+    }
+}
+
+fn the_search_window_follows_the_folder_of_the_settings(jobs: &Jobs) {
+    let e = boot("cr-search-dir", jobs, Setup::default());
+    *e.world.rows.lock().unwrap() = vec![world::row(905)];
+    e.app.window.invoke_open_search(); // окно уже показали — папка в нём уже есть
+    assert_eq!(e.app.finder.get_folder().as_str(), e.base.display().to_string(), "проверка сама: прежняя папка");
+    let other = e.dir.join("new-base");
+    apply(&e, |s| s.knowledge_dir = other.display().to_string());
+    assert_eq!(e.app.finder.get_folder().as_str(), other.display().to_string(), "папку сменили в «Настройках» — окно поиска о ней знает");
+    e.find("");
+    e.app.finder.invoke_toggle_all();
+    e.app.finder.invoke_export_selected();
+    e.wait("выгрузка кончилась", || !e.app.finder.get_working());
+    assert!(other.join("tickets").is_dir() && !e.base.join("tickets").exists(), "и выгружает в неё, а не в прежнюю");
+    assert_eq!(e.settings()["KnowledgeDir"], json!(other.display().to_string()), "настройку прежней папкой не затирает");
+}
+
+fn a_panel_export_into_the_old_folder_is_not_told_in_the_new_one(jobs: &Jobs) {
+    let e = boot("cr-old-panel", jobs, Setup::default());
+    opened(&e);
+    e.app.window.invoke_open_search();
+    e.app.window.invoke_select(card_key(901).into());
+    e.app.window.set_panel_open(true);
+    hold(&e, "/api/task/901");
+    e.app.window.invoke_export_to_base();
+    choose(&e, "picked");
+    release(&e);
+    e.wait("выгрузка из панели кончилась", || !e.app.window.get_exporting_to_base());
+    assert_eq!(said(&e), Vec::<String>::new());
+}
+
+fn a_switch_during_a_panel_export_keeps_its_line(jobs: &Jobs) {
+    let e = boot("cr-switch-panel", jobs, Setup::default());
+    opened(&e);
+    e.app.window.invoke_select(card_key(901).into());
+    e.app.window.set_panel_open(true);
+    hold(&e, "/api/task/901");
+    e.app.window.invoke_export_to_base();
+    tick_box(&e, "Мои закрытые");
+    release(&e);
+    e.wait("выгрузка из панели кончилась", || !e.app.window.get_exporting_to_base());
+    assert_eq!(said(&e).len(), 1, "папка та же — и запись на месте: {:?}", said(&e));
+}
+
+fn an_export_that_failed_is_told_as_a_trouble(jobs: &Jobs) {
+    let e = boot("cr-failed", jobs, Setup::default());
+    opened(&e);
+    e.world.errors.lock().unwrap().insert(901, 403);
+    e.app.window.invoke_select(card_key(901).into());
+    e.app.window.set_panel_open(true);
+    e.app.window.invoke_export_to_base();
+    e.wait("выгрузка из панели кончилась", || !e.app.window.get_exporting_to_base());
+    let told = journal(&e);
+    assert!(told[0].0.starts_with("#901: ") && told[0].1 == 3, "неудача панели — тоном беды: {told:?}");
+    // из окна поиска: одна заявка не далась; потом — всё вышло
+    *e.world.rows.lock().unwrap() = vec![world::row(905), world::row(906)];
+    e.world.errors.lock().unwrap().insert(905, 403);
+    e.app.window.invoke_open_search();
+    e.find("");
+    e.app.finder.invoke_toggle_all();
+    for (tone, what) in [(3, "не далась одна"), (1, "всё вышло")] {
+        e.app.finder.invoke_export_selected();
+        e.wait("выгрузка из окна поиска кончилась", || !e.app.finder.get_working());
+        let told = journal(&e);
+        assert!(told[0].0.starts_with("Из окна поиска: ") && told[0].1 == tone, "{what}: {told:?}");
+        e.world.errors.lock().unwrap().clear();
+    }
+}
+
+// ---------- выбранная строка ----------
+
+fn selected(e: &Env) -> Vec<i32> {
+    rows(e)
+        .iter()
+        .filter(|r| look::find(&e.app.centre, &row_name(r), Role::ListItem).iter().any(|x| x.accessible_item_selected().unwrap_or(false)))
+        .map(|r| r.id)
+        .collect()
+}
+
+fn done(e: &Env, id: i32) {
+    e.app.window.invoke_select(card_key(id).into());
+    e.app.window.invoke_move_to(3);
+    e.app.window.invoke_select("".into());
+}
+
+fn the_chosen_row_is_the_ticket_not_the_place(jobs: &Jobs) {
+    let cards = [901, 902, 903].map(|n| card(n, "Inbox")).to_vec();
+    let e = boot("cr-row", jobs, Setup { cards, ..Setup::default() });
+    opened(&e);
+    let order = ids(&e);
+    press(&e, Key::DownArrow);
+    press(&e, Key::DownArrow);
+    assert_eq!(selected(&e), [order[1]], "проверка сама: выбрана вторая");
+    done(&e, order[0]);
+    assert_eq!(selected(&e), [order[1]], "строка выше ушла — выбрана та же заявка");
+    press(&e, Key::Return);
+    assert_eq!(e.app.window.get_selected_key().as_str(), card_key(order[1]), "Enter показывает её, а не ту, что стала на её место");
+    done(&e, order[1]);
+    assert_eq!(selected(&e), Vec::<i32>::new(), "самой заявки в таблице нет — не выбрано ничего");
+    press(&e, Key::Return);
+    assert_eq!(e.app.window.get_selected_key().as_str(), "", "и Enter ничего не открывает");
+    press(&e, Key::DownArrow);
+    assert_eq!(selected(&e), [order[2]], "стрелка начинает сначала");
+}
+
+// ---------- кнопки ----------
+
+fn the_push_button_waits_for_the_auto_sync_stage(jobs: &Jobs) {
+    let e = boot("cr-push-sync", jobs, Setup::default());
+    let rig = Rig::new(&e);
+    rig.change("правка");
+    opened(&e);
+    assert!(e.app.centre.get_can_push(), "проверка сама: отправить можно");
+    hold(&e, "/api/task?");
+    press(&e, Key::F5);
+    assert!(!e.app.centre.get_can_push(), "идёт автообновление захода — отправка заняла бы его место");
+    click(&e, PUSH);
+    e.app.centre.invoke_push();
+    assert!(!e.app.auto_export_running(), "и не началась");
+    release(&e);
+    pass_over(&e);
+    assert!(said(&e).iter().any(|l| l == "#901 Заявка 901 — добавлена"), "заход прошёл целиком: {:?}", said(&e));
+}
+
+fn the_folder_button_makes_the_folder_only_on_an_own_board(jobs: &Jobs) {
+    let e = boot("cr-folder", jobs, Setup::default());
+    let _ = fs::remove_dir_all(&e.base);
+    opened(&e);
+    click(&e, "Открыть папку");
+    assert!(e.base.is_dir(), "своя доска: папки ещё нет — создана");
+    assert_eq!(e.app.centre.get_trouble(), "");
+    let e = boot("cr-folder-ro", jobs, Setup { owner: false, ..Setup::default() });
+    let _ = fs::remove_dir_all(&e.base);
+    opened(&e);
+    click(&e, "Открыть папку");
+    assert!(!e.base.exists(), "только чтение: программа не пишет ничего и нигде");
+    let trouble = e.app.centre.get_trouble().to_string();
+    assert!(trouble.contains("Не открыть папку: папки нет"), "и говорит почему: {trouble}");
+    fs::create_dir_all(&e.base).unwrap();
+    click(&e, "Открыть папку");
+    assert!(!e.app.centre.get_trouble().contains("Не открыть"), "папка появилась — жаловаться не на что");
+}
+
+fn a_git_refusal_is_told_in_the_strip_and_the_button_still_answers(jobs: &Jobs) {
+    let e = boot("cr-refused", jobs, Setup { settings: json!({"KnowledgeGitPush": true}), ..Setup::default() });
+    let rig = Rig::new(&e);
+    git(&rig.work, &["branch", "--unset-upstream"]);
+    opened(&e);
+    let trouble = e.app.centre.get_trouble().to_string();
+    assert!(trouble.starts_with("GitHub: ") && trouble.contains("upstream"), "почему — полосой: {trouble:?}");
+    assert_eq!(tiles(&e)[2].1, "отправка не выйдет");
+    assert_eq!(e.app.centre.get_server(), "", "сервера у ветки нет");
+    // починили сами — кнопка не серая и отправляет, окно перечитывает git
+    git(&rig.work, &["branch", "-u", "origin/main"]);
+    rig.change("правка");
+    assert!(e.app.centre.get_can_push(), "отказ — не повод запирать кнопку: нажать — самый короткий способ проверить");
+    click(&e, PUSH);
+    e.wait("отправлено, и полосы нет", || e.app.centre.get_trouble().is_empty() && tiles(&e)[2].1 == "всё отправлено");
+    assert_eq!(rig.remote_seed(), "правка");
+}
+
+#[test]
+fn centre_review() {
+    run(&[
+        #[cfg(unix)]
+        ("галочка, пока заход отправляет", a_switch_while_a_pass_pushes_keeps_what_was_done),
+        ("галочка, пока заход пишет", a_switch_while_a_pass_writes_keeps_what_was_written),
+        ("остановлен, не успев ничего", a_stopped_pass_that_did_nothing_says_nothing),
+        ("устарела, нет, свежая", the_table_tells_stale_missing_and_fresh_apart),
+        ("ручная выгрузка новее автообновления", a_manual_export_newer_than_the_last_sync_is_fresh),
+        ("заходу сказать нечего", a_pass_with_nothing_to_say_still_reads_the_folder_again),
+        ("выгрузка окна поиска в прежнюю папку", a_window_export_into_the_old_folder_is_not_told_in_the_new_one),
+        ("окно поиска знает о папке настроек", the_search_window_follows_the_folder_of_the_settings),
+        ("выгрузка панели в прежнюю папку", a_panel_export_into_the_old_folder_is_not_told_in_the_new_one),
+        ("галочка посреди выгрузки панели", a_switch_during_a_panel_export_keeps_its_line),
+        ("неудачная выгрузка", an_export_that_failed_is_told_as_a_trouble),
+        ("выбрана заявка, а не место", the_chosen_row_is_the_ticket_not_the_place),
+        ("отправка во время автообновления", the_push_button_waits_for_the_auto_sync_stage),
+        ("открыть папку", the_folder_button_makes_the_folder_only_on_an_own_board),
+        ("отказ git", a_git_refusal_is_told_in_the_strip_and_the_button_still_answers),
+    ]);
+}

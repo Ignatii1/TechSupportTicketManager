@@ -43,7 +43,8 @@ and the knowledge base's files (the C# export's layout; since 1.1.0 also the boa
 
 - **No API key, ever**: the user has claude.ai Pro only. Nothing here may call a model API or need a key.
 - Intraservice is written only by the two switches above. The Rust app doesn't write it at all, and writes
-  nothing anywhere while read-only. Its one outward write is the knowledge-base folder's `git push` (`KnowledgeGitPush`):
+  nothing anywhere while read-only. Its one outward write is the knowledge-base folder's `git push` (`KnowledgeGitPush`, or the button
+  «Отправить в GitHub сейчас» of the window «База знаний»):
   only that folder's files, never `--force`, the password stays with git.
 - Credentials: the password stays DPAPI-encrypted; anything that can carry server text, a header or a URL goes through
   `Redact` / `redact` before it reaches a message, a log or a file. Contacts are never exported.

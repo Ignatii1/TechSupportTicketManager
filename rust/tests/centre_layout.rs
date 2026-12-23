@@ -15,7 +15,7 @@ use i_slint_backend_testing::ElementQuery;
 use kit::*;
 use look::{Rect, Role};
 use serde_json::json;
-use slint::platform::WindowEvent;
+use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
 use std::rc::Rc;
 use world::{Env, card_key, run};
@@ -129,16 +129,76 @@ fn a_long_table_and_journal_scroll_in_their_boxes(jobs: &Jobs) {
     assert!(inside(&top, width, height), "первая строка таблицы на экране: {top:?}");
     let before = look::place(&e.app.centre, BUTTONS[0], Role::Button);
     wheel(&e, top);
+    // место таблицы и журнала кончается над галочками: в окне, но под их краем — уже не видно
+    let floor = look::place(&e.app.centre, SWITCHES[0], Role::Checkbox).y - 8.0;
     let bottom = look::place(&e.app.centre, &last, Role::ListItem);
-    assert!(inside(&bottom, width, height), "таблица прокрутилась до последней строки: {bottom:?}");
+    assert!(
+        inside(&bottom, width, height) && bottom.bottom() <= floor,
+        "таблица прокрутилась до последней строки: {bottom:?}, край {floor}"
+    );
     let line = |i: usize| look::rect(&look::named(&e.app.centre, &format!("Строка журнала {i}"))[0]);
     let head = line(0);
     assert!(inside(&head, width, height), "первая строка журнала на экране: {head:?}");
     wheel(&e, head);
     let tail = line(199);
-    assert!(inside(&tail, width, height), "журнал прокрутился до последней строки: {tail:?}");
+    assert!(inside(&tail, width, height) && tail.bottom() <= floor, "журнал прокрутился до последней строки: {tail:?}, край {floor}");
     assert_eq!(look::place(&e.app.centre, BUTTONS[0], Role::Button), before, "кнопки прокрутка не сдвинула");
     everything_fits(&e, width, height);
+}
+
+/// Выбранная стрелками строка — на виду, в месте таблицы: `Enter` не откроет ту, что человек не видит.
+fn the_chosen_row_is_always_in_sight(jobs: &Jobs) {
+    let cards = (0..40).map(|i| card(800 + i, "Inbox")).collect();
+    let e = boot("cl-arrows", jobs, Setup { cards, ..Setup::default() });
+    opened(&e);
+    size(e.app.centre.window(), 900, 560);
+    let ceiling = look::place(&e.app.centre, &row_name(&rows(&e)[0]), Role::ListItem).y - 0.5; // первая строка — у верхнего края
+    let floor = look::place(&e.app.centre, SWITCHES[0], Role::Checkbox).y - 8.0;
+    let all = rows(&e);
+    let seen = |at: usize, how: &str| {
+        let r = look::place(&e.app.centre, &row_name(&all[at]), Role::ListItem);
+        assert!(r.y >= ceiling && r.bottom() <= floor, "{how}: строка {at} на виду: {r:?}, место таблицы {ceiling}..{floor}");
+        let chosen = look::one(&e.app.centre, &row_name(&all[at]), Role::ListItem).accessible_item_selected();
+        assert_eq!(chosen, Some(true), "{how}: выбрана строка {at}");
+    };
+    for i in 0..12 {
+        press(&e, Key::DownArrow);
+        seen(i, "вниз");
+    }
+    press(&e, Key::End);
+    seen(39, "в конец");
+    press(&e, Key::DownArrow);
+    seen(39, "ниже конца некуда");
+    for i in (30..39).rev() {
+        press(&e, Key::UpArrow);
+        seen(i, "вверх");
+    }
+    press(&e, Key::Home);
+    seen(0, "в начало");
+}
+
+/// Полоса с бедой: длинный отказ git виден целиком и ничего не выталкивает; остальное — на местах.
+fn a_long_trouble_wraps_and_pushes_nothing_out(jobs: &Jobs) {
+    let e = boot("cl-trouble", jobs, Setup::default());
+    opened(&e);
+    let why = "База не обновляется: автообновление выключено (период 0 минут в настройках)\nGitHub: папка базы — внутри репозитория \
+               C:/Users/ivanov/Documents/Работа/Проекты/Код компании, но не его корень и не хранилище Obsidian: не отправляю. Сделайте \
+               папку базы корнем своего репозитория или выключите «Отправлять базу в GitHub»";
+    for (width, height) in SIZES {
+        size(e.app.centre.window(), width, height);
+        e.app.centre.set_trouble("".into());
+        slint::platform::update_timers_and_animations();
+        let before = top_text(&e, "Мои закрытые").y;
+        e.app.centre.set_trouble(why.into());
+        slint::platform::update_timers_and_animations();
+        everything_fits(&e, width, height);
+        let strip = look::rect(&look::one(&e.app.centre, why, Role::Text));
+        assert!(strip.h > 0.0 && inside(&strip, width, height), "полоса в окне: {strip:?}");
+        let after = top_text(&e, "Мои закрытые").y;
+        assert!(after >= strip.bottom() && after > before, "плитки — под полосой: {strip:?}, плитки {before} → {after}");
+        let row = look::place(&e.app.centre, &row_name(&rows(&e)[0]), Role::ListItem);
+        assert!(inside(&row, width, height), "и таблица видна: {row:?}");
+    }
 }
 
 fn the_board_toolbar_fits_with_the_new_button(jobs: &Jobs) {
@@ -183,6 +243,8 @@ fn centre_layout() {
         ("19: три размера", it_fits_at_every_size),
         ("19: длинные папка и тема", a_long_folder_and_title_push_nothing_out),
         ("19: 40 заявок и 200 строк", a_long_table_and_journal_scroll_in_their_boxes),
+        ("19: выбранная строка на виду", the_chosen_row_is_always_in_sight),
+        ("19: длинная беда", a_long_trouble_wraps_and_pushes_nothing_out),
         ("19: панель кнопок доски", the_board_toolbar_fits_with_the_new_button),
     ]);
 }

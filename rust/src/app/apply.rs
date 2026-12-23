@@ -70,7 +70,14 @@ impl App {
                 save_settings(st);
             }
             // заход автовыгрузки, что ещё идёт, не нужен, если выгрузка не может идти или учётная запись или папка другие
-            let moved = account_moved || !autoexport::same_folder(&old.knowledge_dir, &st.settings.knowledge_dir, &st.data_dir);
+            let folder_moved = !autoexport::same_folder(&old.knowledge_dir, &st.settings.knowledge_dir, &st.data_dir);
+            if folder_moved {
+                // папка базы — одна на всех: окно поиска, показанное раньше, выгружало бы в прежнюю и вернуло бы её в настройки, а
+                // выгрузка, что уже идёт, прежнюю назад не вернёт
+                self.finder.set_folder(st.settings.knowledge_path(&st.data_dir).to_string_lossy().as_ref().into());
+                st.finder.export_dir.clear();
+            }
+            let moved = account_moved || folder_moved;
             if moved {
                 st.centre.forget();
             }

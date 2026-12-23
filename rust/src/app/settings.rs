@@ -185,8 +185,7 @@ fn show_in(w: &SettingsWindow, state: &Rc<RefCell<State>>) {
         st.settings_gen += 1; // ответ проверки из прежнего открытия уже не сюда
         fill(w, &st);
     }
-    let _ = w.show();
-    w.bump(); // целиком (`repaint.rs`)
+    repaint::come_forward(w);
     if fresh {
         w.invoke_focus_first();
     }

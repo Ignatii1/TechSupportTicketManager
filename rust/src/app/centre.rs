@@ -24,6 +24,8 @@ pub(super) struct Centre {
     journal: Journal,
     look: Option<Look>,
     generation: u64,
+    /// Которая это база: растёт, когда сменилась папка или учётная запись.
+    base: u64,
     /// Строки сервера, по которым заходы проверяли открытые заявки: про чужую карточку автообновление может ещё не знать.
     rows: HashMap<i32, intraservice::Found>,
     /// Галочка не записалась — почему.
@@ -39,6 +41,12 @@ impl Centre {
         (self.journal, self.look) = Default::default();
         self.rows.clear();
         self.generation += 1;
+        self.base += 1;
+    }
+
+    /// Которая это база: команда, начатая при другой, в журнал этой не пишет.
+    pub fn base(&self) -> u64 {
+        self.base
     }
 
     /// Заход кончился.
@@ -126,9 +134,7 @@ impl App {
 
     fn open_centre(w: &CentreWindow, state: &Rc<RefCell<State>>) {
         state.borrow_mut().centre.refused.clear();
-        let _ = w.show();
-        w.window().set_minimized(false);
-        w.bump(); // целиком (`repaint.rs`)
+        repaint::come_forward(w);
         App::look_at_base(state);
     }
 
@@ -177,7 +183,10 @@ impl App {
             detail_tone: tone(t.detail.tone),
         };
         put(&c.tiles, tiles.into_iter().map(tile).collect());
+        // выбранная строка — заявка, а не место: строки сдвинулись — выбор за ней, её нет — не выбрано ничего
+        let chosen = open.iter().position(|card| card.id == w.get_current_id());
         put(&c.open, centre::rows(&open, look).into_iter().map(row_data).collect());
+        w.set_current(chosen.map_or(-1, |i| i as i32));
         let line = |e: &centre::Entry| JournalData {
             time: centre::moment(e.at, now).into(),
             text: e.line.text.as_str().into(),
@@ -210,12 +219,12 @@ impl App {
                 return;
             }
             st.export_busy.store(true, Ordering::SeqCst);
-            let ended = ExportEnd { busy: st.export_busy.clone(), inbox: inbox.clone(), weak: w.as_weak() };
+            let mut ended = ExportEnd::new(st.export_busy.clone(), inbox.clone(), w.as_weak());
             let (export, began) = (st.export.clone(), ExportStart::of(&st));
             std::thread::spawn(move || {
                 let outcome = export.lock().unwrap_or_else(|e| e.into_inner()).push(now());
                 if let Some(outcome) = outcome {
-                    post(&ended.inbox, &ended.weak, Message::Pushed { outcome, started: began });
+                    ended.tell(Message::Pushed { outcome, started: began });
                 }
             });
         }
@@ -315,11 +324,12 @@ impl App {
         });
         let state = self.state.clone();
         w.on_open_folder(move || {
-            let dir = {
+            // Проводник открывает Windows, и у неё может пойти свой цикл сообщений: состояние за это время свободно
+            let (dir, writable) = {
                 let st = state.borrow();
-                st.settings.knowledge_path(&st.data_dir)
+                (st.settings.knowledge_path(&st.data_dir), st.store.is_some())
             };
-            let opened = finder::open_folder_of(&dir, state.borrow().store.is_some());
+            let opened = finder::open_folder_of(&dir, writable);
             state.borrow_mut().centre.refused = opened.err().unwrap_or_default();
             App::show_centre_in(&state.borrow());
         });

@@ -112,6 +112,8 @@ pub(super) enum Answer {
         n: i32,
         clipboard: u32,
         account: u64,
+        /// Которая была база (`Centre::base`).
+        base: u64,
         me: Option<intraservice::User>,
         answer: ask::Answer,
         failure: Option<String>,
@@ -543,14 +545,14 @@ impl Desk {
                 st.palette.page = Some(*page);
                 st.palette.page_at = Some(Instant::now());
             }
-            Answer::Base { command, n, clipboard, account, me, answer, failure } => {
+            Answer::Base { command, n, clipboard, account, base, me, answer, failure } => {
                 ask::keep(&mut self.state.borrow_mut(), n, failure, me, account);
                 let said = match answer {
                     ask::Answer::Text(text) => text,
                     ask::Answer::Request(text) => ask::put_request(&self.state, clipboard, &text),
                 };
                 if command == Command::Export {
-                    ask::tell_centre(&mut self.state.borrow_mut(), n, &said, account);
+                    ask::tell_centre(&mut self.state.borrow_mut(), n, &said, base);
                 }
                 {
                     let mut st = self.state.borrow_mut();
@@ -790,7 +792,7 @@ impl Desk {
 
     /// Ctrl+E и Ctrl+Enter — то же, что кнопки панели; вторая, пока идёт первая, не начинается.
     fn base(&self, command: Command) {
-        let (job, n, clipboard, account) = {
+        let (job, n, clipboard, account, base) = {
             let mut guard = self.state.borrow_mut();
             let st = &mut *guard;
             let Some((id, url)) = ticket_of(st).filter(|_| !st.palette.working) else { return };
@@ -801,11 +803,11 @@ impl Desk {
             let (Some(n), Ok(client)) = (id, st.client.clone()) else { return };
             st.palette.said = ask::started(command).into();
             st.palette.working = true;
-            (Job::of(st, client, n, url), n, (st.clipboard_sequence)(), st.sync.generation)
+            (Job::of(st, client, n, url), n, (st.clipboard_sequence)(), st.sync.generation, st.centre.base())
         };
         self.spawn(move || {
             let (me, answer, failure) = job.run(command);
-            Answer::Base { command, n, clipboard, account, me, answer, failure }
+            Answer::Base { command, n, clipboard, account, base, me, answer, failure }
         });
     }
 

@@ -47,7 +47,7 @@ pub(super) struct Finder {
     /// (`IsStale`), а поиск человека уйдёт в `LastSearch` и закончит быстрый (`Remember`).
     searched: Option<(SearchFilter, bool)>,
     /// Папка идущей выгрузки (поле окна к её началу) и что дописать к итогу, когда её запомнили (`RememberFolder`).
-    export_dir: String,
+    pub(super) export_dir: String,
     folder_note: String,
     /// Был ли клиент Интрасервиса при прошлой смене (`forget_found`): запомненные номера забываются, только если сменили его.
     pub(super) had_client: bool,
@@ -643,7 +643,7 @@ pub(super) enum Found {
     /// «Выгрузить выбранные»: строка хода и итог (или почему не начата).
     Exporting { generation: u64, line: String },
     /// `client` — номер клиента (`references_generation`) на старте: «кто я» прежнего сервера новому не нужен.
-    Exported { generation: u64, client: u64, me: Option<intraservice::User>, summary: String },
+    Exported { generation: u64, client: u64, me: Option<intraservice::User>, summary: String, failed: bool },
     /// Выгрузка пошла — первая заявка легла в папку (`Options::started`): папку пора запомнить.
     Started { generation: u64 },
 }
@@ -825,8 +825,7 @@ impl App {
                 None => {}
             }
         }
-        let _ = s.show();
-        s.bump(); // целиком (`repaint.rs`)
+        repaint::come_forward(s);
         s.invoke_focus_words();
         // справочники — в фоне: быстрый поиск их не ждёт (`StartWithAsync`), а окно спросит только недостающие
         App::read_references(s, state, inbox);
@@ -1340,7 +1339,7 @@ impl App {
                 Ok(me) => me,
                 Err(e) => {
                     let summary = format!("Выгрузка не начата: {e}");
-                    return send(&inbox, &weak, Found::Exported { generation, client: epoch, me: None, summary });
+                    return send(&inbox, &weak, Found::Exported { generation, client: epoch, me: None, summary, failed: true });
                 }
             };
             // «Вложения в базу знаний» — из settings.json, как у C# `ContextAsync`
@@ -1354,17 +1353,18 @@ impl App {
             let options = export::run::Options { started: Some(started), ..options };
             let url = |id: i32| settings.ticket_url(id);
             let dir = Path::new(&dir);
-            let summary = match work {
-                Work::Rows(rows) => export::run::summary(
-                    &export::run::export_rows(&client, &rows, dir, &url, &context, &progress, &stop, &options),
-                    "Выбрано",
-                ),
-                Work::Found { query, limit, found } => {
-                    let r = export::run::export_found(&client, &query, limit, dir, &url, &context, &progress, &stop, &options);
-                    export::run::summary(&r, "По отбору") + &search::found_tail(found, limit)
+            let (r, what, tail) = match work {
+                Work::Rows(rows) => {
+                    (export::run::export_rows(&client, &rows, dir, &url, &context, &progress, &stop, &options), "Выбрано", String::new())
                 }
+                Work::Found { query, limit, found } => (
+                    export::run::export_found(&client, &query, limit, dir, &url, &context, &progress, &stop, &options),
+                    "По отбору",
+                    search::found_tail(found, limit),
+                ),
             };
-            send(&inbox, &weak, Found::Exported { generation, client: epoch, me: Some(me), summary });
+            let (summary, failed) = (export::run::summary(&r, what) + &tail, r.failed > 0 || !r.complete);
+            send(&inbox, &weak, Found::Exported { generation, client: epoch, me: Some(me), summary, failed });
         });
     }
 
@@ -1607,20 +1607,22 @@ impl App {
                     drop(st);
                     return App::show_finder_state(s, &state.borrow());
                 }
-                Found::Exported { generation, client, me, summary } => {
+                Found::Exported { generation, client, me, summary, failed } => {
                     if generation != f.export_generation {
                         return;
                     }
                     // итог остановленной сменой клиента — показать, но «кто я» прежнего сервера не запоминать
-                    let same = client == f.references_generation;
-                    if same {
+                    let same_client = client == f.references_generation;
+                    if same_client {
                         f.me = f.me.take().or(me);
                     }
                     f.exporting = false;
                     let told = format!("Из окна поиска: {summary}");
                     f.work_message = summary + &std::mem::take(&mut f.folder_note);
-                    if same {
-                        st.centre.tell(false, &told);
+                    // папку за это время сменили («Сменить…» забывает `export_dir`, «Настройки» — нет) — журнал уже о другой
+                    let dir = std::mem::take(&mut f.export_dir);
+                    if same_client && !dir.is_empty() && autoexport::same_folder(&dir, &st.settings.knowledge_dir, &st.data_dir) {
+                        st.centre.tell(failed, &told);
                     }
                     drop(st);
                     App::show_finder_state(s, &state.borrow());
@@ -1750,7 +1752,7 @@ fn remember_folder(st: &mut State, dir: &str) -> String {
     }
     let old = std::mem::replace(&mut st.settings.knowledge_dir, setting.to_string());
     // автовыгрузка берёт папку из настроек на каждом заходе, а отметку другой папки забывает (`AutoExportAsync`): состояние
-    // выгрузки — заново, а заход, что идёт в прежнюю папку, остановлен (его итог всё равно отбросит `still_exporting`)
+    // выгрузки — заново, а заход, что идёт в прежнюю папку, остановлен (его итог всё равно отбросит `ExportStart::still`)
     // ponytail: как при сохранении настроек — отдых зеркала и «не мои» начинаются заново, цена — один лишний круг
     if !autoexport::same_folder(&old, setting, &st.data_dir) {
         st.export_stop.store(true, Ordering::SeqCst);

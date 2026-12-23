@@ -112,21 +112,24 @@ pub fn cut(text: &str, max: usize, whole: &str) -> String {
 /// кладёт выгрузка, иначе найденный по номеру в папке её месяца (под прежним названием); нет даты создания — по всем папкам.
 /// Нет — куда его положит выгрузка. Папку не прочитать — тот же путь и «проверить не удалось».
 pub fn file_in_base(dir: &Path, row: &Found) -> (String, Place) {
-    locate(dir, row, &HashSet::from([row.id]), &mut Listed::new())
+    locate(dir, row, &HashSet::from([row.id]), &mut Listed::new(), written_at)
 }
 
 /// Просмотренные папки: месяц (None — все) → файлы искомых заявок или «не прочитать».
 type Listed = HashMap<Option<String>, Result<HashMap<i32, Known>, ()>>;
 
+/// Файл с этими свойствами верен заявке, изменённой тогда-то.
+type Fresh = fn(&[(String, String)], &Date) -> bool;
+
 /// `file_in_base` с общим на несколько строк списком папок; wanted — номера всех этих строк.
-fn locate(dir: &Path, row: &Found, wanted: &HashSet<i32>, listed: &mut Listed) -> (String, Place) {
+fn locate(dir: &Path, row: &Found, wanted: &HashSet<i32>, listed: &mut Listed, fresh: Fresh) -> (String, Place) {
     let tickets_dir = dir.join(TICKETS_FOLDER);
     let (shard, name) = place_of(&tickets_dir, row);
     let rel = format!("{shard}/{name}");
     let in_base = |path: &str| format!("{TICKETS_FOLDER}/{}", path.replace('\\', "/"));
     let ours = |path: &str| read_props(&tickets_dir.join(path)).filter(|p| is_ours(&Some(p.clone())));
     let state = |props: &[(String, String)]| match &row.changed {
-        Some(changed) if !written_at(props, changed) => Place::Stale,
+        Some(changed) if !fresh(props, changed) => Place::Stale,
         _ => Place::Present,
     };
     if let Some(own) = ours(&rel) {
@@ -158,27 +161,35 @@ fn locate(dir: &Path, row: &Found, wanted: &HashSet<i32>, listed: &mut Listed) -
     }
 }
 
-/// `file_in_base(..).1` по каждой строке списка. Папку месяца просматривает один раз на все её строки: база бывает на
+/// Есть ли файл у каждой строки списка и свеж ли он (`files_in_base`). Папку месяца просматривает один раз на все её строки: база бывает на
 /// сетевом диске, и обход на каждую из сотен строк был бы заметен.
 pub fn places_in_base(dir: &Path, rows: &[Found]) -> Vec<Place> {
     files_in_base(dir, rows).into_iter().map(|(_, place)| place).collect()
 }
 
-/// `file_in_base` по каждой строке списка, папки — тоже по разу.
+/// Где файл каждой строки списка, папки — тоже по разу. Свеж и файл новее строки: её прочитали раньше, а заявку с тех пор
+/// выгрузили («В базу знаний», заход) — у `file_in_base`, как у C#, строка всегда только что прочитана.
 pub fn files_in_base(dir: &Path, rows: &[Found]) -> Vec<(String, Place)> {
     let wanted = rows.iter().map(|r| r.id).collect();
     let mut listed = Listed::new();
-    rows.iter().map(|r| locate(dir, r, &wanted, &mut listed)).collect()
+    rows.iter().map(|r| locate(dir, r, &wanted, &mut listed, written_since)).collect()
 }
 
 /// Дата изменения в файле совпала с датой заявки до секунды (доли отбрасываются, не округляются; сравнивается момент, а не пояс).
 /// ponytail: две правки в одну секунду так не различить.
 fn written_at(props: &[(String, String)], changed: &Date) -> bool {
-    super::files::prop(props, "changed")
-        .filter(|text| !has_fraction(text))
-        .and_then(read_date)
-        .and_then(|text| DateTime::parse_from_rfc3339(&text).ok())
-        .is_some_and(|written| written.timestamp() == changed.timestamp())
+    date_of(props).is_some_and(|written| written == changed.timestamp())
+}
+
+/// Файл не старше заявки.
+fn written_since(props: &[(String, String)], changed: &Date) -> bool {
+    date_of(props).is_some_and(|written| written >= changed.timestamp())
+}
+
+/// Дата изменения заявки, записанная в файл, — до секунды; не разобралась или с долями — None.
+fn date_of(props: &[(String, String)]) -> Option<i64> {
+    let text = super::files::prop(props, "changed").filter(|text| !has_fraction(text)).and_then(read_date)?;
+    Some(DateTime::parse_from_rfc3339(&text).ok()?.timestamp())
 }
 
 /// В дате файла есть доли секунды не из нулей (`read_date` их отбрасывает, а C# сравнивает вместе с ними).

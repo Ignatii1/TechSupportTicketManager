@@ -129,7 +129,8 @@ fn a_repository_is_named_by_its_branch_and_address(jobs: &Jobs) {
     let rig = Rig::new(&e);
     opened(&e);
     assert_eq!(e.app.centre.get_server().as_str(), "origin/main");
-    assert_eq!(e.app.centre.get_address().as_str(), rig.remote.display().to_string());
+    // адрес — каким его держит git: в Windows он пишет путь через «/»
+    assert_eq!(e.app.centre.get_address().as_str(), git(&rig.work, &["remote", "get-url", "origin"]));
     assert_eq!(tiles(&e)[2].1, "всё отправлено");
     assert!(e.app.centre.get_can_push(), "репозиторий прочитан — отправить можно");
 }
@@ -388,8 +389,7 @@ fn the_folder_chosen_in_the_search_window_forgets_too(jobs: &Jobs) {
 fn a_pass_of_the_old_folder_adds_nothing(jobs: &Jobs) {
     let e = boot("cw-oldpass", jobs, Setup { cards: vec![card(901, "InProgress")], ..Setup::default() });
     with_a_journal(&e);
-    // второй заход держим на чтении карточки, новой для программы
-    fs::remove_dir_all(&e.base).unwrap();
+    // второй заход держим на чтении карточки: строк автообновления у программы нет, и каждый заход читает её сам
     let asked = e.count("/api/task/901");
     e.world.holds.lock().unwrap().push("/api/task/901".into());
     assert!(e.app.auto_export_now(), "заход прежней папки начат");

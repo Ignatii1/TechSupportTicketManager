@@ -293,8 +293,9 @@ impl AutoExport {
         let clock = Instant::now();
         let url = |id: i32| settings.ticket_url(id);
         let pass = run_pass(client, &scope, &mark, &self.not_mine, &self.failures, &dir, &url, BUDGET, now, stop, options);
-        // остановили (выход) — итог не пишется и в лог на свою остановку не жалуемся
+        // остановили (выход) — итог не пишется и в лог на свою остановку не жалуемся; записанное — в отчёте
         if stop.load(Ordering::SeqCst) {
+            self.report.closed = Part::cut(pass.written);
             return None;
         }
         // зеркало догнало без ошибок — следующий через час; порция кончилась или сбой — следующим заходом, как у моих: иначе одна
@@ -397,6 +398,20 @@ pub struct Report {
     pub git: Option<GitOutcome>,
     /// Строки сервера открытых заявок этого захода: по ним окно смотрит, свежи ли файлы.
     pub rows: Vec<Found>,
+}
+
+impl Report {
+    /// Заход ничего не делал (или его остановили раньше, чем он что-то сделал).
+    pub fn is_empty(&self) -> bool {
+        self.closed.is_none() && self.open.is_none() && self.git.is_none()
+    }
+}
+
+impl Part {
+    /// Остановленный заход: что записал, то записал, а больше сказать нечего.
+    fn cut(written: Vec<Written>) -> Option<Part> {
+        (!written.is_empty()).then(|| Part { written, ..Part::default() })
+    }
 }
 
 /// Снимок окна для захода: открытые карточки доски и строки, что про них уже знает автообновление
@@ -505,11 +520,12 @@ impl AutoExport {
             let url = |id: i32| settings.ticket_url(id);
             let options = Options { listens: false, ..options.clone() };
             let result = export_rows(client, &rows, dir, &url, &context, &|_| {}, stop, &options);
+            written = result.written_of(&rows);
             if stop.load(Ordering::SeqCst) {
+                self.report.open = Part::cut(written);
                 return None;
             }
             exported = result.created + result.updated;
-            written = result.written_of(&rows);
             // сбой — как у `run_pass`: заявка, чей файл не стал актуальным; `result.error` несёт и справки («Вложения: уже были 2»)
             if first_error.is_empty()
                 && let Some(row) = rows.iter().find(|r| !result.current.contains(&r.id))

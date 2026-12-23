@@ -30,6 +30,20 @@ macro_rules! epoch {
 }
 epoch!(MainWindow, CaptureWindow, SearchWindow, SettingsWindow, CentreWindow);
 
+/// Окно — на экран: спрятанное показать, свёрнутое развернуть, нарисовать целиком.
+pub fn on_screen<W: Epoch>(window: &W) {
+    let _ = window.show();
+    window.window().set_minimized(false);
+    window.bump();
+}
+
+/// То же — и поверх остальных, с клавишами: человек просил само это окно. Открытому `show` у Slint не делает ничего, и позади доски оно
+/// так и осталось бы, будто кнопка не работает. Окно без winit (проверки) — просто на экран.
+pub fn come_forward<W: Epoch>(window: &W) {
+    on_screen(window);
+    let _ = window.window().with_winit_window(|w| w.focus_window());
+}
+
 /// Следить за окном: после каждого `Resized` от winit — кадр целиком. Окно без winit (проверки) — ничего не делает.
 pub fn redraw_after_restore<W: Epoch>(window: &W) {
     let weak = window.as_weak(); // слабая: окно держит фильтр, фильтр окно — нет

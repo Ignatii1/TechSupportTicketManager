@@ -89,8 +89,10 @@ enum Message {
         outcome: crate::git::GitOutcome,
         started: ExportStart,
     },
-    /// Поток захода или отправки кончил, и «занято» снято — в том числе когда сказать было нечего.
-    ExportEnded,
+    /// Поток захода или отправки кончил, и «занято» снято; `told` — итог он уже прислал, нет — сказать было нечего.
+    ExportEnded {
+        told: bool,
+    },
     /// Итог «Спросить базу знаний» или «В базу знаний» (`app/ask.rs`).
     Base(ask::Done),
     Imported(Box<intraservice::MyOpen>),
@@ -154,12 +156,25 @@ struct ExportEnd {
     busy: Arc<AtomicBool>,
     inbox: Arc<Mutex<Vec<Message>>>,
     weak: slint::Weak<MainWindow>,
+    told: bool,
+}
+
+impl ExportEnd {
+    fn new(busy: Arc<AtomicBool>, inbox: Arc<Mutex<Vec<Message>>>, weak: slint::Weak<MainWindow>) -> ExportEnd {
+        ExportEnd { busy, inbox, weak, told: false }
+    }
+
+    /// Итог — окну; «занято» ещё стоит: иначе второй заход обгонит отметку первого.
+    fn tell(&mut self, outcome: Message) {
+        self.told = true;
+        post(&self.inbox, &self.weak, outcome);
+    }
 }
 
 impl Drop for ExportEnd {
     fn drop(&mut self) {
         self.busy.store(false, Ordering::SeqCst);
-        post(&self.inbox, &self.weak, Message::ExportEnded);
+        post(&self.inbox, &self.weak, Message::ExportEnded { told: self.told });
     }
 }
 
@@ -383,9 +398,7 @@ pub fn show_board(w: &MainWindow, show_only: bool) {
     if !show_only && window.is_visible() && !window.is_minimized() {
         let _ = window.hide();
     } else {
-        let _ = w.show();
-        window.set_minimized(false);
-        w.bump(); // нарисовать целиком (`repaint.rs`)
+        repaint::come_forward(w);
     }
 }
 
@@ -697,14 +710,13 @@ impl App {
             mark.put_into(&mut st.settings);
             autosync::save_settings(&mut st);
         }
-        let (weak, inbox) = (w.as_weak(), inbox.clone());
         // замок берёт поток (его хранитель не переходит между потоками), а окну он сообщает, взял ли: ответ — не от времени
         let (started, answer) = std::sync::mpsc::channel();
         busy.store(true, Ordering::SeqCst); // снимает поток, когда заход кончил (в том числе паникой — по `Drop`)
         let ran = export.clone();
-        let ended = ExportEnd { busy, inbox: inbox.clone(), weak: weak.clone() };
+        let ended = ExportEnd::new(busy, inbox.clone(), w.as_weak());
         std::thread::spawn(move || {
-            let ended = ended;
+            let mut ended = ended; // «занято» снимется и при панике
             let mut export = match export.try_lock() {
                 Ok(guard) => guard,
                 Err(TryLockError::Poisoned(e)) => e.into_inner(),
@@ -719,8 +731,8 @@ impl App {
             let line = autoexport::pass_line(closed, open, now());
             let (mark, report) = (export.take_unsent(), export.take_report());
             drop(export);
-            if line.is_some() || mark.is_some() {
-                post(&inbox, &weak, Message::AutoExport { line, mark, started: began, ran, stop, report });
+            if line.is_some() || mark.is_some() || !report.is_empty() {
+                ended.tell(Message::AutoExport { line, mark, started: began, ran, stop, report });
             }
             drop(ended); // заход идёт, пока его итог не отправлен окну: иначе второй обгонит отметку первого
         });
@@ -1356,9 +1368,15 @@ impl App {
             Message::AutoExport { line, mark, started, ran, stop, report } => {
                 {
                     let mut st = state.borrow_mut();
-                    // выгрузку выключили, учётная запись или папка другие — итог захода уже ни к чему (`StillExporting`)
-                    if stop.load(Ordering::SeqCst) || !still_exporting(&st, &started) {
+                    // учётная запись или папка другие — итог захода уже ни к чему (`StillExporting`)
+                    if !started.still(&st) {
                         return;
+                    }
+                    // что записано и отправлено — то сделано, даже если заход остановили (переключили галочку посреди него)
+                    st.centre.passed(report);
+                    if stop.load(Ordering::SeqCst) || !export_can_run(&st) {
+                        drop(st);
+                        return App::base_changed(state);
                     }
                     // `settings.json` пишет одно окно: заход отдал отметку сюда (`KeepMark`)
                     // выгрузку закрытых выключили — отметка прежнего захода в настройки не возвращается
@@ -1374,13 +1392,14 @@ impl App {
                     if let Some(line) = line {
                         st.export_line = line;
                     }
-                    st.centre.passed(report);
                     st.feed_tray();
                 }
                 App::base_changed(state);
             }
             Message::Pushed { outcome, started } => App::push_done(state, &outcome, &started),
-            Message::ExportEnded => App::show_centre_in(&state.borrow()),
+            Message::ExportEnded { told: true } => App::show_centre_in(&state.borrow()),
+            // сказать было нечего, а что знает автообновление, могло измениться: свежи ли файлы — заново
+            Message::ExportEnded { told: false } => App::look_at_base(state),
             Message::Imported(mine) => {
                 let report = {
                     let mut st = state.borrow_mut();
@@ -1585,11 +1604,6 @@ impl App {
 }
 
 const NO_API: &str = "API не настроен: трей → Настройки…";
-
-/// Итог захода автовыгрузки ещё нужен: выгрузка может идти, учётная запись и папка те же (`StillExporting`).
-fn still_exporting(st: &State, started: &ExportStart) -> bool {
-    export_can_run(st) && started.still(st)
-}
 
 /// Автовыгрузка может идти (`ExportCanRun`): включена (закрытые, открытые или отправка в GitHub), автообновление не на нуле, клиент есть, доска пишется.
 fn export_can_run(st: &State) -> bool {

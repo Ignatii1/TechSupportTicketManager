@@ -32,6 +32,8 @@ pub(super) struct Done {
     clipboard: u32,
     /// Сколько раз применяли настройки, когда началось: «кто я» с прежним сервером не запоминается.
     generation: u64,
+    /// Которая была база (`Centre::base`): сменили папку — итог в журнал новой не идёт.
+    base: u64,
     me: Option<intraservice::User>,
     answer: Answer,
     /// Сбой папки базы (не ответ сервера): поток журнала не имеет — строку в errors.log пишет окно (`Log?.Invoke`).
@@ -79,9 +81,9 @@ pub(super) fn keep(st: &mut State, n: i32, failure: Option<String>, me: Option<i
     }
 }
 
-/// Итог «В базу знаний» — в журнал окна «База знаний»; настройки с нажатия применили заново — может, это уже другая база.
-pub(super) fn tell_centre(st: &mut State, n: i32, said: &str, generation: u64) {
-    if st.sync.generation == generation {
+/// Итог «В базу знаний» — в журнал окна «База знаний», если база та же, что в миг нажатия (`Centre::base`).
+pub(super) fn tell_centre(st: &mut State, n: i32, said: &str, base: u64) {
+    if st.centre.base() == base {
         st.centre.tell(!said.starts_with(IN_BASE), &format!("#{n}: {said}"));
     }
 }
@@ -225,7 +227,7 @@ impl App {
         };
         let url = if t.url.trim().is_empty() { st.settings.ticket_url(n) } else { t.url.clone() };
         let job = Job::of(st, client, n, url);
-        let (clipboard, generation) = ((st.clipboard_sequence)(), st.sync.generation);
+        let (clipboard, generation, base) = ((st.clipboard_sequence)(), st.sync.generation, st.centre.base());
         match command {
             Command::Ask => w.set_asking_base(true),
             Command::Export => w.set_exporting_to_base(true),
@@ -236,7 +238,7 @@ impl App {
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
             let (me, answer, failure) = job.run(command);
-            post(&inbox, &weak, Message::Base(Done { command, key, n, clipboard, generation, me, answer, failure }));
+            post(&inbox, &weak, Message::Base(Done { command, key, n, clipboard, generation, base, me, answer, failure }));
         });
     }
 
@@ -258,7 +260,7 @@ impl App {
             Command::Ask => w.set_asking_base(false),
             Command::Export => {
                 w.set_exporting_to_base(false);
-                tell_centre(&mut state.borrow_mut(), done.n, &message, done.generation);
+                tell_centre(&mut state.borrow_mut(), done.n, &message, done.base);
                 App::base_changed(state); // колонка окна поиска
             }
         }

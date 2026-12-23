@@ -39,7 +39,7 @@ impl App {
         // доска спрятана (трей, `--minimized`) — окно поверх неё иначе не увидеть, а очередь встала бы за ним (у C# своё окно)
         let window = w.window();
         if !window.is_visible() || window.is_minimized() {
-            show_board(w, true);
+            repaint::on_screen(w); // вопрос пришёл сам (итог F5, импорта) — фокуса у чужой программы не отнимаем
         }
         st.asking = d.asked;
         w.set_dialog_heading(d.heading.into());

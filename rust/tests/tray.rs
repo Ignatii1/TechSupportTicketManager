@@ -496,6 +496,39 @@ fn the_knowledge_base_item_follows_the_search_and_is_never_grey() {
     assert_eq!(drawn.get(at + 1).map(String::as_str), Some("База знаний…"), "в board.slint — там же: {drawn:?}");
 }
 
+/// Каждый пункт зовёт своё: текст — из модели, а действие — в разметке, и перепутанное не видно ни по тексту, ни по порядку.
+#[test]
+fn every_tray_item_calls_its_own_callback() {
+    let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
+    let tray = &source[source.find("export component Tray").expect("в board.slint есть Tray")..];
+    let mut calls: Vec<(String, String)> = Vec::new();
+    for line in tray.lines().map(str::trim) {
+        if let Some(title) = line.strip_prefix("title:") {
+            calls.push((title.trim().trim_end_matches(';').trim_matches('"').to_string(), String::new()));
+        } else if let (Some(call), Some(last)) = (line.strip_prefix("root.").and_then(|l| l.split('(').next()), calls.last_mut())
+            && last.1.is_empty()
+        {
+            last.1 = call.to_string();
+        }
+    }
+    let calls: Vec<(&str, &str)> = calls.iter().map(|(t, c)| (t.split("\\u").next().unwrap(), c.as_str())).collect();
+    assert_eq!(
+        calls,
+        [
+            ("Открыть", "open"),
+            ("root.capture-title", "capture"),
+            ("Импорт моих заявок", "import-mine"),
+            ("Обновить статусы", "refresh-all"),
+            ("Поиск заявок и выгрузка…", "open-search"),
+            ("База знаний…", "open-centre"),
+            ("Запускать вместе с Windows", "toggle-autostart"),
+            ("Открыть папку с данными", "data-folder"),
+            ("Настройки…", "open-settings"),
+            ("Выход", "quit"),
+        ]
+    );
+}
+
 // ---------- подсказка значка (карточка В1-1; `App.xaml.cs` 206-209) ----------
 
 fn badge(inbox: usize, overloaded: bool) -> tray::Badge {

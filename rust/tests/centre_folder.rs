@@ -2,7 +2,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use ticketboard::export::ask::{Place, file_in_base, files_in_base, places_in_base};
 use ticketboard::export::files::{Volume, volume};
+use ticketboard::intraservice::Found;
 
 struct Tmp(PathBuf);
 
@@ -71,4 +73,31 @@ fn a_tickets_folder_that_never_was_is_an_empty_base_not_a_trouble() {
     let base = Tmp::new("files-only");
     base.put("files/2026-12/5 — a.pdf", 1000);
     assert_eq!(volume(&base.0), Volume::Read { tickets: 0, bytes: 1000 });
+}
+
+#[test]
+fn a_file_newer_than_the_row_is_fresh_for_the_windows_and_only_equal_dates_do_for_the_request() {
+    // строка списка прочитана раньше, чем заявку выгрузили: файл не «устарел», а новее. Запрос агенту («Спросить базу знаний») сравнивает,
+    // как C#, — ровно: его строка всегда только что прочитана
+    let base = Tmp::new("dates");
+    let month = base.0.join("tickets").join("2026-12");
+    fs::create_dir_all(&month).unwrap();
+    fs::write(month.join("5 — Принтер.md"), "---\nsource: intraservice\nid: 5\nchanged: 2026-12-23T12:02:00\n---\n").unwrap();
+    let local = |text: &str| {
+        use chrono::TimeZone;
+        let naive = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S").unwrap();
+        chrono::Local.from_local_datetime(&naive).unwrap().fixed_offset()
+    };
+    let row = |changed: &str| Found {
+        id: 5,
+        name: "Принтер".into(),
+        created: Some(local("2026-12-01T09:00:00")),
+        changed: Some(local(changed)),
+        ..Found::default()
+    };
+    let rows = [row("2026-12-23T12:00:00"), row("2026-12-23T12:02:00"), row("2026-12-23T12:02:01")];
+    assert_eq!(places_in_base(&base.0, &rows), [Place::Present, Place::Present, Place::Stale]);
+    assert_eq!(rows.each_ref().map(|r| file_in_base(&base.0, r).1), [Place::Stale, Place::Present, Place::Stale]);
+    let path = "tickets/2026-12/5 — Принтер.md".to_string();
+    assert!(files_in_base(&base.0, &rows).iter().all(|(file, _)| *file == path), "и где файл — от корня базы");
 }

@@ -212,8 +212,10 @@ export component CentreWindow inherits Window {
     // поток прочитал папку и git — забрать (app/centre.rs)
     callback deliver();
 
-    // строка таблицы, выбранная стрелками; -1 — ещё не ходили
-    property <int> current: -1;
+    // строка таблицы, выбранная стрелками или щелчком: место и заявка; -1 — не выбрана. Сменились строки — место по заявке заново ставит
+    // app/centre.rs
+    in-out property <int> current: -1;
+    in-out property <int> current-id;
     // высота строки — целые пиксели экрана: линии между строками не мажутся
     property <length> row-height: Math.round(36px / 1phx) * 1phx;
     // узкое окно: колонку доски и так видно на доске
@@ -221,7 +223,11 @@ export component CentreWindow inherits Window {
     property <bool> narrow;
     changed width => { root.narrow = root.width < 1000px; }
     function go(to: int) {
+        if root.rows.length == 0 {
+            return;
+        }
         root.current = max(0, min(root.rows.length - 1, to));
+        root.current-id = root.rows[root.current].id;
         // выбранная — на виду
         if (root.current * root.row-height < -list.content-y) {
             list.content-y = -root.current * root.row-height;
@@ -448,6 +454,7 @@ export component CentreWindow inherits Window {
                                             mouse-cursor: pointer;
                                             clicked => {
                                                 root.current = i;
+                                                root.current-id = line.id;
                                                 root.open-ticket(line.id);
                                             }
                                         }
