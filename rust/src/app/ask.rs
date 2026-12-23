@@ -68,6 +68,17 @@ pub(super) fn started(command: Command) -> &'static str {
     }
 }
 
+/// Что команда узнала, кроме ответа: сбой папки базы — в журнал, «кто я» — в память. `generation` — сколько раз применяли настройки,
+/// когда она началась: сохранили их, пока шёл запрос, — «кто я» мог быть с прежнего сервера.
+pub(super) fn keep(st: &mut State, n: i32, failure: Option<String>, me: Option<intraservice::User>, generation: u64) {
+    if let Some(error) = failure {
+        log(st, &format!("«В базу знаний» #{n}: {error}"));
+    }
+    if st.me.is_none() && st.sync.generation == generation {
+        st.me = me;
+    }
+}
+
 impl Job {
     /// Папка и настройки — как в миг нажатия.
     pub(super) fn of(st: &State, client: Arc<intraservice::Client>, n: i32, url: String) -> Job {
@@ -228,13 +239,7 @@ impl App {
     pub(super) fn base_done(w: &MainWindow, state: &Rc<RefCell<State>>, done: Done) {
         let message = {
             let mut st = state.borrow_mut();
-            if let Some(error) = &done.failure {
-                log(&st, &format!("«В базу знаний» #{}: {error}", done.n));
-            }
-            // настройки сохранили, пока шёл запрос, — «кто я» мог быть с прежнего сервера
-            if st.me.is_none() && st.sync.generation == done.generation {
-                st.me = done.me;
-            }
+            keep(&mut st, done.n, done.failure, done.me, done.generation);
             match done.answer {
                 Answer::Text(text) => text,
                 Answer::Request(text) => {

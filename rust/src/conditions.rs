@@ -243,16 +243,16 @@ enum Part<'a> {
     Empty(Typed, &'a str),
 }
 
-/// Строка по частям, у каждой — где в ней начинается и где кончается. «с:» и «по:» без даты — условие, только пока они последние:
+/// Строка по частям, у каждой — где в ней начинается и последняя ли она без пробела за ней (её ещё набирают). «с:» и «по:» без даты — условие, только пока они последние:
 /// дату ещё набирают.
-fn parts(line: &str) -> Vec<(usize, usize, Part<'_>)> {
+fn parts(line: &str) -> Vec<(usize, bool, Part<'_>)> {
     let mut all = Vec::new();
     let mut rest = line.trim_start();
     while !rest.is_empty() {
         let start = line.len() - rest.len();
         let word = rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len()));
         let (part, left) = match key_at(rest) {
-            Some((key, "")) if key.wants_date() => (Part::Empty(key, word.0), ""),
+            Some((key, "")) => (Part::Empty(key, word.0), ""),
             Some((key, after)) => {
                 let (value, left) = if starts_condition(after) { ("", after) } else { value_at(after) };
                 match (value, key.wants_date()) {
@@ -263,7 +263,7 @@ fn parts(line: &str) -> Vec<(usize, usize, Part<'_>)> {
             }
             None => (Part::Word(word.0), word.1),
         };
-        all.push((start, line.len() - left.len(), part));
+        all.push((start, left.is_empty(), part));
         rest = left.trim_start();
     }
     all
@@ -318,10 +318,7 @@ pub fn complete(line: &str, lists: &Lists) -> Option<String> {
     let all = parts(line);
     let given: Vec<Typed> = all.iter().filter_map(|(_, _, p)| if let Part::Given(key, _) = p { Some(*key) } else { None }).collect();
     let free = |from: usize| (0..ORDER.len()).map(|i| ORDER[(from + i) % ORDER.len()]).find(|(key, _)| !given.contains(key));
-    // последнее ещё набирают: за ним нет пробела (пустое условие — и с пробелом)
-    if let Some((start, end, part)) = all.last()
-        && (*end == line.len() || matches!(part, Part::Empty(..)))
-    {
+    if let Some((start, true, part)) = all.last() {
         let head = &line[..*start];
         match part {
             Part::Empty(key, _) => {

@@ -544,18 +544,8 @@ impl Desk {
                 st.palette.page_at = Some(Instant::now());
             }
             Answer::Base { command, n, clipboard, account, me, answer, failure } => {
-                let text = {
-                    let mut st = self.state.borrow_mut();
-                    if let Some(error) = &failure {
-                        log(&st, &format!("«В базу знаний» #{n}: {error}"));
-                    }
-                    // настройки сохранили, пока шёл запрос, — «кто я» мог быть с прежнего сервера
-                    if st.me.is_none() && st.sync.generation == account {
-                        st.me = me;
-                    }
-                    answer
-                };
-                let said = match text {
+                ask::keep(&mut self.state.borrow_mut(), n, failure, me, account);
+                let said = match answer {
                     ask::Answer::Text(text) => text,
                     ask::Answer::Request(text) => ask::put_request(&self.state, clipboard, &text),
                 };
@@ -944,7 +934,6 @@ impl App {
             w.set_palette_rows(ModelRc::from(st.palette.rows.clone()));
             w.set_palette_chips(ModelRc::from(st.palette.chips.clone()));
         }
-        w.set_palette(PaletteData { selected: -1, ..Default::default() });
         let desk = self.desk();
         w.on_open_palette(move || desk.toggle());
         let desk = self.desk();

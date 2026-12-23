@@ -426,7 +426,8 @@ fn a_read_ticket_is_not_read_twice(jobs: &Jobs) {
     press(&e, Key::DownArrow);
     e.wait("вторая прочитана", || e.app.window.get_palette().note == "о второй");
     press(&e, Key::UpArrow);
-    assert_eq!(e.app.window.get_palette().note, "о первой", "сразу, из памяти");
+    let p = e.app.window.get_palette();
+    assert_eq!((p.note.as_str(), p.busy), ("о первой", false), "сразу, из памяти, и не читается");
     e.fence();
     assert_eq!(e.count("/api/tasklifetime?taskid=702185"), 1);
 }
@@ -635,7 +636,23 @@ fn a_card_without_a_link_says_so(jobs: &Jobs) {
     let e = boot("r-no-link", jobs, Setup { cards: vec![numberless(7, "Принтер", json!({}))], rows: vec![], ..Setup::default() });
     searched(&e);
     ctrl(&e, "o");
-    assert_eq!(e.app.window.get_palette().said, "у заявки нет ссылки");
+    let p = e.app.window.get_palette();
+    assert_eq!((p.said.as_str(), p.busy), ("у заявки нет ссылки", false), "и читать у неё нечего");
+}
+
+fn what_was_said_goes_with_its_row_unless_it_still_runs(jobs: &Jobs) {
+    let e = found_env("r-said-row", jobs);
+    searched(&e);
+    e.wait("просмотр прочитан", || !e.app.window.get_palette().busy);
+    let said = || e.app.window.get_palette().said.to_string();
+    hold(&e, "/api/task/702185");
+    ctrl(&e, Key::Return);
+    press(&e, Key::DownArrow);
+    assert_eq!(said(), "готовлю запрос агенту…", "ещё идёт — видно и на другой строке");
+    release(&e);
+    e.wait("готово", || said().starts_with("#702185: "));
+    press(&e, Key::UpArrow);
+    assert_eq!(said(), "", "готово и прочитано — у другой строки его нет");
 }
 
 #[test]
@@ -672,5 +689,6 @@ fn what_the_reviewers_found() {
         ("набрали — список сверху", typing_shows_the_new_list_from_its_top),
         ("ответ в пути — Enter не спрашивает снова", enter_while_the_answer_is_on_its_way_does_not_ask_twice),
         ("у карточки нет ссылки", a_card_without_a_link_says_so),
+        ("сказанное — у своей строки", what_was_said_goes_with_its_row_unless_it_still_runs),
     ]);
 }

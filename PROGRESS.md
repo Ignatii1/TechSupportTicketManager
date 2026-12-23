@@ -9,7 +9,7 @@ add a short entry there when you finish; don't read it unless you need the why.
   cards at once, Intraservice tickets after 400 ms, base marks, a preview, a key for each action (open, to the board, to the base, ask the
   base, in Intraservice), typed conditions with `Tab`. `src/app/palette.rs`, `ui/palette.slint` (`docs/map/rust.md` § 1.4.0); the request and
   the reading are the search window's, the base commands are the panel's. Reviews: correctness 6, tests 8, the lead's `/code-review high`
-  5 — all fixed, each with a red check; mutants: the run is still going. Not verified on Windows: rendering, focus and keys, a custom scale, a live
+  5 — all fixed, each with a red check; mutants: 239 of 254 caught, the rest got checks or simpler code. Not verified on Windows: rendering, focus and keys, a custom scale, a live
   server. **Next:** the user's Windows checks (0ц, 0ч, 0ш); of the approved concepts only «Б» is left (below).
 - **1.3.0 — the board as in C#: `v1.3.0`** (full release, exe 16 273 920 bytes, +663 KB — icons and the window's generated code, no new
   dependencies in the exe). The look from the XAML (toolbar with icon buttons, even
