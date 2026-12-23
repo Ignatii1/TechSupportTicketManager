@@ -160,6 +160,8 @@ fn unreadable_settings_have_grey_ticks(jobs: &Jobs) {
     reopen(&mut e, true);
     opened(&e);
     grey_ticks(&e, "settings.json не читается");
+    let trouble = e.app.centre.get_trouble().to_string();
+    assert!(trouble.starts_with("База не обновляется: settings.json"), "настоящая причина, а не «API не настроен»: {trouble}");
 }
 
 // ---------- 18. почему не обновляется ----------

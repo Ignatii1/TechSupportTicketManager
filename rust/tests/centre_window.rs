@@ -12,7 +12,6 @@ mod look;
 mod world;
 
 use common::window::Jobs;
-#[cfg(unix)]
 use common::window::{posted, wait_posted};
 use kit::*;
 use look::Role;
@@ -21,6 +20,8 @@ use slint::platform::Key;
 use slint::{ComponentHandle, Model};
 #[cfg(unix)]
 use std::fs;
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::OpenOptionsExt;
 use std::time::Duration;
 use world::{card_key, run};
 
@@ -147,11 +148,44 @@ fn reopened_it_keeps_the_last_values_until_the_new_ones(jobs: &Jobs) {
     e.wait("потом — новое", || value(&e, 0) == "2");
 }
 
+/// git, что читает базу, ждёт FIFO, подключённый из её config: (FIFO, config, каким он был). Отпустили — config снова прежний.
+#[cfg(target_os = "linux")]
+struct Gate(std::path::PathBuf, std::path::PathBuf, String);
+#[cfg(target_os = "linux")]
+impl Gate {
+    fn new(e: &world::Env) -> Gate {
+        let fifo = e.dir.join("gate");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success(), "mkfifo");
+        let config = e.base.join(".git").join("config");
+        let plain = fs::read_to_string(&config).unwrap();
+        fs::write(&config, format!("{plain}[include]\n\tpath = {}\n", fifo.display())).unwrap();
+        Gate(fifo, config, plain)
+    }
+
+    fn release(&self) {
+        let _ = fs::write(&self.1, &self.2);
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        // открыть на запись без читателя нельзя: получилось — git ждал, читает конец файла
+        while std::time::Instant::now() < until {
+            if fs::OpenOptions::new().write(true).custom_flags(0o4000).open(&self.0).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+#[cfg(target_os = "linux")]
+impl Drop for Gate {
+    // проверка упала раньше — git всё равно не остаётся висеть
+    fn drop(&mut self) {
+        let _ = fs::write(&self.1, &self.2);
+        let _ = fs::OpenOptions::new().write(true).custom_flags(0o4000).open(&self.0);
+    }
+}
+
 /// Чтение прежней папки задержано (git ждёт FIFO, подключённый из её config); пока ждёт, папку меняют.
 #[cfg(target_os = "linux")]
 fn a_late_answer_about_the_old_folder_changes_nothing(jobs: &Jobs) {
-    use std::os::unix::fs::OpenOptionsExt;
-    const NONBLOCK: i32 = 0o4000;
     let e = boot("cw-late", jobs, Setup::default());
     let _rig = Rig::new(&e);
     put_ticket(&e.base, 1);
@@ -159,33 +193,7 @@ fn a_late_answer_about_the_old_folder_changes_nothing(jobs: &Jobs) {
     for id in 1..=3 {
         put_ticket(&other, id);
     }
-    let fifo = e.dir.join("gate");
-    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success(), "mkfifo");
-    let config = e.base.join(".git").join("config");
-    let plain = fs::read_to_string(&config).unwrap();
-    fs::write(&config, format!("{plain}[include]\n\tpath = {}\n", fifo.display())).unwrap();
-    struct Gate(std::path::PathBuf, std::path::PathBuf, String);
-    impl Gate {
-        fn release(&self) {
-            let _ = fs::write(&self.1, &self.2);
-            let until = std::time::Instant::now() + Duration::from_secs(5);
-            // открыть на запись без читателя нельзя: получилось — git ждал, читает конец файла
-            while std::time::Instant::now() < until {
-                if fs::OpenOptions::new().write(true).custom_flags(NONBLOCK).open(&self.0).is_ok() {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        }
-    }
-    impl Drop for Gate {
-        // проверка упала раньше — git всё равно не остаётся висеть
-        fn drop(&mut self) {
-            let _ = fs::write(&self.1, &self.2);
-            let _ = fs::OpenOptions::new().write(true).custom_flags(NONBLOCK).open(&self.0);
-        }
-    }
-    let gate = Gate(fifo, config, plain);
+    let gate = Gate::new(&e);
     open(&e);
     let folder = other.display().to_string();
     apply(&e, |s| s.knowledge_dir = folder.clone());
@@ -203,6 +211,43 @@ fn a_late_answer_about_the_old_folder_changes_nothing(jobs: &Jobs) {
     }
     assert!(new_is_shown(), "поздний ответ прежней папки ничего не меняет: {} {}", value(&e, 0), e.app.centre.get_folder());
     assert_eq!(e.app.centre.get_server().as_str(), "", "и репозиторий прежней папки не назван");
+}
+
+/// Два чтения одной папки: первое задержано и отвечает после второго — на экране остаётся второе.
+#[cfg(target_os = "linux")]
+fn an_earlier_reading_that_comes_later_is_dropped(jobs: &Jobs) {
+    let e = boot("cw-order", jobs, Setup::default());
+    let _rig = Rig::new(&e);
+    put_ticket(&e.base, 1);
+    let gate = Gate::new(&e);
+    let since = posted();
+    open(&e);
+    // первое чтение счёт уже взяло и ждёт git: дождаться, пока git откроет FIFO, нечем — config возвращаем, когда он его прочёл
+    std::thread::sleep(Duration::from_millis(500));
+    fs::write(&gate.1, &gate.2).unwrap();
+    put_ticket(&e.base, 2);
+    open(&e);
+    e.wait("второе чтение ответило", || value(&e, 0) == "2");
+    gate.release();
+    wait_posted("оба чтения ответили", since, 2, Duration::from_secs(10));
+    settle(&e.jobs, Duration::ZERO, || true);
+    assert_eq!(value(&e, 0), "2", "прежний ответ новее не стал");
+}
+
+/// Окно спрятали, пока папка читалась, и папку сменили: ответ о прежней — не для новой.
+fn an_answer_that_comes_to_a_hidden_window_of_another_folder_is_dropped(jobs: &Jobs) {
+    let e = boot("cw-hidden", jobs, Setup::default());
+    put_ticket(&e.base, 1);
+    let since = posted();
+    open(&e);
+    press(&e, Key::Escape);
+    let other = e.dir.join("other-base").display().to_string();
+    apply(&e, |s| s.knowledge_dir = other);
+    wait_posted("ответ о прежней папке", since, 1, Duration::from_secs(10));
+    settle(&e.jobs, Duration::ZERO, || true);
+    open(&e);
+    assert_eq!(value(&e, 0), "…", "новая папка ещё не прочитана — и числа прежней не показаны");
+    e.wait("прочитана", || value(&e, 0) == "0");
 }
 
 // ---------- 17. таблица и доска ----------
@@ -446,6 +491,9 @@ fn centre_window() {
         ("12: открыли снова — прежние значения", reopened_it_keeps_the_last_values_until_the_new_ones),
         #[cfg(target_os = "linux")]
         ("12: поздний ответ прежней папки", a_late_answer_about_the_old_folder_changes_nothing),
+        #[cfg(target_os = "linux")]
+        ("12: раннее чтение ответило позже", an_earlier_reading_that_comes_later_is_dropped),
+        ("12: ответ спрятанному окну", an_answer_that_comes_to_a_hidden_window_of_another_folder_is_dropped),
         ("17: порядок строк", rows_go_in_the_order_of_the_board),
         ("17: таблица идёт за доской", the_table_follows_a_moved_deleted_and_added_card),
         ("17: щелчок по строке", a_row_click_shows_the_card_on_the_board),

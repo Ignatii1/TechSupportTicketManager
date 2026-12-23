@@ -330,10 +330,17 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   (`Git::state`: `status`, unsent commits, the last commit on the server — no lock on the index, no network). On opening, after a pass, a
   push, an export, new settings; never for a hidden window. `generation` drops an answer about a former folder; `Centre::forget` — another
   account or folder: journal, numbers and rows go.
+- A stopped pass still reports what it wrote and sent (`Part::cut`, `Report::cut`); only the tray line and the mark are dropped. A log line belongs to
+  its folder and account: `ExportStart::still` for passes and pushes, `Centre::base` for «В базу знаний», the export's folder for the search window.
+- Fresh for the windows is «not older than the row» (`files_in_base`): the row may have been read before the file was written. The agent's
+  request keeps C#'s «equal» (`file_in_base`).
+- `Centre::mark` — the export mark forgotten by the switch «закрытые»: put back if the switch returns for the same folder, account and reach.
+- `repaint::come_forward` — a window a person asked for: shown, unminimized and focused through winit (`show` on a shown window does nothing);
+  `on_screen` — without taking the focus (a question that came by itself).
 - The three switches are the settings themselves: saved, then `apply_settings`, and shown in an open «Настройки» form — its «Сохранить»
   would bring the old value back.
 - Checks: `tests/centre.rs` (rules), `centre_folder.rs`, `git_sync.rs` (state), `autoexport_{app,open}.rs` (reports, push), `centre_window.rs`,
-  `centre_pass.rs`, `centre_push.rs`, `centre_settings.rs`, `centre_layout.rs`, `repaint_centre.rs`. Pictures: `centre-*.png`.
+  `centre_pass.rs`, `centre_push.rs`, `centre_settings.rs`, `centre_layout.rs`, `centre_review.rs`, `repaint_centre.rs`. Pictures: `centre-*.png`.
 
 ## Notes and gotchas
 

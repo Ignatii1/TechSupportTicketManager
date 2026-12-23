@@ -71,6 +71,14 @@ pub fn reopen(e: &mut Env, owner: bool) {
     let no_api = serde_json::from_str::<Value>(&text).is_ok_and(|v| v["IntraserviceBaseUrl"] == "");
     e.app.use_client((!no_api).then(|| client(&e.url, "me")));
     e.app.use_export_options(Options { vanish_wait: Duration::ZERO, turn: Turn::private(), ..Options::default() });
+    // свой буфер обмена: в Windows запрос агенту лёг бы в настоящий, и быстрое добавление чужой проверки взяло бы из него ссылку
+    let clip = e.clip.clone();
+    e.app.use_clipboard(move |text| {
+        clip.borrow_mut().push(text.to_string());
+        true
+    });
+    let seq = e.seq.clone();
+    e.app.use_clipboard_sequence(move || seq.get());
     e.app.use_preview_delay(Duration::ZERO);
     e.app.use_palette_pause(Duration::ZERO);
     e.app.window.show().unwrap();
