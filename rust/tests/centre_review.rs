@@ -15,6 +15,7 @@ use kit::*;
 use look::Role;
 use serde_json::json;
 use slint::platform::Key;
+use slint::{ComponentHandle, Model};
 use std::fs;
 use std::time::Duration;
 use world::{Env, card_key, run};
@@ -86,6 +87,26 @@ fn a_switch_while_a_pass_writes_keeps_what_was_written(jobs: &Jobs) {
     assert!(!said(&e).iter().any(|l| l.contains("Всё свежее")), "остановленный заход не говорит «всё свежее»: {:?}", said(&e));
 }
 
+/// Посреди захода сменили одно из двух: учётную запись или папку. Записанное прежним заходом — не о том, что теперь в окне.
+fn a_pass_of_another_account_or_folder_is_not_told(jobs: &Jobs) {
+    let changes: [(&str, fn(&mut ticketboard::settings::Settings)); 2] =
+        [("учётная запись", |s| s.login = "другой".into()), ("папка", |s| s.knowledge_dir = "другая база".into())];
+    for (n, (what, change)) in changes.into_iter().enumerate() {
+        let cards = vec![card(901, "InProgress"), card(902, "InProgress")];
+        let e = boot(&format!("cr-other-{n}"), jobs, Setup { cards, ..Setup::default() });
+        opened(&e);
+        synced(&e);
+        hold(&e, "/api/tasklifetime?taskid=902");
+        assert!(e.app.auto_export_now(), "проверка сама: заход начался");
+        e.wait("файл первой заявки лёг, вторая ждёт сервера", || !e.base_files().is_empty());
+        apply(&e, change);
+        release(&e);
+        pass_over(&e);
+        settle(&e.jobs, Duration::ZERO, || true);
+        assert_eq!(said(&e), Vec::<String>::new(), "{what} другая — итог прежнего захода не о ней");
+    }
+}
+
 fn a_stopped_pass_that_did_nothing_says_nothing(jobs: &Jobs) {
     let e = boot("cr-stop-idle", jobs, Setup::default());
     opened(&e);
@@ -153,6 +174,25 @@ fn the_table_tells_stale_missing_and_fresh_apart(jobs: &Jobs) {
     open(&e);
     e.wait("устарела и пропала — разные", || base_of(&e, 901) == 2 && base_of(&e, 902) == 3);
     assert_eq!((tiles(&e)[1].1.as_str(), tiles(&e)[1].2), ("устарело 1 · нет в базе 1", 3));
+}
+
+/// Состояния строки — словами на экране, а не только числами в модели; и действие программы чтения с экрана — той же строки.
+fn a_row_tells_its_state_in_words(jobs: &Jobs) {
+    let e = boot("cr-words", jobs, Setup { cards: vec![card(901, "InProgress"), card(902, "InProgress")], ..Setup::default() });
+    opened(&e);
+    let centre = &e.app.centre;
+    let say = |base: i32, sent: i32| {
+        let mut row = rows(&e)[0].clone();
+        (row.base, row.sent) = (base, sent);
+        centre.get_rows().set_row_data(0, row.clone());
+        slint::platform::update_timers_and_animations();
+        look::texts_in(centre, look::place(centre, &row_name(&row), Role::ListItem)).split_off(3)
+    };
+    let words = [say(0, 0), say(1, 1), say(2, 2), say(3, 0), say(4, 0)];
+    assert_eq!(words, [["—", "—"], ["● свежая", "✓"], ["◐ устарела", "ждёт"], ["— нет", "—"], ["? не проверить", "—"]]);
+    let second = rows(&e)[1].clone();
+    look::one(centre, &row_name(&second), Role::ListItem).invoke_accessible_default_action();
+    assert_eq!(e.app.window.get_selected_key().as_str(), card_key(second.id));
 }
 
 fn a_manual_export_newer_than_the_last_sync_is_fresh(jobs: &Jobs) {
@@ -326,6 +366,17 @@ fn the_chosen_row_is_the_ticket_not_the_place(jobs: &Jobs) {
     assert_eq!(selected(&e), [order[2]], "стрелка начинает сначала");
 }
 
+fn a_row_chosen_by_mouse_is_the_ticket_too(jobs: &Jobs) {
+    let cards = [901, 902, 903].map(|n| card(n, "Inbox")).to_vec();
+    let e = boot("cr-row-mouse", jobs, Setup { cards, ..Setup::default() });
+    opened(&e);
+    let order = ids(&e);
+    look::click(e.app.centre.window(), &e.app.centre, &row_name(&rows(&e)[1]), Role::ListItem);
+    assert_eq!(selected(&e), [order[1]], "проверка сама: щелчок выбрал вторую");
+    done(&e, order[0]);
+    assert_eq!(selected(&e), [order[1]], "строка выше ушла — выбрана та же заявка");
+}
+
 // ---------- кнопки ----------
 
 fn the_push_button_waits_for_the_auto_sync_stage(jobs: &Jobs) {
@@ -388,10 +439,12 @@ fn centre_review() {
         #[cfg(unix)]
         ("галочка, пока заход отправляет", a_switch_while_a_pass_pushes_keeps_what_was_done),
         ("галочка, пока заход пишет", a_switch_while_a_pass_writes_keeps_what_was_written),
+        ("посреди захода — другая учётная запись или папка", a_pass_of_another_account_or_folder_is_not_told),
         ("остановлен, не успев ничего", a_stopped_pass_that_did_nothing_says_nothing),
         ("остановлен между частями", a_pass_stopped_between_its_parts_does_not_say_all_is_fresh),
         ("сняли и вернули галочку", off_and_on_again_goes_on_from_the_same_mark),
         ("устарела, нет, свежая", the_table_tells_stale_missing_and_fresh_apart),
+        ("состояния строки словами", a_row_tells_its_state_in_words),
         ("ручная выгрузка новее автообновления", a_manual_export_newer_than_the_last_sync_is_fresh),
         ("заходу сказать нечего", a_pass_with_nothing_to_say_still_reads_the_folder_again),
         ("выгрузка окна поиска в прежнюю папку", a_window_export_into_the_old_folder_is_not_told_in_the_new_one),
@@ -400,6 +453,7 @@ fn centre_review() {
         ("галочка посреди выгрузки панели", a_switch_during_a_panel_export_keeps_its_line),
         ("неудачная выгрузка", an_export_that_failed_is_told_as_a_trouble),
         ("выбрана заявка, а не место", the_chosen_row_is_the_ticket_not_the_place),
+        ("выбрана мышью — тоже заявка", a_row_chosen_by_mouse_is_the_ticket_too),
         ("отправка во время автообновления", the_push_button_waits_for_the_auto_sync_stage),
         ("открыть папку", the_folder_button_makes_the_folder_only_on_an_own_board),
         ("отказ git", a_git_refusal_is_told_in_the_strip_and_the_button_still_answers),

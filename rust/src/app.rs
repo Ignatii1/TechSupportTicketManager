@@ -731,7 +731,8 @@ impl App {
             let line = autoexport::pass_line(closed, open, now());
             let (mark, report) = (export.take_unsent(), export.take_report());
             drop(export);
-            if line.is_some() || mark.is_some() || !report.is_empty() {
+            // строка трея без отчёта не бывает
+            if mark.is_some() || !report.is_empty() {
                 ended.tell(Message::AutoExport { line, mark, started: began, ran, stop, report: Box::new(report) });
             }
             drop(ended); // заход идёт, пока его итог не отправлен окну: иначе второй обгонит отметку первого

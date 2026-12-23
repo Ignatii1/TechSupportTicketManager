@@ -119,6 +119,18 @@ pub fn texts_starting(root: &impl ElementRoot, start: &str) -> Vec<String> {
     texts_with(root, start).into_iter().filter(|t| t.starts_with(start)).collect()
 }
 
+/// Тексты с центром внутри прямоугольника, слева направо.
+pub fn texts_in(root: &impl ElementRoot, place: Rect) -> Vec<String> {
+    let mut found: Vec<(f32, String)> = distinct(ElementQuery::from_root(root).match_accessible_role(Role::Text).find_all())
+        .iter()
+        .map(|e| (rect(e), e.accessible_label().unwrap_or_default().to_string()))
+        .filter(|(r, _)| place.holds(r.centre().0, r.centre().1))
+        .map(|(r, text)| (r.x, text))
+        .collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.into_iter().map(|(_, text)| text).collect()
+}
+
 /// Подписи и значения элементов, в которых есть `part`.
 pub fn texts_with(root: &impl ElementRoot, part: &str) -> Vec<String> {
     ElementQuery::from_root(root)
