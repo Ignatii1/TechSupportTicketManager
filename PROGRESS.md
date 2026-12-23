@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-23)
 
-- **1.4.0 — quick search over the board, Ctrl+K (concept C): `v1.4.0`** (full release, exe size — after the release run). One line over the board: matching
+- **1.4.0 — quick search over the board, Ctrl+K (concept C): `v1.4.0`** (full release, exe 16 867 328 bytes, +593 KB). One line over the board: matching
   cards at once, Intraservice tickets after 400 ms, base marks, a preview, a key for each action (open, to the board, to the base, ask the
   base, in Intraservice), typed conditions with `Tab`. `src/app/palette.rs`, `ui/palette.slint` (`docs/map/rust.md` § 1.4.0); the request and
   the reading are the search window's, the base commands are the panel's. Reviews: correctness 6, tests 8, the lead's `/code-review high`
