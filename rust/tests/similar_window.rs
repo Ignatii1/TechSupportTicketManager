@@ -347,9 +347,56 @@ fn one_reading_of_the_base_at_a_time(jobs: &Jobs) {
     assert!(second.reader().is_none(), "пока читают для первой, второе чтение не начинается");
     give(reader, &first.bytes);
     let reader = asked_for(jobs, &second, "первое кончилось — читают для открытой");
+    assert_eq!(rows(&k.app.window), Vec::<String>::new(), "ответ о прежней карточке отброшен, а не показан до своего");
     second.restore(&second.bytes);
     give(reader, &second.bytes);
     shows(jobs, &k, &["#22 charlie delta"], "похожие — на открытую");
+}
+
+/// Выгрузка из окна поиска дописала таблицу — открытой карточке ищется снова.
+fn an_export_from_the_search_window_is_asked_about_again(jobs: &Jobs) {
+    let e = served("sim-window-export", jobs, json!({}));
+    expect_rows(jobs, &e.app.window, &["#11 alpha bravo"], "проверка сама: база до выгрузки");
+    let closed = |id: i32, name: &str| {
+        let mut row = centre::closed_row(id);
+        row.name = name.into();
+        row
+    };
+    *e.world.rows.lock().unwrap() = vec![closed(950, "другое дело"), closed(951, "alpha bravo delta")];
+    e.app.window.invoke_open_search();
+    e.find("");
+    e.world.holds.lock().unwrap().push("/api/task/951".into());
+    e.app.finder.invoke_toggle_all();
+    let asked = e.count("/api/task/951");
+    e.app.finder.invoke_export_selected();
+    e.wait("вторая ждёт сервера", || e.count("/api/task/951") > asked);
+    // первая легла — «выгрузка пошла» тоже спрашивает базу; дать ей ответить по прежней таблице, чтобы не заслонила ответ на конец
+    let since = std::time::Instant::now();
+    until(jobs, || since.elapsed() > 2 * ticketboard::app::PANEL_PAUSE);
+    assert_eq!(rows(&e.app.window), ["#11 alpha bravo"], "проверка сама: таблица ещё прежняя");
+    e.world.holds.lock().unwrap().clear();
+    until(jobs, || rows(&e.app.window).len() == 2);
+    assert!(
+        rows(&e.app.window).contains(&"#951 alpha bravo delta".to_string()),
+        "выгрузка кончилась — спросили снова: {:?}",
+        rows(&e.app.window)
+    );
+}
+
+/// Печатают название — базу не читают на каждую букву.
+#[cfg(target_os = "linux")]
+fn a_typed_title_waits_for_the_pause_too(jobs: &Jobs) {
+    let k = plain("typed-pause", &[inbox(1, "alpha bravo")], &alpha_and_charlie());
+    k.select(&id(1));
+    shows(jobs, &k, &["#11 alpha bravo"], "проверка сама");
+    let gate = Gate::new(&base(&k).join("tickets.csv"));
+    slint::platform::update_timers_and_animations();
+    let typed = std::time::Instant::now();
+    k.app.window.invoke_edit_title("charlie delta".into());
+    let reader = asked_for(jobs, &gate, "чтение базы после правки");
+    assert!(typed.elapsed() >= ticketboard::app::PANEL_PAUSE, "после паузы, а не через {:?}", typed.elapsed());
+    gate.restore(&gate.bytes);
+    give(reader, &gate.bytes);
 }
 
 // ---------- есть ли раздел ----------
@@ -448,6 +495,10 @@ fn a_ticket_closed_without_an_answer_says_so(jobs: &Jobs) {
     shows(jobs, &k, &["#11 alpha bravo"], "строка");
     let inside = inside_row(&k.app.window, "#11 alpha bravo");
     assert!(inside.iter().any(|t| t.contains("ответа в заявке нет")), "{inside:?}");
+    press_row(&k, "#11 alpha bravo");
+    sees_after(jobs, &k, "Чем закрыли", "раскрытая");
+    let heading = where_is(&k.app.window, "Чем закрыли").bottom();
+    assert!(where_is(&k.app.window, "ответа в заявке нет").y >= heading - 0.5, "и в раскрытой, под «Чем закрыли»");
 }
 
 fn a_long_solution_of_many_lines_is_one_line_in_the_row(jobs: &Jobs) {
@@ -568,6 +619,18 @@ fn opened(name: &str, jobs: &Jobs, t: Tk) -> Kit {
     k
 }
 
+/// Раскрыта строка этой карточки: у другой та же заявка — закрыта.
+fn an_open_row_does_not_come_along_to_another_card(jobs: &Jobs) {
+    let k = plain("along", &[inbox(1, "alpha bravo"), inbox(2, "bravo alpha")], &[tk(11, "alpha bravo")]);
+    k.select(&id(1));
+    shows(jobs, &k, &["#11 alpha bravo"], "первая карточка");
+    press_row(&k, "#11 alpha bravo");
+    assert_eq!(open_rows(&k.app.window), ["#11 alpha bravo"], "проверка сама: раскрыта");
+    k.select(&id(2));
+    shows(jobs, &k, &["#11 alpha bravo"], "у второй — та же похожая");
+    assert_eq!(open_rows(&k.app.window), Vec::<String>::new(), "и она закрыта");
+}
+
 fn the_last_three_comments_are_shown_oldest_first(jobs: &Jobs) {
     let more = vec![
         said("2026-03-10T10:00", "комментарий первый"),
@@ -583,6 +646,20 @@ fn the_last_three_comments_are_shown_oldest_first(jobs: &Jobs) {
     let y = |part: &str| where_is(&k.app.window, part).y;
     let (two, three, four) = (y("комментарий второй"), y("комментарий третий"), y("комментарий четвёртый"));
     assert!(two < three && three < four, "старшие выше: {two}, {three}, {four}");
+    // у каждого — своё: кто, когда и для своих ли
+    let beside = |part: &str| -> Vec<String> {
+        let line = where_is(&k.app.window, part).y - 24.0;
+        shown_texts(&k.app.window).into_iter().filter(|(_, r)| (r.centre().1 - line - 9.0).abs() < 9.0).map(|p| p.0).collect()
+    };
+    for (part, when, internal) in [
+        ("комментарий второй", "11.03.2026 10:00", false),
+        ("комментарий третий", "12.03.2026 10:00", true),
+        ("комментарий четвёртый", "16.03.2026 10:00", false),
+    ] {
+        let line = beside(part);
+        let has = |text: &str| line.iter().any(|t| t == text);
+        assert!(has("Мастер") && has(when) && has("внутр.") == internal, "строка над «{part}»: {line:?}");
+    }
     // ответ, которым закрыли, — только в «Чем закрыли», вторым разом не повторяется
     let solutions = shown_texts(&k.app.window).into_iter().filter(|(t, r)| t.contains("Решение 11") && r.y > y("Последние комментарии"));
     assert_eq!(solutions.count(), 0, "решения среди комментариев нет");
@@ -599,6 +676,13 @@ fn a_long_solution_is_not_repeated_among_the_comments(jobs: &Jobs) {
     let heading = where_is(&k.app.window, "Последние комментарии").y;
     let again = shown_texts(&k.app.window).into_iter().filter(|(t, r)| t.contains("Начало ответа мастера") && r.y > heading);
     assert_eq!(again.count(), 0, "длинный ответ, которым закрыли, среди комментариев не повторяется");
+    let answer = shown_texts(&k.app.window).into_iter().find(|(t, r)| t.starts_with("Начало ответа мастера") && r.y < heading);
+    let answer = answer.expect("ответ раскрытой — над комментариями").0;
+    assert!(
+        answer.ends_with("конец-ответа"),
+        "ответ — целиком, а не 300 знаков из таблицы: …{:?}",
+        answer.chars().rev().take(20).collect::<String>()
+    );
 }
 
 /// «Да» — начало слова «Данные», но не тот же ответ.
@@ -754,6 +838,10 @@ fn similar_solved_tickets_in_the_panel() {
         ("без ссылки нет кнопки", a_ticket_without_a_web_url_has_no_browser_button),
         ("другая папка в окне поиска", another_folder_chosen_in_the_search_window_is_asked_about_again),
         ("не прочиталось — спросить снова", a_base_that_was_not_there_is_asked_again_when_the_card_is_chosen_again),
+        ("выгрузка из окна поиска", an_export_from_the_search_window_is_asked_about_again),
+        ("раскрытая — не у другой карточки", an_open_row_does_not_come_along_to_another_card),
+        #[cfg(target_os = "linux")]
+        ("пауза и после правки", a_typed_title_waits_for_the_pause_too),
         ("раскрытую перечитывают", an_open_row_reads_its_file_again_after_a_new_answer),
         ("короткий ответ", a_short_answer_does_not_hide_a_comment_that_begins_like_it),
         #[cfg(target_os = "linux")]

@@ -27,8 +27,13 @@ struct Asked {
 pub(super) enum Answer {
     /// Похожие; None — базы в папке нет.
     Found { generation: u64, found: Option<Vec<Solved>> },
-    /// Последние комментарии раскрытой; None — файла в базе уже нет.
-    Read { page: u64, comments: Option<Vec<read::Comment>> },
+    /// Сказанное в раскрытой; None — файла в базе уже нет.
+    Read { page: u64, said: Option<Said> },
+}
+
+pub(super) struct Said {
+    answer: String,
+    comments: Vec<read::Comment>,
 }
 
 /// Раскрытая строка: номер заявки и что под ней.
@@ -36,6 +41,8 @@ pub(super) enum Answer {
 struct Opened {
     id: i32,
     note: String,
+    /// Ответ целиком; пусто — показывается тот, что в строке.
+    answer: String,
     comments: Vec<CommentData>,
 }
 
@@ -83,8 +90,8 @@ impl Similar {
         let (file, solution) = (solved.file.clone(), solved.solution.clone());
         let (page, weak, inbox) = (self.page, w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
-            let comments = read::text(&dir, &file).map(|text| last_said(read::comments(&text), &solution));
-            post(&inbox, &weak, Message::Similar(Answer::Read { page, comments }));
+            let said = read::text(&dir, &file).map(|text| said_in(&text, &solution));
+            post(&inbox, &weak, Message::Similar(Answer::Read { page, said }));
         });
     }
 }
@@ -106,18 +113,17 @@ fn row_data(s: &Solved) -> SimilarData {
     }
 }
 
-/// Последние комментарии: без пустых и без того, что уже показан как «чем закрыли» (там он одной строкой, а длинный — обрезан, с «…»).
-fn last_said(comments: Vec<read::Comment>, solution: &str) -> Vec<read::Comment> {
-    let answer = |c: &read::Comment| {
+/// Что прочитано из файла раскрытой: ответ целиком (в таблице он одной строкой, а длинный — обрезан, с «…»; в файле такого нет — пусто) и
+/// последние комментарии — без пустых и без него.
+fn said_in(text: &str, solution: &str) -> Said {
+    let is_answer = |c: &read::Comment| {
         let text = crate::export::one_line(&c.text);
         !c.internal && solution.strip_suffix('…').map_or(text == solution, |start| text.starts_with(start.trim_end()))
     };
-    let mut said: Vec<read::Comment> = comments.into_iter().filter(|c| !c.text.is_empty()).collect();
-    if let Some(i) = said.iter().rposition(answer) {
-        said.remove(i);
-    }
-    said.drain(..said.len().saturating_sub(LAST));
-    said
+    let mut comments: Vec<read::Comment> = read::comments(text).into_iter().filter(|c| !c.text.is_empty()).collect();
+    let answer = comments.iter().rposition(is_answer).map_or(String::new(), |i| comments.remove(i).text);
+    comments.drain(..comments.len().saturating_sub(LAST));
+    Said { answer, comments }
 }
 
 fn comment(c: read::Comment) -> CommentData {
@@ -172,6 +178,7 @@ impl App {
         let opened = similar.opened.as_ref();
         w.set_similar_open(opened.map_or(0, |o| o.id));
         w.set_similar_note(opened.map_or("", |o| o.note.as_str()).into());
+        w.set_similar_answer(opened.map_or("", |o| o.answer.as_str()).into());
         put(&similar.comments, opened.map_or(Vec::new(), |o| o.comments.clone()));
     }
 
@@ -219,7 +226,7 @@ impl App {
             let again = similar.opened.as_ref().is_some_and(|o| o.id == id);
             similar.close();
             if !again && similar.solved(id).is_some() {
-                similar.opened = Some(Opened { id, note: "читаю…".into(), comments: Vec::new() });
+                similar.opened = Some(Opened { id, note: "читаю…".into(), ..Opened::default() });
                 similar.read_opened(w, inbox);
             }
         }
@@ -245,15 +252,17 @@ impl App {
                         }
                     }
                 }
-                Answer::Read { page, comments } if page == similar.page => {
+                Answer::Read { page, said } if page == similar.page => {
                     if let Some(o) = &mut similar.opened {
-                        o.note = match &comments {
+                        o.note = match &said {
                             None => "файла заявки в базе уже нет",
-                            Some(said) if said.is_empty() => "других комментариев нет",
+                            Some(said) if said.comments.is_empty() => "других комментариев нет",
                             Some(_) => "",
                         }
                         .into();
-                        o.comments = comments.into_iter().flatten().map(comment).collect();
+                        let said = said.unwrap_or(Said { answer: String::new(), comments: Vec::new() });
+                        o.answer = said.answer;
+                        o.comments = said.comments.into_iter().map(comment).collect();
                     }
                 }
                 Answer::Read { .. } => {}

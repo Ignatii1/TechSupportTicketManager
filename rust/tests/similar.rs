@@ -289,6 +289,37 @@ fn a_ticket_closed_without_an_answer_goes_lower() {
     assert_eq!(found(&ask("alpha bravo"), &rows), [2, 1]);
 }
 
+/// Останется ли в ответе заявка 1, у которой `has` слов вопроса из `of`, — все слова одинаково редкие, каждое ещё в одной заявке не встречается:
+/// тогда доля — ровно вес × `has` / `of`, а порог 0,3 показывает вес.
+fn stays(has: usize, of: usize, row: impl Fn(&str) -> Row, service: &str) -> bool {
+    let words: Vec<String> = (0..of).map(filler).collect();
+    let mut rows = vec![row(&words[..has].join(" "))];
+    rows.extend(words[has..].iter().enumerate().map(|(n, w)| solved(ticket(100 + n as i32, w), "")));
+    let question = Question { service: service.into(), ..ask(&words.join(" ")) };
+    found(&question, &rows).contains(&1)
+}
+
+#[test]
+fn a_word_of_the_answer_weighs_four_tenths_of_a_title_word() {
+    let answered = |words: &str| solved(ticket(1, "other"), words);
+    assert!(stays(4, 5, answered, ""), "0,4 × 4/5 = 0,32");
+    assert!(!stays(2, 3, answered, ""), "0,4 × 2/3 = 0,27");
+}
+
+#[test]
+fn the_same_service_is_worth_a_quarter_more() {
+    let printing = |words: &str| of_service(ticket(1, words), "Печать");
+    assert!(stays(1, 4, printing, "Печать") && !stays(1, 4, printing, ""), "1,25 × 1/4 = 0,31, без сервиса — 0,25");
+    assert!(!stays(2, 9, printing, "Печать"), "1,25 × 2/9 = 0,28");
+}
+
+#[test]
+fn a_ticket_without_an_answer_is_worth_a_fifth_less() {
+    let silent = |words: &str| solved(ticket(1, words), "");
+    assert!(stays(2, 5, silent, ""), "0,8 × 2/5 = 0,32");
+    assert!(!stays(4, 11, silent, ""), "0,8 × 4/11 = 0,29");
+}
+
 #[test]
 fn a_rare_word_outweighs_a_frequent_one() {
     let mut rows = vec![at(ticket(1, "alpha one"), NEW), ticket(2, "bravo two"), at(ticket(3, "alpha xa"), MID), ticket(4, "alpha xb")];

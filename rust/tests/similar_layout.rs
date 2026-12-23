@@ -27,7 +27,11 @@ fn long_title(n: u32) -> String {
 /// Три похожие с длинными названиями, ответами и комментариями (один — без единого пробела); первая раскрыта.
 fn setup(name: &str, jobs: &Jobs, width: u32, height: u32) -> (Kit, Vec<String>) {
     let dir = folder(&format!("similar-layout-{name}"));
-    fs::write(dir.join("tickets.json"), json(&[card(1, TITLE, "Inbox", r#", "IntraserviceId": 702180"#)])).unwrap();
+    fs::write(
+        dir.join("tickets.json"),
+        json(&[card(1, TITLE, "Inbox", r#", "IntraserviceId": 702180, "Files": [{"Id": 1, "Name": "снимок.png"}]"#)]),
+    )
+    .unwrap();
     let days = ["2026-04-03", "2026-04-02", "2026-04-01"];
     let tickets: Vec<Tk> = (0..3)
         .map(|n| Tk {
@@ -53,9 +57,12 @@ fn setup(name: &str, jobs: &Jobs, width: u32, height: u32) -> (Kit, Vec<String>)
 #[track_caller]
 fn open_first(jobs: &Jobs, k: &Kit, label: &str) {
     let (x, y) = row_place(&k.app.window, label).centre();
+    let closed = row_place(&k.app.window, label).h;
     click_at(k.w(), x, y);
     until(jobs, || sees(&k.app.window, "непрерывнаястрока"));
     assert!(sees(&k.app.window, "непрерывнаястрока"), "комментарии раскрытой на экране");
+    let open = row_place(&k.app.window, label).h;
+    assert!(open > closed + 14.0, "название раскрытой — целиком, в несколько строк: было {closed}, стало {open}");
 }
 
 #[track_caller]
@@ -71,6 +78,9 @@ fn everything_stays_inside(k: &Kit, labels: &[String], what: &str) {
     let ask = place(&k.app.window, "Спросить базу знаний", Role::Button);
     assert!(ask.bottom() <= head.y + 0.5, "{what}: раздел — после кнопок базы");
     assert!(head.bottom() <= notes.y + 0.5, "{what}: раздел — до заметок");
+    let files = place(&k.app.window, "Вложения", Role::Text);
+    let last = row_place(&k.app.window, labels.last().unwrap());
+    assert!(last.bottom() <= files.y + 0.5 && files.y < notes.y, "{what}: и до вложений");
     let inside: Vec<(String, Rect)> =
         shown_texts(&k.app.window).into_iter().filter(|(_, r)| r.x >= panel.x - 1.0 && r.y >= head.y - 0.5 && r.y < notes.y).collect();
     assert!(inside.len() > 8, "{what}: в разделе есть что мерить: {inside:?}");
@@ -96,7 +106,10 @@ fn everything_stays_inside(k: &Kit, labels: &[String], what: &str) {
     for part in ["Чем закрыли", "Последние комментарии", "непрерывнаястрока", "В окне поиска"]
     {
         let r = where_is(&k.app.window, part);
-        assert!(r.y >= places[0].y && r.bottom() <= places[1].y + 0.5, "{what}: «{part}» — под своей строкой, до следующей: {r:?}");
+        assert!(
+            r.y >= places[0].bottom() - 0.5 && r.bottom() <= places[1].y + 0.5,
+            "{what}: «{part}» — под своей строкой, до следующей: {r:?}"
+        );
     }
 }
 
