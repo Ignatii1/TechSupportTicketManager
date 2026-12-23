@@ -235,35 +235,146 @@ fn starts_condition(s: &str) -> bool {
     key_at(s).is_some_and(|(key, after)| !key.wants_date() || is_date(value_at(after).0))
 }
 
+/// Часть набранной строки.
+enum Part<'a> {
+    Word(&'a str),
+    Given(Typed, &'a str),
+    /// Условие без значения: его ещё набирают (или забыли).
+    Empty(Typed, &'a str),
+}
+
+/// Строка по частям, у каждой — где в ней начинается и где кончается. «с:» и «по:» без даты — условие, только пока они последние:
+/// дату ещё набирают.
+fn parts(line: &str) -> Vec<(usize, usize, Part<'_>)> {
+    let mut all = Vec::new();
+    let mut rest = line.trim_start();
+    while !rest.is_empty() {
+        let start = line.len() - rest.len();
+        let word = rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len()));
+        let (part, left) = match key_at(rest) {
+            Some((key, "")) if key.wants_date() => (Part::Empty(key, word.0), ""),
+            Some((key, after)) => {
+                let (value, left) = if starts_condition(after) { ("", after) } else { value_at(after) };
+                match (value, key.wants_date()) {
+                    (v, true) if !is_date(v) => (Part::Word(word.0), word.1),
+                    ("", _) => (Part::Empty(key, word.0), left),
+                    (v, _) => (Part::Given(key, v), left),
+                }
+            }
+            None => (Part::Word(word.0), word.1),
+        };
+        all.push((start, line.len() - left.len(), part));
+        rest = left.trim_start();
+    }
+    all
+}
+
 /// Слова строки и её условия со значениями.
 type Scanned<'a> = (Vec<&'a str>, Vec<(Typed, &'a str)>);
 
-/// Строка по частям: условия «ключ: значение» (один ключ дважды — действует последний) и слова. Err — у условия нет значения.
+/// Условия «ключ: значение» строки (один ключ дважды — действует последний) и её слова. Err — у условия нет значения.
 fn scan(line: &str) -> Result<Scanned<'_>, String> {
     let mut words = Vec::new();
     let mut given: Vec<(Typed, &str)> = Vec::new();
-    let mut rest = line.trim_start();
-    while !rest.is_empty() {
-        let condition = key_at(rest).and_then(|(key, after)| {
-            let (value, left) = if starts_condition(after) { ("", after) } else { value_at(after) };
-            (!key.wants_date() || is_date(value)).then_some((key, value, left))
-        });
-        let left = match condition {
-            Some((key, "", _)) => return Err(format!("{}: не задано значение", key.label())),
-            Some((key, value, left)) => {
+    for (_, _, part) in parts(line) {
+        match part {
+            Part::Word(word) => words.push(word),
+            Part::Empty(key, word) if key.wants_date() => words.push(word),
+            Part::Empty(key, _) => return Err(format!("{}: не задано значение", key.label())),
+            Part::Given(key, value) => {
                 given.retain(|(k, _)| *k != key);
                 given.push((key, value));
-                left
             }
-            None => {
-                let (word, left) = rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len()));
-                words.push(word);
-                left
-            }
-        };
-        rest = left.trim_start();
+        }
     }
     Ok((words, given))
+}
+
+/// Слова строки без условий — по ним ищутся карточки доски; условие, что ещё набирают, — не слово, кавычки снимаются.
+pub fn words(line: &str) -> Vec<&str> {
+    parts(line)
+        .into_iter()
+        .filter_map(|(_, _, part)| if let Part::Word(w) = part { Some(w.trim_matches(['"', '«', '»'])) } else { None })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Условия по порядку: их предлагает `Tab`.
+const ORDER: [(Typed, &str); 8] = [
+    (Typed::Executor, "исп"),
+    (Typed::Creator, "заяв"),
+    (Typed::Observer, "набл"),
+    (Typed::Status, "статус"),
+    (Typed::Service, "сервис"),
+    (Typed::Type, "тип"),
+    (Typed::Since, "с"),
+    (Typed::Till, "по"),
+];
+
+/// `Tab` в строке — её новый вид: начало имени условия дописано («ис» → «исп: »), условие без значения сменилось следующим по кругу,
+/// начало значения статуса, сервиса или типа — названием из справочника; иначе в конец добавлено условие, которого ещё нет. None —
+/// дописать нечего (все заданы, такого значения или самого справочника нет).
+pub fn complete(line: &str, lists: &Lists) -> Option<String> {
+    let all = parts(line);
+    let given: Vec<Typed> = all.iter().filter_map(|(_, _, p)| if let Part::Given(key, _) = p { Some(*key) } else { None }).collect();
+    let free = |from: usize| (0..ORDER.len()).map(|i| ORDER[(from + i) % ORDER.len()]).find(|(key, _)| !given.contains(key));
+    // последнее ещё набирают: за ним нет пробела (пустое условие — и с пробелом)
+    if let Some((start, end, part)) = all.last()
+        && (*end == line.len() || matches!(part, Part::Empty(..)))
+    {
+        let head = &line[..*start];
+        match part {
+            Part::Empty(key, _) => {
+                let at = ORDER.iter().position(|(k, _)| k == key)?;
+                return free(at + 1).map(|(_, name)| format!("{head}{name}: "));
+            }
+            Part::Word(word) => {
+                let begun = norm(word);
+                if let Some((_, name)) = ORDER.iter().find(|(key, name)| !given.contains(key) && norm(name).starts_with(&begun)) {
+                    return Some(format!("{head}{name}: "));
+                }
+            }
+            Part::Given(key @ (Typed::Status | Typed::Service | Typed::Type), value) => {
+                let names = names_for(*key, lists)?;
+                let wanted = norm(value);
+                if !names.iter().any(|n| norm(n) == wanted) {
+                    let fits = |rule: &dyn Fn(&str) -> bool| names.iter().find(|n| rule(&norm(n)));
+                    let name = fits(&|n| n.starts_with(&wanted)).or_else(|| fits(&|n| n.contains(&wanted)))?;
+                    let label = ORDER.iter().find(|(k, _)| k == key)?.1;
+                    return Some(format!("{head}{label}: {} ", quoted(name)));
+                }
+            }
+            Part::Given(..) => {}
+        }
+    }
+    let gap = if line.is_empty() || line.ends_with(char::is_whitespace) { "" } else { " " };
+    free(0).map(|(_, name)| format!("{line}{gap}{name}: "))
+}
+
+/// Что можно назвать в условии; None — справочник не загружен (у статуса слова «открытые» и «закрытые» есть и без него).
+fn names_for<'a>(key: Typed, lists: &Lists<'a>) -> Option<Vec<&'a str>> {
+    let of = |list: Option<&'a [Ref]>| list.map(|l| l.iter().map(|r| r.name.as_str()).collect());
+    match key {
+        Typed::Service => of(lists.services),
+        Typed::Type => of(lists.types),
+        _ => Some(
+            ["открытые", "закрытые", "любой"]
+                .into_iter()
+                .chain(lists.statuses.unwrap_or_default().iter().map(|s| s.name.as_str()))
+                .collect(),
+        ),
+    }
+}
+
+/// Значение условия, каким его набрать: с пробелами — в кавычках, а с кавычками внутри — в «ёлочках».
+fn quoted(name: &str) -> String {
+    if name.contains('"') {
+        format!("«{name}»")
+    } else if name.contains(char::is_whitespace) {
+        format!("\"{name}\"")
+    } else {
+        name.to_string()
+    }
 }
 
 /// Есть в строке условие по справочнику, который ещё не загружен: разобрать её получится, когда он придёт.

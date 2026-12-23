@@ -462,6 +462,16 @@ impl Ticket {
         has(&self.title) || has(&self.description) || has(&self.number()) || has(&self.url) || self.notes.iter().any(|n| has(&n.text))
     }
 
+    /// Есть ли в карточке все слова (уже `plain`) — каждое где угодно: название, описание, номер, ссылка, заметки.
+    fn mentions(&self, words: &[String]) -> bool {
+        let mut text = plain(&format!("{}\n{}\n{}\n{}", self.title, self.description, self.number(), self.url));
+        for n in &self.notes {
+            text.push('\n');
+            text.push_str(&plain(&n.text));
+        }
+        words.iter().all(|w| text.contains(w))
+    }
+
     /// Скрыта ли с доски: «Готово», выполненная раньше, чем `hide_done_days` дней назад (`Matches`, «скрыть старые»
     /// включено, как по умолчанию у доски).
     pub fn hidden(&self, now: Date, rules: Rules) -> bool {
@@ -664,6 +674,14 @@ impl Board {
         (to != i).then(|| column[to].id.clone())
     }
 
+    /// Быстрый поиск: карточки, где есть все слова, и карточка заявки `id` (строка — номер или ссылка). Отбор доски и старые «Готово» ни
+    /// при чём: ищут по всем. Ни слов, ни номера — никого.
+    pub fn mentioning(&self, words: &[&str], id: Option<i32>) -> Vec<&Ticket> {
+        let words: Vec<String> = words.iter().map(|w| plain(w)).collect();
+        let by_words = |t: &Ticket| !words.is_empty() && t.mentions(&words);
+        self.all().filter(|t| id.is_some() && t.intraservice_id == id || by_words(t)).collect()
+    }
+
     /// ←/→ (`MoveSelected`): на delta колонок, у края — дальше некуда.
     pub fn shift(&mut self, key: &str, delta: i32, now: Date) -> bool {
         let Some(to) = self.find(key).and_then(|t| Board::shifted(t.status, delta)) else { return false };
@@ -716,6 +734,11 @@ impl Board {
             _ => String::new(),
         }
     }
+}
+
+/// Текст для быстрого поиска: строчными, «ё» — «е», «№» — «#», как у номера карточки.
+fn plain(s: &str) -> String {
+    s.to_lowercase().replace('ё', "е").replace('№', "#")
 }
 
 /// Шаг стрелок по карточкам колонки.

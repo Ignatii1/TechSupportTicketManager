@@ -544,3 +544,31 @@ fn arrows_walk_the_visible_cards_of_the_column() {
     assert_eq!(empty.neighbour("", Step::Down, now, rules(), &shown_only()), None, "видимых нет");
     assert_eq!(lettered(["", "", "", ""]).neighbour("", Step::Down, now, rules(), &Filter::default()), None, "доска пуста");
 }
+
+/// Быстрый поиск (1.4.0): карточка, где есть все слова, — каждое где угодно: название, описание, номер, ссылка, заметки; спрятанные
+/// отбором и старые «Готово» — тоже; порядок — доски.
+#[test]
+fn quick_search_finds_cards_by_all_their_words() {
+    let t = |n: u32, status: &str, extra: &str| card(&format!(r#"{{"Id": "{}", "Status": "{status}", {extra}}}"#, g(n)));
+    let b = Board::new(vec![
+        t(1, "Inbox", r#""Title": "Принтер не печатает", "IntraserviceId": 702180, "Url": "https://hd/Task/View/702180""#),
+        t(2, "InProgress", r#""Title": "Сканер", "Description": "рядом с ПРИНТЕРОМ на складе""#),
+        t(3, "Done", r#""Title": "Счёт за принтер", "CompletedAt": "2020-01-01T10:00:00+03:00""#),
+        t(4, "Inbox", &format!(r#""Title": "Папка", "Notes": [{{"Id": "{}", "Text": "принтер ни при чём"}}]"#, g(77))),
+        t(5, "Waiting", r#""Title": "Другое", "IntraserviceId": 702185"#),
+    ]);
+    let found = |words: &[&str], id: Option<i32>| -> Vec<u32> {
+        b.mentioning(words, id).iter().map(|t| (1..=5).find(|&n| g(n) == t.id).unwrap()).collect()
+    };
+    assert_eq!(found(&["принтер"], None), [1, 4, 2, 3], "в названии, описании, заметке; порядок — по колонкам");
+    assert_eq!(found(&["принтер", "складе"], None), [2], "все слова, не обязательно подряд");
+    assert_eq!(found(&["печатает", "принтер"], None), [1], "и в любом порядке");
+    assert_eq!(found(&["принтер", "ксерокс"], None), [0u32; 0], "одного слова нет — не она");
+    assert_eq!(found(&["счет"], None), [3], "«ё» и «е» — одно");
+    assert_eq!(found(&["7021"], None), [1, 5], "часть номера");
+    assert_eq!(found(&["#702185"], None), [5]);
+    assert_eq!(found(&["№702185"], None), [5], "«№» — тот же «#»");
+    assert_eq!(found(&["https://hd.example/view/702185"], Some(702185)), [5], "ссылка — по номеру из неё");
+    assert_eq!(found(&["7021"], Some(7021)), [1, 5], "номер ещё набирают");
+    assert_eq!(found(&[], None), [0u32; 0], "слов нет — не вся доска");
+}

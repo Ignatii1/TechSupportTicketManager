@@ -2063,6 +2063,9 @@ impl App {
         self.state.borrow_mut().finder.text_ttl = Some(ttl);
     }
 
+    /// Сколько быстрый поиск ждёт после последней буквы, прежде чем спросить сервер (400 мс; проверки окна — свой срок).
+    pub fn use_palette_pause(&self, _pause: Duration) {}
+
     /// Сколько ждать перед чтением заявки для просмотра, пока выбор не сменили (`PreviewDelay` у C#, 250 мс; проверки окна — свой срок).
     pub fn use_preview_delay(&self, delay: Duration) {
         self.state.borrow_mut().finder.preview_delay = Some(delay);

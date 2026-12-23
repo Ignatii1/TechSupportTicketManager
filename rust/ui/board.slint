@@ -6,9 +6,11 @@
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, TextEdit, Palette } from "std-widgets.slint";
 import { AttachmentData, Badge, CommentData, Counter, IconButton, Kbd, SearchField, SmallButton, Theme, Toggle } from "common.slint";
 
+import { PaletteData, PaletteRow } from "palette.slint";
+
 // окно «Поиск заявок» — в своём файле
 export * from "search.slint";
-export { AttachmentData, CommentData }
+export { AttachmentData, CommentData, PaletteData, PaletteRow }
 
 // тема — для снимков без Windows (examples/shot.rs); окно само следует теме Windows
 export { Palette }
@@ -1701,6 +1703,19 @@ export component MainWindow inherits Window {
     // окно «Настройки» (шестерёнка шапки; доска только для чтения тоже открывает его)
     callback open-settings();
     callback server-search(string);
+    // быстрый поиск поверх доски (Ctrl+K, `palette.slint`; правила — src/app/palette.rs)
+    in-out property <bool> palette-open;
+    in-out property <string> palette-line;
+    in property <PaletteData> palette;
+    in property <[PaletteRow]> palette-rows;
+    // условия строки, как они поняты
+    in property <[string]> palette-chips;
+    callback open-palette();
+    callback palette-edited(string);
+    // «up», «down», «page-up», «page-down» — выбор; «open», «add», «export», «ask», «browse» — действие над выбранной; «tab» — дописать условие
+    callback palette-key(string);
+    // щелчок по строке списка
+    callback palette-pick(int);
     // поток прислал ответ — забрать (app.rs: очередь сообщений)
     callback deliver();
     // Ctrl+русская буква сочетания — подать её латиницей (keys.rs); true — подали
