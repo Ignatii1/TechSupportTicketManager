@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-24)
 
-- **1.10.0 — whose turn it is, in `OPEN.md`: `v1.10.0`** (full release, exe SIZE). Under every open ticket — who had the last public word and how it begins; above — the tickets that wait
+- **1.10.0 — whose turn it is, in `OPEN.md`: `v1.10.0`** (full release, exe 18 517 504 bytes, +46 080 to 1.9.0). Under every open ticket — who had the last public word and how it begins; above — the tickets that wait
   for us, the oldest first, and those where someone else spoke last; the server status, a link to the agent's answer. `SCHEMA.md` names the robot, so no ticket file was
   rewritten; `tickets.csv` has `exported`. `src/knowledge.rs` (`docs/map/rust.md` § 1.10.0). **Next:** by need (`docs/ROADMAP.md` → «Агент над базой знаний»): a question to the agent from
   `Ctrl+K`, a morning summary.
