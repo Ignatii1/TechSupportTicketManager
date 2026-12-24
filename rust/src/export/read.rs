@@ -97,6 +97,11 @@ fn section<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
     lines.skip_while(|l| *l != heading).skip(1).take_while(|l| !l.starts_with("## ")).collect()
 }
 
+/// Свойство файла заявки; нет — пусто.
+pub fn prop(text: &str, key: &str) -> String {
+    super::files::props_of(text).as_ref().and_then(|p| super::files::prop(p, key)).map(unentity).unwrap_or_default()
+}
+
 /// Раздел «Описание»; описания нет — пусто.
 pub fn description(text: &str) -> String {
     let body = section(text, "Описание").join("\n");

@@ -1987,6 +1987,7 @@ export component MainWindow inherits Window {
     // таймеры: пауза после набора, пауза просмотра; потоки: пришёл ответ; доска, база или справочники сменились (app.rs)
     callback palette-search();
     callback palette-read();
+    callback palette-base();
     callback palette-deliver();
     callback palette-refresh();
     // поток прислал ответ — забрать (app.rs: очередь сообщений)

@@ -1,0 +1,321 @@
+//! База знаний в быстром поиске (1.8.0): группа между «На доске» и «Интрасервис» — по указателю (`export::index`), в потоках. Сервера не
+//! спрашивает, так что работает и без него, и с выключенным Интрасервисом.
+
+use super::*;
+use crate::export::index::{self, Found, Hit, INDEX_FILE, Progress, Refreshed};
+use crate::export::read;
+
+/// Пауза после буквы: указатель читается весь, на каждую букву это лишнее, а человеку такой паузы не видно.
+const INDEX_PAUSE: Duration = Duration::from_millis(120);
+/// Столько строк при живом сервере: его строки ниже не должны уехать за край.
+const BESIDE_SERVER: usize = 3;
+/// …и столько без него или раскрытыми.
+const MOST: usize = 30;
+
+/// Что известно о базе.
+#[derive(Default)]
+pub(super) struct Base {
+    /// Папка, о которой всё это: сменили — ничего из этого не годится.
+    dir: PathBuf,
+    /// Папки `tickets` в ней нет.
+    none: bool,
+    /// Строка длинная (или номер): группа нужна.
+    wanted: bool,
+    /// Нашлось по строке; None — ответа ещё не было или указателя нет.
+    found: Option<Found>,
+    /// Найдено по прежней строке, ответ на новую в пути.
+    stale: bool,
+    generation: u64,
+    /// «ещё N» раскрыли.
+    all: bool,
+    /// Указатель приводится к папке; попросили снова, пока шло, — после него ещё раз.
+    refreshing: bool,
+    again: bool,
+    /// Ход чтения файлов.
+    progress: Option<Progress>,
+    failed: String,
+}
+
+/// Просмотр заявки базы — из её файла.
+pub(in crate::app) struct FilePage {
+    pub service: String,
+    pub description: String,
+    /// Новые сверху, как в панели.
+    pub talk: Vec<read::Comment>,
+}
+
+/// Ответ потока о базе.
+pub(in crate::app) enum BaseAnswer {
+    Reading {
+        dir: PathBuf,
+        progress: Progress,
+    },
+    Refreshed {
+        dir: PathBuf,
+        result: Refreshed,
+    },
+    Found {
+        generation: u64,
+        found: Option<Found>,
+    },
+    /// Файл выбранной; None — его уже нет.
+    File {
+        generation: u64,
+        page: Option<FilePage>,
+    },
+}
+
+/// Строки группы и что за ними.
+pub(super) type Rows = Vec<(PaletteRow, Option<Pick>)>;
+
+impl Base {
+    pub fn hit(&self, id: i32) -> Option<&Hit> {
+        self.found.as_ref()?.hits.iter().find(|h| h.id == id)
+    }
+
+    /// По прежней строке найденное само не выбирается.
+    pub fn is_stale(&self) -> bool {
+        self.stale
+    }
+
+    /// База есть, искали — и ничего не нашлось.
+    pub fn is_empty(&self) -> bool {
+        self.wanted && !self.none && self.found.as_ref().is_some_and(|f| f.total == 0)
+    }
+
+    pub fn expand(&mut self) {
+        self.all = true;
+    }
+
+    /// Группа списка: `above` — заявки, что уже показаны карточками; `server` — сервер жив и покажет своё ниже. Вторым — показанные номера.
+    pub fn rows(&self, above: &HashSet<i32>, server: bool) -> (Rows, HashSet<i32>) {
+        let (mut rows, mut shown) = (Rows::new(), HashSet::new());
+        if self.none || !self.wanted {
+            return (rows, shown);
+        }
+        let line = |kind, title: String| (PaletteRow { kind, title: title.into(), ..Default::default() }, None);
+        let thousands = |n: usize| search::thousands(n as i32);
+        let Some(found) = &self.found else {
+            let said = match &self.progress {
+                Some(p) => format!("База знаний · читаю впервые: {} из {}", thousands(p.read), thousands(p.of)),
+                None if !self.failed.is_empty() => format!("База знаний не прочиталась: {}", self.failed),
+                None => return (rows, shown),
+            };
+            rows.push(line(NOTE, said));
+            return (rows, shown);
+        };
+        let hits: Vec<&Hit> = found.hits.iter().filter(|h| !above.contains(&h.id)).collect();
+        let total = found.total - (found.hits.len() - hits.len());
+        if total == 0 {
+            return (rows, shown);
+        }
+        rows.push(line(HEAD, format!("База знаний · {}", thousands(total))));
+        let few = server && !self.all;
+        for hit in hits.iter().take(if few { BESIDE_SERVER } else { MOST }) {
+            shown.insert(hit.id);
+            let row = PaletteRow {
+                kind: TICKET,
+                number: format!("#{}", hit.id).into(),
+                title: hit.title.as_str().into(),
+                place: about(hit).into(),
+                tone: 0,
+                stale: self.stale,
+            };
+            rows.push((row, Some(Pick::Base(hit.id))));
+        }
+        match total - shown.len() {
+            0 => {}
+            n if few => {
+                let title = format!("ещё {} в базе", thousands(n)).into();
+                rows.push((PaletteRow { kind: ALL, title, ..Default::default() }, Some(Pick::More)));
+            }
+            n => rows.push(line(NOTE, format!("ещё {} — уточните слова", thousands(n)))),
+        }
+        (rows, shown)
+    }
+}
+
+/// «Закрыта · 14.10.2026».
+fn about(hit: &Hit) -> String {
+    meta(hit, "")
+}
+
+fn page_of(dir: &Path, file: &str) -> Option<FilePage> {
+    let text = read::text(dir, file)?;
+    let mut talk = read::comments(&text);
+    talk.reverse();
+    Some(FilePage { service: read::prop(&text, "service"), description: read::description(&text), talk })
+}
+
+impl Desk {
+    /// Указатель — к папке базы, в потоке. Идёт уже — после него ещё раз. Доска только для чтения ничего не пишет: ищет по тому, что есть.
+    pub(super) fn refresh_index(&self) {
+        let (dir, index) = {
+            let mut guard = self.state.borrow_mut();
+            let st = &mut *guard;
+            let dir = st.settings.knowledge_path(&st.data_dir);
+            let b = &mut st.palette.base;
+            if b.dir != dir {
+                *b = Base { dir: dir.clone(), generation: b.generation + 1, refreshing: b.refreshing, wanted: b.wanted, ..Base::default() };
+            }
+            if st.store.is_none() {
+                return;
+            }
+            if std::mem::replace(&mut b.refreshing, true) {
+                b.again = true;
+                return;
+            }
+            (dir, st.data_dir.join(INDEX_FILE))
+        };
+        let out = self.outbox();
+        std::thread::spawn(move || {
+            let mut told = |progress| out.send(Answer::OfBase(BaseAnswer::Reading { dir: dir.clone(), progress }));
+            let result = index::refresh(&dir, &index, &mut told, &|| false);
+            out.send(Answer::OfBase(BaseAnswer::Refreshed { dir, result }));
+        });
+    }
+
+    /// Строка сменилась: найденное по прежней пока видно, но бледно; короткой группа не нужна.
+    pub(super) fn base_edited(&self) {
+        let pause = {
+            let mut guard = self.state.borrow_mut();
+            let st = &mut *guard;
+            let long = st.palette.number.is_some() || words_for_base(st).encode_utf16().count() >= search::MIN_WORDS;
+            let pause = st.palette.index_pause.unwrap_or(INDEX_PAUSE);
+            let b = &mut st.palette.base;
+            b.generation += 1; // ответ на прежнюю строку уже не нужен
+            (b.wanted, b.stale, b.all) = (long, b.found.is_some(), false);
+            if !long {
+                (b.found, b.stale) = (None, false);
+            }
+            long.then_some(pause)
+        };
+        self.tools.base.stop();
+        if let Some(pause) = pause {
+            let weak = self.window.clone();
+            self.tools.base.start(TimerMode::SingleShot, pause, move || {
+                if let Some(w) = weak.upgrade() {
+                    w.invoke_palette_base();
+                }
+            });
+        }
+    }
+
+    /// Поискать строку в указателе — в потоке.
+    pub(super) fn look_in_base(&self) {
+        let (dir, index, line, number, generation) = {
+            let mut guard = self.state.borrow_mut();
+            let st = &mut *guard;
+            let line = words_for_base(st);
+            let index = st.data_dir.join(INDEX_FILE);
+            let number = st.palette.number;
+            let b = &mut st.palette.base;
+            if !b.wanted {
+                return;
+            }
+            b.generation += 1;
+            (b.dir.clone(), index, line, number, b.generation)
+        };
+        // с запасом на карточки доски: они уже показаны, и в группе их не будет
+        self.spawn(move || {
+            Answer::OfBase(BaseAnswer::Found { generation, found: index::find(&dir, &index, &line, number, MOST + BOARD_ROWS) })
+        });
+    }
+
+    /// Файл выбранной заявки — в потоке: база бывает и на сетевом диске.
+    pub(super) fn read_file(&self, id: i32, generation: u64) {
+        let (dir, file) = {
+            let st = self.state.borrow();
+            let Some(hit) = st.palette.base.hit(id) else { return };
+            (st.palette.base.dir.clone(), hit.file.clone())
+        };
+        self.spawn(move || Answer::OfBase(BaseAnswer::File { generation, page: page_of(&dir, &file) }));
+    }
+
+    pub(super) fn base_answered(&self, answer: BaseAnswer) {
+        let mut look = false;
+        {
+            let mut guard = self.state.borrow_mut();
+            let st = &mut *guard;
+            let p = &mut st.palette;
+            match answer {
+                BaseAnswer::Reading { dir, progress } => {
+                    if dir == p.base.dir {
+                        p.base.progress = Some(progress);
+                    }
+                }
+                BaseAnswer::Refreshed { dir, result } => {
+                    p.base.refreshing = false;
+                    let again = std::mem::take(&mut p.base.again) || dir != p.base.dir;
+                    if dir == p.base.dir {
+                        p.base.progress = None;
+                        p.base.none = result == Refreshed::NoBase;
+                        look = result == Refreshed::Changed || p.base.found.is_none();
+                        p.base.failed = if let Refreshed::Failed(why) = result { why } else { String::new() };
+                    }
+                    if again {
+                        drop(guard);
+                        self.refresh_index();
+                        if look {
+                            self.look_in_base();
+                        }
+                        return;
+                    }
+                }
+                BaseAnswer::Found { generation, found } => {
+                    if generation == p.base.generation {
+                        (p.base.found, p.base.stale) = (found, false);
+                    }
+                }
+                BaseAnswer::File { generation, page } => {
+                    if generation == p.page_generation {
+                        (p.reading, p.file) = (false, Some(page));
+                    }
+                }
+            }
+        }
+        with(&mut self.state.borrow_mut(), |p, around| p.arrange(around));
+        if look {
+            self.look_in_base();
+        }
+    }
+
+    /// Файл заявки — программой, что открывает .md.
+    pub(super) fn open_file(&self, id: i32) {
+        let (path, open) = {
+            let st = self.state.borrow();
+            let Some(hit) = st.palette.base.hit(id) else { return };
+            (st.palette.base.dir.join(&hit.file), st.attachments.shell.open.clone())
+        };
+        let said = if path.is_file() { open(&path).err().map(|e| format!("не открылся: {e}")) } else { Some(GONE.to_string()) };
+        self.state.borrow_mut().palette.said = said.unwrap_or_default();
+    }
+}
+
+/// «Закрыта · Печать · 14.10.2026».
+pub(super) fn meta(hit: &Hit, service: &str) -> String {
+    [&hit.status, service, &day(hit)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
+fn day(hit: &Hit) -> String {
+    hit.date.split('-').rev().collect::<Vec<_>>().join(".")
+}
+
+pub(super) fn talk(c: &read::Comment) -> CommentData {
+    CommentData {
+        when: c.when.as_str().into(),
+        author: c.author.as_str().into(),
+        text: c.text.as_str().into(),
+        internal: c.internal,
+        status: c.status.as_str().into(),
+    }
+}
+
+/// Файла в базе нет, хотя указатель его помнит: удалили только что.
+pub(super) const GONE: &str = "файла заявки в базе уже нет";
+
+/// Слова строки для базы: условия относятся к серверу; без него «тип: дом» — просто слова.
+fn words_for_base(st: &State) -> String {
+    let line = &st.palette.line;
+    if st.alone() { conditions::plain_words(line) } else { conditions::words(line) }.join(" ")
+}

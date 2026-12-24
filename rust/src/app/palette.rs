@@ -11,6 +11,9 @@ use crate::intraservice::query::DEFAULT_SORT;
 use crate::search::{self, Results, SearchFilter};
 use crate::{PaletteData, PaletteRow, SearchWindow};
 
+mod base;
+use base::{Base, BaseAnswer, FilePage, GONE};
+
 /// Пауза после последней буквы: сервер спрашивается один раз на слово, а не на каждую букву.
 const PAUSE: Duration = Duration::from_millis(400);
 /// Столько карточек доски показано: под ними — найденное на сервере, оно не должно уехать за край.
@@ -31,6 +34,10 @@ enum Pick {
     Card(String),
     /// Найденная на сервере — номером.
     Ticket(i32),
+    /// Найденная в базе знаний — номером: просмотр — из её файла.
+    Base(i32),
+    /// «ещё N в базе».
+    More,
     /// «Все результаты — в окне поиска».
     All,
 }
@@ -80,6 +87,8 @@ pub(super) struct Palette {
     /// Чей просмотр: выбор сменился — он о другой.
     shown: Option<Pick>,
     page: Option<Result<Page, String>>,
+    /// Просмотр заявки базы: прочитан; внутри None — файла уже нет.
+    file: Option<Option<FilePage>>,
     /// Когда она прочитана.
     page_at: Option<Instant>,
     reading: bool,
@@ -87,6 +96,7 @@ pub(super) struct Palette {
     said: String,
     /// Идёт «В базу знаний» или «Спросить базу знаний».
     working: bool,
+    base: Base,
     /// Пауза перед поиском по базе знаний; None — `INDEX_PAUSE`.
     index_pause: Option<Duration>,
 }
@@ -102,6 +112,7 @@ pub(super) enum Answer {
         generation: u64,
         places: HashMap<i32, Place>,
     },
+    OfBase(BaseAnswer),
     Page {
         generation: u64,
         id: i32,
@@ -129,6 +140,21 @@ pub(super) struct Tools {
     answers: Arc<Mutex<Vec<Answer>>>,
     search: Timer,
     read: Timer,
+    base: Timer,
+}
+
+/// Куда поток кладёт ответы: в очередь — и разбудить окно.
+#[derive(Clone)]
+struct Outbox {
+    window: slint::Weak<MainWindow>,
+    answers: Arc<Mutex<Vec<Answer>>>,
+}
+
+impl Outbox {
+    fn send(&self, answer: Answer) {
+        self.answers.lock().unwrap_or_else(|e| e.into_inner()).push(answer);
+        let _ = self.window.upgrade_in_event_loop(|w| w.invoke_palette_deliver());
+    }
 }
 
 /// Всё, что нужно быстрому поиску вокруг: окна, состояние, очереди. Обработчики окна держат свою копию; таймеры — только слабую ссылку
@@ -203,7 +229,12 @@ impl Palette {
         if cards.len() > shown.len() {
             rows.push(line(NOTE, format!("ещё {} — уточните слова", cards.len() - shown.len())));
         }
-        let above: HashSet<i32> = shown.iter().filter_map(|t| t.intraservice_id).collect();
+        let mut above: HashSet<i32> = shown.iter().filter_map(|t| t.intraservice_id).collect();
+        let server = st.server && !matches!(self.server, Server::Failed(_));
+        let (base, in_base) = self.base.rows(&above, server);
+        let nothing = cards.is_empty() && base.is_empty();
+        rows.extend(base);
+        above.extend(&in_base);
         let stale = matches!(self.server, Server::Waiting);
         let found: Vec<_> = self
             .results
@@ -224,8 +255,19 @@ impl Palette {
             })
             .collect();
         match &self.server {
-            Server::Idle if st.alone && cards.is_empty() && !self.line.trim().is_empty() => rows.push(line(NOTE, "На доске нет".into())),
-            Server::Idle if cards.is_empty() && !self.line.trim().is_empty() => {
+            Server::Idle if st.alone && nothing && !self.line.trim().is_empty() => {
+                rows.push(line(
+                    NOTE,
+                    if self.base.is_empty() {
+                        "Ни на доске, ни в базе знаний нет"
+                    } else {
+                        "На доске нет"
+                    }
+                    .into(),
+                ));
+            }
+            Server::Idle if st.alone => {}
+            Server::Idle if nothing && !self.line.trim().is_empty() => {
                 rows.push(line(
                     NOTE,
                     format!("На доске нет; в Интрасервисе ищу от {} букв", ["", "одной", "двух", "трёх"][search::MIN_WORDS]),
@@ -247,7 +289,15 @@ impl Palette {
                     rows.push(line(NOTE, "Ничего не найдено".into()));
                 } else {
                     if found.is_empty() {
-                        rows.push(line(NOTE, "Все найденные — выше, на доске".into()));
+                        rows.push(line(
+                            NOTE,
+                            if in_base.is_empty() {
+                                "Все найденные — выше, на доске"
+                            } else {
+                                "Все найденные — выше"
+                            }
+                            .into(),
+                        ));
                     }
                     rows.extend(found);
                     rows.push((
@@ -283,8 +333,8 @@ impl Palette {
     fn choose(&mut self, board: &Board) {
         let number = |p: &Pick| match p {
             Pick::Card(key) => board.find(key).and_then(|t| t.intraservice_id),
-            Pick::Ticket(id) => Some(*id),
-            Pick::All => None,
+            Pick::Ticket(id) | Pick::Base(id) => Some(*id),
+            Pick::All | Pick::More => None,
         };
         if let Some(old) = self.selected.as_ref().filter(|_| self.moved) {
             let same = |p: &&Pick| *p == old || number(p).is_some() && number(p) == number(old);
@@ -302,7 +352,9 @@ impl Palette {
         let asked = self.picks.iter().flatten().find(|p| self.number.is_some() && number(p) == self.number);
         let unanswered = waiting || matches!(self.server, Server::Failed(_));
         let first = || {
-            let fits = |p: &&Pick| if self.number.is_some() { !unanswered } else { !waiting || matches!(p, Pick::Card(_)) };
+            // ответ сервера ещё в пути, а карточки и база — уже по этой строке
+            let ready = |p: &&Pick| matches!(p, Pick::Card(_)) || matches!(p, Pick::Base(_)) && !self.base.is_stale();
+            let fits = |p: &&Pick| if self.number.is_some() { !unanswered } else { !waiting || ready(p) };
             self.picks.iter().flatten().find(fits)
         };
         self.selected = asked.or_else(first).cloned();
@@ -346,22 +398,28 @@ struct Around<'a> {
     parser: &'a LinkParser,
     lists: conditions::Lists<'a>,
     columns: &'a Columns,
-    /// Интрасервис выключен: ищем только по доске.
+    /// Интрасервис выключен: ищем только по доске и базе знаний.
     alone: bool,
+    /// Есть кого спрашивать: клиент настроен.
+    server: bool,
 }
 
 /// Палитру — с тем, что вокруг неё.
 fn with<T>(st: &mut State, act: impl FnOnce(&mut Palette, &Around) -> T) -> T {
-    let (on_board, columns, alone) = (st.board.numbers(), st.settings.columns(), st.alone());
+    let (on_board, columns, alone, server) = (st.board.numbers(), st.settings.columns(), st.alone(), st.client.is_ok());
     let State { palette, board, finder, parser, .. } = st;
-    act(palette, &Around { board, on_board: &on_board, parser, lists: finder.lists(), columns: &columns, alone })
+    act(palette, &Around { board, on_board: &on_board, parser, lists: finder.lists(), columns: &columns, alone, server })
 }
 
 /// Заявка выбранной строки: номер (нет — у карточки без номера) и ссылка.
 fn ticket_of(st: &State) -> Option<(Option<i32>, String)> {
     match st.palette.selected.as_ref()? {
-        Pick::All => None,
+        Pick::All | Pick::More => None,
         Pick::Ticket(id) => Some((Some(*id), st.settings.ticket_url(*id))),
+        Pick::Base(id) => {
+            let url = st.palette.base.hit(*id).map(|h| h.url.clone()).filter(|url| !url.is_empty());
+            Some((Some(*id), url.unwrap_or_else(|| st.settings.ticket_url(*id))))
+        }
         Pick::Card(key) => st.board.find(key).map(|t| {
             let own = !t.url.trim().is_empty();
             (t.intraservice_id, if own { t.url.clone() } else { t.intraservice_id.map_or(String::new(), |n| st.settings.ticket_url(n)) })
@@ -389,6 +447,7 @@ impl Desk {
         if let Some(s) = self.finder.upgrade() {
             App::read_references(&s, &self.state, &self.finder_inbox);
         }
+        self.refresh_index();
         // ответа в прошлый раз не было (ошибка, нет API) или он забыт (сменили сервер) — спросить; был — список с прошлого раза и есть
         let line = {
             let p = &self.state.borrow().palette;
@@ -450,6 +509,7 @@ impl Desk {
             });
             ask.then(|| st.palette.pause.unwrap_or(PAUSE))
         };
+        self.base_edited();
         self.tools.search.stop();
         if let Some(pause) = ask {
             let weak = self.window.clone();
@@ -502,12 +562,12 @@ impl Desk {
 
     /// В поток; ответ — в очередь и разбудить окно.
     fn spawn(&self, work: impl FnOnce() -> Answer + Send + 'static) {
-        let (weak, answers) = (self.window.clone(), self.tools.answers.clone());
-        std::thread::spawn(move || {
-            let answer = work();
-            answers.lock().unwrap_or_else(|e| e.into_inner()).push(answer);
-            let _ = weak.upgrade_in_event_loop(|w| w.invoke_palette_deliver());
-        });
+        let out = self.outbox();
+        std::thread::spawn(move || out.send(work()));
+    }
+
+    fn outbox(&self) -> Outbox {
+        Outbox { window: self.window.clone(), answers: self.tools.answers.clone() }
     }
 
     fn deliver(&self) {
@@ -532,6 +592,7 @@ impl Desk {
                     return self.open();
                 }
             }
+            Answer::OfBase(answer) => self.base_answered(answer),
             Answer::Bases { generation, places } => {
                 let mut st = self.state.borrow_mut();
                 if st.palette.base_generation != generation {
@@ -648,7 +709,14 @@ impl Desk {
             }
             p.shown = p.selected.clone();
             next(&mut p.page_generation);
-            (p.page, p.reading) = (None, false);
+            (p.page, p.file, p.reading) = (None, None, false);
+            if let Some(Pick::Base(id)) = p.shown {
+                p.reading = true;
+                let generation = p.page_generation;
+                drop(guard);
+                self.tools.read.stop();
+                return self.read_file(id, generation);
+            }
             let cached = match &st.palette.shown {
                 Some(Pick::Ticket(id)) => st.palette.found(*id).and_then(|row| st.finder.cached(row)),
                 _ => None,
@@ -735,6 +803,10 @@ impl Desk {
         {
             let mut st = self.state.borrow_mut();
             let Some(pick) = usize::try_from(index).ok().and_then(|i| st.palette.picks.get(i).cloned().flatten()) else { return };
+            if pick == Pick::More {
+                drop(st);
+                return self.expand(false);
+            }
             st.palette.look_at(pick);
         }
         self.preview();
@@ -749,7 +821,7 @@ impl Desk {
             let selected = st.palette.selected.clone();
             let key = match &selected {
                 Some(Pick::Card(key)) => Some(key.clone()),
-                Some(Pick::Ticket(id)) => st.board.all().find(|t| t.intraservice_id == Some(*id)).map(|t| t.id.clone()),
+                Some(Pick::Ticket(id) | Pick::Base(id)) => st.board.all().find(|t| t.intraservice_id == Some(*id)).map(|t| t.id.clone()),
                 _ => None,
             };
             (selected, key, st.palette.line.clone())
@@ -760,7 +832,13 @@ impl Desk {
                 w.invoke_select(key.as_str().into());
                 return w.set_reveal(true);
             }
-            (Some(Pick::Ticket(id)), _) => id.to_string(),
+            (Some(Pick::More), _) => return self.expand(true),
+            // без сервера окно поиска ничего не покажет — сам файл
+            (Some(Pick::Base(id)), _) if self.state.borrow().client.is_err() => {
+                self.open_file(id);
+                return self.show(&w);
+            }
+            (Some(Pick::Ticket(id) | Pick::Base(id)), _) => id.to_string(),
             (Some(Pick::All), _) => line,
             _ => return self.hurry(),
         };
@@ -768,6 +846,21 @@ impl Desk {
         if let Some(s) = self.finder.upgrade() {
             App::show_search_in(&s, &self.state, &self.finder_inbox, Some(&words));
         }
+    }
+
+    /// «ещё N в базе»: все. Щелчок выбора не меняет, `Enter` — по самой строке: выбор — на первой из открывшихся.
+    fn expand(&self, by_key: bool) {
+        let Some(w) = self.window.upgrade() else { return };
+        with(&mut self.state.borrow_mut(), |p, around| {
+            let at = p.picks.iter().position(|x| *x == Some(Pick::More));
+            p.base.expand();
+            p.arrange(around);
+            if let Some(Some(pick)) = at.filter(|_| by_key).and_then(|i| p.picks.get(i).cloned()) {
+                p.look_at(pick);
+            }
+        });
+        self.preview();
+        self.show(&w);
     }
 
     /// Enter раньше ответа.
@@ -790,7 +883,10 @@ impl Desk {
             let st = &mut *guard;
             let row = match &st.palette.selected {
                 Some(Pick::Ticket(id)) if !st.board.numbers().contains(id) => st.palette.found(*id).cloned(),
-                Some(Pick::Ticket(_) | Pick::Card(_)) => {
+                Some(Pick::Base(id)) if !st.board.numbers().contains(id) => {
+                    st.palette.base.hit(*id).map(|h| intraservice::Found { id: h.id, name: h.title.clone(), ..Default::default() })
+                }
+                Some(Pick::Ticket(_) | Pick::Base(_) | Pick::Card(_)) => {
                     st.palette.said = "Уже на доске".into();
                     return;
                 }
@@ -873,7 +969,7 @@ impl Desk {
         let mut data = PaletteData { selected: index.map_or(-1, |i| i as i32), about, said: p.said.as_str().into(), ..Default::default() };
         let on_board = match &p.selected {
             Some(Pick::Card(_)) => true,
-            Some(Pick::Ticket(id)) => st.board.numbers().contains(id),
+            Some(Pick::Ticket(id) | Pick::Base(id)) => st.board.numbers().contains(id),
             _ => false,
         };
         match &p.selected {
@@ -898,6 +994,22 @@ impl Desk {
                     data.description = f.description.as_deref().or(f.cut_description.as_deref()).unwrap_or_default().trim().into();
                 }
             }
+            Some(Pick::Base(id)) => {
+                if let Some(hit) = p.base.hit(*id) {
+                    data.title = format!("#{} {}", hit.id, hit.title).into();
+                    let service = p.file.as_ref().and_then(|f| f.as_ref()).map_or("", |f| f.service.as_str());
+                    data.meta = base::meta(hit, service).into();
+                }
+                match &p.file {
+                    Some(Some(file)) => {
+                        data.description = file.description.trim().into();
+                        data.talk = ModelRc::new(VecModel::from(file.talk.iter().map(base::talk).collect::<Vec<_>>()));
+                    }
+                    Some(None) => data.failed = GONE.into(),
+                    None => {}
+                }
+            }
+            Some(Pick::More) => data.title = "База знаний".into(),
             Some(Pick::All) => {
                 data.title = "Все результаты".into();
                 data.description = "Откроется окно «Поиск заявок» с этой же строкой: весь список, галочки и выгрузка в базу знаний.".into();
@@ -920,12 +1032,14 @@ impl Desk {
         let numbered = ticket.as_ref().is_some_and(|(id, _)| id.is_some());
         data.open_label = match &p.selected {
             Some(_) if on_board => "Открыть на доске",
+            Some(Pick::More) => "Показать все",
+            Some(Pick::Base(_)) if st.client.is_err() => "Открыть файл заявки",
             Some(_) => "Открыть в окне поиска",
             None => "",
         }
         .into();
         let writable = st.store.is_some();
-        data.can_add = matches!(p.selected, Some(Pick::Ticket(_))) && !on_board && writable;
+        data.can_add = matches!(p.selected, Some(Pick::Ticket(_) | Pick::Base(_))) && !on_board && writable;
         data.can_export = numbered && writable && !p.working;
         data.can_ask = numbered && !p.working;
         data.can_browse = ticket.is_some_and(|(_, url)| panel::is_web(&url));
@@ -979,7 +1093,15 @@ impl App {
         let desk = self.desk();
         w.on_palette_read(move || desk.read());
         let desk = self.desk();
-        w.on_palette_refresh(move || desk.refresh());
+        w.on_palette_base(move || desk.look_in_base());
+        let desk = self.desk();
+        w.on_palette_refresh(move || {
+            // сменилась база или её папка: указатель — к ней; закрытый слой сделает это, когда откроют
+            if desk.window.upgrade().is_some_and(|w| w.get_palette_open()) {
+                desk.refresh_index();
+            }
+            desk.refresh();
+        });
         let desk = self.desk();
         w.on_palette_deliver(move || desk.deliver());
     }

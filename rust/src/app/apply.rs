@@ -150,6 +150,7 @@ impl App {
             host(&settings);
         }
         App::look_at_base(&self.state);
+        App::tell_quick_search(&self.state); // папка базы могла смениться
     }
 
     /// Режим и названия колонок — окнам, где о них есть слова: глобальное свойство Slint у каждого окна своё.

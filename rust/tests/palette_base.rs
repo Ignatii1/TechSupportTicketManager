@@ -241,29 +241,30 @@ fn the_base_is_searched_from_three_letters(jobs: &Jobs) {
     assert!(base_list(&e).is_empty(), "две буквы — базу не спрашивают: {:?}", list(&e));
 }
 
+/// Номер — от четырёх цифр (`LinkParser`): три цифры — просто слово.
 fn a_number_finds_the_ticket_of_the_base(jobs: &Jobs) {
     let e = plain("pb-number", jobs);
-    e.world.cards.lock().unwrap().push(row(810));
-    cartridges(&e.base, [809, 810]);
+    e.world.cards.lock().unwrap().push(row(8810));
+    cartridges(&e.base, [8809, 8810]);
     open(&e);
-    paste(&e, "810");
-    base_is(&e, &["0 База знаний · 1", "1 #810 Картридж 810"], "заявка с этим номером");
-    e.wait("ответ сервера", || e.count("/api/task/810") > 0 && !rows(&e).iter().any(|r| r.title.contains("ищу")));
-    base_is(&e, &["0 База знаний · 1", "1 #810 Картридж 810"], "сервер ответил — группа та же");
-    assert_eq!(list(&e).iter().filter(|l| l.starts_with("1 #810 ")).count(), 1, "заявка одна на весь список: {:?}", list(&e));
-    assert_eq!(chosen(&e), "1 #810 Картридж 810", "набран номер — выбрана его заявка");
+    paste(&e, "8810");
+    base_is(&e, &["0 База знаний · 1", "1 #8810 Картридж 8810"], "заявка с этим номером");
+    e.wait("ответ сервера", || e.count("/api/task/8810") > 0 && !rows(&e).iter().any(|r| r.title.contains("ищу")));
+    base_is(&e, &["0 База знаний · 1", "1 #8810 Картридж 8810"], "сервер ответил — группа та же");
+    assert_eq!(list(&e).iter().filter(|l| l.starts_with("1 #8810 ")).count(), 1, "заявка одна на весь список: {:?}", list(&e));
+    assert_eq!(chosen(&e), "1 #8810 Картридж 8810", "набран номер — выбрана его заявка");
 }
 
 fn a_number_that_is_a_card_is_not_repeated(jobs: &Jobs) {
-    let cards = vec![card(810, "Waiting", "Картридж на доске", json!({}))];
+    let cards = vec![card(8810, "Waiting", "Картридж на доске", json!({}))];
     let e = start("pb-number-card", jobs, Setup { cards, ..Setup::default() });
-    cartridges(&e.base, [809, 810]);
+    cartridges(&e.base, [8809, 8810]);
     open(&e);
     paste(&e, "картридж");
-    base_is(&e, &["0 База знаний · 1", "1 #809 Картридж 809"], "810 показана карточкой");
-    paste(&e, "810");
+    base_is(&e, &["0 База знаний · 1", "1 #8809 Картридж 8809"], "8810 показана карточкой");
+    paste(&e, "8810");
     settle(&e.jobs, Duration::from_millis(500), || false);
-    assert_eq!(list(&e), ["0 На доске · 1", "1 #810 Картридж на доске"], "номер карточки: только карточка");
+    assert_eq!(list(&e), ["0 На доске · 1", "1 #8810 Картридж на доске"], "номер карточки: только карточка");
 }
 
 fn without_a_tickets_folder_there_is_no_group(jobs: &Jobs) {
@@ -603,6 +604,8 @@ fn the_preview_shows_the_whole_file_and_asks_nothing(jobs: &Jobs) {
     answered(&e);
     base_of(&e, "1");
     assert_eq!(group(&e)[1].place, "Закрыта · 05.11.2026");
+    // сервер мог ответить раньше базы: тогда на миг выбрана его заявка, и просмотр о ней уже спросил
+    settle(&e.jobs, Duration::from_millis(400), || false);
     asks_nothing(&e, "просмотр заявки из базы", 700, || {
         go_to(&e, 810);
     });
@@ -697,18 +700,18 @@ fn enter_on_a_ticket_that_is_a_card_shows_the_card(jobs: &Jobs) {
 
 fn enter_with_a_server_opens_the_search_window(jobs: &Jobs) {
     let e = plain("pb-enter-finder", jobs);
-    e.world.cards.lock().unwrap().push(row(810));
-    cartridges(&e.base, [810]);
+    e.world.cards.lock().unwrap().push(row(8810));
+    cartridges(&e.base, [8810]);
     let opened = shell_opens(&e, Ok(()));
     open(&e);
     paste(&e, "картридж");
     answered(&e);
     base_of(&e, "1");
-    go_to(&e, 810);
+    go_to(&e, 8810);
     assert_eq!(e.app.window.get_palette().open_label, "Открыть в окне поиска");
     press(&e, Key::Return);
     e.wait("окно поиска показало заявку", || {
-        !is_open(&e) && e.app.finder.window().is_visible() && e.app.finder.get_preview_title().starts_with("#810")
+        !is_open(&e) && e.app.finder.window().is_visible() && e.app.finder.get_preview_title().starts_with("#8810")
     });
     assert!(opened.borrow().is_empty(), "при сервере файл не открывается");
 }
