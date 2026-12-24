@@ -9,8 +9,9 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Опыт
-        shell: powershell
+        shell: pwsh
         run: |
+          @'
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           $ErrorActionPreference = 'Continue'
           Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -56,3 +57,5 @@ jobs:
               if ($scale -le 2) { $got | ForEach-Object { Write-Host "   $_" } }
             }
           }
+          '@ | Set-Content -Encoding utf8BOM probe.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File probe.ps1
