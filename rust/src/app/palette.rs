@@ -12,7 +12,7 @@ use crate::search::{self, Results, SearchFilter};
 use crate::{PaletteData, PaletteRow, SearchWindow};
 
 mod base;
-use base::{Base, BaseAnswer, FilePage, GONE};
+use base::{Base, BaseAnswer, FilePage};
 
 /// Пауза после последней буквы: сервер спрашивается один раз на слово, а не на каждую букву.
 const PAUSE: Duration = Duration::from_millis(400);
@@ -87,8 +87,8 @@ pub(super) struct Palette {
     /// Чей просмотр: выбор сменился — он о другой.
     shown: Option<Pick>,
     page: Option<Result<Page, String>>,
-    /// Просмотр заявки базы: прочитан; внутри None — файла уже нет.
-    file: Option<Option<FilePage>>,
+    /// Просмотр заявки базы: прочитан — или почему нет.
+    file: Option<Result<FilePage, &'static str>>,
     /// Когда она прочитана.
     page_at: Option<Instant>,
     reading: bool,
@@ -268,7 +268,6 @@ impl Palette {
                     .into(),
                 ));
             }
-            Server::Idle if st.alone => {}
             Server::Idle if nothing && !self.line.trim().is_empty() => {
                 rows.push(line(
                     NOTE,
@@ -1026,15 +1025,15 @@ impl Desk {
             Some(Pick::Base(id)) => {
                 if let Some(hit) = p.base.hit(*id) {
                     data.title = format!("#{} {}", hit.id, hit.title).into();
-                    let service = p.file.as_ref().and_then(|f| f.as_ref()).map_or("", |f| f.service.as_str());
+                    let service = p.file.as_ref().and_then(|f| f.as_ref().ok()).map_or("", |f| f.service.as_str());
                     data.meta = base::meta(hit, service).into();
                 }
                 match &p.file {
-                    Some(Some(file)) => {
+                    Some(Ok(file)) => {
                         data.description = file.description.trim().into();
                         data.talk = ModelRc::new(VecModel::from(file.talk.iter().map(base::talk).collect::<Vec<_>>()));
                     }
-                    Some(None) => data.failed = GONE.into(),
+                    Some(Err(why)) => data.failed = (*why).into(),
                     None => {}
                 }
             }

@@ -5,10 +5,11 @@
 //! путь, отметка файла (время и размер), номер, дата, статус, название, ссылка, слова. Номер 0 — файл не наш: искать в нём
 //! нечего, а помнить о нём надо, чтобы не читать снова. Последняя строка — сколько их: нет её — файл обрезан, это не указатель.
 
+use super::ask::listable;
 use super::files::{self, TICKETS_FOLDER, is_shard, is_ticket_name, ours_props, prop};
 use super::{read, table};
 use crate::disk;
-use crate::words::{SLASHES, codes, shorten, whole_codes, words};
+use crate::words::{SLASHES, beginnings, code, pairs, shorten, tokens};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
@@ -160,7 +161,7 @@ fn line_of(dir: &Path, file: &str, stamp: &str) -> Option<String> {
     for comment in read::comments(&text) {
         said.push_str(&format!("\n{}\n{}", comment.author, comment.text));
     }
-    let words: BTreeSet<String> = words(&said).into_iter().chain(codes(&said)).collect();
+    let words: BTreeSet<String> = beginnings(&said).into_iter().collect();
     let field = super::one_line;
     let day = date.map_or(String::new(), |d| d.chars().take(10).collect());
     let mut line = format!("{file}\t{stamp}\t{id}\t{day}\t{}\t{}\t{}\t", field(&value("status")), field(&title), field(&value("url")));
@@ -177,7 +178,8 @@ fn is_unfinished(name: &str) -> bool {
 /// потоком и рядом пишется новый: в памяти — только пути и отметки.
 pub fn refresh(dir: &Path, index: &Path, told: &mut dyn FnMut(Progress), stop: &dyn Fn() -> bool) -> Refreshed {
     if !dir.join(TICKETS_FOLDER).is_dir() {
-        return Refreshed::NoBase;
+        // сетевой диск не подключён — это не «базы нет»: прежний указатель о ней ещё знает
+        return if listable(dir) { Refreshed::NoBase } else { Refreshed::Failed("папка недоступна".into()) };
     }
     if let Some(data) = index.parent() {
         disk::sweep_with(data, is_unfinished);
@@ -243,17 +245,16 @@ pub fn refresh(dir: &Path, index: &Path, told: &mut dyn FnMut(Progress), stop: &
 
 /// Что искать по одному слову строки: началом слова заявки.
 enum Needle {
-    Word(String),
+    /// Как сравнивается и как написано: набранное наполовину бывает длиннее основы.
+    Word(String, String),
     /// Адрес, версия, номер, путь — как написано; а «1с-бухгалтерия», «hp-1020» и путь из середины другого — и по кускам, в любом порядке.
     Code(String, Vec<Needle>),
 }
 
 impl Needle {
     fn all(token: &str) -> Vec<Needle> {
-        let spaced = |w: String| format!(" {w}");
-        let as_words = |text: &str| words(text).into_iter().map(|w| Needle::Word(spaced(w))).collect::<Vec<_>>();
-        let whole = whole_codes(token);
-        let [code] = &whole[..] else { return as_words(token) };
+        let as_words = |text: &str| pairs(text).into_iter().map(|(w, typed)| Needle::Word(format!(" {w}"), format!(" {typed}"))).collect();
+        let Some(code) = code(token) else { return as_words(token) };
         // путь — по именам в нём: «srv-01\обмен» — это «srv-01» и «обмен»; остальное — по буквам и цифрам подряд
         let path = code.contains(SLASHES);
         // (сама строка, а не код: в нём латинские двойники уже русские, и «HP» с «hp» разошлись бы)
@@ -264,13 +265,13 @@ impl Needle {
             .collect();
         // кусок потерян («10», «01») или кроме чисел ничего нет — по кускам нашлось бы не то
         let named = pieces.iter().all(|p| !p.is_empty())
-            && pieces.iter().flatten().any(|n| matches!(n, Needle::Word(w) if w.trim().chars().all(char::is_alphabetic)));
-        vec![Needle::Code(spaced(shorten(code)), if named { pieces.into_iter().flatten().collect() } else { Vec::new() })]
+            && pieces.iter().flatten().any(|n| matches!(n, Needle::Word(w, _) if w.trim().chars().all(char::is_alphabetic)));
+        vec![Needle::Code(format!(" {}", shorten(&code)), if named { pieces.into_iter().flatten().collect() } else { Vec::new() })]
     }
 
     fn is_in(&self, words: &str) -> bool {
         match self {
-            Needle::Word(w) => words.contains(w),
+            Needle::Word(w, typed) => words.contains(w) || words.contains(typed),
             Needle::Code(code, parts) => words.contains(code) || !parts.is_empty() && parts.iter().all(|p| p.is_in(words)),
         }
     }
@@ -279,7 +280,7 @@ impl Needle {
 /// Заявки со всеми словами строки, первые `limit`; `number` — заявка с этим номером первой. None — указателя этой базы ещё нет.
 pub fn find(dir: &Path, index: &Path, line: &str, number: Option<i32>, limit: usize) -> Option<Found> {
     let mut all = Lines::of(dir, index)?;
-    let needles: Vec<Needle> = line.split_whitespace().flat_map(Needle::all).collect();
+    let needles: Vec<Needle> = tokens(line).flat_map(Needle::all).collect();
     let mut found = Found::default();
     if needles.is_empty() && number.is_none() {
         return Some(found);
@@ -289,17 +290,18 @@ pub fn find(dir: &Path, index: &Path, line: &str, number: Option<i32>, limit: us
     let mut seen = HashSet::new();
     for text in all.by_ref() {
         let Some(l) = Line::of(&text) else { continue };
+        // второй файл той же заявки (слияние git оставило оба): заявка — по последнему в порядке месяцев, прежний не в счёт
+        if seen.remove(&l.id) {
+            found.total -= 1;
+            best.retain(|(_, hit)| hit.id != l.id);
+        }
         let mine = number == Some(l.id);
         if !mine && (needles.is_empty() || !needles.iter().all(|n| n.is_in(l.words))) {
             continue;
         }
-        // второй файл той же заявки (слияние git оставило оба): заявка одна, файл — последний по порядку месяцев
-        if seen.insert(l.id) {
-            found.total += 1;
-        } else {
-            best.retain(|(_, hit)| hit.id != l.id);
-        }
-        let title = words(l.title).into_iter().chain(codes(l.title)).fold(String::new(), |all, w| all + " " + &w);
+        seen.insert(l.id);
+        found.total += 1;
+        let title = beginnings(l.title).into_iter().fold(String::new(), |all, w| all + " " + &w);
         let rank = (mine, needles.iter().filter(|n| n.is_in(&title)).count(), l.date.to_string(), l.id);
         // хуже худшего из набранных — не нужна
         if best.len() == limit && best.last().is_some_and(|(worst, _)| *worst >= rank) {

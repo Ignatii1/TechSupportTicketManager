@@ -97,9 +97,14 @@ fn of_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || cyrillic(c) && c.is_alphabetic()
 }
 
+/// Как написано, но строчными, «ё» — «е».
+fn plain(raw: &str) -> String {
+    raw.to_lowercase().replace('ё', "е")
+}
+
 /// Слово в том виде, в каком сравнивается; None — не в счёт.
 fn normal(raw: &str) -> Option<String> {
-    let mut word = raw.to_lowercase().replace('ё', "е");
+    let mut word = plain(raw);
     let digit = word.contains(|c: char| c.is_ascii_digit());
     let russian = word.contains(cyrillic);
     if digit || russian {
@@ -116,19 +121,17 @@ fn normal(raw: &str) -> Option<String> {
 const INNER: [char; 5] = ['.', '-', '_', '/', '\\'];
 pub const SLASHES: [char; 2] = ['/', '\\'];
 
-/// Код — буквы, цифры и знаки между ними, и есть цифра; сам по себе, без знаков по краям.
-fn code(token: &str) -> Option<&str> {
-    let token = token.trim_matches(INNER);
-    (token.contains(INNER) && token.contains(|c: char| c.is_ascii_digit())).then_some(token)
+/// Куски текста, где кодам самое место: буквы, цифры и знаки между ними — «srv-01,принтер» — это два.
+pub fn tokens(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(of_word(c) || INNER.contains(&c))).filter(|token| !token.is_empty())
 }
 
-/// Наборы из букв, цифр и знаков между ними, где есть цифра, — целиком: «10.0.0.15», «srv-01», «8.3.25». `words` делит их на куски и
-/// короткие числа бросает, а ищут их так, как написано. Регистр, «ё» и латинские двойники — как у слов.
-pub fn whole_codes(text: &str) -> Vec<String> {
-    text.split(|c: char| !(of_word(c) || INNER.contains(&c)))
-        .filter_map(code)
-        .map(|token| token.to_lowercase().replace('ё', "е").chars().map(twin).collect())
-        .collect()
+/// Код — буквы, цифры и знаки между ними, и есть цифра: «10.0.0.15», «srv-01», «8.3.25». `words` делит его на куски и короткие числа
+/// бросает, а ищут его так, как написано. Знаки по краям — не его; регистр, «ё» и латинские двойники — как у слов.
+pub fn code(token: &str) -> Option<String> {
+    let token = token.trim_matches(INNER);
+    let is_code = token.contains(INNER) && token.contains(|c: char| c.is_ascii_digit());
+    is_code.then(|| plain(token).chars().map(twin).collect())
 }
 
 /// Начало длинного кода: дальше — хвост пути или закодированный мусор, ищут не по нему.
@@ -136,16 +139,29 @@ pub fn shorten(code: &str) -> String {
     code.chars().take(64).collect()
 }
 
-/// Коды текста, как они лежат в указателе: начало каждого и коды внутри путей — «srv-01» из «\\srv-01\Обмен».
-pub fn codes(text: &str) -> Vec<String> {
+/// Всё, по началу чего текст находится (указатель базы). Слово — как написано: набранное до любой буквы найдёт его и тогда, когда
+/// длиннее основы («доступнос»), и латиницей («hp» — «HP1020»); и в том виде, в каком сравнивается, если написано иначе. Код —
+/// началом; код внутри пути — и сам по себе: «srv-01» из «\\srv-01\Обмен».
+pub fn beginnings(text: &str) -> Vec<String> {
     let mut all = Vec::new();
-    for whole in whole_codes(text) {
+    for (word, written) in pairs(text) {
+        if !written.starts_with(&word) {
+            all.push(word);
+        }
+        all.push(written);
+    }
+    for whole in tokens(text).filter_map(code) {
         if whole.contains(SLASHES) {
-            all.extend(whole.split(SLASHES).filter_map(code).map(shorten));
+            all.extend(whole.split(SLASHES).filter_map(code).map(|inner| shorten(&inner)));
         }
         all.push(shorten(&whole));
     }
     all
+}
+
+/// Слова текста (`words`): как сравниваются и как написаны.
+pub fn pairs(text: &str) -> Vec<(String, String)> {
+    text.split(|c: char| !of_word(c)).filter_map(|raw| Some((normal(raw)?, plain(raw)))).collect()
 }
 
 /// Слова текста по порядку, с повторами: строчными, «ё» — «е», русские — основами. Слово — буквы и цифры подряд; латинские двойники в слове с

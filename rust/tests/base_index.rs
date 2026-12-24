@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 use ticketboard::export::index::{self, Found as Answer, Hit, INDEX_FILE, Progress, Refreshed};
 use ticketboard::intraservice::{Event, Extra, Found};
+use ticketboard::words::words;
 
 // ---------- общее ----------
 
@@ -299,7 +300,7 @@ fn two_files_of_one_ticket_are_one_ticket() {
     assert_eq!((found.total, found.hits.len()), (2, 2), "{:?}", found.hits);
     let files: Vec<_> = found.hits.iter().map(|h| h.file.as_str()).collect();
     assert_eq!(files, ["tickets/2026-11/7 — новое.md", "tickets/2026-10/5.md"], "из двух — последний по порядку месяцев");
-    assert_eq!(w.find("старая").map(|f| f.total), Some(1), "слова только прежнего файла её тоже находят");
+    assert_eq!(w.find("старая").map(|f| f.total), Some(0), "слов прежнего файла в заявке больше нет");
 }
 
 /// Программу закрыли посреди чтения базы: недописанный указатель — десятки мегабайт — рядом не остаётся навсегда.
@@ -318,6 +319,19 @@ fn an_unfinished_index_of_a_closed_program_is_swept() {
         assert_eq!(path.exists(), stays, "{name}");
         assert!(fresh.exists(), "свежий — чей-то, что пишется сейчас");
     }
+}
+
+/// Сетевой диск не подключён: базы не «нет» — о ней ничего не известно, и прежний указатель остаётся.
+#[test]
+fn an_unreachable_folder_is_a_failure_and_not_a_missing_base() {
+    let w = World::new();
+    w.put(&ticket(1, "альфа", ""), &[]);
+    w.refresh();
+    let before = w.snapshot();
+    let away = PathBuf::from(format!("{}\0нет диска", w.base.0.display()));
+    let result = index::refresh(&away, &w.index(), &mut |_| {}, &|| false);
+    assert_eq!(result, Refreshed::Failed("папка недоступна".into()));
+    assert!(w.snapshot() == before, "указатель цел");
 }
 
 #[test]
@@ -623,6 +637,89 @@ fn addresses_versions_and_inventory_numbers_are_found_as_typed() {
             ("1с-бухгалтерия", &[11]),
         ],
     );
+}
+
+/// Латиница и цифры вместе пишутся одинаково на любой раскладке («НР1020»), но набрать могут и одно начало — «hp».
+#[test]
+fn the_latin_beginning_of_a_model_is_found() {
+    let w = World::new();
+    for (id, text) in [
+        (1, "Не печатает HP1020"),
+        (2, "обновление KB5034441"),
+        (3, "сканер на COM3"),
+        (4, "квартальный отчёт"),
+        (5, "сомнения бухгалтера"),
+        (6, "печатает НР1020 кириллицей"),
+    ] {
+        w.put(&ticket(id, text, ""), &[]);
+    }
+    w.refresh();
+    table(
+        &w,
+        &[
+            ("hp", &[1]),
+            ("hp печатает", &[1]),
+            ("HP10", &[1, 6]),
+            ("нр1020", &[1, 6]),
+            ("kb", &[2]),
+            ("KB5034441", &[2]),
+            ("com", &[3]),
+            ("сом", &[3, 5]),
+        ],
+    );
+}
+
+/// Слова и коды через запятую, двоеточие, в скобках — всё равно все нужны.
+#[test]
+fn words_glued_by_signs_are_all_required() {
+    let w = World::new();
+    for (id, text) in [(1, "srv-01: принтер"), (2, "srv-01: сканер"), (3, "srv-02 и 10.0.0.15"), (4, "10.0.0.15, 10.0.0.16")]
+    {
+        w.put(&ticket(id, "заявка", text), &[]);
+    }
+    w.refresh();
+    table(
+        &w,
+        &[
+            ("srv-01,принтер", &[1]),
+            ("srv-01:принтер", &[1]),
+            ("(srv-01)", &[1, 2]),
+            ("srv-01,srv-02", &[]),
+            ("srv-02,10.0.0.15", &[3]),
+            ("10.0.0.15,10.0.0.16", &[4]),
+        ],
+    );
+}
+
+/// Слово ищется, пока его набирают: с третьей буквы и до последней группа не пропадает. Слова — из эталона основ, по два десятка в заявке.
+#[test]
+fn a_word_is_found_by_each_of_its_beginnings() {
+    let w = World::new();
+    let all: Vec<&str> = include_str!("golden/stems.tsv")
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(word, _)| word)
+        .filter(|word| !words(word).is_empty()) // «здравствуйте», «день» не ищутся вовсе — и начало их тоже
+        .collect();
+    assert!(all.len() > 750, "эталон прочитан: {}", all.len());
+    let tickets: Vec<&[&str]> = all.chunks(20).collect();
+    for (i, some) in tickets.iter().enumerate() {
+        w.put(&ticket(i as i32 + 1, "заявка", &some.join(" ")), &[]);
+    }
+    w.refresh();
+    let mut lost = Vec::new();
+    for (i, word) in tickets.iter().enumerate().flat_map(|(i, some)| some.iter().map(move |w| (i, w))) {
+        let letters: Vec<char> = word.chars().collect();
+        for n in 3..=letters.len() {
+            let typed: String = letters[..n].iter().collect();
+            // пустое слово («при» от «принтер») не ищется вовсе
+            let found = index::find(&w.base.0, &w.index(), &typed, None, 100).unwrap();
+            if found.total > 0 && found.hits.iter().all(|h| h.id != i as i32 + 1) || found.total == 0 && !words(&typed).is_empty() {
+                lost.push(format!("«{typed}» от «{word}»"));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "не нашлись {}: {:?}", lost.len(), &lost[..lost.len().min(30)]);
 }
 
 /// Имена серверов стоят внутри путей: «\\srv-01\Бухгалтерия» — ищут и сервер, и начало пути, и путь целиком, как скопировали.

@@ -694,6 +694,71 @@ fn a_changed_folder_refreshes_the_open_layer(jobs: &Jobs) {
     base_is(&e, &["0 База знаний · 2", "1 #831 Картридж 831", "1 #830 Картридж 830"], "другая папка — другая база");
 }
 
+/// Папку сменили кнопкой окна поиска, а слой открыт: он ищет уже в новой.
+fn a_folder_chosen_in_the_search_window_is_the_new_base(jobs: &Jobs) {
+    let e = plain("pb-folder-finder", jobs);
+    cartridges(&e.base, [810]);
+    let other = e.dir.join("other-base");
+    cartridges(&other, [830, 831]);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    let dir = other.display().to_string();
+    e.app.use_folder_picker(move |_| Some(dir.clone()));
+    e.app.finder.invoke_choose_folder();
+    base_is(&e, &["0 База знаний · 2", "1 #831 Картридж 831", "1 #830 Картридж 830"], "другая папка — другая база");
+}
+
+/// Папку сменили посреди чтения прежней: её не дочитывают — на медленном диске это минуты, — и её указатель не пишется.
+fn a_changed_folder_stops_the_reading_of_the_former_one(jobs: &Jobs) {
+    let e = alone("pb-folder-stop", jobs);
+    let long = "Замена картриджа в принтере на складе, перезагрузка не помогла. ".repeat(100);
+    for id in 1001..=4000 {
+        put_in(&e.base, &ticket(id, &format!("Картридж {id}"), &long), &[]);
+    }
+    let other = e.dir.join("other-base");
+    cartridges(&other, [830]);
+    open(&e);
+    paste(&e, "картридж");
+    e.wait("читается прежняя", || rows(&e).iter().any(|r| r.title.contains("читаю впервые")));
+    apply(&e, |s| s.knowledge_dir = other.display().to_string());
+    let until = Instant::now() + Duration::from_secs(20);
+    while !e.dir.join(INDEX).is_file() && Instant::now() < until {
+        settle(&e.jobs, Duration::from_millis(1), || false);
+    }
+    let first = fs::read_to_string(e.dir.join(INDEX)).unwrap_or_default();
+    assert!(
+        first.lines().next().is_some_and(|l| l.contains("other-base")),
+        "первым записан указатель новой папки: {:?}",
+        first.lines().next()
+    );
+    base_is(&e, &["0 База знаний · 1", "1 #830 Картридж 830"], "новая база");
+}
+
+/// Папка базы на сетевом диске, а диск не подключён: ищется по указателю, что есть; в просмотре — почему текста нет.
+fn an_unreachable_folder_is_still_searched(jobs: &Jobs) {
+    let e = alone("pb-away", jobs);
+    cartridges(&e.base, [810]);
+    let away = format!("{}\0нет диска", e.base.display());
+    index::refresh(&e.base, &e.dir.join(INDEX), &mut |_| {}, &|| false);
+    let built = fs::read_to_string(e.dir.join(INDEX)).unwrap();
+    let head = built.lines().next().unwrap();
+    let away_head = head.replace(&e.base.display().to_string(), &ticketboard::export::one_line(&away));
+    assert_ne!(head, away_head, "проверка сама: указатель той же базы, но с другим путём");
+    fs::write(e.dir.join(INDEX), built.replacen(head, &away_head, 1)).unwrap();
+    apply(&e, |s| s.knowledge_dir = away.clone());
+    let opened = shell_opens(&e, Ok(()));
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    settle(&e.jobs, Duration::from_millis(500), || false);
+    assert_eq!(list(&e), ["0 База знаний · 1", "1 #810 Картридж 810"], "обход папки не удался — найденное остаётся");
+    assert_eq!(e.app.window.get_palette().failed, "папка базы знаний недоступна", "а не «файла нет»");
+    press(&e, Key::Return);
+    assert_eq!(said(&e), "папка базы знаний недоступна");
+    assert!(opened.borrow().is_empty());
+}
+
 fn an_export_while_open_refreshes_the_group(jobs: &Jobs) {
     let e = start("pb-export", jobs, Setup { rows: vec![702185], ..Setup::default() });
     put_in(&e.base, &ticket(810, "Сканер", ""), &[]);
@@ -1225,6 +1290,9 @@ fn the_knowledge_base_in_the_quick_search() {
         ("15: не первое чтение", a_second_reading_does_not_say_first_time),
         ("15: закрытый — при открытии", a_closed_layer_refreshes_at_the_next_opening),
         ("15: другая папка", a_changed_folder_refreshes_the_open_layer),
+        ("15: другая папка — из окна поиска", a_folder_chosen_in_the_search_window_is_the_new_base),
+        ("15: другая папка посреди чтения", a_changed_folder_stops_the_reading_of_the_former_one),
+        ("15: папка недоступна", an_unreachable_folder_is_still_searched),
         ("15: выгрузка при открытом", an_export_while_open_refreshes_the_group),
         ("15: поздний ответ", a_late_answer_for_an_older_line_is_dropped),
         ("16: просмотр из файла", the_preview_shows_the_whole_file_and_asks_nothing),

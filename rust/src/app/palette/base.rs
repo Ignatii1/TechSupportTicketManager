@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::export::index::{self, Found, Hit, INDEX_FILE, Progress, Refreshed};
-use crate::export::read;
+use crate::export::{ask::listable, read};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Пауза после буквы: указатель читается весь, на каждую букву это лишнее, а человеку такой паузы не видно.
 const INDEX_PAUSE: Duration = Duration::from_millis(120);
@@ -31,6 +32,8 @@ pub(super) struct Base {
     /// Указатель приводится к папке; попросили снова, пока шло, — после него ещё раз.
     refreshing: bool,
     again: bool,
+    /// Папку сменили: читать прежнюю дальше незачем.
+    stop: Arc<AtomicBool>,
     /// Ход чтения файлов.
     progress: Option<Progress>,
     /// Поиск ответил, что указателя ещё нет: база читается впервые.
@@ -60,10 +63,10 @@ pub(in crate::app) enum BaseAnswer {
         generation: u64,
         found: Option<Found>,
     },
-    /// Файл выбранной; None — его уже нет.
+    /// Файл выбранной или почему его не прочитать.
     File {
         generation: u64,
-        page: Option<FilePage>,
+        page: Result<FilePage, &'static str>,
     },
 }
 
@@ -142,22 +145,23 @@ fn about(hit: &Hit) -> String {
     meta(hit, "")
 }
 
-fn page_of(dir: &Path, file: &str) -> Option<FilePage> {
-    let text = read::text(dir, file)?;
+fn page_of(dir: &Path, file: &str) -> Result<FilePage, &'static str> {
+    let text = read::text(dir, file).ok_or_else(|| if listable(dir) { GONE } else { AWAY })?;
     let mut talk = read::comments(&text);
     talk.reverse();
-    Some(FilePage { service: read::prop(&text, "service"), description: read::description(&text), talk })
+    Ok(FilePage { service: read::prop(&text, "service"), description: read::description(&text), talk })
 }
 
 impl Desk {
     /// Указатель — к папке базы, в потоке. Идёт уже — после него ещё раз. Доска только для чтения ничего не пишет: ищет по тому, что есть.
     pub(super) fn refresh_index(&self) {
-        let (dir, index) = {
+        let (dir, index, stop) = {
             let mut guard = self.state.borrow_mut();
             let st = &mut *guard;
             let dir = st.settings.knowledge_path(&st.data_dir);
             let b = &mut st.palette.base;
             if b.dir != dir {
+                b.stop.store(true, Ordering::Relaxed);
                 *b = Base { dir: dir.clone(), generation: b.generation + 1, refreshing: b.refreshing, wanted: b.wanted, ..Base::default() };
             }
             if st.store.is_none() {
@@ -167,12 +171,12 @@ impl Desk {
                 b.again = true;
                 return;
             }
-            (dir, st.data_dir.join(INDEX_FILE))
+            (dir, st.data_dir.join(INDEX_FILE), b.stop.clone())
         };
         let out = self.outbox();
         std::thread::spawn(move || {
             let mut told = |progress| out.send(Answer::OfBase(BaseAnswer::Reading { dir: dir.clone(), progress }));
-            let result = index::refresh(&dir, &index, &mut told, &|| false);
+            let result = index::refresh(&dir, &index, &mut told, &|| stop.load(Ordering::Relaxed));
             out.send(Answer::OfBase(BaseAnswer::Refreshed { dir, result }));
         });
     }
@@ -284,12 +288,18 @@ impl Desk {
 
     /// Файл заявки — программой, что открывает .md.
     pub(super) fn open_file(&self, id: i32) {
-        let (path, open) = {
+        let (path, open, unread) = {
             let st = self.state.borrow();
             let Some(hit) = st.palette.base.hit(id) else { return };
-            (st.palette.base.dir.join(&hit.file), st.attachments.shell.open.clone())
+            let unread = st.palette.file.as_ref().and_then(|f| f.as_ref().err().copied());
+            (st.palette.base.dir.join(&hit.file), st.attachments.shell.open.clone(), unread)
         };
-        let said = if path.is_file() { open(&path).err().map(|e| format!("не открылся: {e}")) } else { Some(GONE.to_string()) };
+        // просмотр уже не прочитал его — не спрашивать отключённый диск ещё раз: окно ждало бы вместе с ним
+        let said = match unread {
+            Some(why) => Some(why.to_string()),
+            None if path.is_file() => open(&path).err().map(|e| format!("не открылся: {e}")),
+            None => Some(GONE.to_string()),
+        };
         self.state.borrow_mut().palette.said = said.unwrap_or_default();
     }
 }
@@ -314,7 +324,9 @@ pub(super) fn talk(c: &read::Comment) -> CommentData {
 }
 
 /// Файла в базе нет, хотя указатель его помнит: удалили только что.
-pub(super) const GONE: &str = "файла заявки в базе уже нет";
+const GONE: &str = "файла заявки в базе уже нет";
+/// Сетевой диск не подключён: заявка нашлась по указателю, а прочитать её неоткуда.
+const AWAY: &str = "папка базы знаний недоступна";
 
 /// Строка сменилась: найденное по прежней пока видно, но бледно; короткой группа не нужна. Ответ — через сколько искать (`look_after`).
 pub(super) fn line_changed(st: &mut State) -> Option<Duration> {

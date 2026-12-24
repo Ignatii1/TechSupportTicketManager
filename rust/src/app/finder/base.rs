@@ -83,6 +83,7 @@ impl App {
         App::read_bases(s, state, inbox);
         App::look_at_base(state);
         App::similar_again(state);
+        App::tell_quick_search(state);
     }
 
     /// «Спросить базу знаний» о показанной заявке: её текст уже прочитан, потоку остаётся найти её файл в базе; запрос — в буфер.
