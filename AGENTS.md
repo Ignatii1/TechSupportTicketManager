@@ -21,7 +21,7 @@ C# 0.26.1 does **without the writes to Intraservice and the Claude relay**; thei
 untouched. **The C# app (`TicketBoard/`) is frozen at v0.26.1 and stays the oracle**: no new features there; a change to a
 rule the two share keeps the C# behaviour rule by rule, and its answers come from the parity tables and SelfCheck. The
 Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every field kept, plus its own fields after them)
-and the knowledge base's files (the C# export's layout; since 1.1.0 also the board's open tickets and `OPEN.md`, and a
+`base-index.tsv` (1.8.0: an index of the base for Ctrl+K; deleted — built again) and the knowledge base's files (the C# export's layout; since 1.1.0 also the board's open tickets and `OPEN.md`, and a
 `git commit` + `git push` of that folder by the user's own git — `docs/map/rust.md` § 1.1.0) only while it holds the single-instance mutex (held → it exits quietly; a broken
 `tickets.json` is set aside, an unreadable one is a message and an exit — as C#), and never writes Intraservice
 (`docs/map/rust.md`, `rust/README.md`). **One app at a time**: both apps share the files in turn, never at once.
