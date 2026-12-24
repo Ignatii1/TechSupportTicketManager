@@ -396,17 +396,22 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 - **The index** `base-index.tsv` (next to `tickets.json`, not in the base): the first line — which folder and `VERSION`, then a line per ticket file in the order of
   paths (path, `time:size`, id, date, status, title, url, words), the last one — how many. Any doubt (another folder, another version, no last line) = no
   index, it is built again. **Change what a line holds or how words are made → raise `VERSION`.** A file that isn't ours has a line with id 0: it isn't read again.
+  One that failed to read (the share blinked, an antivirus holds it) has no line at all: it is read the next time. Two files of one ticket (a git
+  merge) are one ticket in `find`, the later path wins. A `.tmp` left by a program closed mid-build is swept after ten minutes.
 - `refresh` — a walk of `tickets/*`, then the old index and the walk merged as two sorted lists into a new file (`disk::write_atomic_with`): only files with another
   time or size are read, four at once, 200 a batch. `find` — one pass over the file, `None` = there is no index yet. Neither keeps the base in memory:
   20 000 tickets are 30 MB on disk and 12 MB of the process; the first build 2 s here, a re-check 0.1 s, a search 0.06–0.23 s.
 - **Words**: `words::words` (stems, as in «Похожие») plus `words::codes` — addresses, versions, inventory numbers whole, because `words` drops their short pieces. A word
   of the line is the beginning of a word of the ticket. A typed code must be found whole; one with letters («hp-1020») may be found by its pieces.
-- **The group** (`Base::rows`): `wanted` — the line is long enough, `found` — the last answer, `stale` — it is of the former line (pale, never chosen by itself), `none` — no
-  `tickets` folder. Three rows beside a live server, thirty without one or after «ещё N». Dedup: cards → base → server; `above` in `arrange` grows as it goes.
+  A path gives its beginning (64 signs) and every code inside it; a typed path is found whole or by all its names («srv-01\обмен»).
+- **The group** (`Base::rows`): `wanted` — the line is long enough, `found` — the last answer, `stale` — it is of the former line (pale, never chosen by itself: `Enter` would
+  open another ticket). `line_changed` runs before `arrange`, or the old group outlives its line. `none` — no `tickets` folder. Three rows beside a live server, thirty without one or after «ещё N». Dedup: cards → base → server; `above` in `arrange` grows as it goes.
 - **When**: the layer opens or `palette-refresh` comes (a pass, an export, another folder) → `refresh_index`; one at a time, asked again meanwhile → once more (`again`). It
   changed something → the same line is looked up again. A read-only board only looks, never writes.
-- **The preview** is the ticket's file (`FilePage`), the whole correspondence in `PaletteData.talk`, newest first; no request. `Enter` without a client opens the file
-  (`Shell::open`).
+- **The preview** is the ticket's file (`FilePage`), the whole correspondence in `PaletteData.talk`, newest first; no request. A new answer for the same line reads the
+  chosen file again in place (`about` stays, so does the scroll). A row that moves between the base and the others (Ctrl+B, an export) starts its preview
+  over: one comes from a file, the other from the server. `Enter` without a client or with a silent server (`no_server`) opens the file (`Shell::open`);
+  `Ctrl+B` needs a client. A double click opens only when both clicks hit one row (`clicked`): the first one on «ещё N» moves the list.
 - Checks: `tests/base_index.rs` (rules), `palette_base.rs` (the group), `palette_base_layout.rs` (look, repaint); the kit `tests/common/index_kit.rs`.
 
 ## Notes and gotchas
