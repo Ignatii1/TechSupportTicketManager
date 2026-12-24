@@ -1,7 +1,7 @@
 //! Файл заявки из базы — обратно в слова человека: описание и комментарии, разметка снята (`export::escape` наоборот).
 
 use super::{SOURCE_NAME, containers, letter, one_line, table};
-use crate::rules::fold;
+use crate::rules::{fold, same_name};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path};
@@ -21,14 +21,15 @@ pub struct Comment {
 impl Comment {
     /// Запись не человека: робота Интрасервиса (эскалация, автоматическое закрытие) или о согласовании.
     pub fn automatic(&self) -> bool {
-        fold(&self.author) == fold("IntraService") || is_approval(&self.text)
+        fold(&self.author) == fold("IntraService") || approved_by(&self.text).is_some_and(|name| same_name(&name, &self.author))
     }
 }
 
-/// Запись о согласовании: её пишет сервер от имени согласовавшего.
-pub fn is_approval(text: &str) -> bool {
+/// Кто согласовал — если это запись о согласовании, «Пользователь … согласовал заявку.»: её пишет сервер от имени согласовавшего.
+pub fn approved_by(text: &str) -> Option<String> {
     let text = one_line(text);
-    text.starts_with("Пользователь ") && text.trim_end_matches('.').ends_with(" согласовал заявку")
+    let name = text.strip_prefix("Пользователь ")?.trim_end_matches('.').strip_suffix(" согласовал заявку")?;
+    Some(name.to_string())
 }
 
 /// Файл больше этого — не файл заявки: читать незачем.

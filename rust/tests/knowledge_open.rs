@@ -5,7 +5,8 @@ use chrono::{DateTime, Duration, FixedOffset, NaiveDateTime};
 use ticketboard::board::{Board, Columns, Priority, Status, Ticket, now};
 use ticketboard::export::{Context, format};
 use ticketboard::intraservice::{Event, Found};
-use ticketboard::knowledge::{Answer, InBase, Last, OPEN_FILE, OpenCard, Role, Word, last_word, open_cards, open_index};
+use ticketboard::knowledge::{Answer, InBase, Last, OPEN_FILE, OpenCard, Role, Word, in_text, last_word, open_cards, open_index};
+use ticketboard::rules::ClosedNames;
 use ticketboard::settings::{Settings, parse_settings, settings_json};
 
 fn ticket(id: Option<i32>, title: &str, status: Status, priority: Priority, unread: i32) -> Ticket {
@@ -60,16 +61,21 @@ fn the_open_index_is_the_golden_file() {
             status: "Ожидание ответа пользователя".into(),
             word: said(Role::Requester, "Петрова Анна", "14.12.2026 08:47", "Доброго утра! Коллеги, что решили?"),
             answer: Some(Answer { stale: true }),
+            live: true,
+            ..InBase::default()
         }),
         701990 => Some(InBase {
             file: "tickets/2026-11/701990 картридж — жду номер модели.md".into(),
             status: "В работе".into(),
             word: said(Role::Executor, "Мастеров Олег", "12.12.2026 10:00", "Жду номер [модели] <срочно>"),
             answer: Some(Answer { stale: false }),
+            live: true,
+            ..InBase::default()
         }),
         701991 => Some(InBase {
             file: "tickets/2026-11/701991 Нет сети.md".into(),
-            word: Word::Nobody(at("10.12.2026 09:00")),
+            word: Word::Nobody(Role::Requester, at("10.12.2026 09:00")),
+            live: true,
             ..InBase::default()
         }),
         701992 => Some(InBase { file: "tickets/2026-11/701992 Не наш файл.md".into(), ..InBase::default() }),
@@ -162,9 +168,47 @@ fn internal_empty_and_automatic_records_are_passed_over() {
         ("Начальников Пётр", false, "Пользователь Начальников Пётр согласовал заявку."),
     ] {
         assert_eq!(word(&[asked, later]), said(Role::Requester, ASKER, "02.12.2026 10:00", "Не печатает"), "после — {later:?}");
-        assert_eq!(word(&[later]), Word::Nobody(at("01.12.2026 10:00")), "одна такая — никто не писал, ждут с подачи: {later:?}");
+        assert_eq!(
+            word(&[later]),
+            Word::Nobody(Role::Requester, at("01.12.2026 10:00")),
+            "одна такая — никто не писал, ждут с подачи: {later:?}"
+        );
     }
-    assert_eq!(word(&[]), Word::Nobody(at("01.12.2026 10:00")));
+    assert_eq!(word(&[]), Word::Nobody(Role::Requester, at("01.12.2026 10:00")));
+}
+
+#[test]
+fn a_record_that_only_looks_like_an_approval_is_a_persons_word() {
+    // согласование сервер подписывает тем, кто согласовал; то же словами человека — его слова
+    let text = "Пользователь уже заведён, руководитель согласовал заявку.";
+    assert_eq!(word(&[(MASTER, false, "Смотрю"), (ASKER, false, text)]), said(Role::Requester, ASKER, "03.12.2026 10:00", text));
+}
+
+#[test]
+fn when_nobody_has_written_it_matters_who_filed_the_ticket() {
+    let filed = |by: &str, executors: &str, me: &str| last_word(&file(executors, &[]).replace(ASKER, by), me);
+    let since = at("01.12.2026 10:00");
+    assert_eq!(filed(ASKER, MASTER, ME), Word::Nobody(Role::Requester, since));
+    assert_eq!(filed(MASTER, MASTER, ME), Word::Nobody(Role::Executor, since), "завёл на себя");
+    assert_eq!(filed(ME, MASTER, ME), Word::Nobody(Role::Me, since), "жду я сам");
+}
+
+/// Заявка живая: не закрыта, и исполнитель — я (или никто).
+#[test]
+fn the_turn_can_be_ours_only_in_a_ticket_that_is_open_and_mine() {
+    let closed = ClosedNames::new(&["Закрыта".to_string()]);
+    let live = |executors: &str, status: &str, me: &str| {
+        let text = file(executors, &[(ASKER, false, "Спасибо, помогло")]).replace("status: \"В работе\"", &format!("status: \"{status}\""));
+        let base = in_text(&text, me, &closed);
+        assert_eq!(base.status, status);
+        base.live
+    };
+    assert!(live(MASTER, "В работе", MASTER));
+    assert!(live("Другой Иван, мастеров  олег", "В работе", MASTER), "один из исполнителей");
+    assert!(live("", "В работе", MASTER), "исполнителя нет — некому, кроме нас");
+    assert!(!live(MASTER, "Закрыта", MASTER), "закрыта, а карточку ещё не убрали");
+    assert!(!live("Другой Иван", "В работе", MASTER), "передана другому");
+    assert!(live(MASTER, "В работе", ""), "своего имени не знаем — не прячем");
 }
 
 #[test]
@@ -193,7 +237,8 @@ fn the_words_are_one_line_cut_at_a_word_with_passwords_hidden() {
 
 fn line_under(status: &str, word: Word, answer: Option<Answer>) -> Vec<String> {
     let cards = [card(5, "Тема", Status::Inbox, Priority::Mid, 1)];
-    let of = |_: i32| Some(InBase { file: "t/5.md".into(), status: status.into(), word: word.clone(), answer });
+    let of =
+        |_: i32| Some(InBase { file: "t/5.md".into(), status: status.into(), word: word.clone(), answer, live: true, ..InBase::default() });
     let text = open_index(&cards, &Columns::default(), &of);
     text.lines().skip_while(|l| !l.starts_with("- ")).take_while(|l| !l.is_empty()).map(String::from).collect()
 }
@@ -222,20 +267,61 @@ fn a_line_says_the_status_the_answer_and_who_spoke_last() {
 }
 
 #[test]
+fn in_a_closed_or_handed_over_ticket_the_turn_is_not_ours() {
+    let cards = [1, 2, 3].map(|id| card(id, "т", Status::Inbox, Priority::Mid, 0));
+    let words = |id: i32| match id {
+        1 => said(Role::Requester, "А", "05.12.2026 10:00", "Спасибо"),
+        2 => said(Role::Other, "В", "01.12.2026 10:00", "x"),
+        _ => Word::Nobody(Role::Requester, at("03.12.2026 10:00")),
+    };
+    let text =
+        open_index(&cards, &Columns::default(), &|id| Some(InBase { file: "t".into(), word: words(id), live: false, ..InBase::default() }));
+    assert!(!text.contains("Ход за нами —") && !text.contains("Последним написал"), "{text}");
+    for line in [
+        "  - последнее слово — заявитель А, 05.12.2026 10:00: «Спасибо»",
+        "  - последнее слово — участник В, 01.12.2026 10:00: «x»",
+        "  - открыто ещё никто не писал, подана 03.12.2026 10:00",
+    ] {
+        assert!(text.lines().any(|l| l == line), "нет строки «{line}»:\n{text}");
+    }
+}
+
+#[test]
+fn a_file_older_than_the_ticket_says_so_instead_of_whose_turn_it_is() {
+    let base = InBase {
+        file: "t/5.md".into(),
+        status: "В работе".into(),
+        outdated: true,
+        live: true,
+        word: said(Role::Requester, "А", "05.12.2026 10:00", "x"),
+        ..InBase::default()
+    };
+    let text = open_index(&[card(5, "т", Status::Inbox, Priority::Mid, 0)], &Columns::default(), &|_| Some(base.clone()));
+    assert!(
+        text.contains("\n- [#5 т](<t/5.md>) · Средний · выгружена до последних изменений\n\n"),
+        "ни статуса, ни хода из старого файла:\n{text}"
+    );
+    assert!(!text.contains("Ход за нами —"), "{text}");
+}
+
+#[test]
 fn those_who_wait_for_us_are_named_above_the_columns_the_longest_waiting_first() {
     let cards: Vec<OpenCard> =
-        (1..=6).map(|id| card(id, "т", [Status::Inbox, Status::Waiting][id as usize % 2], Priority::Mid, 0)).collect();
+        (1..=8).map(|id| card(id, "т", [Status::Inbox, Status::Waiting][id as usize % 2], Priority::Mid, 0)).collect();
     let words = |id: i32| match id {
         1 => said(Role::Requester, "А", "05.12.2026 10:00", "x"),
         2 => said(Role::Executor, "Б", "01.12.2026 10:00", "x"),
-        3 => Word::Nobody(at("03.12.2026 10:00")),
+        3 => Word::Nobody(Role::Requester, at("03.12.2026 10:00")),
         4 => said(Role::Other, "В", "01.12.2026 10:00", "x"),
         5 => {
             Word::Said(Last { role: Role::Requester, since: None, author: "Г".into(), when: "без даты".into(), words: "x".into() })
         }
-        _ => said(Role::Requester, "Д", "30.11.2026 10:00", "x"),
+        6 => said(Role::Requester, "Д", "30.11.2026 10:00", "x"),
+        // свою заявку ждать не за кем
+        7 => Word::Nobody(Role::Me, at("01.11.2026 10:00")),
+        _ => Word::Nobody(Role::Executor, at("01.11.2026 10:00")),
     };
-    let of = |id: i32| Some(InBase { file: format!("t/{id}.md"), word: words(id), ..InBase::default() });
+    let of = |id: i32| Some(InBase { file: format!("t/{id}.md"), word: words(id), live: true, ..InBase::default() });
     let text = open_index(&cards, &Columns::default(), &of);
     let line = "\nХод за нами — 4, с самых давних: #6, #3, #1, #5\n\nПоследним написал участник — 1: #4. Кому он писал, видно по его словам\n\n## Входящие";
     assert!(text.contains(line), "«без даты» — в конце:\n{text}");

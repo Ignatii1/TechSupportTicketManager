@@ -335,7 +335,9 @@ impl Env {
     }
 
     fn expected_open_md(&self, cards: &[OpenCard]) -> String {
-        open_index(cards, &ticketboard::board::Columns::default(), &|id| self.rel(id).map(|file| InBase::read(&self.kb, id, file, "Я Сам")))
+        open_index(cards, &ticketboard::board::Columns::default(), &|id| {
+            self.rel(id).map(|file| InBase::read(&self.kb, id, file, "Я Сам", &self.settings.closed_names()))
+        })
     }
 }
 
@@ -495,6 +497,39 @@ fn open_md_links_the_answer_as_soon_as_it_is_there_and_says_when_it_is_older_tha
     written(t0() - chrono::Duration::minutes(1));
     env.tail(&mut ax, &work);
     assert!(about(&env, 1).contains(" · [разбор](<answers/1.md>) (написан до последнего слова)\n"), "{}", about(&env, 1));
+    // чьё бы оно ни было: «не помогло» пишет и третий
+    env.fake.edit(1, |t| {
+        t.talk.push((t0() + chrono::Duration::hours(1), "Соседов П.", "И у нас"));
+        t.changed = t0() + chrono::Duration::hours(1);
+    });
+    written(t0() + chrono::Duration::minutes(1));
+    env.tail(&mut ax, &env.work(&[card(1, Status::Inbox)], &[1]));
+    assert!(about(&env, 1).contains("(написан до последнего слова)\n  - последнее слово — участник Соседов П."), "{}", about(&env, 1));
+    // пустой файл — не разбор: и карточка его не покажет
+    fs::write(&answer, "\n").unwrap();
+    env.tail(&mut ax, &env.work(&[card(1, Status::Inbox)], &[1]));
+    assert!(!about(&env, 1).contains("разбор"), "{}", about(&env, 1));
+}
+
+#[test]
+fn a_ticket_that_could_not_be_exported_this_time_keeps_its_link_and_says_that_the_file_is_old() {
+    let env = Env::new("old-file", vec![T::new(1)]);
+    env.fake.edit(1, |t| t.talk = vec![(t0(), "Петрова А.", "Не печатает")]);
+    let mut ax = env.export();
+    env.tail(&mut ax, &env.work(&[card(1, Status::Inbox)], &[1]));
+    assert!(env.open_md().unwrap().contains("Ход за нами — 1"), "проверка сама");
+    // ей ответили, а карточка на этот раз не прочиталась: в файле — прежнее
+    env.fake.edit(1, |t| {
+        t.changed = t0() + chrono::Duration::hours(1);
+        t.card_fails = 503;
+    });
+    assert_eq!(env.tail(&mut ax, &env.work(&[card(1, Status::Inbox)], &[1])), OPEN_FAILED);
+    let md = env.open_md().unwrap();
+    assert!(
+        about(&env, 1).starts_with(&format!("- [#1 Заявка 1](<{}>) · Средний · выгружена до последних изменений", env.rel(1).unwrap())),
+        "{md}"
+    );
+    assert!(!md.contains("Ход за нами —"), "чей ход, по старому файлу не сказать:\n{md}");
 }
 
 #[test]

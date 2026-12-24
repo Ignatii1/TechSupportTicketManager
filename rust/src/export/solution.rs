@@ -26,7 +26,7 @@ static ASKING_WORDS: LazyLock<HashSet<String>> = LazyLock::new(|| words(ASKING).
 
 /// Сколько в ответе разных слов по делу: без вопросов, просьб и дежурных слов.
 fn substance(text: &str) -> usize {
-    if read::is_approval(text) {
+    if read::approved_by(text).is_some() {
         return 0;
     }
     let said = text.split_inclusive(['.', '!', '?', '\n']).filter(|sentence| !sentence.ends_with('?')).map(words);

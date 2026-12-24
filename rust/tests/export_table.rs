@@ -285,6 +285,13 @@ fn the_table_after_an_export_agrees_with_csharp_on_every_row() {
 #[test]
 fn schema_agrees_with_csharp() {
     // чего у C# нет: колонка 1.9.0 и что программа показывает из написанного агентом
+    // о роботе и о том, кто здесь «вы», агенту больше нигде не сказано
+    for part in [
+        "Это не слова людей: `solution` и `OPEN.md` их пропускают.",
+        "«Ваш», «ваше» здесь и в `my_role` — пользователя TicketBoard, а не агента.",
+    ] {
+        assert!(table::schema().contains(part), "нет «{part}»:\n{}", table::schema());
+    }
     let new = [
         "| `solution` |",
         "| `exported` |",
