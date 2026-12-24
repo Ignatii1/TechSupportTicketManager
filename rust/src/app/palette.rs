@@ -108,6 +108,7 @@ pub(super) enum Answer {
         page: Box<Result<Page, String>>,
     },
     Base {
+        client: Arc<intraservice::Client>,
         command: Command,
         n: i32,
         clipboard: u32,
@@ -550,7 +551,15 @@ impl Desk {
                 st.palette.page = Some(*page);
                 st.palette.page_at = Some(Instant::now());
             }
-            Answer::Base { command, n, clipboard, account, base, me, answer, failure } => {
+            Answer::Base { client, .. } if client.is_closed() => {
+                {
+                    let mut st = self.state.borrow_mut();
+                    st.palette.working = false;
+                    st.palette.said.clear(); // выключили посреди команды: сказать нечего
+                }
+                App::base_changed(&self.state);
+            }
+            Answer::Base { command, n, clipboard, account, base, me, answer, failure, .. } => {
                 ask::keep(&mut self.state.borrow_mut(), n, failure, me, account);
                 let said = match answer {
                     ask::Answer::Text(text) => text,
@@ -815,7 +824,7 @@ impl Desk {
         };
         self.spawn(move || {
             let (me, answer, failure) = job.run(command);
-            Answer::Base { command, n, clipboard, account, base, me, answer, failure }
+            Answer::Base { client: job.client(), command, n, clipboard, account, base, me, answer, failure }
         });
     }
 

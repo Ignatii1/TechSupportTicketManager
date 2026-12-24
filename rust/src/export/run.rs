@@ -415,8 +415,9 @@ impl Job<'_> {
         self.clock.elapsed().as_millis() as u64
     }
 
+    /// Остановили — или выключили Интрасервис: клиент закрыт, и его отказы — не сбои.
     fn cancelled(&self) -> bool {
-        self.abort.load(SeqCst) || self.stop.load(SeqCst)
+        self.abort.load(SeqCst) || self.stop.load(SeqCst) || self.client.is_closed()
     }
 
     /// Подождать, но не дольше, чем идёт выгрузка; false — остановили.

@@ -37,6 +37,8 @@ pub(super) enum Failure {
     Disk(String),
     /// Скачано (столько байтов), но на место не встало — размер уже известен (`(Length, Size)` до `MoveWhenFreeAsync`).
     Placing(u64, String),
+    /// Интрасервис выключили посреди скачивания: не сбой, сказать нечего.
+    Cut,
 }
 
 /// Что делает скачивание, когда кончится.
@@ -286,6 +288,7 @@ impl App {
                 }
                 Kind::Open(path) => download(&client, &job.row, path, true, length, &shell_delays, move_file, &said).map(Some),
             };
+            let result = result.map_err(|failure| if client.is_closed() { Failure::Cut } else { failure });
             post(&inbox, &weak, Message::Fetched { job, result });
         });
     }
@@ -312,6 +315,7 @@ impl App {
                     Failure::Server(e) => format!("не скачалось: {}", intraservice::brief(&e)),
                     Failure::Disk(e) if saving => format!("не сохранилось: {e}"),
                     Failure::Disk(e) => format!("не записалось: {e}"),
+                    Failure::Cut => String::new(),
                 };
                 App::redraw_attachments(w, &st);
                 return;

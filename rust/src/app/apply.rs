@@ -26,7 +26,7 @@ impl App {
 
     /// Новые настройки (окно их уже записало) — в работу сразу, без перезапуска.
     pub fn apply_settings(&self, new: Settings) {
-        let (account_moved, switched_mode) = {
+        let (account_moved, switched_mode, before) = {
             let mut guard = self.state.borrow_mut();
             let st = &mut *guard;
             let old = std::mem::replace(&mut st.settings, new);
@@ -51,10 +51,9 @@ impl App {
             st.parser = LinkParser::new(&st.settings.id_pattern);
             let switched_mode = old.use_intraservice != st.settings.use_intraservice;
             if switched_mode {
-                if let Ok(client) = before {
-                    client.close(); // F5 или заход посреди доски: впереди ещё запросы
-                }
                 st.sync_message = Default::default(); // «обновляю…» и ошибки прежнего режима
+                st.conversations.forget_shown(); // раздела на экране нет — и «прочитано» ставить не по чему
+                st.attachments.restart(); // размер, что ещё спрашивают, спросим снова, когда включат
                 st.sync.click = None; // уведомление о закрытых: перенести их предлагал Интрасервис
                 let parser = st.parser.clone();
                 st.capture.set_alone(st.alone(), &parser);
@@ -110,7 +109,7 @@ impl App {
             App::show_panel_in(&self.window, st, false);
             App::show_sync_state(&self.window, st);
             st.dirty |= cleared;
-            (account_moved, switched_mode)
+            (account_moved, switched_mode, before)
         };
         if self.state.borrow().dirty {
             App::changed_all(&self.window, &self.state, &self.save_timer, Scope::Nothing, &[""]);
@@ -118,6 +117,11 @@ impl App {
         if switched_mode {
             // найденное и справочники — заново, запомненные условия (та же учётная запись) целы; искать не у кого — окно ни к чему
             self.forget_found(false);
+            // F5 или заход посреди доски: впереди ещё запросы. После того как выгрузкам сказали «остановиться»: отказы закрытого клиента
+            // для них — остановка, а не сбой сервера
+            if let Ok(client) = before {
+                client.close();
+            }
             if self.state.borrow().alone() {
                 let _ = self.finder.hide();
             }

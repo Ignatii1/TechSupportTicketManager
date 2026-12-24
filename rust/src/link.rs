@@ -38,7 +38,11 @@ impl LinkParser {
     /// ссылке («shop.ru/item/55512») — просто число.
     pub fn parse_link(&self, input: &str) -> Link {
         let url = link_in(input);
-        Link { id: self.matched(&url), url }
+        let text = fold(&url);
+        let number = self.pattern.as_ref().and_then(|re| re.captures(&text)?.get(1));
+        // «…/wiki/Тема#1941» — место на странице, а не номер: решётка перед числом в ссылке ничего не значит
+        let id = number.filter(|n| !text[..n.start()].trim_end().ends_with(['#', '№'])).and_then(|n| integer(n.as_str()));
+        Link { id, url }
     }
 
     fn matched(&self, text: &str) -> Option<i32> {

@@ -371,9 +371,13 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 - **The switch** `UseIntraservice` (`Settings::use_intraservice`, absent = on). Off means *no client*: `client_for` answers `OFF` before anything else, so
   auto-sync, import, F5, the export pass, quiet readings, sizes of attachments and Ctrl+K's server half stop where they already stop without a client. A new
   request needs nothing more than taking its client from `st.client`. `State::alone()` is the same switch for words and rules.
-- **Work on its way** when it is turned off: the old client is closed (`Client::close`) — F5 in the middle of the board, a pass, a file ask nothing more and end
-  at once; the board gets its focus back (the field with it may have been in the section that left). Late answers: `receive` only takes «busy» off (`Imported`, `Refreshed`, `Synced` under `alone`); auto-sync, a quiet reading and the
-  pass drop themselves by `can_sync`, the client they were asked with and `export_can_run`. `Capture::set_alone` drops the title still being asked.
+- **Work on its way** when it is turned off: the old client is closed (`Client::close`, last — after the exports got their stop flags) — F5 in the middle of the
+  board, a pass, a file ask nothing more and end at once. Every answer carries the client that asked, and an answer of a closed one is never shown, even if
+  Intraservice is on again by then: `receive` only takes «busy» off (`Imported`, `Refreshed`, `Synced`, `Base`; Ctrl+K's `Answer::Base`; `Failure::Cut` of a
+  download), a quiet reading gives its freshness back, auto-sync gives its memory back. For the export engine a closed client is a stop (`Job::cancelled`), not a
+  failure: nothing half-read is written into the base. A new kind of request with an answer needs the same line. The switch also forgets the shown
+  conversation (else a key on the board marks unseen comments read), restarts the sizes of attachments, `Capture::set_alone` drops the title being asked, and the
+  board gets its focus back.
 - **What a window shows** — the global `Mode` (`ui/common.slint`): `alone`, `titles` (what the columns are called), `own` (the own name or empty). A Slint global
   is one per window, so `App::show_mode_of` tells each of them; it runs before the board and the panel are drawn. New markup that needs the server goes under
   `!Mode.alone`; a sentence with a column's usual name bends it («во «Входящие»»), an own name doesn't bend: `Mode.own[0] != "" ? … : …`, in Rust
@@ -383,7 +387,8 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 - **A number without the server**: quick capture reads one only from a link to a ticket (`LinkParser::parse_link`: the pattern over the link itself); a number in words or
   in another link is text, and a bare link is its own title. «без номера» isn't written, so the board's search doesn't find it either (`Filter::alone`); Ctrl+K doesn't in
   both modes: its rows never show the caption (`Ticket::mentions`). The badge of new comments isn't shown: there is nowhere to read them.
-- Checks: `tests/settings_own.rs`, `own_board.rs` (the mode: requests, what is left, words, back on), `own_columns.rs` (names everywhere), `own_layout.rs`,
+- Checks: `tests/settings_own.rs`, `own_board.rs` (the mode: requests, what is left, words, back on), `own_switch.rs` (turned off in the middle of an export, a request to
+  the agent, a download), `own_columns.rs` (names everywhere), `own_layout.rs`,
   `repaint_own.rs`; `tests/common/own_kit.rs` — `own` starts in the mode, `turn` switches it, `asks_nothing` counts requests.
 
 ## Notes and gotchas

@@ -21,6 +21,28 @@ fn with_the_default_pattern() {
     assert_eq!(p.parse("123").id, None);
 }
 
+/// Свой режим (1.7.0): номер — только из ссылки на заявку; «#1941» в конце чужой ссылки — место на странице, а не заявка.
+#[test]
+fn a_number_only_from_a_link_to_a_ticket() {
+    let p = LinkParser::new(DEFAULT_ID_PATTERN);
+    for (text, id) in [
+        ("702180", None),
+        ("#702180", None),
+        ("https://help.local/Task/View/702180", Some(702180)),
+        ("https://help.local/Task/View/702180#123456", Some(702180)),
+        ("https://ru.wikipedia.org/wiki/Тема#1941_год", None),
+        ("https://example.ru/list#7021", None),
+        ("https://example.ru/№7021", None),
+        ("https://shop.example.ru/item/55512", None),
+    ] {
+        let l = p.parse_link(text);
+        assert_eq!((l.id, l.has_url()), (id, text.contains("://")), "{text}");
+    }
+    // свой шаблон, где решётка — часть адреса, а не место на странице
+    let own = LinkParser::new(r"#/task/(\d+)");
+    assert_eq!(own.parse_link("https://help.local/#/task/702180").id, Some(702180));
+}
+
 #[test]
 fn links_in_text() {
     let p = LinkParser::new(DEFAULT_ID_PATTERN);

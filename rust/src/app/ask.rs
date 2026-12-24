@@ -24,6 +24,7 @@ pub(super) enum Answer {
 
 /// Ответ потока команды (`Message::Base`).
 pub(super) struct Done {
+    client: Arc<intraservice::Client>,
     command: Command,
     key: String,
     /// Номер заявки в миг нажатия: карточку могли убрать с доски, а строка в журнал нужна с номером (`#{n}`).
@@ -103,6 +104,10 @@ impl Job {
             me: st.me.clone(),
             options: st.export_options.clone(),
         }
+    }
+
+    pub(super) fn client(&self) -> Arc<intraservice::Client> {
+        self.client.clone()
     }
 
     /// В потоке: «кто я» (если узнали), ответ и сбой папки базы — в журнал.
@@ -238,13 +243,22 @@ impl App {
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
             let (me, answer, failure) = job.run(command);
-            post(&inbox, &weak, Message::Base(Done { command, key, n, clipboard, generation, base, me, answer, failure }));
+            let client = job.client();
+            post(&inbox, &weak, Message::Base(Done { client, command, key, n, clipboard, generation, base, me, answer, failure }));
         });
     }
 
     /// Ответ потока: «кто я» — в память доски; запрос — в буфер, если там не появилось чужое; сообщение — карточке, если она
     /// всё ещё выбрана.
     pub(super) fn base_done(w: &MainWindow, state: &Rc<RefCell<State>>, done: Done) {
+        if done.client.is_closed() {
+            // Интрасервис выключили посреди команды: ни сообщения, ни буфера, ни строки в журнале — только «занято» снимается
+            match done.command {
+                Command::Ask => w.set_asking_base(false),
+                Command::Export => w.set_exporting_to_base(false),
+            }
+            return App::base_changed(state);
+        }
         let message = {
             let mut st = state.borrow_mut();
             keep(&mut st, done.n, done.failure, done.me, done.generation);
