@@ -844,7 +844,7 @@ impl Client {
 /// записи: ureq не повторяет запрос, а запись на протухшем сокете из пула вернулась бы «неизвестно».
 // ponytail: `pooled: false`, свои первые слова отказа (`refusal`, `what: Some`) и не «файла» у `page` — заготовки записи слоя 6;
 // пока у каждого одно значение, и мутанты их других веток не видят. Запись пришла — проверки этих веток вместе с ней
-fn agent(timeout: Duration, pooled: bool) -> ureq::Agent {
+pub(crate) fn agent(timeout: Duration, pooled: bool) -> ureq::Agent {
     let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
