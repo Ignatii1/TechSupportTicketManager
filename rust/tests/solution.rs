@@ -114,9 +114,44 @@ fn a_question_a_request_or_a_stock_phrase_gives_way_to_an_earlier_reply() {
         ".",
         "Ещё один доступ к принтеру нужен?",
         "Напишите номер принтера",
+        "Исправлено",
+        "Выполнено, коллеги",
+        "Сделал, всё работает",
+        "Принято в работу, ожидаем",
+        "Ок, понял",
+        "Просьба подтвердить решение вопроса? Если нужно, создайте новое обращение",
+        // просьба остаётся просьбой, что бы в предложении ни стояло
+        "Пришлите скриншот ошибки",
+        "Сообщи номер кабинета",
+        "Приложите файл журнала",
+        "Уточни, какой кабель стоит",
+        "Скажите логин сотрудника",
+        "Позовите дежурного инженера",
+        "Созвонитесь с Ивановым",
+        "Подскажи версию драйвера",
     ] {
         assert_eq!(closed_with(text), REAL, "закрыта словами «{text}»");
     }
+}
+
+#[test]
+fn a_closing_reply_whose_first_line_says_what_was_done_stays() {
+    // в свойствах файла она уже одной строкой: «Обновил драйвер принтера Подскажите, всё работает?» — будто один вопрос
+    let closing = "Обновил драйвер принтера\nПодскажите, всё работает?";
+    assert_eq!(closed_with(closing), "Обновил драйвер принтера Подскажите, всё работает?");
+}
+
+#[test]
+fn a_reply_about_a_user_is_not_an_approval() {
+    let text = "Пользователь был заблокирован, разблокировал учётную запись.";
+    assert_eq!(after(text), text);
+    assert_eq!(after("Начальник отдела согласовал заявку"), "Начальник отдела согласовал заявку", "словами человека");
+}
+
+#[test]
+fn the_same_question_asked_twice_is_searched_from_its_last_time() {
+    let said = [(MASTER, false, REAL), (MASTER, false, NAGGING), (MASTER, false, "Заменил картридж в принтере"), (MASTER, false, NAGGING)];
+    assert_eq!(solved(&said), "Заменил картридж в принтере");
 }
 
 #[test]
@@ -173,13 +208,16 @@ fn a_robot_and_an_approval_are_passed_over() {
 fn words_said_after_the_closing_reply_are_not_the_solution() {
     // после ответа, которым закрыли, могли дописать другие — это уже не про решение
     let mut all = events(&[(MASTER, false, REAL), (MASTER, false, NAGGING)]);
-    all.push(Event {
-        date: Some(day(9)),
-        author: "Диспетчер".into(),
-        comment: Some("Перенёс карточку в архив отдела".into()),
-        is_public: Some(true),
-        ..Event::default()
-    });
+    for (n, text) in [(9, "Перенёс карточку в архив отдела"), (10, "Проставил трудозатраты за месяц")]
+    {
+        all.push(Event {
+            date: Some(day(n)),
+            author: "Диспетчер".into(),
+            comment: Some(text.into()),
+            is_public: Some(true),
+            ..Event::default()
+        });
+    }
     let text = file(1, "Не печатает", &all);
     assert_eq!(read::prop(&text, "closing_comment"), NAGGING, "образец: закрыли вопросом");
     assert_eq!(solution(NAGGING, || Some(text)), REAL);

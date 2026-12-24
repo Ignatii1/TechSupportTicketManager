@@ -3,7 +3,9 @@
 
 use super::similar::Answer;
 use super::*;
-use crate::pages::{self, Page, Shelf};
+use crate::export::table::Row;
+use crate::pages::{self, Page};
+use crate::similar::Question;
 use crate::{PageData, SectionData};
 use std::time::SystemTime;
 
@@ -13,10 +15,27 @@ const ANSWER_WATCH: Duration = Duration::from_secs(20);
 /// Отметка файла разбора (`pages::stamp`); None — разбора нет.
 pub(super) type Stamp = Option<(SystemTime, u64)>;
 
+/// Прочитанное потоком.
+pub(super) struct Fresh {
+    /// Ошибка — файл есть, а не прочёлся.
+    answer: std::io::Result<Option<Page>>,
+    /// Отметка разбора до чтения: сменится, пока читают, — прочтётся ещё раз.
+    stamp: Stamp,
+    articles: Vec<Page>,
+}
+
+impl Fresh {
+    pub(super) fn read(dir: &Path, question: &Question, table: &[Row]) -> Fresh {
+        let stamp = pages::stamp(dir, question.id);
+        Fresh { answer: pages::answer(dir, question.id), stamp, articles: pages::look(dir, question, table) }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Pages {
-    shelf: Shelf,
-    /// У того разбора, что в `shelf`: файл с другой отметкой — уже другой.
+    answer: Option<Page>,
+    articles: Vec<Page>,
+    /// У показанного разбора: файл с другой отметкой — уже другой.
     stamp: Stamp,
     /// Файл раскрытой страницы; пусто — все закрыты.
     open: String,
@@ -32,8 +51,8 @@ impl Pages {
     /// Другая карточка или панель закрыта: ничего не показано, на файл никто не смотрит.
     pub(super) fn forget(&mut self) {
         self.watch.stop();
-        self.shelf = Shelf::default();
-        self.stamp = None;
+        (self.answer, self.stamp) = (None, None);
+        self.articles.clear();
         self.close();
     }
 
@@ -43,29 +62,41 @@ impl Pages {
     }
 
     fn pages(&self) -> impl Iterator<Item = &Page> {
-        self.shelf.answer.iter().chain(&self.shelf.articles)
+        self.answer.iter().chain(&self.articles)
     }
 
     fn page(&self, file: &str) -> Option<&Page> {
         self.pages().find(|p| p.file == file)
     }
 
-    /// Прочитано из базы. true — раскрытая страница стала другой или её больше нет: её текст, а с ним и фокус, уйдут.
-    pub(super) fn take(&mut self, shelf: Shelf, stamp: Stamp) -> bool {
-        let before = self.page(&self.open).cloned();
-        (self.shelf, self.stamp) = (shelf, stamp);
-        let after = self.page(&self.open);
-        let changed = before.as_ref() != after;
-        if after.is_none() {
+    /// Прочитано из базы. `no_table` — таблица есть, а не прочиталась (переписывается, пересохранена не нами): статьи, подобранные без неё, хуже
+    /// прежних. true — текст раскрытой страницы нарисуют заново: она стала другой, исчезла или пропустила вперёд ту, что была выше, — и фокус
+    /// из него пропадёт.
+    pub(super) fn take(&mut self, fresh: Fresh, no_table: bool) -> bool {
+        let before: Vec<Page> = self.pages().cloned().collect();
+        if let Ok(answer) = fresh.answer {
+            (self.answer, self.stamp) = (answer, fresh.stamp);
+        }
+        if !no_table || self.articles.is_empty() {
+            self.articles = fresh.articles;
+        }
+        let after: Vec<&Page> = self.pages().collect();
+        let place = |pages: &[&Page]| pages.iter().position(|p| p.file == self.open);
+        let before: Vec<&Page> = before.iter().collect();
+        let leaves = match (place(&before), place(&after)) {
+            (Some(was), Some(is)) => before[was] != after[is] || before[..was].iter().any(|p| after[is..].iter().any(|a| a.file == p.file)),
+            (was, _) => was.is_some(),
+        };
+        if place(&after).is_none() {
             self.close();
         }
-        changed
+        leaves
     }
 
     pub(super) fn show(&self, w: &MainWindow) {
-        let answer = self.shelf.answer.as_ref().map(|p| data(p, "Разбор заявки"));
+        let answer = self.answer.as_ref().map(|p| data(p, "Разбор заявки"));
         w.set_page_answer(answer.is_some());
-        put(&self.rows, answer.into_iter().chain(self.shelf.articles.iter().map(|p| data(p, &p.title))).collect());
+        put(&self.rows, answer.into_iter().chain(self.articles.iter().map(|p| data(p, &p.title))).collect());
         w.set_page_open(self.open.as_str().into());
         w.set_page_note(self.note.as_str().into());
         let sections = self.page(&self.open).map_or(Vec::new(), |p| p.sections.clone());

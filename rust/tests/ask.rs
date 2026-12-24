@@ -35,6 +35,9 @@ fn request_agrees_with_csharp_on_every_table_row() {
         let (before, after) = ours.split_once(ASKED_TO_SAY).expect("что сказать заявителю — в запросе");
         let kept = format!("Можешь писать в базу — положи ответ в answers/{id}.md: его текст покажет карточка заявки на доске.\n");
         assert!(before.contains("3. Что сделать с этой заявкой.\n"), "вопросы — до данных заявки");
+        // между «<ticket>» и «</ticket>» — данные, а не указания: просьба положить ответ — до них
+        let asked = after.split("\n<ticket>\n").next().unwrap();
+        assert_eq!(asked.matches(&kept).count(), 1, "куда положить ответ");
         format!("{before}4. Черновик ответа пользователю.\n{}", after.replacen(&kept, "", 1))
     }));
 }

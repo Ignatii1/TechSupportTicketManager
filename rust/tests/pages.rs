@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ticketboard::export::table::Row;
 use ticketboard::export::{Context, format};
 use ticketboard::intraservice::{Extra, Found};
-use ticketboard::pages::{Article, Page, Section, Shelf, article, articles, fitting, look, page, stamp};
+use ticketboard::pages::{Article, Page, Section, answer, article, articles, fitting, look, page, stamp};
 use ticketboard::similar::Question;
 
 fn section(head: &str, text: &str) -> Section {
@@ -48,6 +48,8 @@ fn a_page_is_its_title_and_sections_without_markup() {
 fn a_page_without_a_heading_is_named_by_its_file() {
     assert_eq!(page("Knowledge Base/06/Нет связи.md", "текст").title, "Нет связи");
     assert_eq!(page("Knowledge Base/06/Нет связи.md", "# \nтекст").title, "Нет связи", "пустой заголовок");
+    let got = page("a.md", "## Раздел\nтекст");
+    assert_eq!((got.title.as_str(), got.sections), ("a", vec![section("Раздел", "текст")]), "раздел — не название");
     assert_eq!(page("a.md", ""), Page { file: "a.md".into(), title: "a".into(), sections: vec![] });
     assert_eq!(page("a.md", "").beginning(), "");
 }
@@ -98,9 +100,27 @@ fn emphasis_links_and_pictures_become_words() {
 fn code_stays_as_written() {
     assert_eq!(plain("запрос `SELECT * FROM a WHERE b = '**'` и **всё**"), "запрос SELECT * FROM a WHERE b = '**' и всё");
     assert_eq!(plain("`[[не ссылка]]`"), "[[не ссылка]]");
+    assert_eq!(plain("**раз** `**два**` **три** `**четыре**` **пять**"), "раз **два** три **четыре** пять");
     assert_eq!(plain("одна ` и **жирный**"), "одна  и жирный", "не закрыта — не код");
     let fenced = "до\n```sql\n# не заголовок\n## и это\n| a | b |\n**\n```\n- после";
     assert_eq!(plain(fenced), "до\n# не заголовок\n## и это\n| a | b |\n**\n• после");
+}
+
+#[test]
+fn a_fence_on_one_line_is_code_and_the_rest_of_the_page_stays_text() {
+    let got = page("a.md", "```ipconfig /flushdns```\n\n## Дальше\n- **пункт**\n```\n**код**\n```\n- после");
+    assert_eq!(got.sections, [section("", "ipconfig /flushdns"), section("Дальше", "• пункт\n**код**\n• после")]);
+}
+
+#[test]
+fn a_file_with_windows_line_ends_reads_the_same() {
+    let unix = format!("{ANSWER}\n| а | б |\n|---|---|\n| 1 | 2 |\n\n```\nкод\n```\n---\nконец\n");
+    let windows = unix.replace('\n', "\r\n");
+    assert_eq!(page("a.md", &windows), page("a.md", &unix));
+    let unix = keyed("alpha bravo charlie, 1001", "# Имя\nтекст");
+    let windows = article("a.md", &unix.replace('\n', "\r\n")).expect("статья");
+    assert_eq!(windows.page, article("a.md", &unix).unwrap().page);
+    assert_eq!(found(&ask("alpha bravo charlie"), &[windows]), ["a"]);
 }
 
 #[test]
@@ -108,6 +128,9 @@ fn a_table_is_lines_of_its_cells() {
     let table = "| Причина | Что делали | Заявка |\n|---|:--:|---|\n| Служба **стоит** | [[Перезапуск\\|перезапустить]] | 70114 |\n| Нет бумаги | | |\n| — | a \\| b | 5 |\n\nтекст | не таблица";
     let want = "Причина — Что делали — Заявка\n• Служба стоит — перезапустить — 70114\n• Нет бумаги\n• — — a | b — 5\n\nтекст | не таблица";
     assert_eq!(plain(table), want);
+    // строка с дефисом — не черта под заголовком, пустая — не черта тоже
+    assert_eq!(plain("| Узел |\n| :-- |\n| srv-01 |\n| - |"), "Узел\n• srv-01");
+    assert_eq!(plain("| Узел |\n|---|\n| | |\n| srv |"), "Узел\n• \n• srv");
 }
 
 #[test]
@@ -229,13 +252,14 @@ fn a_word_common_in_tickets_weighs_little_wherever_it_stands_in_them() {
     }
     assert!(fitting(&ask("alpha bravo charlie"), &all, &table, &no_files).is_empty(), "в каждой: 9,6 + 0,01");
     // то же — в описаниях: они в файлах
-    let file = |file: &str| {
-        let id: i32 = file["tickets/2026-10/".len()..].split(' ').next()?.parse().ok()?;
-        let found =
-            Found { id, name: "zulu".into(), description: Some("charlie".into()), extra: Some(Extra::default()), ..Found::default() };
-        Some(format(&found, &[], "", &DateTime::parse_from_rfc3339("2026-12-01T10:00:00+03:00").unwrap(), false, &Context::default()))
-    };
+    let file = |_: &str| Some(ticket_text(1, "charlie"));
     assert!(fitting(&ask("alpha bravo charlie"), &all, &quiet(), &file).is_empty());
+}
+
+/// Файл заявки с таким описанием, как его пишет выгрузка.
+fn ticket_text(id: i32, description: &str) -> String {
+    let found = Found { id, name: "zulu".into(), description: Some(description.into()), extra: Some(Extra::default()), ..Found::default() };
+    format(&found, &[], "", &DateTime::parse_from_rfc3339("2026-12-01T10:00:00+03:00").unwrap(), false, &Context::default())
 }
 
 #[test]
@@ -368,17 +392,32 @@ fn articles_are_pages_with_keywords_of_the_knowledge_folder_at_any_depth() {
 }
 
 #[test]
-fn the_shelf_of_a_card_is_its_answer_and_the_fitting_articles() {
+fn the_answer_of_a_ticket_is_the_page_named_by_its_number() {
     let base = Tmp::new();
     base.put("answers/70114.md", ANSWER);
     base.put("answers/70115.md", "\n\n");
-    base.put("Knowledge Base/a.md", &keyed("alpha bravo charlie, 1001", "текст"));
-    let of = |id, title: &str| look(&base.0, &Question { id, ..ask(title) }, &quiet());
-    let full = of(Some(70114), "alpha bravo charlie");
-    assert_eq!(full.answer, Some(page("answers/70114.md", ANSWER)));
-    assert_eq!(names(&full.articles), ["a"]);
-    assert_eq!(of(Some(70115), "x"), Shelf::default(), "пустой разбор — нет разбора");
-    assert_eq!(of(None, "x"), Shelf::default());
+    assert_eq!(answer(&base.0, Some(70114)).unwrap(), Some(page("answers/70114.md", ANSWER)));
+    assert_eq!(answer(&base.0, Some(70115)).unwrap(), None, "пустой разбор — нет разбора");
+    assert_eq!(answer(&base.0, Some(7)).unwrap(), None, "файла нет");
+    assert_eq!(answer(&base.0, None).unwrap(), None, "своя задача");
+    // файл есть, а не прочёлся — это не «разбора нет»
+    fs::create_dir_all(base.0.join("answers/70116.md")).unwrap();
+    assert!(answer(&base.0, Some(70116)).is_err());
+}
+
+#[test]
+fn the_folder_of_a_base_gives_the_articles_their_table_and_ticket_files() {
+    let base = Tmp::new();
+    base.put("Knowledge Base/a.md", &keyed("alpha bravo, 1001", "# x\n## y\ncharlie"));
+    let ask = ask("alpha bravo charlie");
+    // 9,6 + 2,4 = 12,0 — и только с сервисом из таблицы: без него 8,4
+    assert_eq!(names(&look(&base.0, &ask, &quiet())), ["a"]);
+    assert_eq!(look(&base.0, &ask, &[]), [], "таблицы нет — и сервиса нет");
+    // слово, что стоит в описании каждой заявки, — не редкое: 0,01 + 4,8 + 2,4
+    for row in quiet() {
+        base.put(&row.file, &ticket_text(row.id, "alpha"));
+    }
+    assert_eq!(look(&base.0, &ask, &quiet()), [], "описания — в файлах заявок");
 }
 
 #[test]
@@ -391,6 +430,11 @@ fn the_stamp_changes_with_the_answer_file() {
     assert_eq!(stamp(&base.0, Some(5)), first);
     base.put("answers/5.md", "раз, два");
     assert_ne!(stamp(&base.0, Some(5)), first);
+    // «порт 9100» → «порт 9200»: длина та же, а время другое
+    let second = stamp(&base.0, Some(5));
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    fs::OpenOptions::new().write(true).open(base.0.join("answers/5.md")).unwrap().set_modified(later).unwrap();
+    assert_ne!(stamp(&base.0, Some(5)), second);
     assert_eq!(stamp(&base.0, Some(6)), None);
     assert_eq!(stamp(&base.0, None), None);
 }

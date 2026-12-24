@@ -26,7 +26,7 @@ pub fn text(dir: &Path, file: &str) -> Option<String> {
 }
 
 /// То же, но «не прочитался» — ошибкой: в другой раз прочтётся. None — это не файл заявки: путь вон из базы, не .md, слишком большой.
-pub(super) fn checked_text(dir: &Path, file: &str) -> io::Result<Option<String>> {
+pub(crate) fn checked_text(dir: &Path, file: &str) -> io::Result<Option<String>> {
     // путь берётся из таблицы, а она приезжает по git: только вниз от корня и только .md
     let path = Path::new(file);
     if !file.ends_with(".md") || !path.components().all(|c| matches!(c, Component::Normal(_))) {

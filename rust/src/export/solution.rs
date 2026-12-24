@@ -51,6 +51,10 @@ pub fn solution(closing: &str, file: impl FnOnce() -> Option<String>) -> String 
     let comments = read::comments(&file);
     let is_closing = |c: &read::Comment| !c.internal && inert(&begin(&mask(&one_line(&c.text)))) == closing;
     let end = comments.iter().rposition(is_closing).unwrap_or(comments.len());
+    // в свойствах строки склеены, и «Обновил драйвер⏎Всё работает?» там — один вопрос; в файле она как написана
+    if comments.get(end).is_some_and(|c| substance(&c.text) > 0) {
+        return closing.to_string();
+    }
     let earlier = comments[..end].iter().rev().find(|c| {
         let robot = fold(&c.author) == fold(ROBOT);
         !c.internal && !robot && !same_name(&c.author, &creator) && substance(&c.text) >= ENOUGH

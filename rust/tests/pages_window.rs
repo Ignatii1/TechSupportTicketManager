@@ -33,7 +33,7 @@ fn put(base: &Path, file: &str, text: &str) {
     // как git: новый файл на место прежнего
     let next = path.with_extension("next");
     fs::write(&next, text).unwrap();
-    fs::rename(next, path).unwrap();
+    rename(&next, &path);
 }
 
 fn answer_text(what: &str) -> String {
@@ -60,7 +60,22 @@ fn setup(name: &str, owner: bool, pages: &[(&str, String)]) -> Kit {
     fs::write(dir.join("tickets.json"), json(&cards)).unwrap();
     write_base(&dir.join("knowledge"), &[Tk { solution: "Доступ выдан".into(), ..tk(1011, "zulu yankee") }]);
     pages.iter().for_each(|(file, text)| put(&dir.join("knowledge"), file, text));
-    launch(&dir, owner, 1100, 1600)
+    started(launch(&dir, owner, 1100, 1600))
+}
+
+/// Приложение проверки живёт до конца процесса: пока его не попросят, на диск оно не смотрит — ответы его потоков считали бы за чужие.
+fn started(k: Kit) -> Kit {
+    k.app.use_answer_watch(Duration::from_secs(3600));
+    k
+}
+
+/// Подмена папки или файла: на Windows занятое в этот миг чтением не переименовать.
+fn rename(from: &Path, to: &Path) {
+    let until = Instant::now() + Duration::from_secs(3);
+    while let Err(e) = fs::rename(from, to) {
+        assert!(Instant::now() < until, "{} → {}: {e}", from.display(), to.display());
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn answered(name: &str) -> Kit {
@@ -150,6 +165,52 @@ fn a_folder_without_the_table_still_shows_the_answer(jobs: &Jobs) {
     fs::remove_file(base(&k).join("tickets.csv")).unwrap();
     k.select(&id(1));
     shows(jobs, &k, &[ANSWER], "таблицы нет, а разбор есть");
+}
+
+/// Таблицу пересохранили в Excel не в UTF-8: выгрузка её не трогает и просит переименовать, а разбор и статьи ни при чём.
+fn a_table_that_is_not_ours_does_not_hide_the_pages(jobs: &Jobs) {
+    use common::window::posted;
+    let k = full("foreign-table");
+    fs::write(base(&k).join("tickets.csv"), b"id;title\r\n1;\xef\xf0\xe8\xed\xf2\xe5\xf0\r\n").unwrap();
+    k.app.use_answer_watch(SOON);
+    k.select(&id(1));
+    shows(jobs, &k, &[ANSWER, "Принтер молчит"], "чужая таблица");
+    // и база не перечитывается с каждым взглядом на файл: на взгляд — один ответ, на вопрос — ещё один
+    let since = posted();
+    wait_for_the_watch(jobs, 2 * ticketboard::app::PANEL_PAUSE + 5 * SOON);
+    let (looks, limit) = (posted() - since, (2 * ticketboard::app::PANEL_PAUSE + 5 * SOON).as_millis() / SOON.as_millis());
+    assert!(looks > 5, "смотрим и дальше, не прерываясь на чтение базы: {looks} из {limit}");
+    rest(&k);
+}
+
+/// Таблицу как раз переписывают: статьи на месте, а не по одним словам, без сервиса и редкости.
+fn a_table_being_rewritten_keeps_the_articles(jobs: &Jobs) {
+    let k = full("rewritten-table");
+    k.select(&id(1));
+    shows(jobs, &k, &[ANSWER, "Принтер молчит"], "проверка сама");
+    fs::write(base(&k).join("tickets.csv"), "\u{FEFF}id;title;status\r\n\"не закрыта").unwrap();
+    put(&base(&k), ARTICLE, "# Уже не статья\n");
+    put(&base(&k), "answers/702180.md", &answer_text("стоит очередь"));
+    k.app.window.invoke_edit_description("ещё слово".into());
+    until(jobs, || sees(&k.app.window, "Суть: стоит очередь."));
+    assert_eq!(labels(lines(&k)), [ANSWER, "Принтер молчит"], "разбор — новый, статьи — прежние");
+    assert!(sees(&k.app.window, "Суть: стоит очередь."));
+}
+
+/// Статья подходит лишь с сервисом: в ней слово только в тексте, и она ссылается на заявку того же сервиса — о том говорит таблица.
+fn an_article_is_chosen_with_the_service_from_the_table(jobs: &Jobs) {
+    let dir = folder("pages-service");
+    fs::write(dir.join("tickets.json"), json(&[card(1, TITLE, "Inbox", r#", "Service": "Печать""#)])).unwrap();
+    let ticket = |service: &str| Tk { service: service.into(), solution: "Доступ выдан".into(), ..tk(1011, "zulu yankee") };
+    write_base(&dir.join("knowledge"), &[ticket("Печать")]);
+    let text = "---\nключевые_слова: [alpha bravo, 1011]\n---\n\n# Принтер молчит\n\n## y\ncharlie\n";
+    put(&dir.join("knowledge"), ARTICLE, text);
+    let k = started(launch(&dir, true, 1100, 1600));
+    k.select(&id(1));
+    shows(jobs, &k, &["Принтер молчит"], "тот же сервис");
+    write_base(&base(&k), &[ticket("Почта")]);
+    k.app.window.invoke_edit_description("ещё".into());
+    shows(jobs, &k, &[], "другой сервис");
 }
 
 fn a_read_only_board_shows_the_pages_too(jobs: &Jobs) {
@@ -306,15 +367,52 @@ fn a_disk_that_went_away_does_not_take_the_text_with_it(jobs: &Jobs) {
     shows(jobs, &k, &[ANSWER], "проверка сама");
     press(&k, ANSWER);
     let away = k.dir.join("away");
-    fs::rename(base(&k), &away).unwrap();
+    rename(&base(&k), &away);
     let since = posted();
     assert!(until(jobs, || posted() > since + 3), "проверка сама: диск спрошен");
     wait_for_the_watch(jobs, 2 * ticketboard::app::PANEL_PAUSE);
     assert_eq!(open_lines(&k), [ANSWER], "читают — и пусть дочитают");
-    fs::rename(&away, base(&k)).unwrap();
+    rename(&away, &base(&k));
     put(&base(&k), "answers/702180.md", &answer_text("диск вернулся"));
     until(jobs, || sees(&k.app.window, "Суть: диск вернулся."));
     assert!(sees(&k.app.window, "Суть: диск вернулся."));
+    rest(&k);
+}
+
+/// Файл разбора занят, сеть моргнула: показанное — на месте, а прочтётся — появится и новое.
+fn an_answer_that_could_not_be_read_this_time_stays(jobs: &Jobs) {
+    use common::window::posted;
+    let k = answered("locked");
+    k.app.use_answer_watch(SOON);
+    k.select(&id(1));
+    shows(jobs, &k, &[ANSWER], "проверка сама");
+    let file = base(&k).join("answers/702180.md");
+    // вместо файла — папка: отметка есть, а не читается
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    let since = posted();
+    until(jobs, || posted() > since + 12);
+    wait_for_the_watch(jobs, 2 * ticketboard::app::PANEL_PAUSE);
+    shows(jobs, &k, &[ANSWER], "не прочитался — не значит, что его нет");
+    fs::remove_dir(&file).unwrap();
+    put(&base(&k), "answers/702180.md", &answer_text("прочитали"));
+    until(jobs, || sees(&k.app.window, "Суть: прочитали."));
+    assert!(sees(&k.app.window, "Суть: прочитали."));
+    rest(&k);
+}
+
+/// Разбор сменился, пока его читали: прочитан прежний, а отметка — до чтения, и новый не теряется.
+#[cfg(target_os = "linux")]
+fn an_answer_rewritten_while_it_is_read_is_read_again(jobs: &Jobs) {
+    let k = answered("while-read");
+    k.app.use_answer_watch(SOON);
+    let gate = similar_kit::Gate::new(&base(&k).join("answers/702180.md"));
+    k.select(&id(1));
+    let reader = similar_kit::asked_for(jobs, &gate, "разбор читают");
+    gate.restore(answer_text("новый").as_bytes());
+    similar_kit::give(reader, &gate.bytes);
+    until(jobs, || sees(&k.app.window, "Суть: новый."));
+    assert!(sees(&k.app.window, "Суть: новый."), "показан и новый");
     rest(&k);
 }
 
@@ -325,13 +423,80 @@ fn a_rewritten_answer_does_not_leave_the_window_deaf(jobs: &Jobs) {
     k.select(&id(1));
     shows(jobs, &k, &[ANSWER], "проверка сама");
     press(&k, ANSWER);
-    let text = inputs(&k.app.window).into_iter().find(|(v, _)| v == "Служба перезапущена.").expect("последний раздел").1;
-    click_at(k.w(), text.x + 10.0, text.centre().1);
+    click_in(&k, "Служба перезапущена.");
     put(&base(&k), "answers/702180.md", "# x\n\nКоротко.\n");
     until(jobs, || sees(&k.app.window, "Коротко."));
     assert!(sees(&k.app.window, "Коротко.") && !sees(&k.app.window, "Служба перезапущена."), "проверка сама: раздела больше нет");
+    esc_closes(&k, "текст ушёл вместе с фокусом");
+    rest(&k);
+}
+
+#[track_caller]
+fn click_in(k: &Kit, text: &str) {
+    let place = inputs(&k.app.window).into_iter().find(|(v, _)| v == text).unwrap_or_else(|| panic!("текста «{text}» нет")).1;
+    click_at(k.w(), place.x + 10.0, place.centre().1);
+    slint::platform::update_timers_and_animations();
+}
+
+#[track_caller]
+fn esc_closes(k: &Kit, what: &str) {
     look::key(k.w(), Key::Escape, false);
-    assert!(!k.app.window.get_panel_open(), "Esc закрывает панель — доска слышит клавиши");
+    assert!(!k.app.window.get_panel_open(), "{what}: Esc закрывает панель — доска слышит клавиши");
+}
+
+/// То же, пока смотрели в другое окно: неактивное фокуса не держит, а вернулись — он там, где был, то есть нигде.
+fn a_rewritten_answer_does_not_leave_an_inactive_window_deaf(jobs: &Jobs) {
+    use slint::platform::WindowEvent::WindowActiveChanged;
+    let k = answered("inactive");
+    k.app.use_answer_watch(SOON);
+    k.select(&id(1));
+    shows(jobs, &k, &[ANSWER], "проверка сама");
+    press(&k, ANSWER);
+    // сперва один раздел, потом другой: помнится последний
+    click_in(&k, "1. Перезапустить службу печати.");
+    click_in(&k, "Служба перезапущена.");
+    k.w().dispatch_event(WindowActiveChanged(false));
+    slint::platform::update_timers_and_animations();
+    put(&base(&k), "answers/702180.md", "# x\n\nКоротко.\n");
+    until(jobs, || sees(&k.app.window, "Коротко."));
+    k.w().dispatch_event(WindowActiveChanged(true));
+    slint::platform::update_timers_and_animations();
+    esc_closes(&k, "вернулись в окно");
+    rest(&k);
+}
+
+/// Выделяли слово в переписке, а сменился разбор: выделенное на месте, и фокус у него.
+fn a_rewritten_answer_leaves_the_focus_in_another_text(jobs: &Jobs) {
+    let k = answered("elsewhere");
+    k.app.use_answer_watch(SOON);
+    k.app.window.invoke_edit_description("описание карточки".into());
+    k.select(&id(1));
+    shows(jobs, &k, &[ANSWER], "проверка сама");
+    press(&k, ANSWER);
+    click_in(&k, "ещё не обновлялась");
+    put(&base(&k), "answers/702180.md", "# x\n\nКоротко.\n");
+    until(jobs, || sees(&k.app.window, "Коротко."));
+    assert!(!k.app.window.get_reading_base() && k.app.window.get_reading_text(), "фокус — в другом тексте, и он остался там");
+    look::key(k.w(), "a", true);
+    look::key(k.w(), "c", true);
+    assert_eq!(common::window::clipboard().as_deref(), Some("ещё не обновлялась"), "текст слышит клавиши");
+    rest(&k);
+}
+
+/// Статьи поменялись местами: строка с выделенным текстом нарисована заново — клавиши у доски.
+fn a_reordered_article_does_not_leave_the_window_deaf(jobs: &Jobs) {
+    // обе называют карточку — показаны при любом счёте, а он решает, которая первая; равны — по имени файла
+    let named = |title: &str| article(title, "текст") + &format!("\n## Заявки\n702180, {title}\n");
+    let k = setup("reordered", true, &[("Knowledge Base/а.md", named("Первая")), ("Knowledge Base/б.md", named("Вторая"))]);
+    k.select(&id(1));
+    shows(jobs, &k, &["Первая", "Вторая"], "проверка сама");
+    press(&k, "Вторая");
+    click_in(&k, "702180, Вторая");
+    put(&base(&k), "Knowledge Base/а.md", &named("Первая").replace(TITLE, "alpha"));
+    k.app.window.invoke_edit_description("ещё".into());
+    shows(jobs, &k, &["Вторая", "Первая"], "у первой слов стало меньше");
+    assert_eq!(open_lines(&k), ["Вторая"], "раскрытая — раскрыта");
+    esc_closes(&k, "порядок сменился");
 }
 
 // ---------- вид ----------
@@ -348,7 +513,8 @@ fn long_texts_stay_inside_the_panel(jobs: &Jobs) {
         let places: Vec<_> = lines(&k).iter().map(rect).collect();
         assert_eq!(places.len(), 2, "{name}");
         assert!(places[0].h < 110.0 && places[1].h < 110.0, "{name}: закрытая строка — начало текста, а не весь: {places:?}");
-        assert!(places[0].h > 60.0, "{name}: начало разбора — в несколько строк: {places:?}");
+        assert!(places[0].h > places[1].h + 25.0, "{name}: начало разбора — четыре строки, у статьи — две: {places:?}");
+        assert!(places[1].h > 55.0, "{name}: {places:?}");
         press(&k, ANSWER);
         assert!(sees(&k.app.window, "последнее слово"), "{name}");
         let (panel, head) = (k.panel(), where_is(&k.app.window, SHELF));
@@ -382,6 +548,9 @@ fn pages_of_the_knowledge_base_in_the_panel() {
         ("показать нечего", a_base_with_nothing_for_the_card_has_no_section),
         ("разбор, статьи, начала", the_answer_comes_first_and_the_articles_after_it_with_the_beginnings_of_their_texts),
         ("без таблицы", a_folder_without_the_table_still_shows_the_answer),
+        ("чужая таблица", a_table_that_is_not_ours_does_not_hide_the_pages),
+        ("таблицу переписывают", a_table_being_rewritten_keeps_the_articles),
+        ("сервис из таблицы", an_article_is_chosen_with_the_service_from_the_table),
         ("только чтение", a_read_only_board_shows_the_pages_too),
         ("щелчок раскрывает", a_click_shows_the_whole_text_and_the_other_line_closes),
         ("раскрытая — не у другой карточки", an_open_line_does_not_come_along_to_another_card),
@@ -390,7 +559,13 @@ fn pages_of_the_knowledge_base_in_the_panel() {
         ("разбор приехал, сменился, ушёл", an_answer_that_comes_while_the_card_is_open_appears_by_itself),
         ("когда не смотрим", a_closed_panel_and_a_card_without_a_number_are_not_watched),
         ("диск отвалился", a_disk_that_went_away_does_not_take_the_text_with_it),
+        ("не прочитался", an_answer_that_could_not_be_read_this_time_stays),
+        #[cfg(target_os = "linux")]
+        ("сменился, пока читали", an_answer_rewritten_while_it_is_read_is_read_again),
         ("переписан под выделением", a_rewritten_answer_does_not_leave_the_window_deaf),
+        ("переписан, пока окно неактивно", a_rewritten_answer_does_not_leave_an_inactive_window_deaf),
+        ("фокус в другом тексте", a_rewritten_answer_leaves_the_focus_in_another_text),
+        ("статьи поменялись местами", a_reordered_article_does_not_leave_the_window_deaf),
         ("вид", long_texts_stay_inside_the_panel),
     ]);
 }

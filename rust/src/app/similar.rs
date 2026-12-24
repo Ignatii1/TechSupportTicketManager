@@ -1,12 +1,11 @@
 //! «Похожие решённые» в панели (1.6.0): что в базе знаний похоже на открытую карточку и чем это закрыли. Правила — `similar.rs`, файл заявки —
 //! `export/read.rs`; здесь — когда искать (пауза, поток, ответ не о той карточке) и что раскрыто.
 
-use super::pages::{Pages, Stamp};
+use super::pages::{Fresh, Pages, Stamp};
 use super::panel::{is_web, shown_text};
 use super::*;
 use crate::SimilarData;
 use crate::export::{read, table};
-use crate::pages::{self, Shelf};
 use crate::similar::{self, Question, Similar as Solved};
 
 /// Сколько последних комментариев показать у раскрытой: чем кончилось — в них, а целиком заявка — в окне поиска.
@@ -28,8 +27,8 @@ struct Asked {
 /// Что поток принёс окну.
 pub(super) enum Answer {
     /// Похожие; None — базы в папке нет; `unread` — а может, и есть, но не прочиталась (сетевой диск отвалился, таблица переписывается).
-    /// `shelf` — разбор и статьи (`app/pages.rs`), `stamp` — отметка файла разбора до того, как его прочли.
-    Found { generation: u64, found: Option<Vec<Solved>>, unread: bool, shelf: Shelf, stamp: Stamp },
+    /// `pages` — разбор и статьи (`app/pages.rs`); None — папки нет.
+    Found { generation: u64, found: Option<Vec<Solved>>, unread: bool, pages: Option<Fresh> },
     /// Сказанное в раскрытой; None — файла в базе уже нет.
     Read { page: u64, said: Option<Said> },
     /// Отметка файла разбора сейчас.
@@ -232,14 +231,13 @@ impl App {
         std::thread::spawn(move || {
             // паника потока оставила бы раздел «читающим» навсегда
             let look = || {
-                let stamp = pages::stamp(&asked.dir, asked.question.id);
                 let rows = table::read(&asked.dir);
-                let shelf = pages::look(&asked.dir, &asked.question, rows.as_deref().unwrap_or_default());
-                (rows.map(|rows| similar::look(&asked.dir, &rows, &asked.question, &asked.closed)), shelf, stamp)
+                let pages = asked.dir.is_dir().then(|| Fresh::read(&asked.dir, &asked.question, rows.as_deref().unwrap_or_default()));
+                (rows.map(|rows| similar::look(&asked.dir, &rows, &asked.question, &asked.closed)), pages)
             };
-            let (found, shelf, stamp) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(look)).unwrap_or_default();
+            let (found, pages) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(look)).unwrap_or_default();
             let unread = found.is_none() && (!asked.dir.is_dir() || asked.dir.join(table::TABLE_FILE).exists());
-            post(&inbox, &weak, Message::Similar(Answer::Found { generation, found, unread, shelf, stamp }));
+            post(&inbox, &weak, Message::Similar(Answer::Found { generation, found, unread, pages }));
         });
     }
 
@@ -268,27 +266,26 @@ impl App {
             let st = state.borrow();
             let similar = &mut *st.similar.borrow_mut();
             match answer {
-                Answer::Found { generation, found, unread, shelf, stamp } => {
+                Answer::Found { generation, found, unread, pages } => {
                     similar.reading = false;
                     late = generation != similar.generation;
                     if !late {
                         similar.unanswered = found.is_none();
-                    }
-                    // не прочиталась — показанное остаётся: ту же карточку и папку уже спрашивали
-                    if !late && !unread {
-                        similar.found = found;
-                        let mut leaves = similar.pages.take(shelf, stamp);
-                        match similar.opened.as_ref().map(|o| similar.solved(o.id).is_some()) {
-                            Some(true) => similar.read_opened(w, inbox), // заявку могли выгрузить снова; прочитанное видно, пока читается
-                            Some(false) => {
-                                similar.close();
-                                leaves = true;
+                        let mut leaves = pages.is_some_and(|fresh| similar.pages.take(fresh, unread));
+                        // не прочиталась — показанное остаётся: ту же карточку и папку уже спрашивали
+                        if !unread {
+                            similar.found = found;
+                            match similar.opened.as_ref().map(|o| similar.solved(o.id).is_some()) {
+                                Some(true) => similar.read_opened(w, inbox), // заявку могли выгрузить снова; прочитанное видно, пока читается
+                                Some(false) => {
+                                    similar.close();
+                                    leaves = true;
+                                }
+                                None => {}
                             }
-                            None => {}
                         }
                         // поле, где выделяли текст, исчезнет вместе со строкой — клавиши должна слышать доска
-                        if leaves && w.get_similar_focused() {
-                            w.set_similar_focused(false);
+                        if leaves && w.get_reading_base() {
                             w.invoke_focus_board();
                         }
                     }

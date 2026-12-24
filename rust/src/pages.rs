@@ -7,9 +7,9 @@ use crate::rules::fold;
 use crate::similar::{Question, distinct};
 use crate::words::words;
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
+use std::{fs, io};
 
 /// Разборы заявок: по файлу на номер.
 const ANSWERS_FOLDER: &str = "answers";
@@ -56,26 +56,17 @@ pub struct Article {
     numbers: HashSet<i32>,
 }
 
-/// Что показать у карточки.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Shelf {
-    pub answer: Option<Page>,
-    pub articles: Vec<Page>,
-}
-
 // ---------- текст без разметки ----------
 
 /// Свойства (строки между «---» в начале файла) и остальное. Не закрыты — свойств нет.
 fn split(text: &str) -> (Vec<&str>, Vec<&str>) {
-    let mut lines: Vec<&str> = text.lines().collect();
-    let end = lines.iter().skip(1).position(|l| l.trim_end() == "---").map(|i| i + 1);
-    match end.filter(|_| lines[0].trim_end() == "---") {
-        Some(end) => {
-            let body = lines.split_off(end + 1);
-            (lines.split_off(1), body)
-        }
-        None => (Vec::new(), lines),
-    }
+    let border = |line: &&str| line.trim_end() == "---";
+    let mut lines = text.lines();
+    let props = match lines.clone().next().filter(border).and_then(|_| lines.clone().skip(1).find(border)) {
+        Some(_) => lines.by_ref().skip(1).take_while(|l| !border(l)).collect(),
+        None => Vec::new(),
+    };
+    (props, lines.collect())
 }
 
 /// Строка свойства и его список под ним («  - слово»).
@@ -90,7 +81,7 @@ fn inline(text: &str) -> String {
     let mut out = String::new();
     for (i, part) in text.split('`').enumerate() {
         // нечётный кусок — код, если «`» закрыта
-        match i % 2 == 1 && text.matches('`').count() >= i + 1 {
+        match i % 2 == 1 && text.matches('`').count() > i {
             true => out.push_str(part),
             false => out.push_str(&links(part)),
         }
@@ -198,7 +189,8 @@ pub fn page(file: &str, text: &str) -> Page {
     let mut sections = vec![(String::new(), Vec::<String>::new())];
     let (mut code, mut in_table) = (false, false);
     for raw in split(text).1 {
-        if raw.trim_start().starts_with("```") {
+        // «```команда```» одной строкой — не ограда, а код в строке
+        if raw.trim_start().strip_prefix("```").is_some_and(|rest| !rest.contains('`')) {
             code = !code;
             continue;
         }
@@ -344,12 +336,17 @@ pub fn stamp(dir: &Path, id: Option<i32>) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-/// Разбор карточки и статьи к ней из базы в папке.
-pub fn look(dir: &Path, question: &Question, table: &[Row]) -> Shelf {
-    let answer = question.id.and_then(|id| {
-        let file = answer_file(id);
-        let page = page(&file, &read::text(dir, &file)?);
-        (!page.sections.is_empty()).then_some(page)
-    });
-    Shelf { answer, articles: fitting(question, &articles(dir), table, &|file| read::text(dir, file)) }
+/// Разбор заявки; None — его нет или он пуст. Ошибка — есть, да не прочёлся: в другой раз прочтётся.
+pub fn answer(dir: &Path, id: Option<i32>) -> io::Result<Option<Page>> {
+    let Some(file) = id.map(answer_file) else { return Ok(None) };
+    let text = match read::checked_text(dir, &file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        read => read?,
+    };
+    Ok(text.map(|text| page(&file, &text)).filter(|page| !page.sections.is_empty()))
+}
+
+/// Статьи к карточке из базы в папке.
+pub fn look(dir: &Path, question: &Question, table: &[Row]) -> Vec<Page> {
+    fitting(question, &articles(dir), table, &|file| read::text(dir, file))
 }
