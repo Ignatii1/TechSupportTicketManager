@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-23)
 
-- **1.6.0 — «Похожие решённые» in the ticket panel: `v1.6.0`** (full release, exe @SIZE@). An open card shows up to five solved tickets of the
+- **1.6.0 — «Похожие решённые» in the ticket panel: `v1.6.0`** (full release, exe 17 803 264 bytes, +320 512 to 1.5.0). An open card shows up to five solved tickets of the
   knowledge base that look like it and what closed them, from the base's own files: no server, no model, nothing leaves the PC. `src/similar.rs`,
   `src/words.rs`, `src/export/read.rs`, `src/app/similar.rs` (`docs/map/rust.md` § 1.6.0). Reviews: correctness 6, tests 10, the lead's
   `/code-review high` 5 — all fixed, each with a red check. The numbers of the ranking come from a made-up sample (`rust/tests/similar/`): real tickets
