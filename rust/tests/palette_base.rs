@@ -1,0 +1,945 @@
+//! Группа «База знаний» в быстром поиске (1.8.0, Ctrl+K): где стоит, сколько строк, повторы, ход первого чтения, обновление и поздний
+//! ответ, просмотр из файла, действия, свой режим и доска только для чтения — пункты 12–19 списка проверок (docs/HISTORY.md «1.8.0»,
+//! карта 1.8.0-2). У C# этого нет. Файлы заявок в базе пишет сама выгрузка (`index_kit`).
+
+mod common;
+#[path = "common/centre_kit.rs"]
+mod kit;
+#[path = "common/look.rs"]
+mod look;
+#[path = "common/own_kit.rs"]
+mod own;
+#[path = "common/palette_kit.rs"]
+mod pal;
+#[path = "common/finder_world.rs"]
+mod world;
+
+use common::index_kit::{comment, day, file_of, rel, ticket, url_of};
+use common::window::Jobs;
+use i_slint_backend_testing::ElementHandle;
+use kit::{apply, settle};
+use look::{Role, click, find, rect};
+use own::{asks_nothing, turn};
+use pal::*;
+use serde_json::json;
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, Model};
+use std::cell::RefCell;
+use std::fs;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use ticketboard::PaletteRow;
+use ticketboard::export::index;
+use ticketboard::intraservice::{Client, Event, Extra, Found};
+use ticketboard::shell::Shell;
+use world::{Env, card_key, row, run};
+
+const ADDED: &str = "На доске, во «Входящих»";
+const NOTHING: &str = "Ни на доске, ни в базе знаний нет";
+const INDEX: &str = "base-index.tsv";
+
+// ---------- база ----------
+
+fn put_in(base: &Path, found: &Found, events: &[Event]) {
+    let path = base.join(rel(found.id));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, file_of(found, events, &url_of(found.id))).unwrap();
+}
+
+/// Заявки «Картридж N» в базе. Дата у всех одна, поэтому по порядку — от большего номера к меньшему.
+fn cartridges(base: &Path, ids: impl IntoIterator<Item = i32>) {
+    for id in ids {
+        put_in(base, &ticket(id, &format!("Картридж {id}"), ""), &[]);
+    }
+}
+
+/// Доска (сервер отдаёт 900, 901, 902), паузы — ноль.
+#[track_caller]
+fn start(name: &str, jobs: &Jobs, s: Setup) -> Env {
+    let e = boot(name, jobs, s);
+    e.app.use_index_pause(Duration::ZERO);
+    e
+}
+
+#[track_caller]
+fn plain(name: &str, jobs: &Jobs) -> Env {
+    start(name, jobs, Setup::default())
+}
+
+/// Свой режим: Интрасервис выключен.
+#[track_caller]
+fn alone(name: &str, jobs: &Jobs) -> Env {
+    let e = plain(name, jobs);
+    turn(&e, false);
+    e
+}
+
+// ---------- список ----------
+
+fn text(s: &str) -> String {
+    s.replace(['\u{a0}', '\u{202f}'], " ")
+}
+
+fn line_of(r: &PaletteRow) -> String {
+    let name = if r.number.is_empty() { r.title.to_string() } else { format!("{} {}", r.number, r.title) };
+    format!("{} {}", r.kind, text(&name))
+}
+
+/// Весь список: «вид текст».
+fn list(e: &Env) -> Vec<String> {
+    rows(e).iter().map(line_of).collect()
+}
+
+/// Группа базы знаний: заголовок (или строка хода) и всё до следующего заголовка.
+fn group(e: &Env) -> Vec<PaletteRow> {
+    let all = rows(e);
+    let Some(at) = all.iter().position(|r| r.title.starts_with("База знаний · ")) else { return Vec::new() };
+    let end = all[at + 1..].iter().position(|r| r.kind == 0).map_or(all.len(), |n| at + 1 + n);
+    all[at..end].to_vec()
+}
+
+fn base_list(e: &Env) -> Vec<String> {
+    group(e).iter().map(line_of).collect()
+}
+
+/// Номера заявок группы базы.
+fn base_numbers(e: &Env) -> Vec<String> {
+    group(e).iter().filter(|r| r.kind == 1).map(|r| r.number.to_string()).collect()
+}
+
+/// Номера заявок группы «Интрасервис».
+fn server_numbers(e: &Env) -> Vec<String> {
+    let all = rows(e);
+    let Some(at) = all.iter().position(|r| r.kind == 0 && r.title.starts_with("Интрасервис")) else { return Vec::new() };
+    all[at..].iter().filter(|r| r.kind == 1).map(|r| r.number.to_string()).collect()
+}
+
+fn numbers(ids: impl IntoIterator<Item = i32>) -> Vec<String> {
+    ids.into_iter().map(|i| format!("#{i}")).collect()
+}
+
+/// Дождаться, что группа базы — ровно такая.
+#[track_caller]
+fn base_is(e: &Env, want: &[&str], what: &str) {
+    settle(&e.jobs, Duration::from_secs(5), || base_list(e) == want);
+    assert_eq!(base_list(e), want, "{what}; весь список: {:?}", list(e));
+}
+
+/// Дождаться заголовка «База знаний · N».
+#[track_caller]
+fn base_of(e: &Env, total: &str) {
+    let head = format!("0 База знаний · {total}");
+    settle(&e.jobs, Duration::from_secs(5), || base_list(e).first() == Some(&head));
+    assert_eq!(base_list(e).first(), Some(&head), "заголовок группы базы; весь список: {:?}", list(e));
+}
+
+fn chosen(e: &Env) -> String {
+    let i = selected(e);
+    usize::try_from(i).ok().and_then(|i| rows(e).get(i).map(line_of)).unwrap_or_default()
+}
+
+/// Стрелками — на заявку с этим номером.
+#[track_caller]
+fn go_to(e: &Env, number: i32) {
+    let want = format!("#{number}");
+    let here = |e: &Env| usize::try_from(selected(e)).ok().and_then(|i| rows(e).get(i).map(|r| r.number == want.as_str()));
+    for _ in 0..50 {
+        press(e, Key::UpArrow);
+    }
+    for _ in 0..50 {
+        if here(e) == Some(true) {
+            return;
+        }
+        press(e, Key::DownArrow);
+    }
+    panic!("стрелками не дойти до {want}: {:?}", list(e));
+}
+
+fn said(e: &Env) -> String {
+    e.app.window.get_palette().said.to_string()
+}
+
+fn on_screen(e: &Env, part: &str) -> bool {
+    !look::texts_with(&e.app.window, part).is_empty()
+}
+
+fn shell_opens(e: &Env, answer: Result<(), String>) -> Rc<RefCell<Vec<std::path::PathBuf>>> {
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let o = opened.clone();
+    e.app.use_shell(Shell {
+        open: Rc::new(move |p| {
+            o.borrow_mut().push(p.to_path_buf());
+            answer.clone()
+        }),
+        ..Shell::default()
+    });
+    opened
+}
+
+fn opened_urls(e: &Env) -> Rc<RefCell<Vec<String>>> {
+    let urls = Rc::new(RefCell::new(Vec::new()));
+    let u = urls.clone();
+    e.app.use_opener(move |url| u.borrow_mut().push(url.to_string()));
+    urls
+}
+
+fn reopen_layer(e: &Env) {
+    press(e, Key::Escape);
+    assert!(!is_open(e), "проверка сама: закрыт");
+    open(e);
+}
+
+// ---------- 12. группа, её место, сколько строк ----------
+
+fn the_group_stands_between_the_board_and_the_server(jobs: &Jobs) {
+    let cards = vec![card(901, "InProgress", "Картридж на складе", json!({}))];
+    let e = start("pb-place", jobs, Setup { cards, ..Setup::default() });
+    cartridges(&e.base, 807..=810);
+    open(&e);
+    paste(&e, "картридж");
+    answered(&e);
+    base_of(&e, "4");
+    assert_eq!(
+        list(&e),
+        [
+            "0 На доске · 1",
+            "1 #901 Картридж на складе",
+            "0 База знаний · 4",
+            "1 #810 Картридж 810",
+            "1 #809 Картридж 809",
+            "1 #808 Картридж 808",
+            "3 ещё 1 в базе",
+            "0 Интрасервис · 3",
+            "1 #900 Заявка 900",
+            "1 #902 Заявка 902",
+            "3 Все результаты — в окне поиска",
+        ],
+        "порядок групп, три строки базы и «ещё»"
+    );
+    assert_eq!(group(&e)[1].place, "Открыта · 01.10.2026", "справа — статус и дата из файла");
+}
+
+fn three_found_have_no_more_row(jobs: &Jobs) {
+    let e = plain("pb-three", jobs);
+    cartridges(&e.base, 808..=810);
+    open(&e);
+    paste(&e, "картридж");
+    answered(&e);
+    base_is(&e, &["0 База знаний · 3", "1 #810 Картридж 810", "1 #809 Картридж 809", "1 #808 Картридж 808"], "три найденных — без «ещё»");
+    assert_eq!(chosen(&e), "1 #810 Картридж 810", "карточек нет — выбрана первая строка списка, из базы");
+}
+
+fn the_base_is_searched_from_three_letters(jobs: &Jobs) {
+    let e = plain("pb-letters", jobs);
+    cartridges(&e.base, [810]);
+    open(&e);
+    paste(&e, "кар");
+    base_of(&e, "1");
+    paste(&e, "ка");
+    settle(&e.jobs, Duration::from_millis(500), || false);
+    assert!(base_list(&e).is_empty(), "две буквы — базу не спрашивают: {:?}", list(&e));
+}
+
+fn a_number_finds_the_ticket_of_the_base(jobs: &Jobs) {
+    let e = plain("pb-number", jobs);
+    e.world.cards.lock().unwrap().push(row(810));
+    cartridges(&e.base, [809, 810]);
+    open(&e);
+    paste(&e, "810");
+    base_is(&e, &["0 База знаний · 1", "1 #810 Картридж 810"], "заявка с этим номером");
+    e.wait("ответ сервера", || e.count("/api/task/810") > 0 && !rows(&e).iter().any(|r| r.title.contains("ищу")));
+    base_is(&e, &["0 База знаний · 1", "1 #810 Картридж 810"], "сервер ответил — группа та же");
+    assert_eq!(list(&e).iter().filter(|l| l.starts_with("1 #810 ")).count(), 1, "заявка одна на весь список: {:?}", list(&e));
+    assert_eq!(chosen(&e), "1 #810 Картридж 810", "набран номер — выбрана его заявка");
+}
+
+fn a_number_that_is_a_card_is_not_repeated(jobs: &Jobs) {
+    let cards = vec![card(810, "Waiting", "Картридж на доске", json!({}))];
+    let e = start("pb-number-card", jobs, Setup { cards, ..Setup::default() });
+    cartridges(&e.base, [809, 810]);
+    open(&e);
+    paste(&e, "картридж");
+    base_is(&e, &["0 База знаний · 1", "1 #809 Картридж 809"], "810 показана карточкой");
+    paste(&e, "810");
+    settle(&e.jobs, Duration::from_millis(500), || false);
+    assert_eq!(list(&e), ["0 На доске · 1", "1 #810 Картридж на доске"], "номер карточки: только карточка");
+}
+
+fn without_a_tickets_folder_there_is_no_group(jobs: &Jobs) {
+    // зелёная и без группы — сторожит, что пустой базе не рисуют заголовок
+    for (i, make) in [false, true].into_iter().enumerate() {
+        let e = plain(&format!("pb-nobase-{i}"), jobs);
+        if make {
+            fs::create_dir_all(&e.base).unwrap();
+            fs::write(e.base.join("заметки.md"), "картридж").unwrap();
+        }
+        open(&e);
+        paste(&e, "картридж");
+        answered(&e);
+        settle(&e.jobs, Duration::from_millis(500), || false);
+        assert!(!list(&e).iter().any(|l| l.contains("База знаний") || l.contains("в базе")), "нет папки tickets: {:?}", list(&e));
+    }
+}
+
+#[track_caller]
+fn up_to_thirty(e: &Env, how: &str) {
+    cartridges(&e.base, 801..=835);
+    open(e);
+    paste(e, "картридж");
+    base_of(e, "35");
+    assert_eq!(base_numbers(e), numbers((806..=835).rev()), "{how}: сразу до тридцати");
+    assert!(!group(e).iter().any(|r| r.kind == 3 && r.title == "ещё 32 в базе"), "{how}: свёрнутой группы нет: {:?}", base_list(e));
+}
+
+fn switched_off_shows_up_to_thirty(jobs: &Jobs) {
+    let e = alone("pb-off", jobs);
+    up_to_thirty(&e, "выключен");
+}
+
+fn not_set_up_shows_up_to_thirty(jobs: &Jobs) {
+    let e = plain("pb-nosetup", jobs);
+    e.app.use_client(None);
+    up_to_thirty(&e, "не настроен");
+}
+
+fn a_failed_server_shows_up_to_thirty_above_its_error(jobs: &Jobs) {
+    let e = plain("pb-failed", jobs);
+    e.app.use_client(Some(Client::new("http://127.0.0.1:1/", "me", "p", Duration::from_secs(5))));
+    up_to_thirty(&e, "сервер не отвечает");
+    settle(&e.jobs, Duration::from_secs(5), || list(&e).iter().any(|l| l == "0 Интрасервис"));
+    let all = list(&e);
+    let server = all.iter().position(|l| l == "0 Интрасервис");
+    assert!(server.is_some(), "проверка сама: ошибка сервера показана: {all:?}");
+    assert_eq!(all[0], "0 База знаний · 35", "база — выше ошибки: {all:?}");
+}
+
+// ---------- 13. «ещё N в базе» ----------
+
+#[track_caller]
+fn twelve(name: &str, jobs: &Jobs) -> Env {
+    let e = plain(name, jobs);
+    cartridges(&e.base, 801..=812);
+    open(&e);
+    paste(&e, "картридж");
+    answered(&e);
+    base_is(
+        &e,
+        &["0 База знаний · 12", "1 #812 Картридж 812", "1 #811 Картридж 811", "1 #810 Картридж 810", "3 ещё 9 в базе"],
+        "при живом сервере — три и «ещё»",
+    );
+    e
+}
+
+fn enter_on_more_shows_all(jobs: &Jobs) {
+    let e = twelve("pb-more-enter", jobs);
+    for _ in 0..3 {
+        press(&e, Key::DownArrow);
+    }
+    assert_eq!(chosen(&e), "3 ещё 9 в базе", "«ещё» выбирается стрелками");
+    let lists = e.lists().len();
+    press(&e, Key::Return);
+    settle(&e.jobs, Duration::from_secs(3), || base_numbers(&e).len() == 12);
+    assert_eq!(base_numbers(&e), numbers((801..=812).rev()), "раскрылись все");
+    assert!(!group(&e).iter().any(|r| r.kind == 3), "«ещё» больше нет: {:?}", base_list(&e));
+    assert!(is_open(&e), "палитра остаётся");
+    assert!(!e.app.finder.window().is_visible(), "это не «все результаты»: окно поиска не открывается");
+    let now = chosen(&e);
+    assert!(base_list(&e).contains(&now) && now.starts_with("1 #"), "выбор остался в группе базы, на заявке: {now:?}");
+    e.fence();
+    assert_eq!(e.lists().len(), lists, "раскрытие не спрашивает сервер");
+}
+
+fn a_click_on_more_keeps_the_choice(jobs: &Jobs) {
+    let e = twelve("pb-more-click", jobs);
+    go_to(&e, 811);
+    click(e.app.window.window(), &e.app.window, "ещё 9 в базе", Role::ListItem);
+    settle(&e.jobs, Duration::from_secs(3), || base_numbers(&e).len() == 12);
+    assert_eq!(base_numbers(&e), numbers((801..=812).rev()), "раскрылись все");
+    assert_eq!(chosen(&e), "1 #811 Картридж 811", "выбранная заявка осталась выбранной");
+}
+
+fn expanding_stops_at_thirty(jobs: &Jobs) {
+    let e = plain("pb-more-thirty", jobs);
+    cartridges(&e.base, 801..=835);
+    open(&e);
+    paste(&e, "картридж");
+    answered(&e);
+    base_of(&e, "35");
+    assert_eq!(base_numbers(&e), numbers([835, 834, 833]));
+    for _ in 0..3 {
+        press(&e, Key::DownArrow);
+    }
+    assert!(chosen(&e).starts_with("3 ещё "), "проверка сама: выбрано «ещё»: {}", chosen(&e));
+    press(&e, Key::Return);
+    settle(&e.jobs, Duration::from_secs(3), || base_numbers(&e).len() > 3);
+    assert_eq!(base_numbers(&e), numbers((806..=835).rev()), "не больше тридцати");
+}
+
+fn a_new_line_is_folded_again(jobs: &Jobs) {
+    let e = twelve("pb-fold", jobs);
+    for _ in 0..3 {
+        press(&e, Key::DownArrow);
+    }
+    press(&e, Key::Return);
+    settle(&e.jobs, Duration::from_secs(3), || base_numbers(&e).len() == 12);
+    assert_eq!(base_numbers(&e).len(), 12, "проверка сама: раскрыто");
+    paste(&e, "картрид");
+    answered(&e);
+    settle(&e.jobs, Duration::from_secs(3), || base_numbers(&e).len() == 3);
+    assert_eq!(base_numbers(&e), numbers([812, 811, 810]), "новая строка — снова три и «ещё»");
+}
+
+fn the_group_comes_before_the_server_and_stays(jobs: &Jobs) {
+    let e = plain("pb-early", jobs);
+    cartridges(&e.base, 806..=810);
+    e.world.holds.lock().unwrap().push("/api/task?".into());
+    open(&e);
+    paste(&e, "картридж");
+    let want = ["0 База знаний · 5", "1 #810 Картридж 810", "1 #809 Картридж 809", "1 #808 Картридж 808", "3 ещё 2 в базе"];
+    base_is(&e, &want, "группа — до ответа сервера");
+    assert!(list(&e).contains(&"0 Интрасервис · ищу…".to_string()), "проверка сама: сервер ещё думает: {:?}", list(&e));
+    go_to(&e, 809);
+    e.world.holds.lock().unwrap().clear();
+    answered(&e);
+    base_is(&e, &want, "ответ сервера группу не убрал и не сменил");
+    assert_eq!(chosen(&e), "1 #809 Картридж 809", "выбор человека остался на своей заявке");
+    assert!(e.app.window.get_palette().title.contains("809"), "и просмотр о ней: {}", e.app.window.get_palette().title);
+}
+
+// ---------- 14. без повторов ----------
+
+fn a_ticket_shown_as_a_card_is_not_repeated(jobs: &Jobs) {
+    let cards = (801..=808).map(|n| card(n, "Inbox", &format!("Картридж у {n}"), json!({}))).collect();
+    let e = start("pb-cards", jobs, Setup { cards, ..Setup::default() });
+    turn(&e, false);
+    cartridges(&e.base, 801..=808);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "2");
+    let board: Vec<String> =
+        rows(&e).iter().take_while(|r| !r.title.starts_with("База")).filter(|r| r.kind == 1).map(|r| r.number.to_string()).collect();
+    assert_eq!(board.len(), 6, "проверка сама: шесть карточек показаны: {:?}", list(&e));
+    let rest: Vec<String> = numbers((801..=808).rev()).into_iter().filter(|n| !board.contains(n)).collect();
+    assert_eq!(base_numbers(&e), rest, "в базе — только те, что карточками не показаны (скрытые за «ещё на доске» — тоже)");
+}
+
+fn a_ticket_shown_in_the_base_is_not_repeated_by_the_server(jobs: &Jobs) {
+    let e = start("pb-server-dup", jobs, Setup { rows: vec![900, 901, 902], ..Setup::default() });
+    cartridges(&e.base, [900, 908, 909, 910]);
+    open(&e);
+    paste(&e, "картридж");
+    answered(&e);
+    base_of(&e, "4");
+    assert_eq!(base_numbers(&e), numbers([910, 909, 908]));
+    assert_eq!(server_numbers(&e), numbers([900, 901, 902]), "900 в базе спрятана за «ещё» — у сервера она есть");
+    for _ in 0..3 {
+        press(&e, Key::DownArrow);
+    }
+    press(&e, Key::Return);
+    settle(&e.jobs, Duration::from_secs(3), || base_numbers(&e).len() == 4);
+    assert_eq!(base_numbers(&e), numbers([910, 909, 908, 900]), "раскрыли");
+    assert_eq!(server_numbers(&e), numbers([901, 902]), "показанная в базе у сервера не повторяется");
+}
+
+// ---------- 15. ход, обновление, поздний ответ ----------
+
+fn the_first_reading_shows_progress_and_then_the_results(jobs: &Jobs) {
+    let e = alone("pb-progress", jobs);
+    let long = "Замена картриджа в принтере на складе, перезагрузка не помогла. ".repeat(100);
+    for id in 1001..=2200 {
+        put_in(&e.base, &ticket(id, &format!("Картридж {id}"), &long), &[]);
+    }
+    open(&e);
+    paste(&e, "картридж");
+    // по одному ответу за раз: строка хода видна между ними
+    let mut notes: Vec<String> = Vec::new();
+    let until = Instant::now() + Duration::from_secs(60);
+    let ready = |e: &Env| base_list(e).first().is_some_and(|h| h == "0 База знаний · 1 200");
+    while !ready(&e) && Instant::now() < until {
+        let job = {
+            let mut all = e.jobs.lock().unwrap();
+            (!all.is_empty()).then(|| all.remove(0))
+        };
+        match job {
+            Some(job) => job(),
+            None => std::thread::sleep(Duration::from_millis(1)),
+        }
+        slint::platform::update_timers_and_animations();
+        notes.extend(rows(&e).iter().filter(|r| r.title.contains("читаю впервые")).map(line_of));
+        if notes.is_empty() && !ready(&e) && Instant::now() > until - Duration::from_secs(40) {
+            break;
+        }
+    }
+    notes.dedup();
+    let counted = notes.iter().any(|n| {
+        n.strip_prefix("2 База знаний · читаю впервые: ")
+            .and_then(|r| r.strip_suffix(" из 1 200"))
+            .and_then(|r| r.replace(' ', "").parse::<usize>().ok())
+            .is_some_and(|read| read <= 1200)
+    });
+    assert!(counted, "пока база читается впервые — строка «читаю впервые: N из 1 200»: {notes:?}; {:?}", list(&e));
+    assert!(ready(&e), "дочитали — результаты пришли сами: {:?}", base_list(&e));
+    assert!(!rows(&e).iter().any(|r| r.title.contains("читаю впервые")), "строки хода больше нет");
+    assert_eq!(base_numbers(&e)[0], "#2200");
+}
+
+fn a_second_reading_does_not_say_first_time(jobs: &Jobs) {
+    let e = alone("pb-second", jobs);
+    cartridges(&e.base, [810]);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    press(&e, Key::Escape);
+    cartridges(&e.base, [811]);
+    open(&e);
+    let seen = RefCell::new(false);
+    settle(&e.jobs, Duration::from_secs(5), || {
+        if rows(&e).iter().any(|r| r.title.contains("впервые")) {
+            *seen.borrow_mut() = true;
+        }
+        base_numbers(&e).len() == 2
+    });
+    assert_eq!(base_numbers(&e), numbers([811, 810]), "новый файл подхвачен при открытии");
+    assert!(!*seen.borrow(), "указатель уже есть — «читаю впервые» не говорится");
+}
+
+fn a_closed_layer_refreshes_at_the_next_opening(jobs: &Jobs) {
+    let e = alone("pb-reopen", jobs);
+    cartridges(&e.base, [810]);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    fs::remove_file(e.base.join(rel(810))).unwrap();
+    cartridges(&e.base, [820]);
+    reopen_layer(&e);
+    base_is(&e, &["0 База знаний · 1", "1 #820 Картридж 820"], "удалённый исчез, новый появился");
+}
+
+fn a_changed_folder_refreshes_the_open_layer(jobs: &Jobs) {
+    let e = alone("pb-folder", jobs);
+    cartridges(&e.base, [810]);
+    let other = e.dir.join("other-base");
+    cartridges(&other, [830, 831]);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    apply(&e, |s| s.knowledge_dir = other.display().to_string());
+    base_is(&e, &["0 База знаний · 2", "1 #831 Картридж 831", "1 #830 Картридж 830"], "другая папка — другая база");
+}
+
+fn an_export_while_open_refreshes_the_group(jobs: &Jobs) {
+    let e = start("pb-export", jobs, Setup { rows: vec![702185], ..Setup::default() });
+    put_in(&e.base, &ticket(810, "Сканер", ""), &[]);
+    open(&e);
+    paste(&e, "описание");
+    answered(&e);
+    go_to(&e, 702185);
+    assert!(base_numbers(&e).is_empty(), "проверка сама: в базе такого ещё нет: {:?}", list(&e));
+    ctrl(&e, "e");
+    e.wait("выгружено", || said(&e).starts_with("в базе знаний: "));
+    base_of(&e, "1");
+    assert_eq!(base_numbers(&e), numbers([702185]), "выгруженная — в группе базы");
+    assert!(server_numbers(&e).is_empty(), "и у сервера не повторяется: {:?}", list(&e));
+    assert!(chosen(&e).starts_with("1 #702185 "), "выбор на той же заявке: {}", chosen(&e));
+}
+
+fn a_late_answer_for_an_older_line_is_dropped(jobs: &Jobs) {
+    let e = alone("pb-late", jobs);
+    put_in(&e.base, &ticket(810, "Сканер", ""), &[]);
+    cartridges(&e.base, [809]);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    paste(&e, "ы");
+    settle(&e.jobs, Duration::from_millis(500), || false);
+    paste(&e, "сканер");
+    // ответ про «сканер» прислан, но ещё не разобран
+    let until = Instant::now() + Duration::from_secs(5);
+    while e.jobs.lock().unwrap().is_empty() && Instant::now() < until {
+        slint::platform::update_timers_and_animations();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!e.jobs.lock().unwrap().is_empty(), "проверка сама: поиск по базе идёт в потоке и ответил");
+    e.app.use_index_pause(Duration::from_secs(30));
+    paste(&e, "принтер");
+    settle(&e.jobs, Duration::from_millis(500), || false);
+    assert!(!base_numbers(&e).contains(&"#810".to_string()), "ответ на прежнюю строку отброшен: {:?}", list(&e));
+}
+
+// ---------- 16. просмотр ----------
+
+fn told() -> (Found, Vec<Event>) {
+    let mut t = ticket(810, "Картридж в бухгалтерии", "Печатает полосами.");
+    t.status = "Закрыта".into();
+    t.extra = Some(Extra { service: Some("Печать".into()), closed: Some(day("2026-11-05")), ..Extra::default() });
+    let mut internal = comment("Сидорова Мария", "Заказала новый картридж.");
+    internal.is_public = Some(false);
+    (t, vec![comment("Иванов Иван", "Пришлите фото листа."), internal, comment("Петрова Анна", "Заменили, печатает.")])
+}
+
+fn talk(e: &Env) -> Vec<(String, String, bool, String)> {
+    let mut all: Vec<_> = e
+        .app
+        .window
+        .get_palette()
+        .talk
+        .iter()
+        .filter(|c| !c.text.is_empty())
+        .map(|c| (c.author.to_string(), c.when.to_string(), c.internal, c.text.to_string()))
+        .collect();
+    all.sort();
+    all
+}
+
+fn the_preview_shows_the_whole_file_and_asks_nothing(jobs: &Jobs) {
+    let e = plain("pb-preview", jobs);
+    e.world.cards.lock().unwrap().push(row(810));
+    let (t, events) = told();
+    put_in(&e.base, &t, &events);
+    e.world.holds.lock().unwrap().push("/api/task/".into());
+    open(&e);
+    paste(&e, "картридж");
+    answered(&e);
+    base_of(&e, "1");
+    assert_eq!(group(&e)[1].place, "Закрыта · 05.11.2026");
+    asks_nothing(&e, "просмотр заявки из базы", 700, || {
+        go_to(&e, 810);
+    });
+    e.wait("переписка из файла", || e.app.window.get_palette().talk.row_count() > 0);
+    assert_eq!(e.count("/api/task/810"), 0, "карточку заявки из базы у сервера не спрашивают: {:?}", e.paths());
+    let p = e.app.window.get_palette();
+    assert!(p.title.contains("810") && p.title.contains("Картридж в бухгалтерии"), "название: {}", p.title);
+    assert_eq!(p.meta, "Закрыта · Печать · 05.11.2026");
+    assert_eq!(p.description, "Печатает полосами.");
+    assert_eq!((p.failed.as_str(), p.busy), ("", false));
+    let want = |a: &str, internal: bool, text: &str| (a.to_string(), "02.10.2026 12:00".to_string(), internal, text.to_string());
+    assert_eq!(
+        talk(&e),
+        [
+            want("Иванов Иван", false, "Пришлите фото листа."),
+            want("Петрова Анна", false, "Заменили, печатает."),
+            want("Сидорова Мария", true, "Заказала новый картридж."),
+        ],
+        "вся переписка: кто, когда, внутренний, текст"
+    );
+    for text in ["Пришлите фото листа.", "Заказала новый картридж.", "Заменили, печатает."]
+    {
+        assert!(on_screen(&e, text), "в просмотре видно «{text}»");
+    }
+    // дальше — чужая строка: переписки базы в ней нет
+    press(&e, Key::DownArrow);
+    assert!(!chosen(&e).starts_with("1 #810 "), "проверка сама: выбрана другая");
+    assert_eq!(e.app.window.get_palette().talk.row_count(), 0, "переписка прежней не остаётся: {}", chosen(&e));
+}
+
+fn a_long_talk_scrolls(jobs: &Jobs) {
+    let e = alone("pb-scroll", jobs);
+    let events: Vec<Event> = (1..=30).map(|i| comment("Иванов Иван", &format!("реплика номер {i:02}"))).collect();
+    put_in(&e.base, &ticket(810, "Картридж", "Описание."), &events);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    e.wait("переписка из файла", || e.app.window.get_palette().talk.row_count() >= 30);
+    let layer = rect(&layer(&e)[0]);
+    let y = |e: &Env, text: &str| {
+        ElementHandle::find_by_accessible_label(&e.app.window, text).map(|h| rect(&h)).find(|r| r.h > 0.0).map(|r| r.y)
+    };
+    let (first, last) = (y(&e, "реплика номер 01"), y(&e, "реплика номер 30"));
+    let far =
+        if first.unwrap_or(f32::MAX) > last.unwrap_or(f32::MAX) { "реплика номер 01" } else { "реплика номер 30" };
+    assert!(y(&e, far).is_none_or(|y| y > layer.bottom() - 40.0), "проверка сама: переписка длиннее места");
+    for _ in 0..80 {
+        e.app.window.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(layer.right() - 100.0, layer.y + 160.0),
+            delta_x: 0.0,
+            delta_y: -200.0,
+        });
+        slint::platform::update_timers_and_animations();
+    }
+    let at = y(&e, far);
+    assert!(at.is_some_and(|y| y > layer.y && y < layer.bottom() - 30.0), "прокрутили — «{far}» на виду: {at:?}, слой {layer:?}");
+}
+
+fn a_file_that_is_gone_is_said(jobs: &Jobs) {
+    let e = alone("pb-gone", jobs);
+    put_in(&e.base, &ticket(809, "Картридж старый", "Текст пропавшей."), &[]);
+    cartridges(&e.base, [810]);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "2");
+    fs::remove_file(e.base.join(rel(809))).unwrap();
+    go_to(&e, 809);
+    settle(&e.jobs, Duration::from_secs(3), || on_screen(&e, "файла заявки в базе уже нет"));
+    assert!(on_screen(&e, "файла заявки в базе уже нет"), "просмотр говорит, что файла нет: {:?}", own::shown(&e.app.window));
+    assert_eq!(e.app.window.get_palette().talk.row_count(), 0);
+}
+
+// ---------- 17. действия ----------
+
+fn enter_on_a_ticket_that_is_a_card_shows_the_card(jobs: &Jobs) {
+    let cards = vec![card(810, "Waiting", "Совсем другое название", json!({}))];
+    let e = start("pb-enter-card", jobs, Setup { cards, ..Setup::default() });
+    cartridges(&e.base, [810]);
+    let opened = shell_opens(&e, Ok(()));
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    go_to(&e, 810);
+    assert_eq!(e.app.window.get_palette().open_label, "Открыть на доске");
+    press(&e, Key::Return);
+    assert!(!is_open(&e), "палитра закрыта");
+    assert_eq!(e.app.window.get_selected_key(), card_key(810).as_str(), "выбрана карточка");
+    assert!(e.app.window.get_panel_open(), "панель открыта");
+    assert!(!e.app.finder.window().is_visible());
+    assert!(opened.borrow().is_empty(), "файл не открывается");
+}
+
+fn enter_with_a_server_opens_the_search_window(jobs: &Jobs) {
+    let e = plain("pb-enter-finder", jobs);
+    e.world.cards.lock().unwrap().push(row(810));
+    cartridges(&e.base, [810]);
+    let opened = shell_opens(&e, Ok(()));
+    open(&e);
+    paste(&e, "картридж");
+    answered(&e);
+    base_of(&e, "1");
+    go_to(&e, 810);
+    assert_eq!(e.app.window.get_palette().open_label, "Открыть в окне поиска");
+    press(&e, Key::Return);
+    e.wait("окно поиска показало заявку", || {
+        !is_open(&e) && e.app.finder.window().is_visible() && e.app.finder.get_preview_title().starts_with("#810")
+    });
+    assert!(opened.borrow().is_empty(), "при сервере файл не открывается");
+}
+
+#[track_caller]
+fn opens_the_file(e: &Env) {
+    cartridges(&e.base, [810]);
+    let opened = shell_opens(e, Ok(()));
+    open(e);
+    paste(e, "картридж");
+    base_of(e, "1");
+    go_to(e, 810);
+    press(e, Key::Return);
+    settle(&e.jobs, Duration::from_secs(3), || !opened.borrow().is_empty());
+    assert_eq!(*opened.borrow(), [e.base.join(rel(810))], "файл заявки — в программе для .md");
+    assert!(!e.app.finder.window().is_visible(), "окно поиска без сервера не открывается");
+}
+
+fn enter_without_intraservice_opens_the_file(jobs: &Jobs) {
+    opens_the_file(&alone("pb-enter-file", jobs));
+}
+
+fn enter_with_no_api_opens_the_file(jobs: &Jobs) {
+    let e = plain("pb-enter-noapi", jobs);
+    e.app.use_client(None);
+    opens_the_file(&e);
+}
+
+fn a_file_that_does_not_open_is_said(jobs: &Jobs) {
+    let e = alone("pb-enter-fail", jobs);
+    cartridges(&e.base, [810]);
+    let opened = shell_opens(&e, Err("нет программы для .md".into()));
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    go_to(&e, 810);
+    press(&e, Key::Return);
+    settle(&e.jobs, Duration::from_secs(3), || said(&e).contains("нет программы для .md"));
+    assert_eq!(opened.borrow().len(), 1, "пробовали открыть");
+    assert!(said(&e).contains("нет программы для .md"), "сказано, почему не открылся: {}", said(&e));
+    assert!(is_open(&e), "палитра остаётся — иначе прочитать негде");
+}
+
+fn ctrl_o_gives_the_link_from_the_file(jobs: &Jobs) {
+    for (i, on) in [false, true].into_iter().enumerate() {
+        let e = plain(&format!("pb-link-{i}"), jobs);
+        turn(&e, on);
+        cartridges(&e.base, [810]);
+        let urls = opened_urls(&e);
+        open(&e);
+        paste(&e, "картридж");
+        base_of(&e, "1");
+        go_to(&e, 810);
+        ctrl(&e, "o");
+        assert_eq!(*urls.borrow(), [url_of(810)], "Интрасервис {on}: ссылка заявки из файла");
+    }
+}
+
+#[track_caller]
+fn chosen_from_base(name: &str, jobs: &Jobs) -> Env {
+    let e = plain(name, jobs);
+    e.world.cards.lock().unwrap().push(row(810));
+    cartridges(&e.base, [810]);
+    open(&e);
+    paste(&e, "картридж");
+    answered(&e);
+    base_of(&e, "1");
+    go_to(&e, 810);
+    e
+}
+
+fn ctrl_b_adds_a_ticket_of_the_base(jobs: &Jobs) {
+    let e = chosen_from_base("pb-add", jobs);
+    let before = e.count("/api/task/810");
+    ctrl(&e, "b");
+    assert_eq!(said(&e), ADDED);
+    assert_eq!(e.column(0).len(), 1, "карточка во «Входящих»");
+    e.wait("и прочитана с сервера", || e.count("/api/task/810") > before);
+    e.app.save_now();
+    let saved = fs::read_to_string(e.dir.join("tickets.json")).unwrap();
+    assert!(saved.contains("810"), "записана: {saved}");
+    assert_eq!(list(&e).iter().filter(|l| l.starts_with("1 #810 ")).count(), 1, "в списке одна: {:?}", list(&e));
+    assert!(chosen(&e).starts_with("1 #810 "), "выбор на ней: {}", chosen(&e));
+}
+
+fn ctrl_e_exports_a_ticket_of_the_base(jobs: &Jobs) {
+    let e = chosen_from_base("pb-e", jobs);
+    let before = e.count("/api/task/810");
+    ctrl(&e, "e");
+    e.wait("выгружено", || said(&e).starts_with("в базе знаний"));
+    assert!(e.count("/api/task/810") > before, "заявка прочитана с сервера");
+}
+
+fn ctrl_enter_asks_about_a_ticket_of_the_base(jobs: &Jobs) {
+    let e = chosen_from_base("pb-ask", jobs);
+    ctrl(&e, Key::Return);
+    e.wait("запрос готов", || said(&e).starts_with("запрос агенту в буфере ("));
+    let clip = e.clip.borrow();
+    assert_eq!(clip.len(), 1);
+    assert!(clip[0].contains("810"), "{}", clip[0]);
+}
+
+// ---------- 18. свой режим ----------
+
+fn own_mode_searches_the_base_without_a_request(jobs: &Jobs) {
+    let e = alone("pb-own", jobs);
+    let (t, events) = told();
+    put_in(&e.base, &t, &events);
+    cartridges(&e.base, [801]);
+    asks_nothing(&e, "Ctrl+K по базе словами, номером, просмотр и клавиши", 700, || {
+        open(&e);
+        paste(&e, "фото листа");
+        base_is(&e, &["0 База знаний · 1", "1 #810 Картридж в бухгалтерии"], "слова переписки");
+        e.wait("переписка в просмотре", || e.app.window.get_palette().talk.row_count() > 0);
+        paste(&e, "801");
+        base_is(&e, &["0 База знаний · 1", "1 #801 Картридж 801"], "номер");
+        for name in ["На доску (Ctrl+B)", "В базу знаний (Ctrl+E)", "Спросить базу знаний (Ctrl+Enter)"]
+        {
+            assert!(find(&e.app.window, name, Role::Button).is_empty(), "без Интрасервиса «{name}» нет");
+        }
+        ctrl(&e, "b");
+        ctrl(&e, "e");
+        ctrl(&e, Key::Return);
+    });
+    assert!(e.column(0).is_empty(), "на доску не добавлено");
+    assert!(e.clip.borrow().is_empty(), "в буфер ничего");
+    assert!(!list(&e).iter().any(|l| l.contains("нет") || l.contains("Интрасервис")), "нашлось — «нет» не говорится: {:?}", list(&e));
+}
+
+fn own_mode_says_nothing_found_anywhere(jobs: &Jobs) {
+    let e = alone("pb-own-none", jobs);
+    cartridges(&e.base, [810]);
+    open(&e);
+    for line in ["чего-то такого", "702999"] {
+        paste(&e, line);
+        settle(&e.jobs, Duration::from_secs(3), || list(&e) == [format!("2 {NOTHING}")]);
+        assert_eq!(list(&e), [format!("2 {NOTHING}")], "«{line}»");
+    }
+}
+
+fn own_mode_without_a_base_says_the_board_has_none(jobs: &Jobs) {
+    // как в 1.7.0: зелёная и без группы
+    let e = alone("pb-own-nobase", jobs);
+    open(&e);
+    paste(&e, "чего-то такого");
+    settle(&e.jobs, Duration::from_millis(500), || false);
+    assert_eq!(list(&e), ["2 На доске нет"]);
+}
+
+// ---------- 19. указатель и доска только для чтения ----------
+
+fn the_index_lives_beside_the_data_not_in_the_base(jobs: &Jobs) {
+    let e = alone("pb-index", jobs);
+    cartridges(&e.base, [810]);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    assert_eq!(index::INDEX_FILE, INDEX);
+    assert!(e.dir.join(INDEX).is_file(), "указатель — рядом с tickets.json");
+    assert!(!e.base.join(INDEX).exists(), "в папке базы его нет");
+}
+
+fn a_read_only_board_reads_the_index_and_never_writes_it(jobs: &Jobs) {
+    let e = start("pb-readonly", jobs, Setup { owner: false, ..Setup::default() });
+    cartridges(&e.base, [810]);
+    let at = e.dir.join(INDEX);
+    index::refresh(&e.base, &at, &mut |_| {}, &|| false);
+    let was = fs::read(&at).expect("проверка сама: указатель собран");
+    cartridges(&e.base, [811]);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    assert_eq!(base_numbers(&e), numbers([810]), "ищется по тому, что есть в указателе");
+    reopen_layer(&e);
+    settle(&e.jobs, Duration::from_millis(700), || false);
+    assert_eq!(fs::read(&at).unwrap(), was, "только для чтения: указатель не переписан");
+}
+
+fn a_read_only_board_writes_no_index(jobs: &Jobs) {
+    // зелёная и без группы — сторожит запись
+    let e = start("pb-readonly-none", jobs, Setup { owner: false, ..Setup::default() });
+    cartridges(&e.base, [810]);
+    open(&e);
+    paste(&e, "картридж");
+    answered(&e);
+    settle(&e.jobs, Duration::from_millis(700), || e.dir.join(INDEX).exists());
+    assert!(!e.dir.join(INDEX).exists(), "только для чтения: указатель не создаётся");
+}
+
+#[test]
+fn the_knowledge_base_in_the_quick_search() {
+    run(&[
+        ("12: место группы", the_group_stands_between_the_board_and_the_server),
+        ("12: три — без «ещё»", three_found_have_no_more_row),
+        ("12: с трёх букв", the_base_is_searched_from_three_letters),
+        ("12: номер", a_number_finds_the_ticket_of_the_base),
+        ("12: номер карточки", a_number_that_is_a_card_is_not_repeated),
+        ("12: нет папки tickets", without_a_tickets_folder_there_is_no_group),
+        ("12: выключен — тридцать", switched_off_shows_up_to_thirty),
+        ("12: не настроен — тридцать", not_set_up_shows_up_to_thirty),
+        ("12: ошибка сервера — тридцать", a_failed_server_shows_up_to_thirty_above_its_error),
+        ("13: «ещё» Enter", enter_on_more_shows_all),
+        ("13: «ещё» щелчком", a_click_on_more_keeps_the_choice),
+        ("13: не больше тридцати", expanding_stops_at_thirty),
+        ("13: новая строка свёрнута", a_new_line_is_folded_again),
+        ("13: до ответа сервера", the_group_comes_before_the_server_and_stays),
+        ("14: карточка не повторяется", a_ticket_shown_as_a_card_is_not_repeated),
+        ("14: сервер не повторяет базу", a_ticket_shown_in_the_base_is_not_repeated_by_the_server),
+        ("15: ход первого чтения", the_first_reading_shows_progress_and_then_the_results),
+        ("15: не первое чтение", a_second_reading_does_not_say_first_time),
+        ("15: закрытый — при открытии", a_closed_layer_refreshes_at_the_next_opening),
+        ("15: другая папка", a_changed_folder_refreshes_the_open_layer),
+        ("15: выгрузка при открытом", an_export_while_open_refreshes_the_group),
+        ("15: поздний ответ", a_late_answer_for_an_older_line_is_dropped),
+        ("16: просмотр из файла", the_preview_shows_the_whole_file_and_asks_nothing),
+        ("16: прокрутка переписки", a_long_talk_scrolls),
+        ("16: файла нет", a_file_that_is_gone_is_said),
+        ("17: Enter — карточка", enter_on_a_ticket_that_is_a_card_shows_the_card),
+        ("17: Enter — окно поиска", enter_with_a_server_opens_the_search_window),
+        ("17: Enter — файл, выключен", enter_without_intraservice_opens_the_file),
+        ("17: Enter — файл, нет API", enter_with_no_api_opens_the_file),
+        ("17: файл не открылся", a_file_that_does_not_open_is_said),
+        ("17: Ctrl+O", ctrl_o_gives_the_link_from_the_file),
+        ("17: Ctrl+B", ctrl_b_adds_a_ticket_of_the_base),
+        ("17: Ctrl+E", ctrl_e_exports_a_ticket_of_the_base),
+        ("17: Ctrl+Enter", ctrl_enter_asks_about_a_ticket_of_the_base),
+        ("18: свой режим без запросов", own_mode_searches_the_base_without_a_request),
+        ("18: нигде нет", own_mode_says_nothing_found_anywhere),
+        ("18: без базы — как в 1.7.0", own_mode_without_a_base_says_the_board_has_none),
+        ("19: где указатель", the_index_lives_beside_the_data_not_in_the_base),
+        ("19: только чтение — читает", a_read_only_board_reads_the_index_and_never_writes_it),
+        ("19: только чтение — не создаёт", a_read_only_board_writes_no_index),
+    ]);
+}
