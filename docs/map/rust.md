@@ -427,8 +427,10 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   keywords, stage, lead or headings counts 1, elsewhere 0.5, a word of the question's description ×0.35; rarity by 60 tickets spread over the table (as if there were
   always 60, so the threshold doesn't depend on the base's size). Among the tickets an article cites none of the same service → ×0.7: this alone took wrong
   articles from 27 % to 4 %. Threshold: 10 points and 0.4 of the question's weight. An article that names the ticket is first, without a threshold.
-- **The section** is asked by the thread of «Похожие решённые» (`look_for_similar`: one table read for both; `Answer::Found.{shelf, stamp}`), so the pause, the generation and «one
-  reading at a time» are shared. `Pages::take` tells that the open page's text changed: the focus may leave with it → the board gets the keys.
+- **The section** is asked by the thread of «Похожие решённые» (`look_for_similar`: one table read for both; `Answer::Found.pages`, `Fresh`), so the pause, the generation and «one
+  reading at a time» are shared. No folder → nothing changes; a table that is there but unreadable (being rewritten, re-saved by Excel) → the answer is taken, the articles stay as they
+  were; an answer file that is there but unreadable → the shown one stays and is asked again. `Pages::take` tells that the open page will be drawn anew (changed, gone, moved up): the
+  focus of a text in it goes with it → the board gets the keys, if the last text one read was in a row of the base (`Reading.from-base`, not the present focus: an inactive window has none).
 - **The answer comes by git while the card is open**: every 20 s (`use_answer_watch` in checks) a thread looks at the file's time and size (`Answer::Stamped`); another one → the
   question is asked again. Not while the base is being read (`settled`): a slow disk would be asked again before it answers, for ever. Not with the panel closed.
 - **Slint 1.18.1**: a row changed in a model that is itself bound through a condition or a struct field changed in the same tick stays old on the screen (`repeater.rs`, `row_changed`: the

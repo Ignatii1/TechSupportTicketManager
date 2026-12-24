@@ -299,6 +299,13 @@ fn the_button_opens_the_file_and_says_when_it_could_not(jobs: &Jobs) {
     click(k.w(), &k.app.window, "Открыть файл", Role::Button);
     assert_eq!(opened.borrow().len(), 2);
     assert!(sees(&k.app.window, "файла в базе уже нет"));
+    put(&base(&k), ARTICLE, &article("Принтер молчит", "Очередь печати не движется."));
+    k.app.window.invoke_edit_description("ещё".into());
+    until(jobs, || !sees(&k.app.window, "файла в базе уже нет"));
+    no_longer(&k, "файла в базе уже нет", "файл вернулся, база прочитана снова");
+    assert_eq!(open_lines(&k), ["Принтер молчит"]);
+    fs::remove_file(base(&k).join(ARTICLE)).unwrap();
+    click(k.w(), &k.app.window, "Открыть файл", Role::Button);
     press(&k, ANSWER);
     no_longer(&k, "файла в базе уже нет", "у другой строки — своё");
 }
@@ -332,9 +339,17 @@ fn an_answer_that_comes_while_the_card_is_open_appears_by_itself(jobs: &Jobs) {
     until(jobs, || sees(&k.app.window, "Суть: кончилась бумага, служба ни при чём."));
     assert!(sees(&k.app.window, "Суть: кончилась бумага, служба ни при чём."), "разбор переписан — на карточке новый");
     assert_eq!(open_lines(&k), [ANSWER], "и строка по-прежнему раскрыта");
-    fs::remove_file(base(&k).join("answers/702180.md")).unwrap();
+    let gone = base(&k).join("answers/702180.md");
+    fs::remove_file(&gone).unwrap();
     shows(jobs, &k, &[], "разбор убрали");
-    rest(&k);
+    // git подменяет файл в два шага: вернулся — раскрыт, как был
+    put(&base(&k), "answers/702180.md", &answer_text("вернулся"));
+    shows(jobs, &k, &[ANSWER], "разбор вернулся");
+    assert_eq!(open_lines(&k), [ANSWER]);
+    click_in(&k, "Служба перезапущена.");
+    fs::remove_file(&gone).unwrap();
+    shows(jobs, &k, &[], "убрали, а в нём выделяли слово");
+    esc_closes(&k, "раздел ушёл вместе с фокусом");
 }
 
 fn a_closed_panel_and_a_card_without_a_number_are_not_watched(jobs: &Jobs) {
@@ -345,9 +360,18 @@ fn a_closed_panel_and_a_card_without_a_number_are_not_watched(jobs: &Jobs) {
     shows(jobs, &k, &[ANSWER], "проверка сама");
     let since = posted();
     assert!(until(jobs, || posted() > since + 1), "проверка сама: открытая карточка — смотрим");
+    // окно убрали в трей: на карточку никто не смотрит
+    use slint::ComponentHandle;
+    k.app.window.hide().unwrap();
+    wait_for_the_watch(jobs, 2 * SOON); // начатое чтение ответит
+    let since = posted();
+    wait_for_the_watch(jobs, 5 * SOON);
+    assert_eq!(posted(), since, "окна не видно — диск не трогаем");
+    k.app.window.show().unwrap();
+    assert!(until(jobs, || posted() > since + 1), "окно вернули — смотрим снова");
     k.app.window.set_panel_open(false);
     slint::platform::update_timers_and_animations();
-    wait_for_the_watch(jobs, 2 * SOON); // начатое чтение ответит
+    wait_for_the_watch(jobs, 2 * SOON);
     let since = posted();
     wait_for_the_watch(jobs, 5 * SOON);
     assert_eq!(posted(), since, "панель закрыта — диск не трогаем");

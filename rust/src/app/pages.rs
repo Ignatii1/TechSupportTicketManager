@@ -87,9 +87,7 @@ impl Pages {
             (Some(was), Some(is)) => before[was] != after[is] || before[..was].iter().any(|p| after[is..].iter().any(|a| a.file == p.file)),
             (was, _) => was.is_some(),
         };
-        if place(&after).is_none() {
-            self.close();
-        }
+        self.note.clear(); // было о прежнем файле; а `open` остаётся: git подменяет файл в два шага — вернётся раскрытым
         leaves
     }
 
@@ -120,11 +118,12 @@ impl App {
     }
 
     /// Пора посмотреть: в потоке — база бывает на сетевом диске. Пока базу читают, сравнивать не с чем: медленному диску вопросы начинались бы
-    /// заново, не успев получить ответ. Закрытой панели смотреть незачем.
+    /// заново, не успев получить ответ. Пока карточку не видно (панель закрыта, окно в трее), смотреть незачем.
     fn look_at_answer(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
         let st = state.borrow();
         let mut similar = st.similar.borrow_mut();
-        let Some((dir, id)) = similar.answer_place().filter(|_| w.get_panel_open() && similar.settled() && !similar.pages.watching) else {
+        let seen = w.window().is_visible() && w.get_panel_open();
+        let Some((dir, id)) = similar.answer_place().filter(|_| seen && similar.settled() && !similar.pages.watching) else {
             return;
         };
         similar.pages.watching = true;
