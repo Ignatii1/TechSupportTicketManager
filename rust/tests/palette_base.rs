@@ -735,6 +735,30 @@ fn a_folder_chosen_in_the_search_window_is_the_new_base(jobs: &Jobs) {
     base_is(&e, &["0 База знаний · 2", "1 #831 Картридж 831", "1 #830 Картридж 830"], "другая папка — другая база");
 }
 
+/// Ответ прежней базы пришёл, а папку уже сменили: её заявки в группе не появляются и на миг.
+fn a_late_answer_of_the_former_folder_is_dropped(jobs: &Jobs) {
+    let e = alone("pb-folder-late", jobs);
+    put_in(&e.base, &ticket(810, "Сканер", ""), &[]);
+    let other = e.dir.join("other-base");
+    put_in(&other, &ticket(830, "Сканер", ""), &[]);
+    open(&e);
+    paste(&e, "картридж");
+    settle(&e.jobs, Duration::from_millis(500), || false);
+    paste(&e, "сканер");
+    let until = Instant::now() + Duration::from_secs(5);
+    while e.jobs.lock().unwrap().is_empty() && Instant::now() < until {
+        slint::platform::update_timers_and_animations();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let late = std::mem::take(&mut *e.jobs.lock().unwrap());
+    assert!(!late.is_empty(), "проверка сама: поиск по прежней базе ответил");
+    // папку сменили — окно узнаёт об этом раньше, чем разберёт ответ
+    apply(&e, |s| s.knowledge_dir = other.display().to_string());
+    late.into_iter().for_each(|job| job());
+    assert!(!list(&e).iter().any(|l| l.contains("#810")), "заявка прежней базы: {:?}", list(&e));
+    base_is(&e, &["0 База знаний · 1", "1 #830 Сканер"], "новая база");
+}
+
 /// Папку сменили посреди чтения прежней: её не дочитывают — на медленном диске это минуты, — и её указатель не пишется.
 fn a_changed_folder_stops_the_reading_of_the_former_one(jobs: &Jobs) {
     let e = alone("pb-folder-stop", jobs);
@@ -1153,6 +1177,21 @@ fn ctrl_b_keeps_the_preview(jobs: &Jobs) {
     assert_eq!(said(&e), ADDED);
 }
 
+/// Заявка уже на доске, а названа там иначе — строка о ней стоит в группе базы: второй карточки не будет.
+fn ctrl_b_does_not_repeat_a_card(jobs: &Jobs) {
+    let cards = vec![card(810, "Waiting", "Совсем другое название", json!({}))];
+    let e = start("pb-add-twice", jobs, Setup { cards, ..Setup::default() });
+    cartridges(&e.base, [810]);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    go_to(&e, 810);
+    assert!(!e.app.window.get_palette().can_add, "кнопка погашена");
+    ctrl(&e, "b");
+    assert_eq!(said(&e), "Уже на доске");
+    assert!(e.column(0).is_empty(), "второй карточки нет");
+}
+
 /// Без сервера «На доску» нет: карточка осталась бы без ссылки и статуса, и сказать об этом было бы некому.
 fn ctrl_b_needs_the_api(jobs: &Jobs) {
     let e = plain("pb-add-noapi", jobs);
@@ -1315,6 +1354,7 @@ fn the_knowledge_base_in_the_quick_search() {
         ("15: закрытый — при открытии", a_closed_layer_refreshes_at_the_next_opening),
         ("15: другая папка", a_changed_folder_refreshes_the_open_layer),
         ("15: другая папка — из окна поиска", a_folder_chosen_in_the_search_window_is_the_new_base),
+        ("15: другая папка, поздний ответ", a_late_answer_of_the_former_folder_is_dropped),
         ("15: другая папка посреди чтения", a_changed_folder_stops_the_reading_of_the_former_one),
         ("15: папка недоступна", an_unreachable_folder_is_still_searched),
         ("15: выгрузка при открытом", an_export_while_open_refreshes_the_group),
@@ -1333,6 +1373,7 @@ fn the_knowledge_base_in_the_quick_search() {
         ("17: Ctrl+O", ctrl_o_gives_the_link_from_the_file),
         ("17: Ctrl+B", ctrl_b_adds_a_ticket_of_the_base),
         ("17: Ctrl+B, просмотр", ctrl_b_keeps_the_preview),
+        ("17: Ctrl+B, уже на доске", ctrl_b_does_not_repeat_a_card),
         ("17: Ctrl+B без API", ctrl_b_needs_the_api),
         ("17: Ctrl+E", ctrl_e_exports_a_ticket_of_the_base),
         ("17: Ctrl+Enter", ctrl_enter_asks_about_a_ticket_of_the_base),
