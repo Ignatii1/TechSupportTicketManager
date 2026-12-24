@@ -620,6 +620,7 @@ fn the_first_reading_shows_progress_and_then_the_results(jobs: &Jobs) {
         }
         slint::platform::update_timers_and_animations();
         notes.extend(rows(&e).iter().filter(|r| r.title.contains("читаю впервые")).map(line_of));
+        assert!(!list(&e).iter().any(|l| l.contains("не прочиталась")), "читается, а не сломалась: {:?}", list(&e));
         if notes.is_empty() && !ready(&e) && Instant::now() > until - Duration::from_secs(40) {
             break;
         }
@@ -973,6 +974,13 @@ fn a_file_that_is_gone_is_said(jobs: &Jobs) {
     assert!(on_screen(&e, "файла заявки в базе уже нет"), "просмотр говорит, что файла нет: {:?}", own::shown(&e.app.window));
     assert_eq!(e.app.window.get_palette().talk.row_count(), 0);
     let opened = shell_opens(&e, Ok(()));
+    press(&e, Key::Return);
+    assert_eq!(said(&e), "файла заявки в базе уже нет");
+    assert!(opened.borrow().is_empty(), "открывать нечего: {:?}", opened.borrow());
+    // а эту прочитали, и только потом её удалили
+    go_to(&e, 810);
+    e.wait("прочитана", || !e.app.window.get_palette().busy);
+    fs::remove_file(e.base.join(rel(810))).unwrap();
     press(&e, Key::Return);
     assert_eq!(said(&e), "файла заявки в базе уже нет");
     assert!(opened.borrow().is_empty(), "открывать нечего: {:?}", opened.borrow());
