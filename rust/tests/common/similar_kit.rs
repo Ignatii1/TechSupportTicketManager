@@ -59,7 +59,7 @@ pub fn tk(id: i32, title: &str) -> Tk {
         service: String::new(),
         status: "Закрыта".into(),
         day: "2026-03-15",
-        solution: format!("Решение {id}"),
+        solution: format!("Починили {id}"),
         site: "https://is.example",
         more: Vec::new(),
     }
@@ -136,7 +136,8 @@ pub fn write_base(base: &Path, tickets: &[Tk]) {
 pub fn rules_give(base: &Path, title: &str, closed: &[&str], ids: &[i32]) {
     let closed: Vec<String> = closed.iter().map(|s| s.to_string()).collect();
     let question = Question { title: title.into(), ..Question::default() };
-    let got = look(base, &question, &ClosedNames::new(&closed)).expect("проверка сама: база читается");
+    let rows = table::read(base).expect("проверка сама: база читается");
+    let got = look(base, &rows, &question, &ClosedNames::new(&closed));
     assert_eq!(got.iter().map(|s| s.id).collect::<Vec<_>>(), ids, "проверка сама: правила для «{title}»");
 }
 

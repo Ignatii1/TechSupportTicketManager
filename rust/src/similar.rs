@@ -1,7 +1,7 @@
 //! Похожие решённые заявки из базы знаний: по словам названия, описания и ответа, которым заявку закрыли. Без сервера и без ИИ.
 
 use crate::export::read;
-use crate::export::table::{self, Row};
+use crate::export::table::Row;
 use crate::rules::{ClosedNames, fold};
 use crate::words::words;
 use chrono::{DateTime, FixedOffset};
@@ -191,8 +191,7 @@ fn line(first: &Candidate, points: f64, ranked: &[(f64, &Candidate)], all: &[Can
     }
 }
 
-/// Похожие из базы в папке; None — базы там нет (нет таблицы, она чужая или испорчена).
-pub fn look(dir: &Path, question: &Question, closed: &ClosedNames) -> Option<Vec<Similar>> {
-    let rows = table::read(dir)?;
-    Some(similar(question, &rows, closed, &|file| read::text(dir, file)))
+/// Похожие по таблице базы в папке: тексты — из её файлов.
+pub fn look(dir: &Path, table: &[Row], question: &Question, closed: &ClosedNames) -> Vec<Similar> {
+    similar(question, table, closed, &|file| read::text(dir, file))
 }

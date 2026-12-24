@@ -1,10 +1,12 @@
 //! «Похожие решённые» в панели (1.6.0): что в базе знаний похоже на открытую карточку и чем это закрыли. Правила — `similar.rs`, файл заявки —
 //! `export/read.rs`; здесь — когда искать (пауза, поток, ответ не о той карточке) и что раскрыто.
 
+use super::pages::{Pages, Stamp};
 use super::panel::{is_web, shown_text};
 use super::*;
 use crate::SimilarData;
-use crate::export::read;
+use crate::export::{read, table};
+use crate::pages::{self, Shelf};
 use crate::similar::{self, Question, Similar as Solved};
 
 /// Сколько последних комментариев показать у раскрытой: чем кончилось — в них, а целиком заявка — в окне поиска.
@@ -26,9 +28,12 @@ struct Asked {
 /// Что поток принёс окну.
 pub(super) enum Answer {
     /// Похожие; None — базы в папке нет; `unread` — а может, и есть, но не прочиталась (сетевой диск отвалился, таблица переписывается).
-    Found { generation: u64, found: Option<Vec<Solved>>, unread: bool },
+    /// `shelf` — разбор и статьи (`app/pages.rs`), `stamp` — отметка файла разбора до того, как его прочли.
+    Found { generation: u64, found: Option<Vec<Solved>>, unread: bool, shelf: Shelf, stamp: Stamp },
     /// Сказанное в раскрытой; None — файла в базе уже нет.
     Read { page: u64, said: Option<Said> },
+    /// Отметка файла разбора сейчас.
+    Stamped { generation: u64, stamp: Stamp },
 }
 
 pub(super) struct Said {
@@ -51,7 +56,7 @@ pub(super) struct Similar {
     asked: Option<Asked>,
     base: u64,
     /// Номера последних вопроса и чтения: ответ на прежний не показывается.
-    generation: u64,
+    pub(super) generation: u64,
     page: u64,
     found: Option<Vec<Solved>>,
     /// Последнему вопросу ответа нет: базы не нашлось. Повторный выбор карточки спросит снова (`ask_anew`).
@@ -62,14 +67,26 @@ pub(super) struct Similar {
     pause: Timer,
     rows: Rc<VecModel<SimilarData>>,
     comments: Rc<VecModel<CommentData>>,
+    pub(super) pages: Pages,
 }
 
 impl Similar {
+    /// Папка базы и номер открытой карточки.
+    pub(super) fn answer_place(&self) -> Option<(PathBuf, Option<i32>)> {
+        self.asked.as_ref().map(|a| (a.dir.clone(), a.question.id))
+    }
+
+    /// На последний вопрос ответили: ни паузы, ни чтения.
+    pub(super) fn settled(&self) -> bool {
+        !self.reading && !self.pause.running()
+    }
+
     fn forget(&mut self) {
         self.pause.stop();
         self.asked = None;
         self.found = None;
         self.close();
+        self.pages.forget();
     }
 
     fn close(&mut self) {
@@ -161,6 +178,9 @@ impl App {
                 }
                 similar.generation += 1; // ответ на прежний вопрос уже не нужен
                 similar.unanswered = false;
+                if asked.question.id.is_some() {
+                    App::watch_answer(w, &similar.pages, st.answer_watch);
+                }
                 similar.asked = Some(asked);
                 let weak = w.as_weak();
                 similar.pause.start(TimerMode::SingleShot, PANEL_PAUSE, move || {
@@ -178,6 +198,7 @@ impl App {
         w.set_similar_note(opened.map_or("", |o| o.note.as_str()).into());
         w.set_similar_answer(opened.map_or("", |o| o.answer.as_str()).into());
         put(&similar.comments, opened.map_or(Vec::new(), |o| o.comments.clone()));
+        similar.pages.show(w);
     }
 
     /// Файлы базы сменились (заход, выгрузка, другая папка): открытой карточке ищется снова.
@@ -210,10 +231,15 @@ impl App {
         let (generation, weak, inbox) = (similar.generation, w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
             // паника потока оставила бы раздел «читающим» навсегда
-            let look = || similar::look(&asked.dir, &asked.question, &asked.closed);
-            let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(look)).unwrap_or(None);
-            let unread = found.is_none() && (!asked.dir.is_dir() || asked.dir.join(crate::export::table::TABLE_FILE).exists());
-            post(&inbox, &weak, Message::Similar(Answer::Found { generation, found, unread }));
+            let look = || {
+                let stamp = pages::stamp(&asked.dir, asked.question.id);
+                let rows = table::read(&asked.dir);
+                let shelf = pages::look(&asked.dir, &asked.question, rows.as_deref().unwrap_or_default());
+                (rows.map(|rows| similar::look(&asked.dir, &rows, &asked.question, &asked.closed)), shelf, stamp)
+            };
+            let (found, shelf, stamp) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(look)).unwrap_or_default();
+            let unread = found.is_none() && (!asked.dir.is_dir() || asked.dir.join(table::TABLE_FILE).exists());
+            post(&inbox, &weak, Message::Similar(Answer::Found { generation, found, unread, shelf, stamp }));
         });
     }
 
@@ -234,12 +260,15 @@ impl App {
 
     /// Ответ потока; о прежнем вопросе — не нужен.
     pub(super) fn similar_answered(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, answer: Answer) {
+        if let Answer::Stamped { generation, stamp } = answer {
+            return App::answer_stamped(state, generation, stamp);
+        }
         let mut late = false;
         {
             let st = state.borrow();
             let similar = &mut *st.similar.borrow_mut();
             match answer {
-                Answer::Found { generation, found, unread } => {
+                Answer::Found { generation, found, unread, shelf, stamp } => {
                     similar.reading = false;
                     late = generation != similar.generation;
                     if !late {
@@ -248,17 +277,19 @@ impl App {
                     // не прочиталась — показанное остаётся: ту же карточку и папку уже спрашивали
                     if !late && !unread {
                         similar.found = found;
+                        let mut leaves = similar.pages.take(shelf, stamp);
                         match similar.opened.as_ref().map(|o| similar.solved(o.id).is_some()) {
                             Some(true) => similar.read_opened(w, inbox), // заявку могли выгрузить снова; прочитанное видно, пока читается
                             Some(false) => {
                                 similar.close();
-                                // поле, где выделяли текст, исчезнет вместе со строкой — клавиши должна слышать доска
-                                if w.get_similar_focused() {
-                                    w.set_similar_focused(false);
-                                    w.invoke_focus_board();
-                                }
+                                leaves = true;
                             }
                             None => {}
+                        }
+                        // поле, где выделяли текст, исчезнет вместе со строкой — клавиши должна слышать доска
+                        if leaves && w.get_similar_focused() {
+                            w.set_similar_focused(false);
+                            w.invoke_focus_board();
                         }
                     }
                 }
@@ -275,7 +306,7 @@ impl App {
                         o.comments = said.comments.into_iter().map(comment).collect();
                     }
                 }
-                Answer::Read { .. } => {}
+                Answer::Read { .. } | Answer::Stamped { .. } => {}
             }
             // пока читали, спросили о другом, и пауза могла уже пройти впустую — ждёт своей или читается сейчас
             late = late && !similar.pause.running();

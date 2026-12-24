@@ -24,6 +24,7 @@ mod centre;
 mod conversations;
 mod dialog;
 mod finder;
+mod pages;
 mod palette;
 mod panel;
 mod refresh;
@@ -296,6 +297,8 @@ struct State {
     sync_message: (String, String),
     /// Пауза перед тихим чтением открытой карточки; None — `PANEL_PAUSE`.
     panel_pause: Option<Duration>,
+    /// Как часто смотреть, не приехал ли разбор открытой карточки; None — `ANSWER_WATCH`.
+    answer_watch: Option<Duration>,
     /// Чьи заметки и переписка сейчас в панели: у другой карточки строки — новые элементы, без чужого выделения.
     panel_of: RefCell<String>,
     /// Что спрошено в окне поверх доски.
@@ -630,6 +633,7 @@ impl App {
             syncing: HashSet::new(),
             sync_message: Default::default(),
             panel_pause: None,
+            answer_watch: None,
             panel_of: Default::default(),
             similar: Default::default(),
             asking: Ask::Nothing,
@@ -684,6 +688,7 @@ impl App {
         app.wire_settings();
         app.wire_centre();
         app.wire_similar();
+        app.wire_pages();
         Ok(app)
     }
 
@@ -841,6 +846,11 @@ impl App {
     /// Пауза перед тихим чтением открытой карточки (`PANEL_PAUSE`; проверки окна — свой срок).
     pub fn use_panel_pause(&self, pause: Duration) {
         self.state.borrow_mut().panel_pause = Some(pause);
+    }
+
+    /// Как часто смотреть, не приехал ли разбор открытой карточки (`ANSWER_WATCH`; проверки окна — свой срок).
+    pub fn use_answer_watch(&self, every: Duration) {
+        self.state.borrow_mut().answer_watch = Some(every);
     }
 
     /// Окно выбора папки выгрузки («Выбрать…»): проверки окна подставляют своё; боевое — `finder::pick_folder`. Получает папку,

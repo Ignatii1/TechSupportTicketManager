@@ -345,7 +345,7 @@ fn a_base_that_went_away_does_not_take_the_section_with_it(jobs: &Jobs) {
 fn closing_a_row_with_the_focus_inside_gives_the_keys_back_to_the_board(jobs: &Jobs) {
     for (what, async_) in [("свернули щелчком", false), ("строка ушла сама", true)] {
         let k = opened(if async_ { "focus-gone" } else { "focus" }, jobs, tk(11, "alpha bravo"));
-        let answer = inputs(&k.app.window).into_iter().find(|(v, _)| v == "Решение 11").expect("ответ раскрытой").1;
+        let answer = inputs(&k.app.window).into_iter().find(|(v, _)| v == "Починили 11").expect("ответ раскрытой").1;
         click_at(k.w(), answer.x + 10.0, answer.centre().1);
         if async_ {
             k.app.window.invoke_edit_title("charlie".into());
@@ -567,8 +567,8 @@ fn a_long_solution_of_many_lines_is_one_line_in_the_row(jobs: &Jobs) {
     // таблицу пишут и правят люди: перевод строки в ячейке — законный CSV
     let table = base(&k).join("tickets.csv");
     let text = fs::read_to_string(&table).unwrap();
-    assert!(text.contains("Решение 11"), "проверка сама: ответ в таблице");
-    fs::write(&table, text.replace("Решение 11", "\"Первая строка\nВторая строка\"")).unwrap();
+    assert!(text.contains("Починили 11"), "проверка сама: ответ в таблице");
+    fs::write(&table, text.replace("Починили 11", "\"Первая строка\nВторая строка\"")).unwrap();
     k.select(&id(1));
     shows(jobs, &k, &["#11 alpha bravo"], "строка");
     let inside = inside_row(&k.app.window, "#11 alpha bravo");
@@ -618,11 +618,11 @@ fn a_click_opens_a_row_and_again_closes_it_one_at_a_time(jobs: &Jobs) {
     assert_eq!(open_rows(&k.app.window), [one]);
     sees_after(jobs, &k, "Чем закрыли", "раскрытая");
     sees_after(jobs, &k, "Последние комментарии", "раскрытая");
-    assert!(inputs(&k.app.window).iter().any(|(v, _)| v == "Решение 11"), "ответ — целиком и выделяется мышью");
+    assert!(inputs(&k.app.window).iter().any(|(v, _)| v == "Починили 11"), "ответ — целиком и выделяется мышью");
     press_row(&k, two);
     assert_eq!(open_rows(&k.app.window), [two], "раскрыта одна");
-    sees_after(jobs, &k, "Решение 22", "раскрытая вторая");
-    assert!(!inputs(&k.app.window).iter().any(|(v, _)| v == "Решение 11"), "первая закрылась");
+    sees_after(jobs, &k, "Починили 22", "раскрытая вторая");
+    assert!(!inputs(&k.app.window).iter().any(|(v, _)| v == "Починили 11"), "первая закрылась");
     press_row(&k, two);
     assert_eq!(open_rows(&k.app.window), Vec::<String>::new(), "щелчок по раскрытой — закрывает");
     assert!(!sees(&k.app.window, "Чем закрыли"));
@@ -725,7 +725,7 @@ fn the_last_three_comments_are_shown_oldest_first(jobs: &Jobs) {
         assert!(left(when) < left("Мастер"), "когда — слева, кто — за ним");
     }
     // ответ, которым закрыли, — только в «Чем закрыли», вторым разом не повторяется
-    let solutions = shown_texts(&k.app.window).into_iter().filter(|(t, r)| t.contains("Решение 11") && r.y > y("Последние комментарии"));
+    let solutions = shown_texts(&k.app.window).into_iter().filter(|(t, r)| t.contains("Починили 11") && r.y > y("Последние комментарии"));
     assert_eq!(solutions.count(), 0, "решения среди комментариев нет");
     assert!(!sees(&k.app.window, "других комментариев нет"));
     assert!(!sees(&k.app.window, "читаю…"), "прочитано — пометки «читаю…» нет");
@@ -800,7 +800,7 @@ fn a_row_whose_file_is_gone_stays_and_says_so(jobs: &Jobs) {
     sees_after(jobs, &k, "файла заявки в базе уже нет", "файл удалили");
     assert_eq!(rows(&k.app.window), [label], "строка остаётся");
     assert_eq!(open_rows(&k.app.window), [label]);
-    assert!(inputs(&k.app.window).iter().any(|(v, _)| v == "Решение 11"), "ответ из таблицы виден и без файла");
+    assert!(inputs(&k.app.window).iter().any(|(v, _)| v == "Починили 11"), "ответ из таблицы виден и без файла");
 }
 
 #[cfg(target_os = "linux")]

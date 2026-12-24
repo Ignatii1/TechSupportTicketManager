@@ -72,6 +72,19 @@ export struct SimilarData {
     web: bool,
 }
 
+// Страница базы, написанная агентом: разбор заявки или статья; `file` — путь от корня базы, `beginning` — начало текста.
+export struct PageData {
+    file: string,
+    title: string,
+    beginning: string,
+}
+
+// Раздел раскрытой страницы: заголовок (у вступления — пусто) и текст.
+export struct SectionData {
+    head: string,
+    text: string,
+}
+
 export struct ColumnData {
     title: string,
     count: int,
@@ -1069,6 +1082,100 @@ component CommentRow inherits Rectangle {
     }
 }
 
+// строка панели, что раскрывается щелчком, пробелом и Enter: стрелка, название, начало текста (пока закрыта) и что дадут под ним
+component FoldHead inherits Rectangle {
+    in property <string> label;
+    in property <string> title;
+    in property <string> beginning;
+    // сколько строк начала текста показать
+    in property <int> lines: 1;
+    in property <bool> open;
+    // ширина текста — числом от окна прокрутки: по ширине из раскладки высота переносимых строк в прокрутку не попадала, и до низа панели
+    // было не доехать (docs/map/rust.md → 1.6.0; tests/similar_layout.rs)
+    in property <length> text-width;
+    out property <bool> focused: keys.has-focus;
+    out property <bool> hovered: touch.has-hover;
+    callback toggle();
+    // щёлкнули по строке: фокус из раскрытого (там выделяют текст) — доске, иначе он пропал бы вместе с полем, а с ним и клавиши
+    callback leave-field();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => {
+        root.toggle();
+    }
+    HorizontalLayout {
+        padding: 6px;
+        padding-right: 8px;
+        spacing: 6px;
+        VerticalLayout {
+            padding-top: 3px;
+            alignment: start;
+            Image {
+                source: root.open ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron.svg");
+                colorize: Theme.text-tertiary;
+                width: 12px;
+                height: 12px;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                width: root.text-width;
+                font-size: 14px;
+                color: Theme.text-primary;
+                wrap: root.open ? word-wrap : no-wrap;
+                overflow: elide;
+            }
+
+            // закрытая строка — начало текста: о чём он, видно не раскрывая
+            if !root.open && root.lines == 1: Text {
+                text: root.beginning;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                overflow: elide;
+                min-width: 0px;
+            }
+            if !root.open && root.lines > 1: Text {
+                text: root.beginning;
+                width: root.text-width;
+                height: min(self.preferred-height, root.lines * 16px);
+                font-size: 12px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+
+            @children
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.leave-field();
+            root.toggle();
+        }
+    }
+
+    keys := FocusScope {
+        x: 0;
+        width: 0px;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                root.toggle();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
 // похожая решённая: тема, номер, когда закрыта и чем; щелчок раскрывает — ответ целиком, последние комментарии, где посмотреть
 component SimilarRow inherits Rectangle {
     in property <SimilarData> data;
@@ -1077,107 +1184,49 @@ component SimilarRow inherits Rectangle {
     // ответ целиком, когда файл прочитан: в строке он обрезан
     in property <string> answer;
     in property <[CommentData]> comments;
-    // ширина текста — числом от окна прокрутки: по ширине из раскладки высота переносимых строк в прокрутку не попадала, и до низа панели
-    // было не доехать (docs/map/rust.md → 1.6.0; tests/similar_layout.rs)
     in property <length> text-width;
     callback toggle();
     callback find();
     callback web();
-    // щёлкнули по строке: фокус из раскрытого (там выделяют текст) — доске, иначе он пропал бы вместе с полем, а с ним и клавиши
     callback leave-field();
     callback text-focused(bool);
     border-radius: 4px;
-    border-width: keys.has-focus ? 2px : root.open ? 1px : 0px;
-    border-color: keys.has-focus ? Theme.text-primary : Theme.card-stroke;
-    background: root.open || touch.has-hover ? Theme.subtle-fill : transparent;
+    border-width: head.focused ? 2px : root.open ? 1px : 0px;
+    border-color: head.focused ? Theme.text-primary : Theme.card-stroke;
+    background: root.open || head.hovered ? Theme.subtle-fill : transparent;
     VerticalLayout {
         alignment: start;
-        head := Rectangle {
-            accessible-role: button;
-            accessible-label: root.data.number + " " + root.data.title;
-            accessible-expandable: true;
-            accessible-expanded: root.open;
-            accessible-action-default => {
+        head := FoldHead {
+            label: root.data.number + " " + root.data.title;
+            title: root.data.title;
+            beginning: root.data.solution == "" ? "ответа в заявке нет" : root.data.solution;
+            open: root.open;
+            text-width: root.text-width;
+            toggle => {
                 root.toggle();
             }
+            leave-field => {
+                root.leave-field();
+            }
             HorizontalLayout {
-                padding: 6px;
-                padding-right: 8px;
-                spacing: 6px;
-                VerticalLayout {
-                    padding-top: 3px;
-                    alignment: start;
-                    Image {
-                        source: root.open ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron.svg");
-                        colorize: Theme.text-tertiary;
-                        width: 12px;
-                        height: 12px;
-                        accessible-role: none;
-                    }
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: root.data.number;
+                    font-family: "Consolas";
+                    font-size: 12px;
+                    color: Theme.accent;
                 }
 
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text {
-                        text: root.data.title;
-                        width: root.text-width;
-                        font-size: 14px;
-                        color: Theme.text-primary;
-                        wrap: root.open ? word-wrap : no-wrap;
-                        overflow: elide;
-                    }
-
-                    // закрытая строка — начало ответа: чем кончилось, видно не раскрывая
-                    if !root.open: Text {
-                        text: root.data.solution == "" ? "ответа в заявке нет" : root.data.solution;
-                        font-size: 12px;
-                        color: Theme.text-secondary;
-                        overflow: elide;
-                        min-width: 0px;
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        Text {
-                            text: root.data.number;
-                            font-family: "Consolas";
-                            font-size: 12px;
-                            color: Theme.accent;
-                        }
-
-                        if root.data.closed != "": Text {
-                            text: root.data.closed;
-                            font-size: 12px;
-                            color: Theme.text-tertiary;
-                        }
-                        if root.data.repeats != "": Text {
-                            text: "· " + root.data.repeats;
-                            font-size: 12px;
-                            color: Theme.text-tertiary;
-                        }
-                    }
+                if root.data.closed != "": Text {
+                    text: root.data.closed;
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
                 }
-            }
-
-            touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.leave-field();
-                    root.toggle();
-                }
-            }
-
-            keys := FocusScope {
-                x: 0;
-                width: 0px;
-                key-pressed(event) => {
-                    if event.text == Key.Space || event.text == Key.Return {
-                        root.toggle();
-                        return accept;
-                    }
-                    reject
+                if root.data.repeats != "": Text {
+                    text: "· " + root.data.repeats;
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
                 }
             }
         }
@@ -1237,6 +1286,83 @@ component SimilarRow inherits Rectangle {
     }
 }
 
+// страница базы — разбор заявки или статья: название и начало текста; щелчок раскрывает текст целиком
+component PageRow inherits Rectangle {
+    in property <PageData> data;
+    in property <int> lines;
+    in property <bool> open;
+    in property <[SectionData]> sections;
+    // файл не открылся
+    in property <string> note;
+    in property <length> text-width;
+    callback toggle();
+    callback open-file();
+    callback leave-field();
+    callback text-focused(bool);
+    border-radius: 4px;
+    border-width: head.focused ? 2px : root.open ? 1px : 0px;
+    border-color: head.focused ? Theme.text-primary : Theme.card-stroke;
+    background: root.open || head.hovered ? Theme.subtle-fill : transparent;
+    VerticalLayout {
+        alignment: start;
+        head := FoldHead {
+            label: root.data.title;
+            title: root.data.title;
+            beginning: root.data.beginning;
+            lines: root.lines;
+            open: root.open;
+            text-width: root.text-width;
+            toggle => {
+                root.toggle();
+            }
+            leave-field => {
+                root.leave-field();
+            }
+        }
+
+        if root.open: VerticalLayout {
+            padding-left: 24px;
+            padding-right: 8px;
+            padding-bottom: 8px;
+            spacing: 6px;
+            for s in root.sections: VerticalLayout {
+                spacing: 2px;
+                if s.head != "": Text {
+                    text: s.head;
+                    width: root.text-width;
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                    wrap: word-wrap;
+                }
+                if s.text != "": Selectable {
+                    width: root.text-width;
+                    changed has-focus => { root.text-focused(self.has-focus); }
+                    text: s.text;
+                }
+            }
+
+            if root.note != "": Text {
+                text: root.note;
+                width: root.text-width;
+                font-size: 12px;
+                color: Theme.text-tertiary;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                SmallButton {
+                    text: "Открыть файл";
+                    clicked => {
+                        root.open-file();
+                    }
+                }
+            }
+        }
+    }
+}
+
 component Panel inherits Rectangle {
     // есть ли с кем переписываться
     property <bool> talks: root.panel.has-number && !Mode.alone;
@@ -1264,6 +1390,14 @@ component Panel inherits Rectangle {
     callback ask-base();
     in property <bool> exporting-to-base;
     in property <bool> asking-base;
+    // что написал в базе агент: разбор заявки (`page-answer` — он первой строкой) и статьи; какая раскрыта (файл) и что под ней
+    in property <[PageData]> pages;
+    in property <bool> page-answer;
+    in property <string> page-open;
+    in property <string> page-note;
+    in property <[SectionData]> page-sections;
+    callback page-toggle(string);
+    callback page-file(string);
     // похожие решённые из базы знаний: строки, «похожих нет», какая раскрыта и что под ней
     in property <[SimilarData]> similar;
     in property <string> similar-message;
@@ -1585,6 +1719,39 @@ component Panel inherits Rectangle {
                     }
                 }
 
+                // что написал в базе агент: нечего показать — раздела нет
+                if root.pages.length > 0: VerticalLayout {
+                    spacing: 4px;
+                    SectionHead {
+                        text: "Из базы знаний";
+                        count: root.pages.length;
+                    }
+
+                    for p[i] in root.pages: PageRow {
+                        property <bool> mine: root.page-open == p.file;
+                        data: p;
+                        // разбор — о самой заявке: начало виднее
+                        lines: i == 0 && root.page-answer ? 4 : 2;
+                        text-width: scroll.visible-width - 2 * 16px - 32px;
+                        open: self.mine;
+                        note: self.mine ? root.page-note : "";
+                        // без условия: строка сменилась — и список за условием Slint перечитал бы не весь (docs/map/rust.md → 1.9.0)
+                        sections: root.page-sections;
+                        toggle => {
+                            root.page-toggle(p.file);
+                        }
+                        open-file => {
+                            root.page-file(p.file);
+                        }
+                        leave-field => {
+                            root.leave-field();
+                        }
+                        text-focused(is) => {
+                            root.similar-focused = is;
+                        }
+                    }
+                }
+
                 // похожие решённые: базы нет — раздела нет; база есть, похожих нет — строкой
                 if root.similar-message != "": Text {
                     text: root.similar-message;
@@ -1606,7 +1773,8 @@ component Panel inherits Rectangle {
                         open: self.mine;
                         note: self.mine ? root.similar-note : "";
                         answer: self.mine ? root.similar-answer : "";
-                        comments: self.mine ? root.similar-comments : [];
+                        // без условия — как у `PageRow` выше
+                        comments: root.similar-comments;
                         toggle => {
                             root.similar-toggle(s.id);
                         }
@@ -1910,12 +2078,22 @@ export component MainWindow inherits Window {
     in property <bool> show-all-events;
     in property <string> comments-message;
     in property <bool> comments-truncated;
+    in property <[PageData]> pages;
+    in property <bool> page-answer;
+    in property <string> page-open;
+    in property <string> page-note;
+    in property <[SectionData]> page-sections;
+    callback page-toggle(string);
+    callback page-file(string);
+    // пора посмотреть, не приехал ли разбор
+    callback page-watch();
     in property <[SimilarData]> similar;
     in property <string> similar-message;
     in property <int> similar-open;
     in property <string> similar-note;
     in property <string> similar-answer;
     in property <[CommentData]> similar-comments;
+    // фокус — в тексте раскрытой строки, похожей заявки или страницы
     in-out property <bool> similar-focused;
     // последним фокус брал текст для чтения (`Reading`)
     out property <bool> reading-text: Reading.last;
@@ -2472,6 +2650,17 @@ export component MainWindow inherits Window {
                             root.ask-base();
                         }
                         exporting-to-base: root.exporting-to-base;
+                        pages: root.pages;
+                        page-answer: root.page-answer;
+                        page-open: root.page-open;
+                        page-note: root.page-note;
+                        page-sections: root.page-sections;
+                        page-toggle(file) => {
+                            root.page-toggle(file);
+                        }
+                        page-file(file) => {
+                            root.page-file(file);
+                        }
                         similar: root.similar;
                         similar-message: root.similar-message;
                         similar-open: root.similar-open;

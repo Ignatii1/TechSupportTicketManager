@@ -301,7 +301,8 @@ fn similar_solved_show_the_solution() {
     base.write_table();
     let ask = |title: &str| Question { title: title.into(), ..Question::default() };
     let closed = ClosedNames::new(&["Закрыта".to_string()]);
-    let first = |title: &str| look(&base.0, &ask(title), &closed).unwrap().remove(0).solution;
+    let rows = table::read(&base.0).unwrap();
+    let first = |title: &str| look(&base.0, &rows, &ask(title), &closed).remove(0).solution;
     assert_eq!(first("Не печатает принтер"), REAL);
     assert_eq!(first("Не печатает плоттер"), "Готово", "по существу не сказано ничего — чем закрыли");
 }

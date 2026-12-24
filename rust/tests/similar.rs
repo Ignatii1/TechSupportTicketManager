@@ -622,12 +622,12 @@ fn look_reads_the_table_and_the_files_of_a_real_export() {
     let months = months_on_disk(&dir.0.join(TICKETS_FOLDER)).unwrap();
     assert_eq!(table::write(&dir.0, &[], &months, &|| false, &|_| {}).unwrap(), "");
     // свежее вторая, но описание первой совпало с описанием вопроса
-    let got = look(&dir.0, &described("alpha", "bravo"), &closed_names()).expect("база в папке есть");
+    let rows = table::read(&dir.0).expect("база в папке есть");
+    let got = look(&dir.0, &rows, &described("alpha", "bravo"), &closed_names());
     assert_eq!(ids(&got), [1, 2]);
     assert_eq!(got[0].file, "tickets/2026-10/1 — t.md");
     assert_eq!(got[0].closed, "01.10.2026");
-    let empty = Tmp::new();
-    assert_eq!(look(&empty.0, &ask("alpha"), &closed_names()), None, "нет таблицы — нет базы");
+    assert_eq!(table::read(&Tmp::new().0), None, "нет таблицы — нет базы");
 }
 
 // ---------- образец ----------
