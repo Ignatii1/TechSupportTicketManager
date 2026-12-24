@@ -480,6 +480,16 @@ fn open_md_says_whose_turn_it_is_from_the_file_just_written_without_another_requ
 }
 
 #[test]
+fn a_ticket_closed_by_the_names_of_the_settings_does_not_wait_for_us() {
+    let mut env = Env::new("closed-names", vec![T::new(1)]);
+    env.settings.closed_status_names = vec!["в работе".into()];
+    let mut ax = env.export();
+    env.tail(&mut ax, &env.work(&[card(1, Status::Inbox)], &[1]));
+    let md = env.open_md().unwrap();
+    assert!(!md.contains("Ход за нами —") && about(&env, 1).contains("\n  - открыто ещё никто не писал"), "{md}");
+}
+
+#[test]
 fn open_md_links_the_answer_as_soon_as_it_is_there_and_says_when_it_is_older_than_the_last_word() {
     let env = Env::new("answer", vec![T::new(1)]);
     env.fake.edit(1, |t| t.talk = vec![(t0(), "Петрова А.", "Не печатает")]);

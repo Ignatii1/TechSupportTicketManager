@@ -191,6 +191,9 @@ fn when_nobody_has_written_it_matters_who_filed_the_ticket() {
     assert_eq!(filed(ASKER, MASTER, ME), Word::Nobody(Role::Requester, since));
     assert_eq!(filed(MASTER, MASTER, ME), Word::Nobody(Role::Executor, since), "завёл на себя");
     assert_eq!(filed(ME, MASTER, ME), Word::Nobody(Role::Me, since), "жду я сам");
+    // сервер не прислал, кто подал, а своего имени программа не знает: пустое с пустым — не «я»
+    let unsigned = file(MASTER, &[]).replace(&format!("creator: \"{ASKER}\"\n"), "");
+    assert_eq!(last_word(&unsigned, ""), Word::Nobody(Role::Requester, since));
 }
 
 /// Заявка живая: не закрыта, и исполнитель — я (или никто).
