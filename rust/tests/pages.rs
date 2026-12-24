@@ -88,6 +88,8 @@ fn emphasis_links_and_pictures_become_words() {
         ("до ![[Pasted image 1.png]] после ![схема](a.png)", "до (картинка) после (картинка)"),
         ("5*3*2 = 30, a * b * c, file_name_x, 2*", "5*3*2 = 30, a * b * c, file_name_x, 2*"),
         ("массив [1] и (да) — [нет] (мимо)! Всё!", "массив [1] и (да) — [нет] (мимо)! Всё!"),
+        ("сноска * в тексте* и дальше", "сноска * в тексте* и дальше"),
+        ("маска (*а*б)", "маска (*а*б)"),
         (r"\*не выделено\*, C:\Temp, \\srv\share", r"*не выделено*, C:\Temp, \\srv\share"),
         ("**[[Печать|о *печати*]]**", "о печати"),
         ("строка<br>ниже", "строка\nниже"),
@@ -276,6 +278,9 @@ fn rarity_is_measured_over_the_whole_table_by_sixty_files() {
     // 0,69 + 4,80 + 4,80 = 10,3
     assert_eq!(names(&fitting(&ask("alpha bravo charlie"), &all, &table, &count)), ["a"]);
     assert_eq!(read.borrow().len(), 60);
+    // два слова часты во второй половине: 4,80 + 0,69 + 0,69; по одним первым шестидесяти они были бы редкими
+    table.iter_mut().skip(300).for_each(|r| r.title = "charlie bravo".into());
+    assert!(fitting(&ask("alpha bravo charlie"), &all, &table, &no_files).is_empty());
     table.iter_mut().skip(1).for_each(|r| r.title = "charlie bravo".into());
     assert!(fitting(&ask("alpha bravo charlie delta"), &all, &table, &no_files).is_empty(), "0,1 + 0,1 + 4,80 + 4,80 = 9,7");
 }
