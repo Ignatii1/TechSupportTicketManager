@@ -284,7 +284,8 @@ fn the_import_across_off_and_on_says_nothing(jobs: &Jobs) {
 fn auto_sync_across_off_and_on_says_nothing(jobs: &Jobs) {
     let many = (901..925).map(|n| card(n, "InProgress")).collect();
     let e = boot("own-flip-sync", jobs, Setup { cards: many, ..Setup::default() });
-    off_and_on(&e, "/api/task/", 4, || assert!(e.app.auto_sync_now()), || !e.app.auto_sync_running());
+    // с первого запроса: дальше у закрытого клиента не вышло бы ничего — «не удалось обновить» в заголовке
+    off_and_on(&e, "/api/user?", 1, || assert!(e.app.auto_sync_now()), || !e.app.auto_sync_running());
     kit::pass_over(&e);
 }
 
@@ -304,6 +305,11 @@ fn the_capture_window_follows_the_switch(jobs: &Jobs) {
     turn(&e, false);
     let (number, hint) = typed("702180");
     assert!(number.is_empty() && hint.contains("задача"), "выключили — число это текст: «{number}», «{hint}»");
+    // окно на экране, и в нём уже набрано: понято по-новому сразу, не дожидаясь следующей буквы
+    turn(&e, true);
+    assert_eq!(c.get_number_text().as_str(), "#702180", "набранное раньше снова номер");
+    turn(&e, false);
+    assert_eq!((c.get_number_text().as_str(), c.get_hint().contains("задача")), ("", true), "и снова текст");
     input_asking(c, "Введите название задачи");
     turn(&e, true);
     let (number, hint) = typed("702180");
@@ -537,6 +543,48 @@ fn quotes_and_colons_are_just_words(jobs: &Jobs) {
     }
 }
 
+/// Действий нет — и клавиш у них нет: ни слова в ответ, строка та же.
+fn the_keys_of_the_missing_actions_do_nothing(jobs: &Jobs) {
+    let mut c = web_card();
+    c["Notes"] = json!([{"Id": "00000000-0000-4000-8000-0000000000aa", "Text": "Заменил валик", "CreatedAt": "2026-10-01T09:00:00+03:00"}]);
+    let e = own("own-dead-keys", jobs, vec![c], json!({}));
+    pal::open(&e);
+    some_of(&e.app.window, "Все карточки доски", "пустая строка");
+    input_asking(&e.app.window, "Слова из названия, описания или заметок");
+    pal::paste(&e, "принтер ти");
+    pal::paste(&e, "принтер");
+    e.wait("карточка нашлась", || pal::selected(&e) >= 0);
+    some_of(&e.app.window, "Заменил валик", "последняя заметка в просмотре — и у карточки с номером");
+    pal::ctrl(&e, "b");
+    pal::ctrl(&e, "e");
+    pal::ctrl(&e, slint::platform::Key::Return);
+    pal::press(&e, slint::platform::Key::Tab);
+    assert_eq!(e.app.window.get_palette().said.as_str(), "", "в ответ ни слова");
+    assert_eq!(pal::line(&e), "принтер", "Tab условий не дописывает");
+    assert!(e.clip.borrow().is_empty() && pal::is_open(&e));
+}
+
+fn nothing_opens_the_search_window(jobs: &Jobs) {
+    let e = own("own-no-search", jobs, cards(), json!({}));
+    e.app.window.invoke_open_search();
+    e.app.window.invoke_server_search("принтер".into());
+    assert!(!e.app.finder.window().is_visible(), "окно поиска не открывается ни из трея, ни по Enter в поиске доски");
+}
+
+/// Карточка с номером, о которой ничего не знали: пустых строк «Интрасервис» и «Исполнители» нет; вложения — только именами.
+fn a_bare_numbered_card_has_no_empty_rows(jobs: &Jobs) {
+    let e = own("own-bare", jobs, vec![files_card(901)], json!({}));
+    let w = &e.app.window;
+    some_of(w, "Новая задача:", "первая колонка пуста");
+    show(&e, 901);
+    none_of(w, "Интрасервис", "панель");
+    none_of(w, "Исполнители", "панель");
+    some_of(w, "снимок.png", "имя вложения");
+    for gone in ["Открыть: снимок.png", "Сохранить: снимок.png"] {
+        assert!(named(w, gone).is_empty(), "файл лежит в Интрасервисе — «{gone}» нет");
+    }
+}
+
 fn the_actions_of_a_card_with_a_link(jobs: &Jobs) {
     let e = own("own-acts", jobs, vec![web_card()], json!({}));
     pal::open(&e);
@@ -739,6 +787,40 @@ fn the_tick_in_settings_saves(jobs: &Jobs) {
     assert!(e.app.has_client());
 }
 
+/// Учётная запись та же — и запомненные поиски с номерами сервиса и типа целы; а само окно поиска закрывается: искать не у кого.
+fn the_search_window_closes_and_its_searches_stay(jobs: &Jobs) {
+    let filter = json!({"Words": "чек", "ServiceId": 900, "TypeId": 3});
+    let settings = json!({"LastSearch": filter, "SearchPresets": [{"Name": "Чеки", "Filter": filter}]});
+    let e = boot("own-searches", jobs, Setup { cards: cards(), settings, ..Setup::default() });
+    e.app.window.invoke_open_search();
+    assert!(e.app.finder.window().is_visible(), "проверка сама: окно поиска открыто");
+    for step in 0..2 {
+        settings_form(&e);
+        toggle_switch(&e);
+        e.app.settings.invoke_save();
+        assert_eq!(e.app.settings.get_save_error().as_str(), "");
+        assert!(!e.app.finder.window().is_visible(), "окна поиска на экране нет");
+        let saved = e.settings();
+        for f in [&saved["LastSearch"], &saved["SearchPresets"][0]["Filter"]] {
+            assert_eq!((&f["ServiceId"], &f["TypeId"]), (&json!(900), &json!(3)), "шаг {step}: номера в условиях целы: {f}");
+        }
+    }
+}
+
+/// «Проверить подключение» — по галочке в окне, а не по сохранённой: включают — проверяют до сохранения; снята — кнопка серая.
+fn the_connection_check_follows_the_tick(jobs: &Jobs) {
+    let e = own("own-check", jobs, cards(), json!({}));
+    settings_form(&e);
+    let s = &e.app.settings;
+    let button = || one(s, "Проверить подключение", Role::Button).accessible_enabled();
+    assert_eq!(button(), Some(false), "Интрасервис выключен — проверять нечего");
+    assert!(toggle_switch(&e), "отметили");
+    assert_eq!(button(), Some(true));
+    s.invoke_check_connection();
+    e.wait("ответ проверки", || !s.get_checking());
+    assert!(!s.get_check_result().contains("выключен") && !s.get_check_result().is_empty(), "ответил сервер: {}", s.get_check_result());
+}
+
 fn the_tick_in_settings_can_be_cancelled(jobs: &Jobs) {
     let e = boot("own-tick-cancel", jobs, Setup { cards: cards(), ..Setup::default() });
     apply(&e, |_| {});
@@ -810,6 +892,11 @@ fn own_board() {
         ("8: отправка в GitHub", the_push_button_still_works),
         ("9–10: включили обратно", on_again_everything_is_back_and_the_account_is_kept),
         ("11: галочка — сохранить", the_tick_in_settings_saves),
+        ("11: проверка подключения", the_connection_check_follows_the_tick),
+        ("5: Ctrl+K — клавиши без действий", the_keys_of_the_missing_actions_do_nothing),
+        ("5: окно поиска не открыть", nothing_opens_the_search_window),
+        ("5: панель без пустых строк", a_bare_numbered_card_has_no_empty_rows),
+        ("11: окно поиска и запомненные поиски", the_search_window_closes_and_its_searches_stay),
         ("11: галочка — отменить", the_tick_in_settings_can_be_cancelled),
     ]);
 }

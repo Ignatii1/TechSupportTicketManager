@@ -130,7 +130,8 @@ fn the_quick_search_rows_do_not_overlap(_: &Jobs) {
         let rows = find(&k.app.window, "Сеть", Role::ListItem);
         let row = rect(rows.iter().find(|r| rect(r).h < 60.0).expect("строка Ctrl+K"));
         let shown: Vec<_> = texts(&k, row).into_iter().filter(|t| !behind.contains(t)).collect();
-        assert!(shown.iter().any(|t| t.0 == long()[1]), "{width}: в строке колонка: {shown:?}");
+        let place = shown.iter().find(|t| t.0 == long()[1]).unwrap_or_else(|| panic!("{width}: в строке колонка: {shown:?}"));
+        assert!(place.1.w <= 181.0, "{width}: название колонки не теснит название карточки: {:?}", place.1);
         apart(&shown, row, &format!("{width}: строка Ctrl+K"));
     }
 }
