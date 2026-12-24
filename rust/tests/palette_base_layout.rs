@@ -28,8 +28,11 @@ const STATUS: &str = "Ожидание ответа пользователя и 
 
 /// База из сорока заявок с длинными названиями, статусами и перепиской.
 fn base(dir: &Path) {
-    let events: Vec<_> =
-        (1..=12).map(|i| comment("Константинопольская Александра Владимировна", &format!("реплика {i} {}", "щ".repeat(90)))).collect();
+    let events: Vec<_> = (1..=12)
+        .map(|i| {
+            comment("Константинопольская-Преображенская Александра Владимировна, отдел закупок", &format!("реплика {i} {}", "щ".repeat(90)))
+        })
+        .collect();
     for id in 801..=840 {
         let mut t = ticket(id, LONG, &"Описание без пробелов ".repeat(10));
         t.status = STATUS.into();
@@ -105,8 +108,10 @@ fn nothing_overlaps(jobs: &Jobs, width: u32) {
         );
     }
     // переписка с неразрывными «словами» не уходит за край слоя
-    let talk = look::texts_with(&app.window, "реплика 1 ");
+    let mut talk = look::texts_with(&app.window, "реплика 1 ");
     assert!(!talk.is_empty(), "{width}: переписка на экране");
+    talk.extend(look::texts_with(&app.window, "Константинопольская"));
+    assert!(talk.len() > 1, "{width}: и кто написал");
     for text in talk {
         for h in ElementHandle::find_by_accessible_label(&app.window, &text) {
             let r = rect(&h);

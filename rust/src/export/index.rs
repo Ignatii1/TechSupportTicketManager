@@ -256,7 +256,8 @@ impl Needle {
         let [code] = &whole[..] else { return as_words(token) };
         // путь — по именам в нём: «srv-01\обмен» — это «srv-01» и «обмен»; остальное — по буквам и цифрам подряд
         let path = code.contains(SLASHES);
-        let pieces: Vec<Vec<Needle>> = code
+        // (сама строка, а не код: в нём латинские двойники уже русские, и «HP» с «hp» разошлись бы)
+        let pieces: Vec<Vec<Needle>> = token
             .split(|c: char| if path { SLASHES.contains(&c) } else { !c.is_alphanumeric() })
             .filter(|piece| !piece.is_empty())
             .map(|piece| if path { Needle::all(piece) } else { as_words(piece) })

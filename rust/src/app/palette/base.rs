@@ -80,7 +80,7 @@ impl Base {
 
     /// База есть, искали — и ничего не нашлось.
     pub fn is_empty(&self) -> bool {
-        self.wanted && !self.none && self.found.as_ref().is_some_and(|f| f.total == 0)
+        !self.none && self.found.as_ref().is_some_and(|f| f.total == 0)
     }
 
     pub fn expand(&mut self) {

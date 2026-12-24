@@ -345,8 +345,7 @@ fn enter_on_more_shows_all(jobs: &Jobs) {
     assert!(!group(&e).iter().any(|r| r.kind == 3), "«ещё» больше нет: {:?}", base_list(&e));
     assert!(is_open(&e), "палитра остаётся");
     assert!(!e.app.finder.window().is_visible(), "это не «все результаты»: окно поиска не открывается");
-    let now = chosen(&e);
-    assert!(base_list(&e).contains(&now) && now.starts_with("1 #"), "выбор остался в группе базы, на заявке: {now:?}");
+    assert_eq!(chosen(&e), "1 #809 Картридж 809", "выбор — на первой из открывшихся");
     e.fence();
     assert_eq!(e.lists().len(), lists, "раскрытие не спрашивает сервер");
 }
@@ -503,7 +502,62 @@ fn a_ticket_shown_in_the_base_is_not_repeated_by_the_server(jobs: &Jobs) {
     assert_eq!(server_numbers(&e), numbers([901, 902]), "показанная в базе у сервера не повторяется");
 }
 
+/// Карточки доски — самые новые из подошедших: на место тех, что уже показаны ими, приходят следующие, и строк — всё равно тридцать.
+fn cards_do_not_take_the_places_of_the_group(jobs: &Jobs) {
+    let cards = (835..=840).map(|n| card(n, "Inbox", &format!("Картридж у {n}"), json!({}))).collect();
+    let e = start("pb-reserve", jobs, Setup { cards, ..Setup::default() });
+    turn(&e, false);
+    cartridges(&e.base, 801..=840);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "34");
+    assert_eq!(base_numbers(&e), numbers((805..=834).rev()));
+    assert_eq!(base_list(&e).last().map(String::as_str), Some("2 ещё 4 — уточните слова"));
+}
+
+/// Условия — о сервере; без него «тип: дом» — такие же слова, как остальные.
+fn conditions_belong_to_the_server(jobs: &Jobs) {
+    let e = plain("pb-conditions", jobs);
+    put_in(&e.base, &ticket(810, "Сканер", "Стоит в коридоре."), &[]);
+    put_in(&e.base, &ticket(811, "Сканер", "Тип: домашний."), &[]);
+    open(&e);
+    paste(&e, "сканер статус: открыта");
+    base_is(&e, &["0 База знаний · 2", "1 #811 Сканер", "1 #810 Сканер"], "условие словом не ищется");
+    turn(&e, false);
+    paste(&e, "сканер тип: дом");
+    base_is(&e, &["0 База знаний · 1", "1 #811 Сканер"], "без сервера условий нет — это слова");
+}
+
 // ---------- 15. ход, обновление, поздний ответ ----------
+
+/// Пока база читается, её опять меняют: после первого чтения — ещё одно, иначе новое нашлось бы только при следующем открытии.
+fn a_change_during_the_reading_is_not_lost(jobs: &Jobs) {
+    let e = alone("pb-again", jobs);
+    cartridges(&e.base, [810]);
+    open(&e);
+    paste(&e, "картридж");
+    // чтение кончилось, а его ответ ещё не разобран
+    let until = Instant::now() + Duration::from_secs(5);
+    while !e.dir.join(INDEX).is_file() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(e.dir.join(INDEX).is_file(), "проверка сама: указатель собран");
+    cartridges(&e.base, [811]);
+    e.app.window.invoke_palette_refresh();
+    base_is(&e, &["0 База знаний · 2", "1 #811 Картридж 811", "1 #810 Картридж 810"], "и то, что добавили посреди чтения");
+}
+
+/// Указателю негде лечь (диск полон, нет прав): сказано, почему группы нет.
+fn a_failed_reading_is_said(jobs: &Jobs) {
+    let e = alone("pb-unreadable", jobs);
+    cartridges(&e.base, [810]);
+    fs::create_dir_all(e.dir.join(INDEX).join("занято")).unwrap();
+    open(&e);
+    paste(&e, "картридж");
+    let failed = |e: &Env| list(e).iter().any(|l| l.starts_with("2 База знаний не прочиталась: ") && l.len() > 60);
+    settle(&e.jobs, Duration::from_secs(8), || failed(&e));
+    assert!(failed(&e), "{:?}", list(&e));
+}
 
 fn the_first_reading_shows_progress_and_then_the_results(jobs: &Jobs) {
     let e = alone("pb-progress", jobs);
@@ -573,7 +627,12 @@ fn a_closed_layer_refreshes_at_the_next_opening(jobs: &Jobs) {
     base_of(&e, "1");
     fs::remove_file(e.base.join(rel(810))).unwrap();
     cartridges(&e.base, [820]);
-    reopen_layer(&e);
+    press(&e, Key::Escape);
+    let was = fs::read(e.dir.join(INDEX)).unwrap();
+    e.app.window.invoke_palette_refresh(); // так говорит заход: база сменилась
+    settle(&e.jobs, Duration::from_millis(400), || false);
+    assert!(fs::read(e.dir.join(INDEX)).unwrap() == was, "закрытый слой базу после каждого захода не перечитывает");
+    open(&e);
     base_is(&e, &["0 База знаний · 1", "1 #820 Картридж 820"], "удалённый исчез, новый появился");
 }
 
@@ -636,21 +695,21 @@ fn told() -> (Found, Vec<Event>) {
     t.extra = Some(Extra { service: Some("Печать".into()), closed: Some(day("2026-11-05")), ..Extra::default() });
     let mut internal = comment("Сидорова Мария", "Заказала новый картридж.");
     internal.is_public = Some(false);
-    (t, vec![comment("Иванов Иван", "Пришлите фото листа."), internal, comment("Петрова Анна", "Заменили, печатает.")])
+    let mut last = comment("Петрова Анна", "Заменили, печатает.");
+    last.status = "Закрыта".into();
+    (t, vec![last, internal, comment("Иванов Иван", "Пришлите фото листа.")]) // как у сервера: свежие сверху
 }
 
+/// Переписка просмотра сверху вниз.
 fn talk(e: &Env) -> Vec<(String, String, bool, String)> {
-    let mut all: Vec<_> = e
-        .app
+    e.app
         .window
         .get_palette()
         .talk
         .iter()
         .filter(|c| !c.text.is_empty())
         .map(|c| (c.author.to_string(), c.when.to_string(), c.internal, c.text.to_string()))
-        .collect();
-    all.sort();
-    all
+        .collect()
 }
 
 fn the_preview_shows_the_whole_file_and_asks_nothing(jobs: &Jobs) {
@@ -680,13 +739,14 @@ fn the_preview_shows_the_whole_file_and_asks_nothing(jobs: &Jobs) {
     assert_eq!(
         talk(&e),
         [
-            want("Иванов Иван", false, "Пришлите фото листа."),
             want("Петрова Анна", false, "Заменили, печатает."),
             want("Сидорова Мария", true, "Заказала новый картридж."),
+            want("Иванов Иван", false, "Пришлите фото листа."),
         ],
-        "вся переписка: кто, когда, внутренний, текст"
+        "вся переписка, новые сверху: кто, когда, внутренний, текст"
     );
-    for text in ["Пришлите фото листа.", "Заказала новый картридж.", "Заменили, печатает."]
+    for text in
+        ["Пришлите фото листа.", "Заказала новый картридж.", "Заменили, печатает.", "Петрова Анна · Закрыта", "Сидорова Мария · внутр."]
     {
         assert!(on_screen(&e, text), "в просмотре видно «{text}»");
     }
@@ -736,6 +796,10 @@ fn a_file_that_is_gone_is_said(jobs: &Jobs) {
     settle(&e.jobs, Duration::from_secs(3), || on_screen(&e, "файла заявки в базе уже нет"));
     assert!(on_screen(&e, "файла заявки в базе уже нет"), "просмотр говорит, что файла нет: {:?}", own::shown(&e.app.window));
     assert_eq!(e.app.window.get_palette().talk.row_count(), 0);
+    let opened = shell_opens(&e, Ok(()));
+    press(&e, Key::Return);
+    assert_eq!(said(&e), "файла заявки в базе уже нет");
+    assert!(opened.borrow().is_empty(), "открывать нечего: {:?}", opened.borrow());
 }
 
 /// Файл выбранной переписали или вернули — просмотр читает его снова, а место в нём остаётся: это та же заявка.
@@ -866,6 +930,9 @@ fn a_file_that_does_not_open_is_said(jobs: &Jobs) {
     assert_eq!(opened.borrow().len(), 1, "пробовали открыть");
     assert!(said(&e).contains("нет программы для .md"), "сказано, почему не открылся: {}", said(&e));
     assert!(is_open(&e), "палитра остаётся — иначе прочитать негде");
+    let opened = shell_opens(&e, Ok(()));
+    press(&e, Key::Return);
+    assert_eq!((opened.borrow().len(), said(&e).as_str()), (1, ""), "открылся — прежней ошибки нет");
 }
 
 fn ctrl_o_gives_the_link_from_the_file(jobs: &Jobs) {
@@ -1073,6 +1140,10 @@ fn the_knowledge_base_in_the_quick_search() {
         ("13: прежняя строка не выбрана", a_row_of_the_older_line_is_not_chosen),
         ("14: карточка не повторяется", a_ticket_shown_as_a_card_is_not_repeated),
         ("14: сервер не повторяет базу", a_ticket_shown_in_the_base_is_not_repeated_by_the_server),
+        ("14: карточки не занимают места", cards_do_not_take_the_places_of_the_group),
+        ("14: условия — о сервере", conditions_belong_to_the_server),
+        ("15: сменилась посреди чтения", a_change_during_the_reading_is_not_lost),
+        ("15: не прочиталась", a_failed_reading_is_said),
         ("15: ход первого чтения", the_first_reading_shows_progress_and_then_the_results),
         ("15: не первое чтение", a_second_reading_does_not_say_first_time),
         ("15: закрытый — при открытии", a_closed_layer_refreshes_at_the_next_opening),

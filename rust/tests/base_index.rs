@@ -297,8 +297,8 @@ fn two_files_of_one_ticket_are_one_ticket() {
     w.refresh();
     let found = w.find("альфа").unwrap();
     assert_eq!((found.total, found.hits.len()), (2, 2), "{:?}", found.hits);
-    let seven = found.hits.iter().find(|h| h.id == 7).unwrap();
-    assert_eq!(seven.file, "tickets/2026-11/7 — новое.md", "из двух — последний по порядку месяцев");
+    let files: Vec<_> = found.hits.iter().map(|h| h.file.as_str()).collect();
+    assert_eq!(files, ["tickets/2026-11/7 — новое.md", "tickets/2026-10/5.md"], "из двух — последний по порядку месяцев");
     assert_eq!(w.find("старая").map(|f| f.total), Some(1), "слова только прежнего файла её тоже находят");
 }
 
@@ -586,6 +586,9 @@ fn addresses_versions_and_inventory_numbers_are_found_as_typed() {
         (7, "узел srv-02 завис"),
         (8, "клиент 8.3.25.1374"),
         (9, "клиент 8.3.24.1548"),
+        (10, "принтер HP LaserJet 1020"),
+        (11, "бухгалтерия, база 1С"),
+        (12, "принтер HP LaserJet 1022"),
     ] {
         w.put(&ticket(id, "заявка", text), &[]);
     }
@@ -607,6 +610,8 @@ fn addresses_versions_and_inventory_numbers_are_found_as_typed() {
             ("8.3.24", &[9]),
             ("сервер 10.0.0.15", &[1]),
             ("монитор 10.0.0.15", &[]),
+            ("hp-1020", &[10]),
+            ("1с-бухгалтерия", &[11]),
         ],
     );
 }

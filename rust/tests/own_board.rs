@@ -549,7 +549,7 @@ fn the_keys_of_the_missing_actions_do_nothing(jobs: &Jobs) {
     c["Notes"] = json!([{"Id": "00000000-0000-4000-8000-0000000000aa", "Text": "Заменил валик", "CreatedAt": "2026-10-01T09:00:00+03:00"}]);
     let e = own("own-dead-keys", jobs, vec![c], json!({}));
     pal::open(&e);
-    some_of(&e.app.window, "Все карточки доски", "пустая строка");
+    some_of(&e.app.window, "и всё, что есть в базе знаний", "пустая строка");
     input_asking(&e.app.window, "Слова из названия, описания или заметок");
     pal::paste(&e, "принтер ти");
     pal::paste(&e, "принтер");
