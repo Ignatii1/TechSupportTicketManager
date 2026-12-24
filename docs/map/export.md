@@ -126,7 +126,7 @@ The board's panel shows text as is.
 
 `Services/KnowledgeExport.Table.cs` (`KnowledgeTable`): `Columns` — the one list (name, meaning, value from a file's
 front matter + its path) for the header and `SCHEMA.md`; a new column goes there (an old table with other columns is
-rebuilt whole). `Cell` (an Excel formula — `=`, `+`, `-`, `@`, tab first — gets `'`; `;`, a quote, a line break →
+rebuilt whole). The Rust app has one more, `solution` (1.9.0, computed from the file's conversation — `docs/map/rust.md` § 1.9.0). `Cell` (an Excel formula — `=`, `+`, `-`, `@`, tab first — gets `'`; `;`, a quote, a line break →
 quoted), `Records` (RFC 4180 with `;`; an unclosed quote = `InvalidDataException`). `Write` — called from
 `KnowledgeExport.WriteIndexes` after the indexes, also when nothing was touched, with the export's stop token
 (`Job.Abort`: Stop ends it, the old table stays) and progress («Собираю таблицу заявок…»; no « из » — a capped run

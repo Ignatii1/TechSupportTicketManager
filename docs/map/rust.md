@@ -438,6 +438,7 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 - **`solution`** in `tickets.csv` (`export/solution.rs`): the closing reply if it says anything after questions, requests and stock words are taken out; otherwise the last public reply before
   it that does (two words at least; not the initiator's, not the robot's `IntraService`, not «… согласовал заявку»). Computed from the ticket's file while the table is built
   (`table::solved`), not a property: the files keep their format. `table::read` gives it as `Row.solution`, falling back to `closing_comment`. C# has no such column: checks drop it before comparing.
+- `SCHEMA.md` tells the agent what the card shows: `answers/<номер>.md` and the articles (`table::schema`, two lines C# has not).
 - `base-index.tsv*` goes into the `.gitignore` of the program's folder when that is in a repository (`files::ignore_in_git`, before the index is written).
 
 ## Notes and gotchas

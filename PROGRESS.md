@@ -5,6 +5,11 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-24)
 
+- **1.9.0 — what the agent wrote, on the card: `v1.9.0`** (full release, exe SIZE). «No AI in the program» is no longer a rule (the user, 2026-12-24); still no model is called: the agent
+  works in the base's repository, the card shows its texts — the ticket's answer (`answers/<id>.md`, appears by itself while the card is open) and up to three articles of
+  `Knowledge Base`. `tickets.csv` has `solution`, what really solved a ticket; «Похожие решённые» show it. `src/pages.rs`, `src/app/pages.rs`,
+  `src/export/solution.rs` (`docs/map/rust.md` § 1.9.0). Reviews: correctness 6, tests 8, the lead's `/code-review high` 2 — all fixed, each with a red check. Not
+  verified on Windows: rendering, reading the articles under an antivirus. **Next:** 1.10.0 (`docs/ROADMAP.md` → «Агент над базой знаний»): whose turn it is in `OPEN.md`, robot records marked.
 - **1.8.1 — small repairs: `v1.8.1`** (full release, exe 18 187 776 bytes, +7 680 to 1.8.0). The keyboard no longer dies when a text of the panel that had the focus goes away (`Reading`
   in `ui/board.slint`); a card opened from the search window or a notification is scrolled into view; another card's panel starts from its top; the
   search window's header follows the settings. `build.yml` (the frozen C# app) is green again: it had failed on every push since 2026-12-06, because two
@@ -14,7 +19,7 @@ add a short entry there when you finish; don't read it unless you need the why.
   `base-index.tsv` next to `tickets.json`, one pass per search, nothing kept in memory: `src/export/index.rs`, `src/app/palette/base.rs`, `words::beginnings`
   (`docs/map/rust.md` § 1.8.0). Reviews: correctness 8, tests 8, the lead's `/code-review high` 7 — all fixed, each with a red check. Not verified on
   Windows: rendering, the first reading of a big base (antivirus, a network drive). **Next:** the three rounds of «one after another» are done; the
-  user's Windows checks 0ц, 0ч, 0ш, 0щ, 0ы, 0ь, 0э wait for a PC. The writes to Intraservice (layer 6) — only with the user at the PC.
+  user's Windows checks 0ц, 0ч, 0ш, 0щ, 0ы, 0ь, 0э, 0ю wait for a PC. The writes to Intraservice (layer 6) — only with the user at the PC.
 - **1.7.0 — a personal tracker: the board without Intraservice, own names of the columns: `v1.7.0`** (full release, exe 18 052 096 bytes, +248 832 to 1.6.0). «Настройки» → «Работать с
   Интрасервисом» off: no request ever, nothing on the screen that needs the server, words about tasks; on again — everything is back. Four own column names,
   seen wherever a column is named, in both modes. `Settings::{use_intraservice, column_titles}`, `board::Columns`, the global `Mode` of the windows
