@@ -92,6 +92,11 @@ fn cyrillic(c: char) -> bool {
     ('\u{400}'..='\u{4FF}').contains(&c)
 }
 
+/// Буква или цифра: из них слово и состоит.
+fn of_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || cyrillic(c) && c.is_alphabetic()
+}
+
 /// Слово в том виде, в каком сравнивается; None — не в счёт.
 fn normal(raw: &str) -> Option<String> {
     let mut word = raw.to_lowercase().replace('ё', "е");
@@ -120,7 +125,7 @@ fn code(token: &str) -> Option<&str> {
 /// Наборы из букв, цифр и знаков между ними, где есть цифра, — целиком: «10.0.0.15», «srv-01», «8.3.25». `words` делит их на куски и
 /// короткие числа бросает, а ищут их так, как написано. Регистр, «ё» и латинские двойники — как у слов.
 pub fn whole_codes(text: &str) -> Vec<String> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || cyrillic(c) && c.is_alphabetic() || INNER.contains(&c)))
+    text.split(|c: char| !(of_word(c) || INNER.contains(&c)))
         .filter_map(code)
         .map(|token| token.to_lowercase().replace('ё', "е").chars().map(twin).collect())
         .collect()
@@ -146,5 +151,5 @@ pub fn codes(text: &str) -> Vec<String> {
 /// Слова текста по порядку, с повторами: строчными, «ё» — «е», русские — основами. Слово — буквы и цифры подряд; латинские двойники в слове с
 /// русской буквой или цифрой — русскими («1C» = «1С»). Не в счёт: пустые слова («не», «прошу», «здравствуйте»), одна буква, число короче трёх цифр.
 pub fn words(text: &str) -> Vec<String> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || cyrillic(c) && c.is_alphabetic())).filter_map(normal).collect()
+    text.split(|c: char| !of_word(c)).filter_map(normal).collect()
 }
