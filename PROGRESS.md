@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-24)
 
-- **1.9.0 — what the agent wrote, on the card: `v1.9.0`** (full release, exe SIZE). «No AI in the program» is no longer a rule (the user, 2026-12-24); still no model is called: the agent
+- **1.9.0 — what the agent wrote, on the card: `v1.9.0`** (full release, exe 18 471 424 bytes, +283 648 to 1.8.1). «No AI in the program» is no longer a rule (the user, 2026-12-24); still no model is called: the agent
   works in the base's repository, the card shows its texts — the ticket's answer (`answers/<id>.md`, appears by itself while the card is open) and up to three articles of
   `Knowledge Base`. `tickets.csv` has `solution`, what really solved a ticket; «Похожие решённые» show it. `src/pages.rs`, `src/app/pages.rs`,
   `src/export/solution.rs` (`docs/map/rust.md` § 1.9.0). Reviews: correctness 6, tests 8, the lead's `/code-review high` 2 — all fixed, each with a red check. Not
