@@ -4,6 +4,7 @@
 
 pub mod base;
 pub mod files;
+pub mod index_kit;
 pub mod window;
 
 use std::io::{Read, Write};

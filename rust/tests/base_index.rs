@@ -1,0 +1,744 @@
+//! Указатель базы знаний (1.8.0, docs/HISTORY.md, проверки 1–11): по нему `Ctrl+K` ищет во всём, что выгружено. Файлы базы пишет
+//! сама выгрузка (`export::format`), кроме нарочно испорченных. У C# такой возможности нет.
+
+mod common;
+
+use common::index_kit::*;
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::path::PathBuf;
+use std::time::SystemTime;
+use ticketboard::export::index::{self, Found as Answer, Hit, INDEX_FILE, Progress, Refreshed};
+use ticketboard::intraservice::{Event, Extra, Found};
+
+// ---------- общее ----------
+
+/// База и указатель в соседней папке (папка данных программы).
+struct World {
+    base: Tmp,
+    data: Tmp,
+}
+
+impl World {
+    fn new() -> World {
+        World { base: Tmp::new(), data: Tmp::new() }
+    }
+
+    fn index(&self) -> PathBuf {
+        self.data.path(INDEX_FILE)
+    }
+
+    fn put(&self, found: &Found, events: &[Event]) -> PathBuf {
+        put(&self.base, found, events)
+    }
+
+    fn refresh(&self) -> Refreshed {
+        index::refresh(&self.base.0, &self.index(), &mut |_| {}, &|| false)
+    }
+
+    /// Обновить и вернуть всё, что сказано о ходе чтения.
+    fn refresh_told(&self) -> (Refreshed, Vec<Progress>) {
+        let mut told = Vec::new();
+        let result = index::refresh(&self.base.0, &self.index(), &mut |p| told.push(p), &|| false);
+        (result, told)
+    }
+
+    fn find(&self, line: &str) -> Option<Answer> {
+        index::find(&self.base.0, &self.index(), line, None, 100)
+    }
+
+    /// Номера найденных по порядку; None — указателя нет.
+    fn ids(&self, line: &str) -> Option<Vec<i32>> {
+        self.find(line).map(|f| f.hits.iter().map(|h| h.id).collect())
+    }
+
+    /// Номера найденных по возрастанию — когда порядок не проверяется.
+    fn set(&self, line: &str) -> Option<Vec<i32>> {
+        self.ids(line).map(|mut ids| {
+            ids.sort_unstable();
+            ids
+        })
+    }
+
+    fn snapshot(&self) -> Option<(Vec<u8>, SystemTime)> {
+        fs::read(self.index()).ok().map(|bytes| (bytes, modified(&self.index())))
+    }
+}
+
+/// Отодвинуть время указателя в прошлое, чтобы повторная запись тех же байтов была видна.
+fn age_index(world: &World) {
+    if world.index().is_file() {
+        set_modified(&world.index(), SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000));
+    }
+}
+
+// ---------- 1: указатель по файлам выгрузки ----------
+
+#[test]
+fn a_hit_says_the_ticket_as_its_file_does() {
+    let w = World::new();
+    let found = Found {
+        status: "Закрыта".into(),
+        extra: Some(Extra { closed: Some(day("2026-10-07")), ..Extra::default() }),
+        ..ticket(5, "Не печатает принтер", "описание")
+    };
+    let name = "tickets/2026-10/5 — Не печатает принтер.md";
+    w.base.put(name, file_of(&found, &[], &url_of(5)).as_bytes());
+    assert_eq!(w.refresh(), Refreshed::Changed, "первое чтение базы меняет указатель");
+    let expected = Hit {
+        id: 5,
+        title: "Не печатает принтер".into(),
+        status: "Закрыта".into(),
+        date: "2026-10-07".into(),
+        url: url_of(5),
+        file: name.into(),
+    };
+    assert_eq!(w.find("принтер"), Some(Answer { total: 1, hits: vec![expected] }));
+}
+
+#[test]
+fn the_date_is_the_closed_one_else_resolved_else_changed_else_created_else_empty() {
+    let w = World::new();
+    let dated = |id, closed: Option<&str>, resolved: Option<&str>, changed: Option<&str>, created: Option<&str>| {
+        let found = Found {
+            changed: changed.map(day),
+            created: created.map(day),
+            extra: Some(Extra { closed: closed.map(day), resolved: resolved.map(day), ..Extra::default() }),
+            ..ticket(id, "альфа", "")
+        };
+        w.put(&found, &[]);
+    };
+    dated(1, Some("2026-01-01"), Some("2026-02-02"), Some("2026-03-03"), Some("2026-04-04"));
+    dated(2, None, Some("2026-02-02"), Some("2026-03-03"), Some("2026-04-04"));
+    dated(3, None, None, Some("2026-03-03"), Some("2026-04-04"));
+    dated(4, None, None, None, Some("2026-04-04"));
+    dated(5, None, None, None, None);
+    w.refresh();
+    let got = w.find("альфа").map(|f| {
+        let mut dates: Vec<(i32, String)> = f.hits.into_iter().map(|h| (h.id, h.date)).collect();
+        dates.sort();
+        dates
+    });
+    let expected = [(1, "2026-01-01"), (2, "2026-02-02"), (3, "2026-03-03"), (4, "2026-04-04"), (5, "")];
+    assert_eq!(got, Some(expected.map(|(id, d)| (id, d.to_string())).to_vec()), "дата заявки: закрыта → решена → менялась → создана");
+}
+
+#[test]
+fn ticket_files_are_those_of_the_month_folders_only() {
+    let w = World::new();
+    let text = |id| file_of(&ticket(id, "альфа", ""), &[], &url_of(id));
+    for (id, rel) in [
+        (1, "tickets/2026-10/1.md"),
+        (2, "tickets/2026-09/2 — с названием.md"),
+        (3, "tickets/без даты/3.md"),
+        (4, "tickets/4.md"),
+        (5, "tickets/мои заметки/5.md"),
+        (6, "tickets/2026-10/вложенная/6.md"),
+        (7, "tickets/2026-10/_index.md"),
+        (8, "tickets/2026-10/заметка 8.md"),
+        (9, "tickets/2026-10/9 - через дефис.md"),
+        (10, "tickets/2026-10/10.txt"),
+        (11, "2026-10/11.md"),
+    ] {
+        w.base.put(rel, text(id).as_bytes());
+    }
+    w.refresh();
+    assert_eq!(w.set("альфа"), Some(vec![1, 2, 3]), "в указателе только файлы заявок в папках месяцев и «без даты»");
+}
+
+// ---------- 2–3: что перечитывается ----------
+
+#[test]
+fn a_second_refresh_reads_nothing_and_writes_nothing() {
+    let w = World::new();
+    w.put(&ticket(1, "альфа", ""), &[]);
+    w.put(&ticket(2, "браво", ""), &[]);
+    w.refresh();
+    age_index(&w);
+    let before = w.snapshot();
+    let (result, told) = w.refresh_told();
+    assert_eq!(result, Refreshed::Same, "в базе ничего не менялось");
+    assert_eq!(told, [], "читать нечего — о ходе не говорится");
+    assert!(before.is_some(), "после первого чтения файл указателя есть");
+    assert!(w.snapshot() == before, "указатель не переписан: те же байты и то же время");
+}
+
+#[test]
+fn a_file_with_the_same_time_and_size_is_not_read_again_and_a_new_time_makes_it_read() {
+    for shift in [10, -10] {
+        let w = World::new();
+        let path = w.put(&ticket(1, "альфа", ""), &[]);
+        w.refresh();
+        let text = fs::read_to_string(&path).unwrap().replace("альфа", "браво");
+        assert_eq!(text.len(), fs::read(&path).unwrap().len());
+        rewrite(&path, text.as_bytes(), 0);
+        assert_eq!(w.refresh(), Refreshed::Same, "время и размер прежние — файл не перечитывается");
+        assert_eq!((w.set("альфа"), w.set("браво")), (Some(vec![1]), Some(vec![])), "слова из прежнего чтения");
+        rewrite(&path, text.as_bytes(), shift);
+        assert_eq!(w.refresh(), Refreshed::Changed, "время изменилось на {shift} с — файл перечитан");
+        assert_eq!((w.set("альфа"), w.set("браво")), (Some(vec![]), Some(vec![1])), "слова из нового чтения ({shift} с)");
+    }
+}
+
+#[test]
+fn a_new_size_makes_the_file_read_even_with_the_old_time() {
+    let w = World::new();
+    let path = w.put(&ticket(1, "альфа", ""), &[]);
+    w.refresh();
+    let longer = file_of(&ticket(1, "браво чарли", ""), &[], &url_of(1));
+    rewrite(&path, longer.as_bytes(), 0);
+    assert_eq!(w.refresh(), Refreshed::Changed, "размер другой — файл перечитан");
+    assert_eq!((w.set("альфа"), w.set("браво")), (Some(vec![]), Some(vec![1])));
+}
+
+#[test]
+fn a_new_file_joins_and_a_deleted_one_leaves() {
+    let w = World::new();
+    let first = w.put(&ticket(1, "альфа", ""), &[]);
+    w.refresh();
+    w.put(&ticket(2, "альфа", ""), &[]);
+    let (result, told) = w.refresh_told();
+    assert_eq!(result, Refreshed::Changed, "новый файл");
+    assert_eq!(told.last(), Some(&Progress { read: 1, of: 1 }), "читается только новый");
+    assert_eq!(w.set("альфа"), Some(vec![1, 2]));
+    fs::remove_file(first).unwrap();
+    let (result, told) = w.refresh_told();
+    assert_eq!(result, Refreshed::Changed, "файл удалён");
+    assert_eq!(told, [], "только удаление — читать нечего");
+    assert_eq!(w.set("альфа"), Some(vec![2]), "удалённая заявка из указателя ушла");
+}
+
+#[test]
+fn a_renamed_file_is_one_entry_with_the_new_path() {
+    let w = World::new();
+    let old = w.put(&ticket(1, "альфа", ""), &[]);
+    w.refresh();
+    let new = "tickets/2026-11/1 — новое имя.md";
+    fs::create_dir_all(w.base.path(new).parent().unwrap()).unwrap();
+    fs::rename(old, w.base.path(new)).unwrap();
+    assert_eq!(w.refresh(), Refreshed::Changed, "файл переименован");
+    let files = w.find("альфа").map(|f| (f.total, f.hits.into_iter().map(|h| h.file).collect::<Vec<_>>()));
+    assert_eq!(files, Some((1, vec![new.to_string()])), "одна запись, с новым путём");
+}
+
+// ---------- 4: чужие и негодные файлы ----------
+
+#[test]
+fn a_file_without_our_properties_is_found_by_nothing_and_is_not_read_again() {
+    let w = World::new();
+    w.put(&ticket(1, "альфа", ""), &[]);
+    let ours = file_of(&ticket(2, "альфа", ""), &[], &url_of(2));
+    w.base.put(&rel(2), ours.replace("source: intraservice", "source: другое").as_bytes());
+    let ours = file_of(&ticket(3, "альфа", ""), &[], &url_of(3));
+    w.base.put(&rel(3), ours.replace("\nid: 3\n", "\n").as_bytes());
+    w.base.put(&rel(4), "альфа: заметка человека\n".as_bytes());
+    w.refresh();
+    assert_eq!(w.set("альфа"), Some(vec![1]), "нет source или id — не заявка");
+    let by_number = index::find(&w.base.0, &w.index(), "", Some(2), 10).map(|f| f.total);
+    assert_eq!(by_number, Some(0), "и по номеру чужой файл не находится");
+    age_index(&w);
+    let before = w.snapshot();
+    let (result, told) = w.refresh_told();
+    assert_eq!((result, told), (Refreshed::Same, vec![]), "чужие файлы не перечитываются каждый раз");
+    assert!(w.snapshot() == before, "указатель не переписан");
+}
+
+#[test]
+fn one_bad_file_does_not_stop_the_rest() {
+    let w = World::new();
+    w.put(&ticket(1, "альфа", ""), &[]);
+    w.put(&ticket(9, "альфа", ""), &[]);
+    // не UTF-8
+    let mut bytes = file_of(&ticket(3, "браво", ""), &[], &url_of(3)).into_bytes();
+    bytes.extend([0xFF, 0xFE, 0xC0]);
+    w.base.put(&rel(3), &bytes);
+    // больше, чем читает `export::read::text`
+    let mut big = file_of(&ticket(4, "браво", ""), &[], &url_of(4));
+    big.push_str(&"чарли ".repeat(500_000));
+    w.base.put(&rel(4), big.as_bytes());
+    // не открывается
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(w.base.path("нет такого"), w.base.path(&rel(5))).unwrap();
+    assert_eq!(w.refresh(), Refreshed::Changed, "негодный файл — не отказ всего чтения");
+    assert_eq!(w.set("альфа"), Some(vec![1, 9]), "остальные заявки в указателе");
+    assert_eq!(w.set("чарли"), Some(vec![]), "слишком большой файл не читается");
+}
+
+#[test]
+fn without_the_tickets_folder_there_is_no_base() {
+    let w = World::new();
+    w.base.put("заметка.md", b"x");
+    assert_eq!(w.refresh(), Refreshed::NoBase);
+    assert_eq!(w.find("альфа"), None, "указателя нет");
+}
+
+#[test]
+fn an_empty_base_has_an_index_that_finds_nothing() {
+    let w = World::new();
+    assert_eq!(w.find("альфа"), None, "до первого чтения указателя нет");
+    fs::create_dir_all(w.base.path("tickets")).unwrap();
+    w.refresh();
+    assert_eq!(w.find("альфа"), Some(Answer::default()), "база пуста — указатель есть, не найдено ничего");
+}
+
+// ---------- 5: чужой и испорченный указатель ----------
+
+fn three() -> World {
+    let w = World::new();
+    for id in 1..=3 {
+        w.put(&ticket(id, "альфа", "описание заявки"), &[]);
+    }
+    w.refresh();
+    w
+}
+
+#[test]
+fn the_index_of_another_folder_is_built_again() {
+    let w = three();
+    // другая база: те же пути, размеры и времена, другие слова
+    let other = Tmp::new();
+    for id in 1..=3 {
+        let from = w.base.path(&rel(id));
+        let text = fs::read_to_string(&from).unwrap().replace("альфа", "браво");
+        let to = other.put(&rel(id), text.as_bytes());
+        set_modified(&to, modified(&from));
+    }
+    assert_eq!(index::find(&other.0, &w.index(), "альфа", None, 10), None, "указатель чужой папки — указателя нет");
+    assert_eq!(index::refresh(&other.0, &w.index(), &mut |_| {}, &|| false), Refreshed::Changed, "собран заново");
+    let total = |line| index::find(&other.0, &w.index(), line, None, 10).map(|f| f.total);
+    assert_eq!((total("альфа"), total("браво")), (Some(0), Some(3)), "слова из файлов новой папки");
+    assert_eq!(w.find("альфа"), None, "для прежней папки этот указатель теперь чужой");
+}
+
+/// Испортить указатель, проверить, что его нет (если `gone`), и что после обновления всё на месте.
+fn rebuilt_after(what: &str, gone: bool, spoil: impl Fn(&[u8]) -> Vec<u8>) {
+    let w = three();
+    let good = fs::read(w.index()).unwrap_or_default();
+    assert!(!good.is_empty(), "указатель записан ({what})");
+    fs::write(w.index(), spoil(&good)).unwrap();
+    let found = w.find("альфа");
+    if gone {
+        assert_eq!(found, None, "{what}: это не указатель");
+    }
+    assert_eq!(w.refresh(), Refreshed::Changed, "{what}: собран заново");
+    assert_eq!(w.set("альфа"), Some(vec![1, 2, 3]), "{what}: после обновления всё на месте");
+}
+
+/// Конец первой строки (вместе с переводом).
+fn first_line(bytes: &[u8]) -> usize {
+    bytes.iter().position(|&b| b == b'\n').map_or(bytes.len(), |i| i + 1)
+}
+
+/// Начало последней строки.
+fn last_line(bytes: &[u8]) -> usize {
+    let body = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    body.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1)
+}
+
+#[test]
+fn an_empty_index_file_is_built_again() {
+    rebuilt_after("пустой файл", true, |_| Vec::new());
+}
+
+#[test]
+fn garbage_instead_of_the_index_is_built_again() {
+    rebuilt_after("мусор не в UTF-8", true, |_| vec![0xFF, 0x00, 0xC0, b'\n', 0x80, b'\t', 0xFE]);
+    rebuilt_after("чужой текст", true, |_| "это не указатель\nи это тоже\n".as_bytes().to_vec());
+}
+
+#[test]
+fn an_index_with_another_first_line_is_built_again() {
+    rebuilt_after("первая строка другой версии", true, |good| {
+        let mut bytes = "base-index\t999999\n".as_bytes().to_vec();
+        bytes.extend(&good[first_line(good)..]);
+        bytes
+    });
+}
+
+#[test]
+fn a_truncated_index_is_built_again() {
+    rebuilt_after("обрезан пополам", true, |good| good[..good.len() / 2].to_vec());
+    rebuilt_after("без последней строки", true, |good| good[..last_line(good)].to_vec());
+    rebuilt_after("одна первая строка", true, |good| good[..first_line(good)].to_vec());
+}
+
+#[test]
+fn an_index_with_a_broken_line_is_built_again() {
+    rebuilt_after("строка посередине испорчена", false, |good| {
+        let start = first_line(good);
+        let end = start + first_line(&good[start..]);
+        [&good[..start], "мусор\n".as_bytes(), &good[end..]].concat()
+    });
+}
+
+// ---------- 6: ход, остановка, неудачная запись ----------
+
+#[test]
+fn progress_is_told_at_least_every_two_hundred_files_and_at_the_end() {
+    let w = World::new();
+    for id in 1..=450 {
+        w.put(&ticket(id, "альфа", ""), &[]);
+    }
+    let (_, told) = w.refresh_told();
+    assert_eq!(told.last(), Some(&Progress { read: 450, of: 450 }), "в конце прочитано всё");
+    assert!(told.iter().all(|p| p.of == 450), "всего читать 450: {told:?}");
+    let mut was = 0;
+    for p in &told {
+        assert!(p.read >= was && p.read - was <= 200, "шаг не больше 200 и не назад: {told:?}");
+        was = p.read;
+    }
+    // меняются три файла — читать только их
+    for id in 1..=3 {
+        w.put(&ticket(id, "браво подлиннее", ""), &[]);
+    }
+    let (_, told) = w.refresh_told();
+    assert_eq!(told.last(), Some(&Progress { read: 3, of: 3 }));
+    assert!(told.iter().all(|p| p.of == 3), "всего читать 3: {told:?}");
+}
+
+/// Обновить, остановив после первого сообщения о ходе.
+fn refresh_and_stop(w: &World) -> Refreshed {
+    let stop = Cell::new(false);
+    let seen = RefCell::new(Vec::new());
+    index::refresh(
+        &w.base.0,
+        &w.index(),
+        &mut |p| {
+            seen.borrow_mut().push(p);
+            stop.set(true);
+        },
+        &|| stop.get(),
+    )
+}
+
+#[test]
+fn stopped_in_the_middle_keeps_the_old_index() {
+    let w = World::new();
+    w.put(&ticket(1000, "браво", ""), &[]);
+    w.refresh();
+    for id in 1..=450 {
+        w.put(&ticket(id, "альфа", ""), &[]);
+    }
+    let before = w.snapshot();
+    assert_eq!(refresh_and_stop(&w), Refreshed::Stopped);
+    assert!(before.is_some() && w.snapshot() == before, "прежний указатель не тронут");
+    assert_eq!((w.set("браво"), w.set("альфа")), (Some(vec![1000]), Some(vec![])), "отвечает как раньше");
+}
+
+#[test]
+fn stopped_during_the_first_reading_leaves_no_index() {
+    let w = World::new();
+    for id in 1..=450 {
+        w.put(&ticket(id, "альфа", ""), &[]);
+    }
+    assert_eq!(refresh_and_stop(&w), Refreshed::Stopped);
+    assert_eq!(w.find("альфа"), None, "половина базы за указатель не выдаётся");
+}
+
+/// Имя в 250 байт читается и пишется напрямую, а временный файл рядом («имя.xxxx.tmp») уже не создать.
+#[cfg(unix)]
+#[test]
+fn a_failed_write_keeps_the_old_index() {
+    let w = three();
+    let long = w.data.path(&"i".repeat(250));
+    fs::write(&long, fs::read(w.index()).unwrap_or_default()).unwrap();
+    w.put(&ticket(4, "альфа", ""), &[]);
+    let before = fs::read(&long).unwrap();
+    let result = index::refresh(&w.base.0, &long, &mut |_| {}, &|| false);
+    assert!(matches!(result, Refreshed::Failed(_)), "запись не через временный файл или ошибка не сказана: {result:?}");
+    assert_eq!(fs::read(&long).unwrap(), before, "прежний указатель цел");
+    let total = index::find(&w.base.0, &long, "альфа", None, 10).map(|f| f.total);
+    assert_eq!(total, Some(3), "и отвечает как раньше");
+}
+
+#[test]
+fn an_index_that_cannot_be_written_is_a_failure() {
+    let w = World::new();
+    w.put(&ticket(1, "альфа", ""), &[]);
+    fs::create_dir_all(w.index()).unwrap();
+    let result = w.refresh();
+    assert!(matches!(result, Refreshed::Failed(_)), "на месте указателя папка: {result:?}");
+}
+
+// ---------- 7, 9: слова ----------
+
+/// Прогнать таблицу «строка → номера» и назвать все строки, что разошлись.
+fn table(w: &World, rows: &[(&str, &[i32])]) {
+    let wrong: Vec<String> = rows
+        .iter()
+        .filter_map(|(line, expected)| {
+            let got = w.set(line);
+            (got.as_deref() != Some(*expected)).then(|| format!("«{line}»: ждали {expected:?}, нашли {got:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "разошлись строки:\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn words_are_compared_by_stems_from_their_beginnings_and_all_are_required() {
+    let w = World::new();
+    for (id, title, text) in [
+        (1, "Пользователи печатали", ""),
+        (2, "Заменить картридж", ""),
+        (3, "Очередь принтера", "бумага застряла"),
+        (4, "Ошибка экспорт", ""),
+        (5, "Занят порт", ""),
+        (6, "Учётная запись", ""),
+        (7, "Учетка", ""),
+        (8, "Обновить 1С", ""),
+        (9, "Обновить 1C", ""),
+        (10, "Принтер без бумаги", "тонер"),
+    ] {
+        w.put(&ticket(id, title, text), &[]);
+    }
+    w.refresh();
+    table(
+        &w,
+        &[
+            ("печатает", &[1]),
+            ("карт", &[2]),
+            ("принт", &[3, 10]),
+            ("порт", &[5]),
+            ("экспорт", &[4]),
+            ("принтер бумага", &[3, 10]),
+            ("принтер тонер", &[10]),
+            ("принтер картридж", &[]),
+            ("принтер не в х", &[3, 10]),
+            ("не в", &[]),
+            ("х", &[]),
+            ("", &[]),
+            ("ПРИНТЕР", &[3, 10]),
+            ("учетная", &[6]),
+            ("учётка", &[7]),
+            // латинская C и русская С
+            ("1C", &[8, 9]),
+            ("1С", &[8, 9]),
+        ],
+    );
+}
+
+#[test]
+fn addresses_versions_and_inventory_numbers_are_found_as_typed() {
+    let w = World::new();
+    for (id, text) in [
+        (1, "сервер (10.0.0.15), не отвечает"),
+        (2, "сервер 10.0.0.2"),
+        (3, "сервер 110.0.0.15"),
+        (4, "монитор INV-00123."),
+        (5, "монитор INV-00456"),
+        (6, "узел srv-01 завис"),
+        (7, "узел srv-02 завис"),
+        (8, "клиент 8.3.25.1374"),
+        (9, "клиент 8.3.24.1548"),
+    ] {
+        w.put(&ticket(id, "заявка", text), &[]);
+    }
+    w.refresh();
+    table(
+        &w,
+        &[
+            ("10.0.0.15", &[1]),
+            ("10.0.0.1", &[1]),
+            ("10.0.0.2", &[2]),
+            ("110.0.0.15", &[3]),
+            ("10.0.0.3", &[]),
+            ("INV-00123", &[4]),
+            ("inv-00456", &[5]),
+            ("srv-01", &[6]),
+            ("srv-02", &[7]),
+            ("srv-03", &[]),
+            ("8.3.25.1374", &[8]),
+            ("8.3.24", &[9]),
+            ("сервер 10.0.0.15", &[1]),
+            ("монитор 10.0.0.15", &[]),
+        ],
+    );
+}
+
+// ---------- 8: где ищется ----------
+
+#[test]
+fn words_are_searched_in_the_text_of_the_ticket_people_service_and_company() {
+    let w = World::new();
+    let found = Found {
+        creator: Some("Инициаторов Пётр".into()),
+        executors: Some("Мастеров Иван, Второв Олег".into()),
+        extra: Some(Extra { service: Some("Телефония".into()), company: Some("Ромашка".into()), ..Extra::default() }),
+        ..ticket(1, "заголовок", "кофеварка <b>сломалась</b>")
+    };
+    let answer = Event {
+        status: "Выполнена".into(), is_final: true, ..comment("Техников Семён", "заменили предохранитель")
+    };
+    let note = Event { is_public: Some(false), ..comment("Внутренних Олег", "проверить удлинитель") };
+    w.put(&found, &[answer, note]);
+    w.refresh();
+    table(
+        &w,
+        &[
+            ("заголовок", &[1]),
+            ("кофеварка", &[1]),
+            ("сломалась", &[1]),
+            ("предохранитель", &[1]),
+            ("удлинитель", &[1]),
+            ("Техников", &[1]),
+            ("Инициаторов", &[1]),
+            ("Мастеров", &[1]),
+            ("Второв", &[1]),
+            ("телефония", &[1]),
+            ("ромашка", &[1]),
+        ],
+    );
+}
+
+#[test]
+fn the_markup_of_the_export_is_not_searched() {
+    let w = World::new();
+    let found = Found {
+        status: "Зависла".into(),
+        creator: Some("Петров".into()),
+        executors: Some("Сидоров".into()),
+        executor_group: Some("Бригада".into()),
+        changed: Some(day("2026-10-03")),
+        extra: Some(Extra { service: Some("Телефония".into()), task_type: Some("Инцидент".into()), ..Extra::default() }),
+        ..ticket(1, "кофеварка", "")
+    };
+    let note =
+        Event { is_public: Some(false), status: "Выполнена".into(), ..comment("Техников", "a<b сделано $=1") };
+    w.put(&found, &[note]);
+    w.refresh();
+    let lines = [
+        // названия свойств и сами свойства
+        "title",
+        "status",
+        "source",
+        "intraservice",
+        "revision",
+        "format",
+        "exported",
+        "comments_internal",
+        "https",
+        "example",
+        // слова шапки и разделов
+        "статус",
+        "создана",
+        "изменена",
+        "инициатор",
+        "исполнители",
+        "группа",
+        "сервис",
+        "ссылка",
+        "описание",
+        "описания",
+        "переписка",
+        "внутренний",
+        // замены, что делает выгрузка («<» — «&lt;»)
+        "lt",
+        // не из перечисленного в карте: статус, тип, группа
+        "зависла",
+        "инцидент",
+        "бригада",
+    ];
+    let rows: Vec<(&str, &[i32])> = [("кофеварка", &[1][..])].into_iter().chain(lines.map(|l| (l, &[][..]))).collect();
+    table(&w, &rows);
+}
+
+// ---------- 10: порядок ----------
+
+/// Заявка с датой закрытия.
+fn closed(id: i32, title: &str, text: &str, when: &str) -> Found {
+    Found { extra: Some(Extra { closed: Some(day(when)), ..Extra::default() }), ..ticket(id, title, text) }
+}
+
+#[test]
+fn more_words_in_the_title_come_first_whatever_the_date() {
+    let w = World::new();
+    w.put(&closed(1, "альфа браво", "", "2026-01-01"), &[]);
+    w.put(&closed(2, "альфа", "браво", "2026-05-05"), &[]);
+    w.put(&closed(3, "прочее", "альфа браво", "2026-09-09"), &[]);
+    // повтор одного слова в теме — всё то же одно слово строки
+    w.put(&closed(4, "альфа альфа альфа", "браво", "2026-04-04"), &[]);
+    w.refresh();
+    assert_eq!(w.ids("альфа браво"), Some(vec![1, 2, 4, 3]));
+}
+
+#[test]
+fn then_the_newer_one_then_the_greater_number() {
+    let w = World::new();
+    let with = |id, closed: Option<&str>, resolved: Option<&str>, changed: Option<&str>, created: &str| {
+        let found = Found {
+            changed: changed.map(day),
+            created: Some(day(created)),
+            extra: Some(Extra { closed: closed.map(day), resolved: resolved.map(day), ..Extra::default() }),
+            ..ticket(id, "альфа", "")
+        };
+        w.put(&found, &[]);
+    };
+    // закрыта раньше всех, хоть и менялась позже всех
+    with(50, Some("2026-02-01"), None, Some("2026-12-01"), "2026-01-01");
+    with(10, None, Some("2026-03-01"), None, "2026-01-01");
+    with(20, None, None, Some("2026-04-01"), "2026-01-01");
+    with(30, None, None, None, "2026-05-01");
+    with(7, Some("2026-06-01"), None, None, "2026-01-01");
+    with(8, Some("2026-06-01"), None, None, "2026-01-01");
+    w.refresh();
+    assert_eq!(w.ids("альфа"), Some(vec![8, 7, 30, 20, 10, 50]));
+}
+
+#[test]
+fn the_number_comes_first_and_once_and_the_total_counts_all_beyond_the_limit() {
+    let w = World::new();
+    w.put(&closed(700100, "альфа", "", "2026-03-01"), &[]);
+    w.put(&closed(700200, "альфа", "", "2026-02-01"), &[]);
+    w.put(&closed(700300, "браво", "", "2026-01-01"), &[]);
+    w.put(&closed(700400, "альфа", "см. заявку 700300", "2026-04-01"), &[]);
+    w.refresh();
+    let ask = |line: &str, number, limit| {
+        index::find(&w.base.0, &w.index(), line, number, limit).map(|f| (f.total, f.hits.iter().map(|h| h.id).collect::<Vec<_>>()))
+    };
+    assert_eq!(ask("альфа", None, 2), Some((3, vec![700400, 700100])), "всего три, отдано два");
+    assert_eq!(ask("альфа", Some(700200), 10), Some((3, vec![700200, 700400, 700100])), "номер первым и один раз");
+    assert_eq!(ask("альфа", Some(700300), 10), Some((4, vec![700300, 700400, 700100, 700200])), "номер — какими бы ни были слова");
+    assert_eq!(ask("альфа", Some(700300), 2), Some((4, vec![700300, 700400])), "номер входит в предел");
+    assert_eq!(ask("700300", Some(700300), 10), Some((2, vec![700300, 700400])), "сама заявка, потом та, где номер назван");
+    assert_eq!(ask("", Some(700200), 10), Some((1, vec![700200])), "одного номера достаточно");
+    assert_eq!(ask("альфа", Some(999999), 10), Some((3, vec![700400, 700100, 700200])), "такого номера в базе нет");
+}
+
+// ---------- 11: знаки, что ломают строку указателя ----------
+
+#[test]
+fn quotes_backslashes_and_other_signs_come_back_as_they_were() {
+    let w = World::new();
+    let title = "Кофе \"мокка\" из C:\\new\\temp № 5 \u{1F600} <b> $=1";
+    let found = Found { status: "Ждёт «ответа» \\n \"так\"".into(), ..ticket(1, title, "") };
+    let url = "https://is.example/Task/View/1?a=\"b\"\\t";
+    w.base.put(&rel(1), file_of(&found, &[], url).as_bytes());
+    w.put(&ticket(2, "мокка", ""), &[]);
+    w.refresh();
+    let got = w.find("мокка").map(|f| f.hits.into_iter().find(|h| h.id == 1).map(|h| (h.title, h.status, h.url)));
+    assert_eq!(got, Some(Some((title.to_string(), found.status.clone(), url.to_string()))));
+    assert_eq!(w.set("мокка"), Some(vec![1, 2]));
+}
+
+#[test]
+fn tabs_in_a_title_status_or_link_do_not_break_the_index() {
+    let w = World::new();
+    let found = Found { status: "СТАТУС".into(), ..ticket(1, "НАЗВАНИЕ", "") };
+    // выгрузка пишет свойства одной строкой без табуляций — такие появляются только от правки руками
+    let text = file_of(&found, &[], "ССЫЛКА")
+        .replace("title: \"НАЗВАНИЕ\"", "title: \"кофе\tи\tчай\"")
+        .replace("status: \"СТАТУС\"", "status: \"в\tработе\"")
+        .replace("url: \"ССЫЛКА\"", "url: \"https://is.example/\ta\"");
+    assert_eq!(text.matches('\t').count(), 4);
+    w.base.put(&rel(1), text.as_bytes());
+    w.put(&ticket(2, "чай", ""), &[]);
+    w.refresh();
+    let one = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let got = w
+        .find("кофе")
+        .map(|f| f.hits.iter().map(|h| (h.id, one(&h.title), one(&h.status), one(&h.url), h.file.clone())).collect::<Vec<_>>());
+    let expected = (1, "кофе и чай".to_string(), "в работе".to_string(), "https://is.example/ a".to_string(), rel(1));
+    assert_eq!(got, Some(vec![expected]));
+    assert_eq!(w.set("чай"), Some(vec![1, 2]), "соседняя строка цела");
+    assert_eq!(w.refresh(), Refreshed::Same, "указатель читается и во второй раз");
+}

@@ -372,6 +372,23 @@ fn the_toolbar_keeps_only_what_works(jobs: &Jobs) {
     input_asking(w, "Название");
 }
 
+/// Запущена уже в своём режиме, настройки никто не сохранял: режим и названия знают все окна.
+fn it_starts_in_the_mode(jobs: &Jobs) {
+    let settings = json!({"UseIntraservice": false, "ColumnTitles": OWN});
+    let e = boot("own-start", jobs, Setup { cards: cards(), settings, ..Setup::default() });
+    assert_eq!(find(&e.app.window, "Новая задача", Role::Button).len(), 1, "доска");
+    assert!(find(&e.app.window, "Поиск заявок", Role::Button).is_empty(), "доска");
+    set_clipboard("");
+    e.app.show_capture();
+    e.app.capture.window().set_size(slint::PhysicalSize::new(520, 320));
+    input_asking(&e.app.capture, "Введите название задачи");
+    some_of(&e.app.capture, "в «Стол»", "подвал быстрого добавления");
+    kit::opened(&e);
+    none_of(&e.app.centre, "Поиск заявок и выгрузка", "окно «База знаний»");
+    settings_form(&e);
+    some_of(&e.app.settings, "Лимит «Дела»", "окно настроек");
+}
+
 fn an_empty_board_speaks_of_tasks(jobs: &Jobs) {
     let e = own("own-empty", jobs, Vec::new(), json!({}));
     let w = &e.app.window;
@@ -771,6 +788,7 @@ fn own_board() {
         ("4: клавиши после выключения", the_board_hears_the_keys_after_the_switch),
         ("4: прежнее «обновлено» уходит", a_finished_state_leaves_the_title_and_the_tray),
         ("5: кнопки доски", the_toolbar_keeps_only_what_works),
+        ("5: запущена в своём режиме", it_starts_in_the_mode),
         ("6: пустая доска", an_empty_board_speaks_of_tasks),
         ("6: без номера", a_card_without_a_number_does_not_say_so),
         ("5: метка новых комментариев", unread_comments_are_not_marked),
