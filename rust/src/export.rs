@@ -13,6 +13,7 @@ pub mod index;
 pub mod pass;
 pub mod read;
 pub mod run;
+pub mod solution;
 pub mod table;
 
 /// Чьи вложения выгрузка кладёт в базу (`AttachmentScope`, настройка «Вложения в базу знаний»); Other — число, которое .NET

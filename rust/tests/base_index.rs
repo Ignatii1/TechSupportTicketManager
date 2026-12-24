@@ -323,6 +323,29 @@ fn an_unfinished_index_of_a_closed_program_is_swept() {
 
 /// Сетевой диск не подключён: базы не «нет» — о ней ничего не известно, и прежний указатель остаётся.
 #[test]
+fn in_a_git_repository_the_index_goes_into_its_gitignore_once_and_first() {
+    // программа лежит в самой базе, а базу раз в минуту отправляет плагин: десятки мегабайт указателя — не для GitHub
+    let w = World::new();
+    fs::create_dir(w.data.path(".git")).unwrap();
+    fs::write(w.data.path(".gitignore"), "settings.json\n").unwrap();
+    w.put(&ticket(1, "альфа", ""), &[]);
+    let ignored = || fs::read_to_string(w.data.path(".gitignore")).unwrap();
+    let mut before_the_file = None;
+    index::refresh(&w.base.0, &w.index(), &mut |_| before_the_file = before_the_file.take().or(Some((ignored(), w.index().exists()))), &|| false);
+    assert_eq!(before_the_file, Some(("settings.json\nbase-index.tsv*\n".into(), false)), "строка — раньше самого файла");
+    w.refresh();
+    assert_eq!(ignored(), "settings.json\nbase-index.tsv*\n", "второй раз не дописана");
+}
+
+#[test]
+fn outside_git_no_gitignore_appears() {
+    let w = World::new();
+    w.put(&ticket(1, "альфа", ""), &[]);
+    w.refresh();
+    assert!(w.index().exists() && !w.data.path(".gitignore").exists());
+}
+
+#[test]
 fn an_unreachable_folder_is_a_failure_and_not_a_missing_base() {
     let w = World::new();
     w.put(&ticket(1, "альфа", ""), &[]);

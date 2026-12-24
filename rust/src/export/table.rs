@@ -5,6 +5,7 @@ use super::files::{
     FILES_FOLDER, INDEX_FILE, LFS_FOLDER, MonthOnDisk, NO_DATE_FOLDER, Props, TICKETS_FOLDER, month_entries, ours_props, prop,
 };
 use super::read::unentity;
+use super::solution::solution;
 use crate::disk::{write_atomic, write_atomic_from_start};
 use crate::intraservice::Date;
 use crate::rules::fold;
@@ -31,9 +32,12 @@ pub struct Column {
     date: bool,
 }
 
+/// Чем решили: единственная колонка не из свойств — из переписки в файле (`solved`), чтобы ради неё не переписывать все файлы базы.
+const SOLUTION: &str = "solution";
+
 /// Колонки таблицы — по свойствам файла заявки. Новая колонка — сюда: и в заголовок, и в SCHEMA.md; прежняя таблица с другими
 /// колонками соберётся заново целиком.
-static COLUMNS: [Column; 26] = [
+static COLUMNS: [Column; 27] = [
     Column { name: "id", meaning: "номер заявки в Интрасервисе", value: |p, _| text(p, "id"), date: false },
     Column {
         name: "title", meaning: "название — как его написал заявитель", value: |p, _| text(p, "title"), date: false
@@ -118,6 +122,13 @@ static COLUMNS: [Column; 26] = [
         name: "closing_comment",
         meaning: "у закрытой — последний публичный комментарий не инициатора до закрытия (чаще всего это решение), до 300 знаков",
         value: |p, _| text(p, "closing_comment"),
+        date: false,
+    },
+    Column {
+        name: SOLUTION,
+        meaning: "чем решили: `closing_comment`, если в нём есть дело; если это «заявка актуальна?» или «закрыта в связи с отсутствием обратной связи» — \
+                  последний до него публичный ответ, где дело есть; пусто — такого не нашлось (с TicketBoard 1.9.0; в файле заявки такого свойства нет)",
+        value: |p, _| text(p, SOLUTION),
         date: false,
     },
     Column {
@@ -366,6 +377,14 @@ pub fn row(props: &Props, path: &str) -> String {
     line(&cells)
 }
 
+/// Свойства файла заявки и `solution` к ним.
+fn solved(mut props: Props, path: &Path) -> Props {
+    let solution = solution(&text(&props, "closing_comment"), || read_text(path).ok());
+    props.retain(|(key, _)| key != SOLUTION); // такого свойства выгрузка не пишет: чужое не в счёт
+    props.push((SOLUTION.to_string(), solution));
+    props
+}
+
 fn broken(why: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why.into())
 }
@@ -390,6 +409,7 @@ pub struct Row {
     pub ended: bool,
     /// Когда закрыта (нет — решена, нет — менялась), как в таблице: `гггг-мм-ддTчч:мм:сс±чч:мм`.
     pub closed: String,
+    /// Чем решили (колонка `solution`), а не сказано — чем закрыли.
     pub solution: String,
     pub url: String,
     pub file: String,
@@ -411,15 +431,15 @@ pub fn read(dir: &Path) -> Option<Vec<Row>> {
     let mut records = Records(text.chars().peekable());
     let header = records.next()?.ok()?;
     // по именам: в прежней таблице какой-то колонки может не быть — поле пустое
-    let at = ["id", "title", "service", "status", "closed", "resolved", "changed", "closing_comment", "url", "file"]
+    let at = ["id", "title", "service", "status", "closed", "resolved", "changed", "closing_comment", SOLUTION, "url", "file"]
         .map(|name| header.iter().position(|h| h == name));
     let mut rows = Vec::new();
     for record in records {
         let mut cells = record.ok()?;
-        let [id, title, service, status, closed, resolved, changed, solution, url, file] =
+        let [id, title, service, status, closed, resolved, changed, closing, solution, url, file] =
             at.map(|i| i.and_then(|i| cells.get_mut(i)).map(mem::take).unwrap_or_default());
         let Some(id) = id.parse().ok().filter(|id| *id > 0) else { continue };
-        let ended = !closed.is_empty() || !solution.is_empty();
+        let ended = !closed.is_empty() || !closing.is_empty();
         let closed = [closed, resolved, changed].into_iter().find(|d| !d.is_empty()).unwrap_or_default();
         rows.push(Row {
             id,
@@ -428,7 +448,8 @@ pub fn read(dir: &Path) -> Option<Vec<Row>> {
             status: value(status),
             ended,
             closed: value(closed),
-            solution: value(solution),
+            // дела в ответах не нашлось или колонки ещё нет — чем закрыли
+            solution: value(if solution.is_empty() { closing } else { solution }),
             url: value(url),
             // путь — как на диске: в нём выгрузка ничего не заменяет
             file,
@@ -557,6 +578,7 @@ fn build(
         progress(format!("Собираю таблицу заявок: {month}, месяцев впереди: {}", months.len() - i - 1));
         for (name, props) in month_entries(&tickets_dir.join(month))? {
             if ours_props(&props) {
+                let props = solved(props, &tickets_dir.join(month).join(&name));
                 out.push_str(&row(&props, &format!("{TICKETS_FOLDER}/{month}/{name}")));
             }
         }

@@ -28,8 +28,18 @@ fn place(name: &str) -> Place {
 
 #[test]
 fn request_agrees_with_csharp_on_every_table_row() {
-    report(common::parity_mismatches("ask-request", |c| request(c[0].parse().unwrap(), &c[1], &c[2], &c[3], place(&c[4]), &c[5])));
+    // с 1.9.0 намеренно не как у C#: вместо черновика ответа — что сказать по смыслу, и куда положить ответ, чтобы его показала карточка
+    report(common::parity_mismatches("ask-request", |c| {
+        let id: i32 = c[0].parse().unwrap();
+        let ours = request(id, &c[1], &c[2], &c[3], place(&c[4]), &c[5]);
+        let (before, after) = ours.split_once(ASKED_TO_SAY).expect("что сказать заявителю — в запросе");
+        let kept = format!("Можешь писать в базу — положи ответ в answers/{id}.md: его текст покажет карточка заявки на доске.\n");
+        assert!(before.contains("3. Что сделать с этой заявкой.\n"), "вопросы — до данных заявки");
+        format!("{before}4. Черновик ответа пользователю.\n{}", after.replacen(&kept, "", 1))
+    }));
 }
+
+const ASKED_TO_SAY: &str = "4. Что сказать заявителю — по смыслу, без готового текста.\n";
 
 #[test]
 fn cut_agrees_with_csharp_on_every_table_row() {

@@ -43,12 +43,27 @@ fn bom() -> char {
     char::from_u32(0xFEFF).unwrap()
 }
 
-/// Заголовок таблицы: колонки по порядку, как в C# (`Columns`), с концом строки CRLF.
-const HEADER: &str = "id;title;service;type;categories;assets;creator;creator_company;group;executors;participants;my_role;status;created;changed;resolved;closed;first_reaction_h;resolve_h;reopened;comments_public;comments_internal;files;closing_comment;url;file\r\n";
+/// Заголовок таблицы: колонки по порядку, как в C# (`Columns`), и `solution` (1.9.0), которой у C# нет; с концом строки CRLF.
+const HEADER: &str = "id;title;service;type;categories;assets;creator;creator_company;group;executors;participants;my_role;status;created;changed;resolved;closed;first_reaction_h;resolve_h;reopened;comments_public;comments_internal;files;closing_comment;solution;url;file\r\n";
 
 /// Строка таблицы для заявки, у которой заполнены только номер, название, статус и дата создания (остальные колонки пусты).
 fn row_of(month: &str, id: i32, file_title: &str, title: &str, status: &str, created: &str) -> String {
-    format!("{id};{title}{}{status};{created}{}tickets/{month}/{id} — {file_title}.md\r\n", ";".repeat(11), ";".repeat(12))
+    format!("{id};{title}{}{status};{created}{}tickets/{month}/{id} — {file_title}.md\r\n", ";".repeat(11), ";".repeat(13))
+}
+
+/// Таблица или её строка без колонки `solution` — какой её пишет C#. Не таблица («НЕТ», «(нет)») — как есть.
+fn as_csharp(text: &str) -> String {
+    let at = table::columns().iter().position(|c| c.name == "solution").expect("колонка solution");
+    let (mark, body) = if text.starts_with(bom()) { text.split_at(bom().len_utf8()) } else { ("", text) };
+    let records = table::records(body).unwrap_or_default();
+    if records.iter().any(|r| r.len() != table::columns().len()) {
+        return text.to_string();
+    }
+    let lines = records.into_iter().map(|mut r| {
+        r.remove(at);
+        table::line(&r)
+    });
+    format!("{mark}{}", lines.collect::<String>())
 }
 
 fn golden(rows: &[&str]) -> String {
@@ -235,7 +250,7 @@ fn table_rows_agree_with_csharp_on_every_row() {
         let file = dir.join("файл.md");
         fs::write(&file, &c[0]).unwrap();
         match read_props(&file) {
-            Some(props) => table::row(&props, &c[1]),
+            Some(props) => as_csharp(&table::row(&props, &c[1])),
             None => "НЕТ".into(),
         }
     });
@@ -262,14 +277,15 @@ fn the_table_after_an_export_agrees_with_csharp_on_every_row() {
             }
         }
         write_indexes(dir.path(), &months, &|| false, &|_| {});
-        fs::read(dir.join(TABLE_FILE)).map_or_else(|_| "(нет)".to_string(), |b| String::from_utf8_lossy(&b).into_owned())
+        as_csharp(&fs::read(dir.join(TABLE_FILE)).map_or_else(|_| "(нет)".to_string(), |b| String::from_utf8_lossy(&b).into_owned()))
     });
     assert!(wrong.is_empty(), "таблица после выгрузки расходится с C#:\n{}", wrong.join("\n"));
 }
 
 #[test]
 fn schema_agrees_with_csharp() {
-    let wrong = common::parity_mismatches("table-schema", |_| table::schema());
+    let ours = |line: &&str| !line.starts_with("| `solution` |"); // колонки 1.9.0 у C# нет
+    let wrong = common::parity_mismatches("table-schema", |_| table::schema().split_inclusive('\n').filter(ours).collect());
     assert!(wrong.is_empty(), "SCHEMA.md расходится с C#:\n{}", wrong.join("\n"));
 }
 

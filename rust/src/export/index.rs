@@ -183,6 +183,8 @@ pub fn refresh(dir: &Path, index: &Path, told: &mut dyn FnMut(Progress), stop: &
     }
     if let Some(data) = index.parent() {
         disk::sweep_with(data, is_unfinished);
+        // не вышло — не беда: указатель работает и так, а строку допишет следующий раз
+        files::ignore_in_git(data, &format!("{INDEX_FILE}*"));
     }
     let files = match on_disk(dir) {
         Ok(files) => files,

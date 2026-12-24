@@ -742,11 +742,16 @@ fn append_once(path: &Path, line: &str) -> String {
 /// Папка выгрузки — в git-репозитории: временные файлы записи (*.tmp) — в её .gitignore, иначе коммит раз в минуту может
 /// поймать недописанный файл. Пусто — сделано или не репозиторий; иначе — почему не вышло (`IgnoreTempsInGit`).
 pub fn ignore_temps_in_git(dir: &Path) -> String {
+    ignore_in_git(dir, "*.tmp")
+}
+
+/// Папка — в git-репозитории: `what` — в её .gitignore. Ответ — как у `ignore_temps_in_git`.
+pub fn ignore_in_git(dir: &Path, what: &str) -> String {
     if !in_git_repository(dir) {
         return String::new();
     }
-    match append_once(&dir.join(".gitignore"), "*.tmp") {
-        why if !why.is_empty() => format!("не удалось дописать *.tmp в {why}"),
+    match append_once(&dir.join(".gitignore"), what) {
+        why if !why.is_empty() => format!("не удалось дописать {what} в {why}"),
         _ => String::new(),
     }
 }
