@@ -509,6 +509,8 @@ fn a_rewritten_answer_leaves_the_focus_in_another_text(jobs: &Jobs) {
     k.select(&id(1));
     shows(jobs, &k, &[ANSWER], "проверка сама");
     press(&k, ANSWER);
+    // сперва слово в разборе, потом в поле карточки: помнится последнее
+    click_in(&k, "Служба перезапущена.");
     click_in(&k, "ещё не обновлялась");
     put(&base(&k), "answers/702180.md", "# x\n\nКоротко.\n");
     until(jobs, || sees(&k.app.window, "Коротко."));
