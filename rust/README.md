@@ -89,6 +89,9 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   `tests/capture.rs`, `tests/finder_rows.rs`, `tests/finder_copy.rs`.
 - С 1.0.1: значок exe — `ui/app.ico` (тот же, что у C#); `src/winres.rs` делает из него `.res`, как `rc.exe`, `build.rs`
   отдаёт его компоновщику MSVC. Проверка — `tests/winres.rs` (golden `tests/golden/app.res` от `llvm-rc`).
+- С 1.9.0: «Из базы знаний» в панели — разбор заявки и статьи агента: текст без разметки и подбор — `src/pages.rs`, раздел — `src/app/pages.rs`
+  (спрашивает тот же поток, что «Похожие», — `src/app/similar.rs`). Чем решили — `src/export/solution.rs`, колонка `solution` таблицы. Проверки —
+  `tests/pages.rs`, `tests/pages_window.rs`, `tests/solution.rs`.
 - С 1.8.0: база знаний в `Ctrl+K` — указатель `src/export/index.rs` (строка на заявку в `base-index.tsv`, читается потоком), группа и просмотр —
   `src/app/palette/base.rs`. Проверки — `tests/base_index.rs`, `tests/palette_base.rs`, `tests/palette_base_layout.rs`.
 - С 1.7.0: доска без Интрасервиса и свои названия колонок — выключатель и названия в `src/settings/mod.rs`, `board::Columns`, глобальное свойство

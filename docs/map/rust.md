@@ -417,6 +417,27 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   `Ctrl+B` needs a client. A double click opens only when both clicks hit one row (`clicked`): the first one on «ещё N» moves the list.
 - Checks: `tests/base_index.rs` (rules), `palette_base.rs` (the group), `palette_base_layout.rs` (look, repaint); the kit `tests/common/index_kit.rs`.
 
+## 1.9.0: what the agent wrote, on the card (`src/pages.rs`, `src/app/pages.rs`, `src/export/solution.rs`)
+
+- **The agent works on its side** — in the base's git repository; the program calls no model and only reads the files: `answers/<id>.md` (the ticket's answer) and the
+  articles — pages under `Knowledge Base` with `ключевые_слова:` in their properties, names on `_` and `.` skipped. The folder's name is a constant: one base.
+- **Text** (`pages::page`): the first `# ` is the title (none — the file's name), `## ` starts a section, the text before it is the lead. `line` / `inline` / `links` / `marks` undo what
+  Obsidian draws; code between backticks and in fences stays as written, `\\srv\share` keeps both strokes. A table is a line per row, a picture is «(картинка)».
+- **Which articles** (`pages::fitting`; the numbers were measured on the real base — `docs/HISTORY.md` 1.9.0): the question's words as in `similar.rs`; a word in the file's name, title,
+  keywords, stage, lead or headings counts 1, elsewhere 0.5, a word of the question's description ×0.35; rarity by 60 tickets spread over the table (as if there were
+  always 60, so the threshold doesn't depend on the base's size). Among the tickets an article cites none of the same service → ×0.7: this alone took wrong
+  articles from 27 % to 4 %. Threshold: 10 points and 0.4 of the question's weight. An article that names the ticket is first, without a threshold.
+- **The section** is asked by the thread of «Похожие решённые» (`look_for_similar`: one table read for both; `Answer::Found.{shelf, stamp}`), so the pause, the generation and «one
+  reading at a time» are shared. `Pages::take` tells that the open page's text changed: the focus may leave with it → the board gets the keys.
+- **The answer comes by git while the card is open**: every 20 s (`use_answer_watch` in checks) a thread looks at the file's time and size (`Answer::Stamped`); another one → the
+  question is asked again. Not while the base is being read (`settled`): a slow disk would be asked again before it answers, for ever. Not with the panel closed.
+- **Slint 1.18.1**: a row changed in a model that is itself bound through a condition or a struct field changed in the same tick stays old on the screen (`repeater.rs`, `row_changed`: the
+  instance is marked, the repeater isn't). So `page-sections` and `similar-comments` are bound without `self.mine ? … : []`.
+- **`solution`** in `tickets.csv` (`export/solution.rs`): the closing reply if it says anything after questions, requests and stock words are taken out; otherwise the last public reply before
+  it that does (two words at least; not the initiator's, not the robot's `IntraService`, not «… согласовал заявку»). Computed from the ticket's file while the table is built
+  (`table::solved`), not a property: the files keep their format. `table::read` gives it as `Row.solution`, falling back to `closing_comment`. C# has no such column: checks drop it before comparing.
+- `base-index.tsv*` goes into the `.gitignore` of the program's folder when that is in a repository (`files::ignore_in_git`, before the index is written).
+
 ## Notes and gotchas
 
 - **A read-only text can go away with the focus** (1.8.1, `Reading` in `ui/board.slint`): Slint destroys the element and tells nobody, and then no one hears the keys.

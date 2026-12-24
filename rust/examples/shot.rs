@@ -1,5 +1,5 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, palette-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, board-pages.png, palette-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -209,6 +209,46 @@ fn main() {
         ]))
         .into(),
     );
+    // что написал в базе агент: разбор заявки и статья по теме
+    let page = |file: &str, title: &str, beginning: &str| ticketboard::PageData {
+        file: file.into(),
+        title: title.into(),
+        beginning: beginning.into(),
+    };
+    app.window.set_page_answer(true);
+    app.window.set_pages(
+        Rc::new(slint::VecModel::from(vec![
+            page(
+                "answers/702180.md",
+                "Разбор заявки",
+                "Суть. После обновления Windows сбросился порт принтера: задания уходят на старый адрес и висят в очереди. Так же было в приёмной \
+                 02.11 — тогда помогла перенастройка порта.",
+            ),
+            page(
+                "Knowledge Base/Печать/Очередь печати не движется.md",
+                "Очередь печати не движется",
+                "Симптом. Задания висят со статусом «Ошибка», другие принтеры печатают. Ключевые слова: очередь печати, порт, служба печати.",
+            ),
+        ]))
+        .into(),
+    );
+    let section = |head: &str, text: &str| ticketboard::SectionData { head: head.into(), text: text.into() };
+    app.window.set_page_sections(
+        Rc::new(slint::VecModel::from(vec![
+            section("", "Суть. После обновления Windows сбросился порт принтера: задания уходят на старый адрес и висят в очереди."),
+            section(
+                "Что сделать",
+                "1. Свойства принтера → Порты: сверить адрес с наклейкой на принтере.\n2. Очистить очередь и перезапустить службу печати.\n\
+                 3. Пробная страница — вместе с заявителем.",
+            ),
+            section("Похожие заявки", "• 700377 — тот же порт после замены роутера\n• 698214 — зависла очередь, помог перезапуск службы"),
+            section(
+                "Что сказать заявителю",
+                "Причина — в настройках компьютера, принтер исправен. До конца дня успеваем: работы на десять минут.",
+            ),
+        ]))
+        .into(),
+    );
     save(&window, size, &out.join("board-light.png"));
     app.window.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
     settle();
@@ -222,6 +262,10 @@ fn main() {
     settle();
     save(&window, tall, &out.join("board-tall.png"));
     app.window.set_similar_open(0);
+    app.window.set_page_open("answers/702180.md".into());
+    settle();
+    save(&window, tall, &out.join("board-pages.png"));
+    app.window.set_page_open("".into());
     // узкое окно: панель поверх доски
     let narrow = PhysicalSize::new(1000 * 2, 720 * 2);
     window.set_size(narrow);

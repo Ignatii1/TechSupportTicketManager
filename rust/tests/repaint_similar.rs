@@ -43,6 +43,11 @@ fn three(windows: &Windows, scale: u32) -> Vec<Run> {
                 .collect();
             write_base(&dir.join("knowledge"), &tickets);
             rules_give(&dir.join("knowledge"), "alpha bravo", &["Закрыта"], &[11, 12, 13, 14, 15]);
+            // разбор заявки агентом (1.9.0) — над ними
+            fs::create_dir(dir.join("knowledge/answers")).unwrap();
+            let answer =
+                "# x\n\nСуть: стоит служба печати, очередь не движется.\n\n## Что сделать\n1. Перезапустить её.\n2. Напечатать пробную.\n";
+            fs::write(dir.join("knowledge/answers/702180.md"), answer).unwrap();
             let at = windows.borrow().len();
             let app = App::open(&dir, true).unwrap();
             app.window.show().unwrap();
@@ -89,13 +94,20 @@ fn similar_solved_tickets_are_repainted_where_they_stand() {
     for (n, scale) in [1.1f32, 1.25, 1.5, 1.75].into_iter().enumerate() {
         let mut runs = three(&windows, n as u32);
         // высокое окно: раздел весь на экране (что за краем прокрутки, по имени не найти); для прокрутки окно потом убавляется
-        let size = PhysicalSize::new((1100.0 * scale) as u32, (1300.0 * scale) as u32);
+        let size = PhysicalSize::new((1100.0 * scale) as u32, (1500.0 * scale) as u32);
         resize(&mut runs, scale, size);
         all(&runs, |r| r.app.window.invoke_select(CARD.into()));
         all_wait(&jobs, &runs, &format!("масштаб {scale}: пять строк раздела"), |r| rows(&r.app.window).len() == 5);
         still();
         let at = |step: &str| format!("масштаб {scale}: {step}");
         same_everywhere(&mut runs, size, &at("раздел появился"));
+        let (x, y) = look::place(&runs[0].app.window, "Разбор заявки", look::Role::Button).centre();
+        for (seen, what) in [(true, "разбор раскрыт"), (false, "разбор закрыт")] {
+            all(&runs, |r| click(r, x, y));
+            assert!(runs.iter().all(|r| sees(&r.app.window, "2. Напечатать пробную.") == seen), "{}", at(what));
+            still();
+            same_everywhere(&mut runs, size, &at(what));
+        }
         let labels = rows(&runs[0].app.window);
         let centre = |runs: &[Run], i: usize| row_place(&runs[0].app.window, &labels[i]).centre();
         for i in [0, 1, 2, 1, 0] {
