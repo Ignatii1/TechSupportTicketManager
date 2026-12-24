@@ -2,10 +2,10 @@
 //! `export/read.rs`; здесь — когда искать (пауза, поток, ответ не о той карточке) и что раскрыто.
 
 use super::pages::{Fresh, Pages, Stamp};
-use super::panel::{is_web, shown_text};
+use super::panel::is_web;
 use super::*;
 use crate::SimilarData;
-use crate::export::{read, table};
+use crate::export::{cut_at_word, read, table};
 use crate::similar::{self, Question, Similar as Solved};
 
 /// Сколько последних комментариев показать у раскрытой: чем кончилось — в них, а целиком заявка — в окне поиска.
@@ -144,7 +144,7 @@ fn comment(c: read::Comment) -> CommentData {
     CommentData {
         when: c.when.into(),
         author: c.author.into(),
-        text: shown_text(&c.text, LONG).into(),
+        text: cut_at_word(&c.text, LONG).into(),
         internal: c.internal,
         status: c.status.into(),
     }

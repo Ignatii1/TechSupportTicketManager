@@ -327,7 +327,7 @@ pub fn articles(dir: &Path) -> Vec<Article> {
     found
 }
 
-fn answer_file(id: i32) -> String {
+pub fn answer_file(id: i32) -> String {
     format!("{ANSWERS_FOLDER}/{id}.md")
 }
 

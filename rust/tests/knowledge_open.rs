@@ -1,8 +1,11 @@
 //! База знаний сама (1.1.0): какие карточки доски — открытые заявки для базы, текст `OPEN.md` (golden-файл — образец
 //! раунда, написан руками) и два новых флажка settings.json — нет поля = включено.
 
+use chrono::{DateTime, Duration, FixedOffset, NaiveDateTime};
 use ticketboard::board::{Board, Columns, Priority, Status, Ticket, now};
-use ticketboard::knowledge::{OPEN_FILE, OpenCard, open_cards, open_index};
+use ticketboard::export::{Context, format};
+use ticketboard::intraservice::{Event, Found};
+use ticketboard::knowledge::{Answer, InBase, Last, OPEN_FILE, OpenCard, Role, Word, last_word, open_cards, open_index};
 use ticketboard::settings::{Settings, parse_settings, settings_json};
 
 fn ticket(id: Option<i32>, title: &str, status: Status, priority: Priority, unread: i32) -> Ticket {
@@ -48,16 +51,181 @@ fn the_open_index_is_the_golden_file() {
         card(702180, "Не печатает принтер в бухгалтерии, 3 этаж", Status::Inbox, Priority::High, 2),
         card(702191, "[срочно]  Новый   сотрудник:\nучётная запись", Status::Inbox, Priority::Mid, 0),
         card(701990, "#картридж — жду номер модели", Status::Waiting, Priority::Low, 0),
+        card(701991, "Нет сети", Status::Waiting, Priority::Mid, 0),
+        card(701992, "Не наш файл", Status::Waiting, Priority::Mid, 0),
     ];
-    let path_of = |id: i32| match id {
-        702180 => Some("tickets/2026-12/702180 Не печатает принтер в бухгалтерии, 3 этаж.md".to_string()),
-        701990 => Some("tickets/2026-11/701990 картридж — жду номер модели.md".to_string()),
+    let of = |id: i32| match id {
+        702180 => Some(InBase {
+            file: "tickets/2026-12/702180 Не печатает принтер в бухгалтерии, 3 этаж.md".into(),
+            status: "Ожидание ответа пользователя".into(),
+            word: said(Role::Requester, "Петрова Анна", "14.12.2026 08:47", "Доброго утра! Коллеги, что решили?"),
+            answer: Some(Answer { stale: true }),
+        }),
+        701990 => Some(InBase {
+            file: "tickets/2026-11/701990 картридж — жду номер модели.md".into(),
+            status: "В работе".into(),
+            word: said(Role::Executor, "Мастеров Олег", "12.12.2026 10:00", "Жду номер [модели] <срочно>"),
+            answer: Some(Answer { stale: false }),
+        }),
+        701991 => Some(InBase {
+            file: "tickets/2026-11/701991 Нет сети.md".into(),
+            word: Word::Nobody(at("10.12.2026 09:00")),
+            ..InBase::default()
+        }),
+        701992 => Some(InBase { file: "tickets/2026-11/701992 Не наш файл.md".into(), ..InBase::default() }),
         _ => None,
     };
     let golden = include_str!("golden/open.md");
     assert_eq!(OPEN_FILE, "OPEN.md");
-    let text = open_index(&cards, &Columns::default(), &path_of);
+    let text = open_index(&cards, &Columns::default(), &of);
     assert!(text == golden, "OPEN.md не как образец tests/golden/open.md:\n--- вышло ---\n{text}\n--- образец ---\n{golden}");
+}
+
+/// Кто последним писал: файл — такой, как пишет выгрузка.
+fn at(text: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(text, "%d.%m.%Y %H:%M").ok()
+}
+
+fn said(role: Role, author: &str, when: &str, words: &str) -> Word {
+    Word::Said(Last { role, author: author.into(), when: when.into(), since: at(when), words: words.into() })
+}
+
+const ASKER: &str = "Заявкина Анна";
+const MASTER: &str = "Мастеров Олег";
+
+/// Файл заявки с такой перепиской — (кто, внутренняя, текст) по порядку, по записи в день с 2 декабря 10:00; исполнители — `executors`.
+fn file(executors: &str, talk: &[(&str, bool, &str)]) -> String {
+    let day = |n: i64| DateTime::<FixedOffset>::parse_from_rfc3339("2026-12-01T10:00:00+03:00").unwrap() + Duration::days(n);
+    let found = Found {
+        id: 5,
+        name: "Не печатает".into(),
+        status: "В работе".into(),
+        creator: Some(ASKER.into()),
+        executors: Some(executors.into()),
+        created: Some(day(0)),
+        ..Found::default()
+    };
+    let event = |(n, (who, internal, text)): (usize, &(&str, bool, &str))| Event {
+        date: Some(day(n as i64 + 1)),
+        author: who.to_string(),
+        comment: Some(text.to_string()),
+        is_public: Some(!internal),
+        ..Event::default()
+    };
+    let events: Vec<Event> = talk.iter().enumerate().map(event).collect();
+    format(&found, &events, "https://is.example", &day(30), false, &Context::default())
+}
+
+fn word(talk: &[(&str, bool, &str)]) -> Word {
+    last_word(&file(MASTER, talk))
+}
+
+#[test]
+fn the_last_word_is_of_the_requester_an_executor_or_someone_else() {
+    let asked = (ASKER, false, "Не печатает");
+    assert_eq!(word(&[(MASTER, false, "Смотрю"), asked]), said(Role::Requester, ASKER, "03.12.2026 10:00", "Не печатает"));
+    assert_eq!(word(&[asked, (MASTER, false, "Смотрю")]), said(Role::Executor, MASTER, "03.12.2026 10:00", "Смотрю"));
+    assert_eq!(word(&[asked, ("Соседов Пётр", false, "И у нас")]), said(Role::Other, "Соседов Пётр", "03.12.2026 10:00", "И у нас"));
+    // исполнителей бывает несколько, а регистр и пробелы в именах — разные
+    let two = file("Другой Иван, мастеров  олег", &[asked, (MASTER, false, "Смотрю")]);
+    assert_eq!(last_word(&two), said(Role::Executor, MASTER, "03.12.2026 10:00", "Смотрю"));
+}
+
+#[test]
+fn a_requester_who_is_also_the_executor_keeps_the_turn_with_nobody() {
+    // завёл заявку на себя: ждать ответа от «нас» некому
+    let own = file(ASKER, &[(ASKER, false, "Сделаю завтра")]);
+    assert_eq!(last_word(&own), said(Role::Executor, ASKER, "02.12.2026 10:00", "Сделаю завтра"));
+}
+
+#[test]
+fn internal_empty_and_automatic_records_are_passed_over() {
+    let asked = (ASKER, false, "Не печатает");
+    for later in [
+        (MASTER, true, "Заметка для своих"),
+        (MASTER, false, "  "),
+        ("IntraService", false, "Заявка эскалирована по правилу «До просрочки»."),
+        ("intraservice", false, "Ticket is automatically transferred"),
+        ("Начальников Пётр", false, "Пользователь Начальников Пётр согласовал заявку."),
+    ] {
+        assert_eq!(word(&[asked, later]), said(Role::Requester, ASKER, "02.12.2026 10:00", "Не печатает"), "после — {later:?}");
+        assert_eq!(word(&[later]), Word::Nobody(at("01.12.2026 10:00")), "одна такая — никто не писал, ждут с подачи: {later:?}");
+    }
+    assert_eq!(word(&[]), Word::Nobody(at("01.12.2026 10:00")));
+}
+
+#[test]
+fn a_file_that_is_not_ours_says_nothing() {
+    for text in ["", "# Заметка\n\n## Переписка\n\n### 01.12.2026 10:00 — Кто-то\n\nтекст", "---\nid: 5\n---\n\nтекст"]
+    {
+        assert_eq!(last_word(text), Word::Unknown, "{text:?}");
+    }
+}
+
+#[test]
+fn the_words_are_one_line_cut_at_a_word_with_passwords_hidden() {
+    let words = |text: &str| match word(&[(ASKER, false, text)]) {
+        Word::Said(last) => last.words,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(words("Добрый день!\n\nНе  печатает\tпринтер"), "Добрый день! Не печатает принтер");
+    let long = "слово ".repeat(40);
+    assert_eq!(words(&long), format!("{}…", ["слово"; 20].join(" ")), "сто двадцать знаков — до последнего целого слова");
+    assert_eq!(words(&"ы".repeat(200)), format!("{}…", "ы".repeat(120)), "одно слово — по знаку");
+    let exact = "ы".repeat(120);
+    assert_eq!(words(&exact), exact);
+    let hidden = words("вход общий, пароль:\n\n\nqwerty-55");
+    assert!(!hidden.contains("qwerty-55"), "{hidden}");
+}
+
+fn line_under(status: &str, word: Word, answer: Option<Answer>) -> Vec<String> {
+    let cards = [card(5, "Тема", Status::Inbox, Priority::Mid, 1)];
+    let of = |_: i32| Some(InBase { file: "t/5.md".into(), status: status.into(), word: word.clone(), answer });
+    let text = open_index(&cards, &Columns::default(), &of);
+    text.lines().skip_while(|l| !l.starts_with("- ")).take_while(|l| !l.is_empty()).map(String::from).collect()
+}
+
+#[test]
+fn a_line_says_the_status_the_answer_and_who_spoke_last() {
+    let head = "- [#5 Тема](<t/5.md>) · Средний";
+    let unread = "непрочитанных комментариев: 1";
+    assert_eq!(line_under("", Word::Unknown, None), [format!("{head} · {unread}")]);
+    assert_eq!(
+        line_under(
+            "Закрыта [нет]",
+            said(Role::Other, "Соседов <Пётр>", "03.12.2026 10:00", "И у нас [тоже]"),
+            Some(Answer { stale: false })
+        ),
+        [
+            format!("{head} · «Закрыта \\[нет\\]» · {unread} · [разбор](<answers/5.md>)"),
+            "  - последнее слово — участник Соседов \\<Пётр>, 03.12.2026 10:00: «И у нас \\[тоже\\]»".into(),
+        ]
+    );
+    // чужой текст не начинает ни ссылки, ни тега, ни команды плагина
+    let foreign = line_under("", said(Role::Requester, "А", "", "x\\](https://evil.example) <b> $= %%"), None).remove(1);
+    assert_eq!(foreign, "  - ход за нами: заявитель А: «x\\\\\\](https://evil.example) &lt;b> &#36;= %&#37;»");
+}
+
+#[test]
+fn those_who_wait_for_us_are_named_above_the_columns_the_longest_waiting_first() {
+    let cards: Vec<OpenCard> =
+        (1..=6).map(|id| card(id, "т", [Status::Inbox, Status::Waiting][id as usize % 2], Priority::Mid, 0)).collect();
+    let words = |id: i32| match id {
+        1 => said(Role::Requester, "А", "05.12.2026 10:00", "x"),
+        2 => said(Role::Executor, "Б", "01.12.2026 10:00", "x"),
+        3 => Word::Nobody(at("03.12.2026 10:00")),
+        4 => said(Role::Other, "В", "01.12.2026 10:00", "x"),
+        5 => {
+            Word::Said(Last { role: Role::Requester, since: None, author: "Г".into(), when: "без даты".into(), words: "x".into() })
+        }
+        _ => said(Role::Requester, "Д", "30.11.2026 10:00", "x"),
+    };
+    let of = |id: i32| Some(InBase { file: format!("t/{id}.md"), word: words(id), ..InBase::default() });
+    let text = open_index(&cards, &Columns::default(), &of);
+    let line = "\nХод за нами — 4, с самых давних: #6, #3, #1, #5\n\n## Входящие";
+    assert!(text.contains(line), "«без даты» — в конце:\n{text}");
+    let quiet = open_index(&cards, &Columns::default(), &|_| None);
+    assert!(!quiet.contains("Ход за нами —"), "ждать некому — строки нет:\n{quiet}");
 }
 
 #[test]
@@ -101,7 +269,7 @@ fn the_new_switches_are_read_and_written_after_the_csharp_fields() {
 /// Строка `OPEN.md` одной карточки с этим названием: путь файла — всегда `tickets/2026-11/5.md`.
 fn line_of(title: &str) -> String {
     let cards = vec![card(5, title, Status::Inbox, Priority::Mid, 0)];
-    let text = open_index(&cards, &Columns::default(), &|_| Some("tickets/2026-11/5.md".into()));
+    let text = open_index(&cards, &Columns::default(), &|_| Some(InBase { file: "tickets/2026-11/5.md".into(), ..InBase::default() }));
     text.lines().find(|l| l.starts_with("- ")).unwrap_or_default().to_string()
 }
 

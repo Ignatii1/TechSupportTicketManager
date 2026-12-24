@@ -1,7 +1,7 @@
 //! Чем заявку решили (1.9.0): последний ответ часто — «заявка актуальна?» или «закрыта в связи с отсутствием обратной связи», а дело сказано раньше.
 
 use super::{begin, inert, mask, one_line, read};
-use crate::rules::{fold, same_name};
+use crate::rules::same_name;
 use crate::words::words;
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -18,8 +18,6 @@ const STOCK: &str = "заявка заявку обращение задача �
 #[rustfmt::skip]
 const ASKING: &str = "напишите напиши пришлите пришли уточните уточни уточнить сообщите сообщи подскажите подскажи приложите приложи скажите скажи \
     позовите созвонитесь";
-/// Робот Интрасервиса, как он подписан в истории.
-const ROBOT: &str = "IntraService";
 /// Столько слов по делу должно быть в прежнем ответе: у него, в отличие от последнего, нет разговора вокруг.
 const ENOUGH: usize = 2;
 
@@ -28,9 +26,8 @@ static ASKING_WORDS: LazyLock<HashSet<String>> = LazyLock::new(|| words(ASKING).
 
 /// Сколько в ответе разных слов по делу: без вопросов, просьб и дежурных слов.
 fn substance(text: &str) -> usize {
-    let whole = one_line(text);
-    if whole.starts_with("Пользователь ") && whole.trim_end_matches('.').ends_with(" согласовал заявку") {
-        return 0; // запись о согласовании: её пишет сервер от имени согласовавшего
+    if read::is_approval(text) {
+        return 0;
     }
     let said = text.split_inclusive(['.', '!', '?', '\n']).filter(|sentence| !sentence.ends_with('?')).map(words);
     said.filter(|s| !s.iter().any(|w| ASKING_WORDS.contains(w)))
@@ -55,10 +52,10 @@ pub fn solution(closing: &str, file: impl FnOnce() -> Option<String>) -> String 
     if comments.get(end).is_some_and(|c| substance(&c.text) > 0) {
         return closing.to_string();
     }
-    let earlier = comments[..end].iter().rev().find(|c| {
-        let robot = fold(&c.author) == fold(ROBOT);
-        !c.internal && !robot && !same_name(&c.author, &creator) && substance(&c.text) >= ENOUGH
-    });
+    let earlier = comments[..end]
+        .iter()
+        .rev()
+        .find(|c| !c.internal && !c.automatic() && !same_name(&c.author, &creator) && substance(&c.text) >= ENOUGH);
     // как и ответ, которым закрыли: одна строка из нескольких может сложить «пароль: x» — скрывается ещё раз
     earlier.map_or(String::new(), |c| inert(&begin(&mask(&one_line(&c.text)))))
 }

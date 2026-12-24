@@ -367,6 +367,14 @@ pub fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Не длиннее `max` знаков: обрывается на границе слова, с «…».
+pub fn cut_at_word(text: &str, max: usize) -> String {
+    let Some((end, _)) = text.char_indices().nth(max) else { return text.to_string() };
+    let head = &text[..end];
+    let head = head.rfind(char::is_whitespace).map_or(head, |i| &head[..i]);
+    format!("{}…", head.trim_end())
+}
+
 /// Без знаков форматирования Юникода (Cf): имя вложения пишет заявитель, и RLO выдал бы программу за pdf (`Visible`).
 pub(crate) fn visible(s: &str) -> String {
     const CF: [(u32, u32); 21] = [

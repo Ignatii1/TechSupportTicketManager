@@ -1,6 +1,7 @@
 //! Файл заявки из базы — обратно в слова человека: описание и комментарии, разметка снята (`export::escape` наоборот).
 
-use super::{SOURCE_NAME, containers, letter};
+use super::{SOURCE_NAME, containers, letter, one_line, table};
+use crate::rules::fold;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path};
@@ -15,6 +16,19 @@ pub struct Comment {
     /// Новый статус, если он на этой записи сменился.
     pub status: String,
     pub text: String,
+}
+
+impl Comment {
+    /// Запись не человека: робота Интрасервиса (эскалация, автоматическое закрытие) или о согласовании.
+    pub fn automatic(&self) -> bool {
+        fold(&self.author) == fold("IntraService") || is_approval(&self.text)
+    }
+}
+
+/// Запись о согласовании: её пишет сервер от имени согласовавшего.
+pub fn is_approval(text: &str) -> bool {
+    let text = one_line(text);
+    text.starts_with("Пользователь ") && text.trim_end_matches('.').ends_with(" согласовал заявку")
 }
 
 /// Файл больше этого — не файл заявки: читать незачем.
@@ -105,6 +119,17 @@ fn section<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
 /// Свойство файла заявки; нет — пусто.
 pub fn prop(text: &str, key: &str) -> String {
     super::files::props_of(text).as_ref().and_then(|p| super::files::prop(p, key)).map(unentity).unwrap_or_default()
+}
+
+/// Файл заявки, что написала выгрузка.
+pub fn ours(text: &str) -> bool {
+    super::files::props_of(text).is_some_and(|p| super::files::ours_props(&p))
+}
+
+/// Список в свойстве файла заявки (`["a", "b"]`); нет — пусто.
+pub fn list(text: &str, key: &str) -> Vec<String> {
+    let props = super::files::props_of(text).unwrap_or_default();
+    table::items(super::files::prop(&props, key).unwrap_or_default()).into_iter().map(|name| unentity(&name)).collect()
 }
 
 /// Раздел «Описание»; описания нет — пусто.

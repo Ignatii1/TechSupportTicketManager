@@ -162,11 +162,12 @@ fn date(props: &Props, key: &str) -> String {
 /// Список свойства («["a", "b"]») — через «, »; не список — как есть.
 fn list(props: &Props, key: &str) -> String {
     let value = text(props, key);
-    if !value.starts_with('[') {
-        return value;
-    }
-    // каждая строка в кавычках, внутри `\"` и `\\`; кавычка без пары — не начало элемента
-    let (mut items, mut rest) = (Vec::new(), value.as_str());
+    if value.starts_with('[') { items(&value).join(", ") } else { value }
+}
+
+/// Элементы списка «["a", "b"]»: каждая строка в кавычках, внутри `\"` и `\\`; кавычка без пары — не начало элемента.
+pub(super) fn items(value: &str) -> Vec<String> {
+    let (mut items, mut rest) = (Vec::new(), value);
     while let Some(start) = rest.find('"') {
         let mut chars = rest[start + 1..].char_indices();
         let mut end = None;
@@ -190,7 +191,7 @@ fn list(props: &Props, key: &str) -> String {
             None => rest = &rest[start + 1..],
         }
     }
-    items.join(", ")
+    items
 }
 
 /// Значение ячейки, дописанное к `out`: то, что Excel исполнил бы как формулу (=, +, -, @, табуляция в начале), — с «'» впереди;

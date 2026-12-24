@@ -11,7 +11,7 @@ use crate::export::run::{Options, export_rows};
 use crate::git::{Git, GitOutcome, GitState};
 use crate::intraservice::{Client, Date, Found, User};
 use crate::journal;
-use crate::knowledge::{self, OPEN_FILE};
+use crate::knowledge::{self, InBase, OPEN_FILE};
 use crate::settings::Settings;
 pub use crate::settings::account_key; // одна функция на всех (`settings/mod.rs`); путь `autoexport::` остаётся для вызывающих
 use chrono::DateTime;
@@ -541,12 +541,12 @@ impl AutoExport {
             }
         }
         // OPEN.md — после выгрузки: ссылка только там, где файл заявки лежит
-        let path_of = |id: i32| {
+        let of = |id: i32| {
             let row = rows.iter().find(|r| r.id == id)?;
             let (path, place) = file_in_base(dir, row);
-            matches!(place, Place::Present | Place::Stale).then_some(path)
+            matches!(place, Place::Present | Place::Stale).then(|| InBase::read(dir, id, path))
         };
-        let text = knowledge::open_index(&work.cards, &self.settings.columns(), &path_of);
+        let text = knowledge::open_index(&work.cards, &self.settings.columns(), &of);
         let file = dir.join(OPEN_FILE);
         if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str())
             && let Err(e) = crate::disk::write_atomic(&file, &text)

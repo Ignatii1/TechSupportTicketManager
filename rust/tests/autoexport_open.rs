@@ -20,7 +20,7 @@ use ticketboard::export::closed::BUDGET;
 use ticketboard::export::run::{Options, Turn};
 use ticketboard::git::{Git, GitOutcome, GitState};
 use ticketboard::intraservice::{Client, Date, Found};
-use ticketboard::knowledge::{OPEN_FILE, OpenCard, open_index};
+use ticketboard::knowledge::{InBase, OPEN_FILE, OpenCard, open_index};
 use ticketboard::settings::Settings;
 
 // ---------- время ----------
@@ -322,7 +322,7 @@ impl Env {
     }
 
     fn expected_open_md(&self, cards: &[OpenCard]) -> String {
-        open_index(cards, &ticketboard::board::Columns::default(), &|id| self.rel(id))
+        open_index(cards, &ticketboard::board::Columns::default(), &|id| self.rel(id).map(|file| InBase::read(&self.kb, id, file)))
     }
 }
 
