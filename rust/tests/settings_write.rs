@@ -208,7 +208,7 @@ fn silence_and_updates_are_read_leniently_and_written_after_the_others() {
         at("UseIntraservice") < at("SilentDays") && at("SilentDays") < at("CheckUpdates") && at("CheckUpdates") < at("SkippedVersion"),
         "{json}"
     );
-    assert_eq!(parse_settings(&json).unwrap(), own);
+    assert_eq!(read(&json), (14, false, "1.12.0".into()), "записанное читается тем же");
     assert!(!settings_json(&Settings::default()).contains("SkippedVersion"));
 }
 
