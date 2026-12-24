@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-24)
 
-- **1.8.1 — small repairs: `v1.8.1`** (full release, exe @SIZE@). The keyboard no longer dies when a text of the panel that had the focus goes away (`Reading`
+- **1.8.1 — small repairs: `v1.8.1`** (full release, exe 18 187 776 bytes, +7 680 to 1.8.0). The keyboard no longer dies when a text of the panel that had the focus goes away (`Reading`
   in `ui/board.slint`); a card opened from the search window or a notification is scrolled into view; another card's panel starts from its top; the
   search window's header follows the settings. `build.yml` (the frozen C# app) is green again: it had failed on every push since 2026-12-06, because two
   parity tables were recorded on Linux. The lead's `/code-review high` 3 — all fixed, each with a red check. Not verified on Windows: a restored minimized board.
