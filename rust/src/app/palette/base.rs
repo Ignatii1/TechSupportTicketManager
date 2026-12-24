@@ -33,6 +33,8 @@ pub(super) struct Base {
     again: bool,
     /// Ход чтения файлов.
     progress: Option<Progress>,
+    /// Поиск ответил, что указателя ещё нет: база читается впервые.
+    first: bool,
     failed: String,
 }
 
@@ -96,7 +98,7 @@ impl Base {
         let line = |kind, title: String| (PaletteRow { kind, title: title.into(), ..Default::default() }, None);
         let thousands = |n: usize| search::thousands(n as i32);
         let Some(found) = &self.found else {
-            let said = match &self.progress {
+            let said = match self.progress.as_ref().filter(|_| self.first) {
                 Some(p) => format!("База знаний · читаю впервые: {} из {}", thousands(p.read), thousands(p.of)),
                 None if !self.failed.is_empty() => format!("База знаний не прочиталась: {}", self.failed),
                 None => return (rows, shown),
@@ -251,6 +253,7 @@ impl Desk {
                 }
                 BaseAnswer::Found { generation, found } => {
                     if generation == p.base.generation {
+                        p.base.first = found.is_none();
                         (p.base.found, p.base.stale) = (found, false);
                         found_now = true;
                     }

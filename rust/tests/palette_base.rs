@@ -245,14 +245,18 @@ fn the_base_is_searched_from_three_letters(jobs: &Jobs) {
 fn a_number_finds_the_ticket_of_the_base(jobs: &Jobs) {
     let e = plain("pb-number", jobs);
     e.world.cards.lock().unwrap().push(row(8810));
-    cartridges(&e.base, [8809, 8810]);
+    // в названии номера нет, как и у живых заявок: слово «8810» её бы не нашло
+    put_in(&e.base, &ticket(8810, "Картридж", ""), &[]);
+    cartridges(&e.base, [8809]);
     open(&e);
+    paste(&e, &format!("{}Task/View/8810", e.url));
+    base_is(&e, &["0 База знаний · 1", "1 #8810 Картридж"], "ссылка — заявка с этим номером");
     paste(&e, "8810");
-    base_is(&e, &["0 База знаний · 1", "1 #8810 Картридж 8810"], "заявка с этим номером");
+    base_is(&e, &["0 База знаний · 1", "1 #8810 Картридж"], "заявка с этим номером");
     e.wait("ответ сервера", || e.count("/api/task/8810") > 0 && !rows(&e).iter().any(|r| r.title.contains("ищу")));
-    base_is(&e, &["0 База знаний · 1", "1 #8810 Картридж 8810"], "сервер ответил — группа та же");
+    base_is(&e, &["0 База знаний · 1", "1 #8810 Картридж"], "сервер ответил — группа та же");
     assert_eq!(list(&e).iter().filter(|l| l.starts_with("1 #8810 ")).count(), 1, "заявка одна на весь список: {:?}", list(&e));
-    assert_eq!(chosen(&e), "1 #8810 Картридж 8810", "набран номер — выбрана его заявка");
+    assert_eq!(chosen(&e), "1 #8810 Картридж", "набран номер — выбрана его заявка");
 }
 
 fn a_number_that_is_a_card_is_not_repeated(jobs: &Jobs) {
@@ -289,7 +293,9 @@ fn up_to_thirty(e: &Env, how: &str) {
     open(e);
     paste(e, "картридж");
     base_of(e, "35");
-    assert_eq!(base_numbers(e), numbers((806..=835).rev()), "{how}: сразу до тридцати");
+    // пока сервер не отказал (на Windows это секунды), строк три
+    settle(&e.jobs, Duration::from_secs(10), || base_numbers(e).len() == 30);
+    assert_eq!(base_numbers(e), numbers((806..=835).rev()), "{how}: до тридцати, «ещё» нажимать не надо");
     assert!(!group(e).iter().any(|r| r.kind == 3 && r.title == "ещё 32 в базе"), "{how}: свёрнутой группы нет: {:?}", base_list(e));
 }
 
@@ -399,6 +405,7 @@ fn the_group_comes_before_the_server_and_stays(jobs: &Jobs) {
     let want = ["0 База знаний · 5", "1 #810 Картридж 810", "1 #809 Картридж 809", "1 #808 Картридж 808", "3 ещё 2 в базе"];
     base_is(&e, &want, "группа — до ответа сервера");
     assert!(list(&e).contains(&"0 Интрасервис · ищу…".to_string()), "проверка сама: сервер ещё думает: {:?}", list(&e));
+    assert_eq!(chosen(&e), "1 #810 Картридж 810", "сервера не ждут: Enter уже есть что открыть");
     go_to(&e, 809);
     e.world.holds.lock().unwrap().clear();
     answered(&e);
@@ -438,7 +445,7 @@ fn a_row_of_the_older_line_is_not_chosen(jobs: &Jobs) {
         paste(&e, "картридж");
         base_of(&e, "1");
         assert_eq!(chosen(&e), "1 #810 Картридж 810", "проверка сама: {name}");
-        e.app.use_index_pause(Duration::from_millis(400));
+        e.app.use_index_pause(Duration::from_secs(60)); // базу спросят, когда скажет проверка
         paste(&e, "сканер");
         settle(&e.jobs, Duration::from_millis(150), || false);
         assert_eq!(base_numbers(&e), numbers([810]), "{name}: прежнее пока видно");
@@ -447,6 +454,8 @@ fn a_row_of_the_older_line_is_not_chosen(jobs: &Jobs) {
         press(&e, Key::Return);
         settle(&e.jobs, Duration::from_millis(100), || false);
         assert!(opened.borrow().is_empty(), "{name}: Enter открыл не то, что набрано: {:?}", opened.borrow());
+        e.app.use_index_pause(Duration::ZERO);
+        e.app.window.invoke_palette_base();
         base_is(&e, &["0 База знаний · 1", "1 #811 Сканер"], name);
         assert_eq!(chosen(&e), "1 #811 Сканер", "{name}: ответ пришёл — выбрана");
         // короче трёх букв группы нет — сразу, а не после следующего ответа
@@ -597,6 +606,43 @@ fn the_first_reading_shows_progress_and_then_the_results(jobs: &Jobs) {
     assert!(ready(&e), "дочитали — результаты пришли сами: {:?}", base_list(&e));
     assert!(!rows(&e).iter().any(|r| r.title.contains("читаю впервые")), "строки хода больше нет");
     assert_eq!(base_numbers(&e)[0], "#2200");
+}
+
+/// Указатель есть, а файлов прибавилось: ищется сразу по тому, что есть, дочитали — заново; «впервые» — неправда.
+fn the_former_index_answers_while_the_new_one_is_built(jobs: &Jobs) {
+    let e = alone("pb-former", jobs);
+    cartridges(&e.base, [810]);
+    index::refresh(&e.base, &e.dir.join(INDEX), &mut |_| {}, &|| false);
+    let long = "Замена картриджа в принтере на складе, перезагрузка не помогла. ".repeat(100);
+    for id in 1001..=3400 {
+        put_in(&e.base, &ticket(id, &format!("Картридж {id}"), &long), &[]);
+    }
+    let step = || {
+        let job = {
+            let mut all = e.jobs.lock().unwrap();
+            (!all.is_empty()).then(|| all.remove(0))
+        };
+        let any = job.is_some();
+        job.map_or_else(|| std::thread::sleep(Duration::from_millis(1)), |job| job());
+        slint::platform::update_timers_and_animations();
+        any
+    };
+    let until = Instant::now() + Duration::from_secs(60);
+    e.app.use_index_pause(Duration::from_secs(60));
+    open(&e);
+    while !step() && Instant::now() < until {} // первая партия прочитана
+    paste(&e, "картридж");
+    assert!(!list(&e).iter().any(|l| l.contains("впервые")), "база читается не впервые: {:?}", list(&e));
+    e.app.use_index_pause(Duration::ZERO);
+    e.app.window.invoke_palette_base();
+    let mut heads: Vec<String> = Vec::new();
+    while heads.last().is_none_or(|h| h != "0 База знаний · 2 401") && Instant::now() < until {
+        step();
+        assert!(!list(&e).iter().any(|l| l.contains("впервые")), "{:?}", list(&e));
+        heads.extend(base_list(&e).into_iter().next());
+        heads.dedup();
+    }
+    assert_eq!(heads, ["0 База знаний · 1", "0 База знаний · 2 401"], "сначала — что уже есть, потом — всё");
 }
 
 fn a_second_reading_does_not_say_first_time(jobs: &Jobs) {
@@ -754,6 +800,24 @@ fn the_preview_shows_the_whole_file_and_asks_nothing(jobs: &Jobs) {
     press(&e, Key::DownArrow);
     assert!(!chosen(&e).starts_with("1 #810 "), "проверка сама: выбрана другая");
     assert_eq!(e.app.window.get_palette().talk.row_count(), 0, "переписка прежней не остаётся: {}", chosen(&e));
+}
+
+/// Стрелки идут с найденной сервером на заявку базы быстрее паузы чтения: спрашивать уже не о чём, просмотр — из файла.
+fn a_pending_reading_does_not_ask_about_the_base(jobs: &Jobs) {
+    let e = plain("pb-pending", jobs);
+    e.world.cards.lock().unwrap().push(row(810));
+    put_in(&e.base, &ticket(810, "Картридж", "Описание из файла."), &[]);
+    open(&e);
+    paste(&e, "картридж");
+    answered(&e);
+    base_of(&e, "1");
+    e.app.use_preview_delay(Duration::from_millis(300));
+    go_to(&e, 900);
+    press(&e, Key::UpArrow);
+    assert_eq!(chosen(&e), "1 #810 Картридж", "проверка сама: выбрана заявка базы");
+    settle(&e.jobs, Duration::from_millis(800), || false);
+    assert_eq!(e.count("/api/task/810"), 0, "о заявке базы сервер не спрашивают: {:?}", e.paths());
+    assert_eq!(e.app.window.get_palette().description, "Описание из файла.");
 }
 
 fn a_long_talk_scrolls(jobs: &Jobs) {
@@ -1038,14 +1102,14 @@ fn own_mode_searches_the_base_without_a_request(jobs: &Jobs) {
     let e = alone("pb-own", jobs);
     let (t, events) = told();
     put_in(&e.base, &t, &events);
-    cartridges(&e.base, [801]);
+    put_in(&e.base, &ticket(8010, "Сканер", ""), &[]);
     asks_nothing(&e, "Ctrl+K по базе словами, номером, просмотр и клавиши", 700, || {
         open(&e);
         paste(&e, "фото листа");
         base_is(&e, &["0 База знаний · 1", "1 #810 Картридж в бухгалтерии"], "слова переписки");
         e.wait("переписка в просмотре", || e.app.window.get_palette().talk.row_count() > 0);
-        paste(&e, "801");
-        base_is(&e, &["0 База знаний · 1", "1 #801 Картридж 801"], "номер");
+        paste(&e, "8010");
+        base_is(&e, &["0 База знаний · 1", "1 #8010 Сканер"], "номер");
         for name in ["На доску (Ctrl+B)", "В базу знаний (Ctrl+E)", "Спросить базу знаний (Ctrl+Enter)"]
         {
             assert!(find(&e.app.window, name, Role::Button).is_empty(), "без Интрасервиса «{name}» нет");
@@ -1157,12 +1221,14 @@ fn the_knowledge_base_in_the_quick_search() {
         ("15: сменилась посреди чтения", a_change_during_the_reading_is_not_lost),
         ("15: не прочиталась", a_failed_reading_is_said),
         ("15: ход первого чтения", the_first_reading_shows_progress_and_then_the_results),
+        ("15: прежний указатель отвечает сразу", the_former_index_answers_while_the_new_one_is_built),
         ("15: не первое чтение", a_second_reading_does_not_say_first_time),
         ("15: закрытый — при открытии", a_closed_layer_refreshes_at_the_next_opening),
         ("15: другая папка", a_changed_folder_refreshes_the_open_layer),
         ("15: выгрузка при открытом", an_export_while_open_refreshes_the_group),
         ("15: поздний ответ", a_late_answer_for_an_older_line_is_dropped),
         ("16: просмотр из файла", the_preview_shows_the_whole_file_and_asks_nothing),
+        ("16: чтение с сервера в пути", a_pending_reading_does_not_ask_about_the_base),
         ("16: прокрутка переписки", a_long_talk_scrolls),
         ("16: файла нет", a_file_that_is_gone_is_said),
         ("16: файл переписан", a_rewritten_file_is_read_again),

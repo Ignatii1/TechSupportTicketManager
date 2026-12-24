@@ -404,8 +404,17 @@ fn garbage_instead_of_the_index_is_built_again() {
 
 #[test]
 fn an_index_with_another_first_line_is_built_again() {
-    rebuilt_after("первая строка другой версии", true, |good| {
+    rebuilt_after("первая строка не наша", true, |good| {
         let mut bytes = "base-index\t999999\n".as_bytes().to_vec();
+        bytes.extend(&good[first_line(good)..]);
+        bytes
+    });
+    // та же папка, а строки писала другая версия программы: в них другое
+    rebuilt_after("другая версия", true, |good| {
+        let head = std::str::from_utf8(&good[..first_line(good)]).unwrap();
+        let fields: Vec<&str> = head.split('\t').collect();
+        let version: u32 = fields[1].parse().expect("проверка сама: второе поле — версия");
+        let mut bytes = format!("{}\t{}\t{}", fields[0], version + 1, fields[2..].join("\t")).into_bytes();
         bytes.extend(&good[first_line(good)..]);
         bytes
     });

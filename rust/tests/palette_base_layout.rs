@@ -172,6 +172,8 @@ fn repainted_in_place(windows: &common::window::Windows, jobs: &Jobs) {
         wait_for(jobs, "раскрылись", Duration::from_secs(5), || {
             r.app.window.get_palette_rows().iter().filter(|x| x.kind == 1 && x.title == LONG).count() == 30
         });
+        // выбор ушёл на первую из открывшихся: её файл ещё читается
+        wait_for(jobs, "просмотр", Duration::from_secs(5), || !r.app.window.get_palette().busy);
     }
     still();
     same_everywhere(&mut runs, size, "«ещё» раскрыто");
