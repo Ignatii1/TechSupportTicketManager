@@ -110,8 +110,10 @@ fn nothing_overlaps(jobs: &Jobs, width: u32) {
     // переписка с неразрывными «словами» не уходит за край слоя
     let mut talk = look::texts_with(&app.window, "реплика 1 ");
     assert!(!talk.is_empty(), "{width}: переписка на экране");
-    talk.extend(look::texts_with(&app.window, "Константинопольская"));
-    assert!(talk.len() > 1, "{width}: и кто написал");
+    let heads = look::texts_with(&app.window, "Константинопольская");
+    let tall = heads.iter().flat_map(|t| ElementHandle::find_by_accessible_label(&app.window, t)).any(|h| rect(&h).h > 24.0);
+    assert!(tall, "{width}: длинное имя — на две строки, а не обрезано: {heads:?}");
+    talk.extend(heads);
     for text in talk {
         for h in ElementHandle::find_by_accessible_label(&app.window, &text) {
             let r = rect(&h);

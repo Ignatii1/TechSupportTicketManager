@@ -1077,6 +1077,18 @@ fn own_mode_without_a_base_says_the_board_has_none(jobs: &Jobs) {
     paste(&e, "чего-то такого");
     settle(&e.jobs, Duration::from_millis(500), || false);
     assert_eq!(list(&e), ["2 На доске нет"]);
+    // база была, и её папку удалили: указатель ещё помнит заявки, а искать в них нечего
+    cartridges(&e.base, [810]);
+    reopen_layer(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    fs::remove_dir_all(e.base.join("tickets")).unwrap();
+    reopen_layer(&e);
+    settle(&e.jobs, Duration::from_secs(3), || list(&e) == ["2 На доске нет"]);
+    assert_eq!(list(&e), ["2 На доске нет"], "заявок удалённой базы нет");
+    paste(&e, "чего-то такого");
+    settle(&e.jobs, Duration::from_millis(500), || false);
+    assert_eq!(list(&e), ["2 На доске нет"], "и о ней не говорится");
 }
 
 // ---------- 19. указатель и доска только для чтения ----------
