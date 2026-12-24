@@ -3,20 +3,24 @@
 Read before starting, update before finishing. Code map: `docs/map/` (index and the rules for everyone: `AGENTS.md`). Past rounds and their reasons: `docs/HISTORY.md` —
 add a short entry there when you finish; don't read it unless you need the why.
 
-## Current state (2026-12-23)
+## Current state (2026-12-24)
 
+- **1.7.0 — a personal tracker: the board without Intraservice, own names of the columns: `v1.7.0`** (full release, exe @SIZE@). «Настройки» → «Работать с
+  Интрасервисом» off: no request ever, nothing on the screen that needs the server, words about tasks; on again — everything is back. Four own column names,
+  seen wherever a column is named, in both modes. `Settings::{use_intraservice, column_titles}`, `board::Columns`, the global `Mode` of the windows
+  (`docs/map/rust.md` § 1.7.0). Reviews: correctness 8, tests 8, the lead's `/code-review high` 7 — all fixed, each with a red check. Not verified on Windows:
+  rendering, the tray menu without the hidden items. **Next:** 1.8.0 (search inside the base from Ctrl+K).
 - **1.6.0 — «Похожие решённые» in the ticket panel: `v1.6.0`** (full release, exe 17 803 264 bytes, +320 512 to 1.5.0). An open card shows up to five solved tickets of the
   knowledge base that look like it and what closed them, from the base's own files: no server, no model, nothing leaves the PC. `src/similar.rs`,
   `src/words.rs`, `src/export/read.rs`, `src/app/similar.rs` (`docs/map/rust.md` § 1.6.0). Reviews: correctness 6, tests 10, the lead's
   `/code-review high` 5 — all fixed, each with a red check. The numbers of the ranking come from a made-up sample (`rust/tests/similar/`): real tickets
-  may ask for others (0ы). Not verified on Windows: rendering, speed on the real base. **Next:** 1.7.0 (personal tracker), 1.8.0 (search inside the
-  base from Ctrl+K).
+  may ask for others (0ы). Not verified on Windows: rendering, speed on the real base.
 - **1.5.0 — the window «База знаний» (concept Б): `v1.5.0`** (full release, exe 17 482 752 bytes, +615 KB). One window about the base: tiles (tickets and
   size, open board tickets, GitHub, my closed), the open tickets with their state in the base and on GitHub, a journal of the passes, «Обновить
   базу» (`F5`), «Отправить в GitHub сейчас», the three switches. `src/centre.rs`, `src/app/centre.rs`, `ui/centre.slint`
   (`docs/map/rust.md` § 1.5.0). Reviews: correctness 6, tests 8, the lead's `/code-review high` 4 — all fixed, each with a red check;
   mutants: 307 of 322 caught, the rest got checks or simpler code (3 can't be staged). Not verified on Windows: rendering, a custom scale,
-  raising a window, focus, git from the tray. The user has no Windows PC at hand (2026-12-23): the checks 0ц, 0ч, 0ш, 0щ, 0ы wait.
+  raising a window, focus, git from the tray. The user has no Windows PC at hand (2026-12-23): the checks 0ц, 0ч, 0ш, 0щ, 0ы, 0ь wait.
 - **1.4.0 — quick search over the board, Ctrl+K (concept C): `v1.4.0`** (full release, exe 16 867 328 bytes, +593 KB). One line over the board: matching
   cards at once, Intraservice tickets after 400 ms, base marks, a preview, a key for each action (open, to the board, to the base, ask the
   base, in Intraservice), typed conditions with `Tab`. `src/app/palette.rs`, `ui/palette.slint` (`docs/map/rust.md` § 1.4.0); the request and
@@ -513,6 +517,10 @@ add a short entry there when you finish; don't read it unless you need the why.
   что ждали и что показано — по ним подбираются числа в `rust/src/similar.rs` (сейчас они подобраны по выдуманному образцу
   `rust/tests/similar/`). (2) Сколько ждать после щелчка по карточке, если база на сетевом диске. (3) Раскрыть строку: ответ, комментарии,
   «В окне поиска», «В браузере». **Прислать:** номера неудачных и снимок раздела.
+- [ ] **1.7.0 на рабочем ПК** — 0ь. (1) «Настройки» → снять «Работать с Интрасервисом», сохранить: на доске «+ Задача», в меню трея нет импорта, обновления статусов
+  и поиска, в заголовке только «Заявки». (2) Быстрое добавление: «Позвонить 702180» — просто название. (3) Поставить галочку обратно: кнопки, переписка и
+  автообновление на месте, пароль вводить не пришлось. (4) «Названия колонок»: свои слова — в шапке, в меню карточки, в уведомлении. **Прислать:** что мешает
+  работать без Интрасервиса, чего не хватает (сроки? повторы?), и снимок, если что-то выглядит не так.
 - [ ] **C#: повтор записи занятого файла не проверен** (найдено мутантами 4.2): `KnowledgeExport.WriteAtomic` повторяет
   запись временного и подмену после пауз `WriteRetryDelays`, но самопроверка ни разу не проходит по этой ветке (на
   Linux занятый файл не устроить). У Rust — шов `write_atomic_with` и шесть проверок; C# — тот же шов (запись и подмена
