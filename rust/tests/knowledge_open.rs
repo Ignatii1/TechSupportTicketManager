@@ -116,8 +116,10 @@ fn file(executors: &str, talk: &[(&str, bool, &str)]) -> String {
     format(&found, &events, "https://is.example", &day(30), false, &Context::default())
 }
 
+const ME: &str = "Я Сам";
+
 fn word(talk: &[(&str, bool, &str)]) -> Word {
-    last_word(&file(MASTER, talk))
+    last_word(&file(MASTER, talk), ME)
 }
 
 #[test]
@@ -128,14 +130,25 @@ fn the_last_word_is_of_the_requester_an_executor_or_someone_else() {
     assert_eq!(word(&[asked, ("Соседов Пётр", false, "И у нас")]), said(Role::Other, "Соседов Пётр", "03.12.2026 10:00", "И у нас"));
     // исполнителей бывает несколько, а регистр и пробелы в именах — разные
     let two = file("Другой Иван, мастеров  олег", &[asked, (MASTER, false, "Смотрю")]);
-    assert_eq!(last_word(&two), said(Role::Executor, MASTER, "03.12.2026 10:00", "Смотрю"));
+    assert_eq!(last_word(&two, ME), said(Role::Executor, MASTER, "03.12.2026 10:00", "Смотрю"));
 }
 
 #[test]
 fn a_requester_who_is_also_the_executor_keeps_the_turn_with_nobody() {
     // завёл заявку на себя: ждать ответа от «нас» некому
     let own = file(ASKER, &[(ASKER, false, "Сделаю завтра")]);
-    assert_eq!(last_word(&own), said(Role::Executor, ASKER, "02.12.2026 10:00", "Сделаю завтра"));
+    assert_eq!(last_word(&own, ME), said(Role::Executor, ASKER, "02.12.2026 10:00", "Сделаю завтра"));
+}
+
+#[test]
+fn my_word_is_mine_whoever_i_am_in_the_ticket() {
+    let talk = [(ASKER, false, "Не печатает"), (MASTER, false, "Смотрю")];
+    assert_eq!(last_word(&file(MASTER, &talk), "мастеров олег"), said(Role::Me, MASTER, "03.12.2026 10:00", "Смотрю"), "исполнитель");
+    assert_eq!(last_word(&file("Другой", &talk), MASTER), said(Role::Me, MASTER, "03.12.2026 10:00", "Смотрю"), "участник");
+    // заявку завёл я сам: ход не за нами — ждут не меня, а я
+    assert_eq!(last_word(&file(MASTER, &talk[..1]), ASKER), said(Role::Me, ASKER, "02.12.2026 10:00", "Не печатает"), "заявитель");
+    // своего имени программа ещё не знает — пустое ни с кем не совпадает
+    assert_eq!(last_word(&file(MASTER, &talk), ""), said(Role::Executor, MASTER, "03.12.2026 10:00", "Смотрю"));
 }
 
 #[test]
@@ -158,7 +171,7 @@ fn internal_empty_and_automatic_records_are_passed_over() {
 fn a_file_that_is_not_ours_says_nothing() {
     for text in ["", "# Заметка\n\n## Переписка\n\n### 01.12.2026 10:00 — Кто-то\n\nтекст", "---\nid: 5\n---\n\nтекст"]
     {
-        assert_eq!(last_word(text), Word::Unknown, "{text:?}");
+        assert_eq!(last_word(text, ME), Word::Unknown, "{text:?}");
     }
 }
 
@@ -201,6 +214,8 @@ fn a_line_says_the_status_the_answer_and_who_spoke_last() {
             "  - последнее слово — участник Соседов \\<Пётр>, 03.12.2026 10:00: «И у нас \\[тоже\\]»".into(),
         ]
     );
+    let mine = line_under("", said(Role::Me, "Я Сам", "03.12.2026 10:00", "Смотрю"), None).remove(1);
+    assert_eq!(mine, "  - последнее слово — ваше (Я Сам), 03.12.2026 10:00: «Смотрю»");
     // чужой текст не начинает ни ссылки, ни тега, ни команды плагина
     let foreign = line_under("", said(Role::Requester, "А", "", "x\\](https://evil.example) <b> $= %%"), None).remove(1);
     assert_eq!(foreign, "  - ход за нами: заявитель А: «x\\\\\\](https://evil.example) &lt;b> &#36;= %&#37;»");
@@ -222,10 +237,10 @@ fn those_who_wait_for_us_are_named_above_the_columns_the_longest_waiting_first()
     };
     let of = |id: i32| Some(InBase { file: format!("t/{id}.md"), word: words(id), ..InBase::default() });
     let text = open_index(&cards, &Columns::default(), &of);
-    let line = "\nХод за нами — 4, с самых давних: #6, #3, #1, #5\n\n## Входящие";
+    let line = "\nХод за нами — 4, с самых давних: #6, #3, #1, #5\n\nПоследним написал участник — 1: #4. Кому он писал, видно по его словам\n\n## Входящие";
     assert!(text.contains(line), "«без даты» — в конце:\n{text}");
     let quiet = open_index(&cards, &Columns::default(), &|_| None);
-    assert!(!quiet.contains("Ход за нами —"), "ждать некому — строки нет:\n{quiet}");
+    assert!(!quiet.contains("Ход за нами —") && !quiet.contains("Последним написал"), "ждать некому — строк нет:\n{quiet}");
 }
 
 #[test]

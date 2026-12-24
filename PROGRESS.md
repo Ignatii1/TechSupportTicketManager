@@ -5,6 +5,10 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-24)
 
+- **1.10.0 — whose turn it is, in `OPEN.md`: `v1.10.0`** (full release, exe SIZE). Under every open ticket — who had the last public word and how it begins; above — the tickets that wait
+  for us, the oldest first, and those where someone else spoke last; the server status, a link to the agent's answer. `SCHEMA.md` names the robot, so no ticket file was
+  rewritten; `tickets.csv` has `exported`. `src/knowledge.rs` (`docs/map/rust.md` § 1.10.0). **Next:** by need (`docs/ROADMAP.md` → «Агент над базой знаний»): a question to the agent from
+  `Ctrl+K`, a morning summary.
 - **1.9.0 — what the agent wrote, on the card: `v1.9.0`** (full release, exe 18 471 424 bytes, +283 648 to 1.8.1). «No AI in the program» is no longer a rule (the user, 2026-12-24); still no model is called: the agent
   works in the base's repository, the card shows its texts — the ticket's answer (`answers/<id>.md`, appears by itself while the card is open) and up to three articles of
   `Knowledge Base`. `tickets.csv` has `solution`, what really solved a ticket; «Похожие решённые» show it. `src/pages.rs`, `src/app/pages.rs`,
@@ -19,7 +23,7 @@ add a short entry there when you finish; don't read it unless you need the why.
   `base-index.tsv` next to `tickets.json`, one pass per search, nothing kept in memory: `src/export/index.rs`, `src/app/palette/base.rs`, `words::beginnings`
   (`docs/map/rust.md` § 1.8.0). Reviews: correctness 8, tests 8, the lead's `/code-review high` 7 — all fixed, each with a red check. Not verified on
   Windows: rendering, the first reading of a big base (antivirus, a network drive). **Next:** the three rounds of «one after another» are done; the
-  user's Windows checks 0ц, 0ч, 0ш, 0щ, 0ы, 0ь, 0э, 0ю wait for a PC. The writes to Intraservice (layer 6) — only with the user at the PC.
+  user's Windows checks 0ц, 0ч, 0ш, 0щ, 0ы, 0ь, 0э, 0ю, 0я wait for a PC. The writes to Intraservice (layer 6) — only with the user at the PC.
 - **1.7.0 — a personal tracker: the board without Intraservice, own names of the columns: `v1.7.0`** (full release, exe 18 052 096 bytes, +248 832 to 1.6.0). «Настройки» → «Работать с
   Интрасервисом» off: no request ever, nothing on the screen that needs the server, words about tasks; on again — everything is back. Four own column names,
   seen wherever a column is named, in both modes. `Settings::{use_intraservice, column_titles}`, `board::Columns`, the global `Mode` of the windows
@@ -531,6 +535,8 @@ add a short entry there when you finish; don't read it unless you need the why.
   что ждали и что показано — по ним подбираются числа в `rust/src/similar.rs` (сейчас они подобраны по выдуманному образцу
   `rust/tests/similar/`). (2) Сколько ждать после щелчка по карточке, если база на сетевом диске. (3) Раскрыть строку: ответ, комментарии,
   «В окне поиска», «В браузере». **Прислать:** номера неудачных и снимок раздела.
+- [ ] **1.10.0 на рабочем ПК** — 0я. После первого захода открыть `OPEN.md`: (1) «Ход за нами» — это правда они? Лишняя или пропущенная — номер заявки. (2) Своё последнее слово —
+  «ваше». (3) У заявки с `answers/<номер>.md` — ссылка «разбор». (4) Второй заход без новостей не делает коммита. (5) Сказать агенту: «посмотри OPEN.md, начни с тех, где ход за нами».
 - [ ] **1.9.0 на рабочем ПК** — 0ю. (1) Карточка заявки, у которой в базе есть `answers/<номер>.md`: «Разбор заявки» над «Похожими», щелчок — весь текст; таблицы и
   списки читаются. (2) 10–20 своих заявок: статья по теме — та? Лишние — номер заявки и название статьи. (3) «Спросить базу знаний» → агент кладёт ответ в `answers/` →
   Obsidian Git подтянул → на открытой карточке он появился сам. (4) «Похожие решённые»: у закрытых «заявка актуальна?» показано дело. (5) После первого захода в

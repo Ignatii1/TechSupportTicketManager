@@ -48,11 +48,13 @@ struct T {
     card_fails: u16,
     /// Вложения: номер, имя, байты.
     files: Vec<(i32, &'static str, Vec<u8>)>,
+    /// Открытая переписка: когда, кто, что; пусто — записей нет.
+    talk: Vec<(Date, &'static str, &'static str)>,
 }
 
 impl T {
     fn new(id: i32) -> T {
-        T { id, changed: t0(), card_fails: 0, files: Vec::new() }
+        T { id, changed: t0(), card_fails: 0, files: Vec::new(), talk: Vec::new() }
     }
 
     fn created(&self) -> Date {
@@ -66,6 +68,8 @@ impl T {
             status: "В работе".into(),
             created: Some(self.created()),
             changed: Some(self.changed),
+            creator: Some("Петрова А.".into()),
+            executors: Some("Я Сам".into()),
             ..Found::default()
         }
     }
@@ -99,8 +103,17 @@ fn reply(state: &Mutex<State>, path: &str, raise: &Option<(i32, Arc<AtomicBool>)
             None => json(404, r#"{"Message":"not found"}"#.into()),
         };
     }
-    if path.starts_with("/api/tasklifetime?") {
-        return json(200, r#"{"TaskLifetimes":[],"Statuses":[],"Paginator":{"Count":0,"Page":1,"PageCount":1}}"#.into());
+    if let Some(query) = path.strip_prefix("/api/tasklifetime?") {
+        let id = query.split('&').find_map(|p| p.to_lowercase().strip_prefix("taskid=").and_then(|v| v.parse::<i32>().ok()));
+        let st = state.lock().unwrap();
+        // как сервер: свежие сверху
+        let talk = st.tickets.iter().filter(|t| Some(t.id) == id).flat_map(|t| t.talk.iter().rev());
+        let events: Vec<_> = talk
+            .map(|(when, who, text)| serde_json::json!({"Date": when.to_rfc3339(), "Editor": who, "Comments": text, "IsPublic": true}))
+            .collect();
+        let page =
+            serde_json::json!({"TaskLifetimes": events, "Statuses": [], "Paginator": {"Count": events.len(), "Page": 1, "PageCount": 1}});
+        return json(200, page.to_string());
     }
     if let Some(rest) = path.strip_prefix("/api/task/") {
         let id: i32 = rest.split('?').next().unwrap_or("").parse().unwrap_or(0);
@@ -322,7 +335,7 @@ impl Env {
     }
 
     fn expected_open_md(&self, cards: &[OpenCard]) -> String {
-        open_index(cards, &ticketboard::board::Columns::default(), &|id| self.rel(id).map(|file| InBase::read(&self.kb, id, file)))
+        open_index(cards, &ticketboard::board::Columns::default(), &|id| self.rel(id).map(|file| InBase::read(&self.kb, id, file, "Я Сам")))
     }
 }
 
@@ -429,6 +442,59 @@ fn open_md_lists_the_cards_with_links_to_their_files() {
     assert!(!md.is_empty(), "OPEN.md в корне базы");
     assert_eq!(md, env.expected_open_md(&cards));
     assert!(md.contains(&format!("(<{}>)", env.rel(2).unwrap())), "ссылка на файл заявки 2:\n{md}");
+}
+
+/// Строки `OPEN.md` о заявке: она сама и чей ход.
+fn about(env: &Env, id: i32) -> String {
+    let md = env.open_md().unwrap_or_default();
+    let start = format!("- [#{id} ");
+    md.lines().skip_while(|l| !l.starts_with(&start)).take(2).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn open_md_says_whose_turn_it_is_from_the_file_just_written_without_another_request() {
+    let env = Env::new("turn", vec![T::new(1), T::new(2), T::new(3)]);
+    let hour = |h: i64| t0() + chrono::Duration::hours(h);
+    env.fake.edit(1, |t| t.talk = vec![(hour(1), "Я Сам", "Проверьте, пожалуйста"), (hour(2), "Петрова А.", "Не помогло")]);
+    env.fake.edit(2, |t| t.talk = vec![(hour(1), "Петрова А.", "Не печатает"), (hour(2), "Я Сам", "Смотрю")]);
+    let cards = [card(1, Status::Waiting), card(2, Status::Inbox), card(3, Status::Inbox)];
+    let work = env.work(&cards, &[1, 2, 3]);
+    let mut ax = env.export();
+    assert_eq!(env.tail(&mut ax, &work), updated(3));
+    assert_eq!(env.fake.spent(), (3, 3), "карточка и история — по разу на заявку, для выгрузки");
+    let md = env.open_md().unwrap_or_default();
+    assert!(md.contains("\nХод за нами — 2, с самых давних: #3, #1\n"), "третья ждёт с подачи:\n{md}");
+    assert!(about(&env, 1).contains("· «В работе»"), "{md}");
+    assert!(about(&env, 1).ends_with("\n  - ход за нами: заявитель Петрова А., 25.11.2026 12:00: «Не помогло»"), "{md}");
+    assert!(about(&env, 2).ends_with("\n  - последнее слово — ваше (Я Сам), 25.11.2026 12:00: «Смотрю»"), "{md}");
+    // ответили — ход перешёл этим же заходом
+    env.fake.edit(1, |t| {
+        t.talk.push((hour(3), "Я Сам", "Заменил картридж"));
+        t.changed = hour(3);
+    });
+    assert_eq!(env.tail(&mut ax, &env.work(&cards, &[1, 2, 3])), updated(1));
+    assert!(about(&env, 1).ends_with(": «Заменил картридж»"), "{}", env.open_md().unwrap());
+    assert!(env.open_md().unwrap().contains("\nХод за нами — 1, с самых давних: #3\n"));
+}
+
+#[test]
+fn open_md_links_the_answer_as_soon_as_it_is_there_and_says_when_it_is_older_than_the_last_word() {
+    let env = Env::new("answer", vec![T::new(1)]);
+    env.fake.edit(1, |t| t.talk = vec![(t0(), "Петрова А.", "Не печатает")]);
+    let work = env.work(&[card(1, Status::Inbox)], &[1]);
+    let mut ax = env.export();
+    env.tail(&mut ax, &work);
+    assert!(!about(&env, 1).contains("разбор"), "разбора ещё нет");
+    fs::create_dir_all(env.kb.join("answers")).unwrap();
+    let answer = env.kb.join("answers/1.md");
+    fs::write(&answer, "# 1\n\nСуть.\n").unwrap();
+    let written = |at: Date| fs::File::options().write(true).open(&answer).unwrap().set_modified(at.into()).unwrap();
+    written(t0() + chrono::Duration::minutes(1));
+    assert_eq!(env.tail(&mut ax, &work), FRESH, "заявка та же — выгружать нечего");
+    assert!(about(&env, 1).contains(" · [разбор](<answers/1.md>)\n"), "{}", about(&env, 1));
+    written(t0() - chrono::Duration::minutes(1));
+    env.tail(&mut ax, &work);
+    assert!(about(&env, 1).contains(" · [разбор](<answers/1.md>) (написан до последнего слова)\n"), "{}", about(&env, 1));
 }
 
 #[test]

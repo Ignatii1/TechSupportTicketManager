@@ -41,9 +41,11 @@ pub fn open_cards(board: &Board) -> Vec<OpenCard> {
         .collect()
 }
 
-/// Кто писал: исполнитель заявки — даже если он её и завёл; прочие — участники: и коллега, и второй заявитель.
+/// Кто писал: пользователь программы, кем бы он в заявке ни был; исполнитель — даже если он её и завёл; прочие — участники: и коллега, и
+/// второй заявитель.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
+    Me,
     Requester,
     Executor,
     Other,
@@ -102,9 +104,9 @@ pub struct InBase {
 
 impl InBase {
     /// По файлу заявки, который выгрузка только что записала: сервер не спрашивается.
-    pub fn read(dir: &Path, id: i32, file: String) -> InBase {
+    pub fn read(dir: &Path, id: i32, file: String, me: &str) -> InBase {
         let text = read::text(dir, &file).unwrap_or_default();
-        let word = last_word(&text);
+        let word = last_word(&text, me);
         // время файла — когда он приехал из git: позже, чем написан, но не раньше
         let answer = pages::stamp(dir, Some(id)).map(|(written, _)| {
             let written = DateTime::<Local>::from(written).naive_local();
@@ -117,15 +119,17 @@ impl InBase {
 /// Сколько знаков последних слов показать.
 const WORDS: usize = 120;
 
-/// За кем последнее слово — по тексту файла заявки: без внутренних записей, пустых и автоматических.
-pub fn last_word(text: &str) -> Word {
+/// За кем последнее слово — по тексту файла заявки: без внутренних записей, пустых и автоматических. `me` — имя пользователя; не известно — пусто.
+pub fn last_word(text: &str, me: &str) -> Word {
     if !read::ours(text) {
         return Word::Unknown;
     }
     let Some(last) = read::comments(text).into_iter().rfind(|c| !c.internal && !c.automatic() && !c.text.trim().is_empty()) else {
         return Word::Nobody(DateTime::parse_from_rfc3339(&read::prop(text, "created")).ok().map(|d| d.naive_local()));
     };
-    let role = if read::list(text, "executors").iter().any(|name| same_name(name, &last.author)) {
+    let role = if !me.is_empty() && same_name(me, &last.author) {
+        Role::Me
+    } else if read::list(text, "executors").iter().any(|name| same_name(name, &last.author)) {
         Role::Executor
     } else if same_name(&read::prop(text, "creator"), &last.author) {
         Role::Requester
@@ -150,9 +154,9 @@ fn inline(text: &str) -> String {
 
 /// Строка под заявкой: чей ход; не известно — None.
 fn turn(word: &Word) -> Option<String> {
-    let said = |last: &Last| {
+    let said = |who: &str, last: &Last| {
         let when = if last.since.is_some() { format!(", {}", last.when) } else { String::new() };
-        format!("{}{when}: «{}»", inline(&last.author), inline(&last.words))
+        format!("{}{when}: «{}»", who.replace("{}", &inline(&last.author)), inline(&last.words))
     };
     match word {
         Word::Unknown => None,
@@ -161,9 +165,10 @@ fn turn(word: &Word) -> Option<String> {
             Some(format!("ход за нами: заявителю ещё никто не ответил{since}"))
         }
         Word::Said(last) => Some(match last.role {
-            Role::Requester => format!("ход за нами: заявитель {}", said(last)),
-            Role::Executor => format!("последнее слово — исполнитель {}", said(last)),
-            Role::Other => format!("последнее слово — участник {}", said(last)),
+            Role::Me => said("последнее слово — ваше ({})", last),
+            Role::Requester => said("ход за нами: заявитель {}", last),
+            Role::Executor => said("последнее слово — исполнитель {}", last),
+            Role::Other => said("последнее слово — участник {}", last),
         }),
     }
 }
@@ -188,6 +193,15 @@ pub fn open_index(cards: &[OpenCard], columns: &Columns, of: &dyn Fn(i32) -> Opt
         ours.sort_by_key(|(since, _)| (since.is_none(), *since)); // без даты — в конце
         let numbers: Vec<String> = ours.iter().map(|(_, id)| format!("#{id}")).collect();
         out.push_str(&format!("\nХод за нами — {}, с самых давних: {}\n", ours.len(), numbers.join(", ")));
+    }
+    let of_others = |base: &InBase| matches!(&base.word, Word::Said(last) if last.role == Role::Other);
+    let others: Vec<String> = known.iter().filter(|(_, b)| b.as_ref().is_some_and(of_others)).map(|(c, _)| format!("#{}", c.id)).collect();
+    if !others.is_empty() {
+        out.push_str(&format!(
+            "\nПоследним написал участник — {}: {}. Кому он писал, видно по его словам\n",
+            others.len(),
+            others.join(", ")
+        ));
     }
     for status in [Status::Inbox, Status::InProgress, Status::Waiting] {
         let column: Vec<_> = known.iter().filter(|(c, _)| c.status == status).collect();

@@ -298,6 +298,14 @@ fn the_table_has_both_the_closing_reply_and_the_solution() {
 }
 
 #[test]
+fn the_table_says_when_the_file_was_written() {
+    let base = Tmp::new();
+    base.put(1, "Не печатает", &events(&[(MASTER, false, REAL)]));
+    base.write_table();
+    assert_eq!(base.cell(1, "exported"), "2026-10-31T10:00:00+03:00", "как в свойствах файла: `day(30)`");
+}
+
+#[test]
 fn html_and_plugin_commands_go_into_the_table_as_in_the_properties() {
     let base = Tmp::new();
     base.put(1, "Не печатает", &events(&[(MASTER, false, "Исправил <script> и $= в шаблоне печати"), (MASTER, false, NAGGING)]));
@@ -321,8 +329,10 @@ fn a_table_without_the_column_is_built_anew_by_a_pass_with_nothing_to_write() {
         .unwrap()
         .into_iter()
         .map(|mut r| {
-            let at = table::columns().iter().position(|c| c.name == "solution").unwrap();
-            r.remove(at);
+            // какой её писала 1.8: без колонок 1.9 и 1.10, с конца
+            for name in ["exported", "solution"] {
+                r.remove(table::columns().iter().position(|c| c.name == name).unwrap());
+            }
             table::line(&r)
         })
         .collect();

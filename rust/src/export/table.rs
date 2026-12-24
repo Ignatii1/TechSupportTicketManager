@@ -8,6 +8,7 @@ use super::read::unentity;
 use super::solution::solution;
 use crate::disk::{write_atomic, write_atomic_from_start};
 use crate::intraservice::Date;
+use crate::knowledge::OPEN_FILE;
 use crate::pages::{ANSWERS_FOLDER, ARTICLES_FOLDER};
 use crate::rules::fold;
 use chrono::{Local, NaiveDate, TimeZone};
@@ -38,7 +39,7 @@ const SOLUTION: &str = "solution";
 
 /// Колонки таблицы — по свойствам файла заявки. Новая колонка — сюда: и в заголовок, и в SCHEMA.md; прежняя таблица с другими
 /// колонками соберётся заново целиком.
-static COLUMNS: [Column; 27] = [
+static COLUMNS: [Column; 28] = [
     Column { name: "id", meaning: "номер заявки в Интрасервисе", value: |p, _| text(p, "id"), date: false },
     Column {
         name: "title", meaning: "название — как его написал заявитель", value: |p, _| text(p, "title"), date: false
@@ -131,6 +132,12 @@ static COLUMNS: [Column; 27] = [
                   последний до него публичный ответ, где дело есть; пусто — такого не нашлось (с TicketBoard 1.9.0; в файле заявки такого свойства нет)",
         value: |p, _| text(p, SOLUTION),
         date: false,
+    },
+    Column {
+        name: "exported",
+        meaning: "когда записан файл заявки: строка — о ней на это время (с TicketBoard 1.10.0)",
+        value: |p, _| date(p, "exported"),
+        date: true,
     },
     Column {
         name: "url", meaning: "ссылка на заявку в Интрасервисе", value: |p, _| text(p, "url"), date: false
@@ -708,6 +715,8 @@ pub fn schema() -> String {
     sb.push_str("Раздел — с TicketBoard 0.19.0 (формат файла 7): у файлов, выгруженных раньше, его нет до следующей полной выгрузки.\n");
     sb.push_str(&format!("- `{LFS_FOLDER}/ГГГГ-ММ/<номер заявки>/…` — то же для файлов от {}, через Git LFS: в клоне без git-lfs на их месте — короткие текстовые указатели (`version https://git-lfs.github.com/spec/v1`).\n", super::files::size(50 * 1024 * 1024)));
     sb.push_str(&format!("- `{TABLE_FILE}` — таблица: строка на заявку, колонки ниже.\n"));
+    sb.push_str("- Записи `IntraService` в переписке — автоматические: эскалация, закрытие по истечении срока; «Пользователь … согласовал заявку.» — тоже. Это не слова людей: `solution` и `OPEN.md` их пропускают.\n");
+    sb.push_str(&format!("- `{OPEN_FILE}` — открытые заявки с доски, обновляется каждым заходом: статус в Интрасервисе, за кем последнее слово и чей ход, есть ли разбор. «Вы», «ваше» здесь и в `my_role` — пользователь TicketBoard.\n"));
     sb.push_str(&format!("- `{ANSWERS_FOLDER}/<номер>.md` — разбор заявки, его пишете вы: TicketBoard показывает его текст на карточке этой заявки, разделами по заголовкам `## `.\n"));
     sb.push_str(&format!("- `{ARTICLES_FOLDER}/` — статьи, их тоже пишете вы: страницу со свойством `ключевые_слова: [...]` TicketBoard показывает у подходящих заявок — по словам названия, ключевых слов, вступления и заголовков и по сервису заявок, номера которых в ней названы.\n"));
     sb.push_str(&format!(

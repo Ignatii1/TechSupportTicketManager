@@ -43,24 +43,24 @@ fn bom() -> char {
     char::from_u32(0xFEFF).unwrap()
 }
 
-/// Заголовок таблицы: колонки по порядку, как в C# (`Columns`), и `solution` (1.9.0), которой у C# нет; с концом строки CRLF.
-const HEADER: &str = "id;title;service;type;categories;assets;creator;creator_company;group;executors;participants;my_role;status;created;changed;resolved;closed;first_reaction_h;resolve_h;reopened;comments_public;comments_internal;files;closing_comment;solution;url;file\r\n";
+/// Заголовок таблицы: колонки по порядку, как в C# (`Columns`), и две, которых у C# нет: `solution` (1.9.0) и `exported` (1.10.0); с концом строки CRLF.
+const HEADER: &str = "id;title;service;type;categories;assets;creator;creator_company;group;executors;participants;my_role;status;created;changed;resolved;closed;first_reaction_h;resolve_h;reopened;comments_public;comments_internal;files;closing_comment;solution;exported;url;file\r\n";
 
 /// Строка таблицы для заявки, у которой заполнены только номер, название, статус и дата создания (остальные колонки пусты).
 fn row_of(month: &str, id: i32, file_title: &str, title: &str, status: &str, created: &str) -> String {
-    format!("{id};{title}{}{status};{created}{}tickets/{month}/{id} — {file_title}.md\r\n", ";".repeat(11), ";".repeat(13))
+    format!("{id};{title}{}{status};{created}{}tickets/{month}/{id} — {file_title}.md\r\n", ";".repeat(11), ";".repeat(14))
 }
 
-/// Таблица или её строка без колонки `solution` — какой её пишет C#. Не таблица («НЕТ», «(нет)») — как есть.
+/// Таблица или её строка без своих колонок — какой её пишет C#. Не таблица («НЕТ», «(нет)») — как есть.
 fn as_csharp(text: &str) -> String {
-    let at = table::columns().iter().position(|c| c.name == "solution").expect("колонка solution");
+    let own = ["exported", "solution"].map(|name| table::columns().iter().position(|c| c.name == name).expect(name)); // с конца
     let (mark, body) = if text.starts_with(bom()) { text.split_at(bom().len_utf8()) } else { ("", text) };
     let records = table::records(body).unwrap_or_default();
     if records.iter().any(|r| r.len() != table::columns().len()) {
         return text.to_string();
     }
     let lines = records.into_iter().map(|mut r| {
-        r.remove(at);
+        own.iter().for_each(|&at| drop(r.remove(at)));
         table::line(&r)
     });
     format!("{mark}{}", lines.collect::<String>())
@@ -285,7 +285,14 @@ fn the_table_after_an_export_agrees_with_csharp_on_every_row() {
 #[test]
 fn schema_agrees_with_csharp() {
     // чего у C# нет: колонка 1.9.0 и что программа показывает из написанного агентом
-    let new = ["| `solution` |", "- `answers/<номер>.md` — разбор заявки", "- `Knowledge Base/` — статьи"];
+    let new = [
+        "| `solution` |",
+        "| `exported` |",
+        "- `OPEN.md` — открытые заявки",
+        "- Записи `IntraService`",
+        "- `answers/<номер>.md` — разбор заявки",
+        "- `Knowledge Base/` — статьи",
+    ];
     assert!(new.iter().all(|start| table::schema().lines().any(|l| l.starts_with(start))), "{}", table::schema());
     let ours = |line: &&str| !new.iter().any(|start| line.starts_with(start));
     let wrong = common::parity_mismatches("table-schema", |_| table::schema().split_inclusive('\n').filter(ours).collect());

@@ -177,7 +177,7 @@ agent goes without a pool), `redirected` (HttpClient's rule: 300–303/307/308 w
 ## 1.1.0: the knowledge base by itself — open tickets, OPEN.md, git push (`src/knowledge.rs`, `src/git.rs`, `AutoExport::open_pass`)
 
 - Rules (`src/knowledge.rs`, `tests/knowledge_open.rs`): `open_cards(&Board)` — cards not in «Готово» with an
-  Intraservice number, board order; `open_index(cards, path_of)` — the text of `OPEN.md` (golden
+  Intraservice number, board order; `open_index(cards, columns, of)` — the text of `OPEN.md` (golden
   `tests/golden/open.md`): a section per column (all three, empty too), a line per ticket — number and title (requester
   text: `export::escape` + `[`/`]` escaped) linking to its file (`<path>` destination), priority, unread comments; no
   time in it, so an unchanged board doesn't make a commit every pass.
@@ -440,6 +440,19 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   (`table::solved`), not a property: the files keep their format. `table::read` gives it as `Row.solution`, falling back to `closing_comment`. C# has no such column: checks drop it before comparing.
 - `SCHEMA.md` tells the agent what the card shows: `answers/<номер>.md` and the articles (`table::schema`, two lines C# has not).
 - `base-index.tsv*` goes into the `.gitignore` of the program's folder when that is in a repository (`files::ignore_in_git`, before the index is written).
+
+## 1.10.0: whose turn it is, in `OPEN.md` (`src/knowledge.rs`)
+
+- **Everything comes from the ticket's file** the same pass has just written (`InBase::read`: status, `last_word`, the answer's stamp); no request more. `of` in
+  `open_index` gives it, `None` — no file yet.
+- **The last word** (`last_word`): the last record that is not internal, not empty and not `automatic` (the robot `IntraService`, «Пользователь … согласовал заявку» — the
+  one rule for `solution` too). The role in this order: `Me` (the current user's name), `Executor` (even if the ticket is his own), `Requester`, `Other`. «Ход за нами» —
+  `Requester` or nobody at all (waiting since the ticket was created); `Other` is named in a line of its own: a colleague or a second requester, only the words tell.
+- **No «N days ago»** in the text: it must change only when the board or a ticket does, or every pass is a commit. An answer older than the last word: the file's time is when
+  git brought it, later than it was written, so «написан до последнего слова» may be missed but is never false.
+- The words are data: one line, 120 characters (`cut_at_word`), `inline` (as titles), passwords masked again after joining the lines.
+- **No ticket file is rewritten** for the robot: all its records are signed `IntraService`, `SCHEMA.md` says so. `tickets.csv` has `exported`; checks drop it, like `solution`,
+  before comparing with C#.
 
 ## Notes and gotchas
 

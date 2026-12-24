@@ -488,6 +488,7 @@ impl AutoExport {
         if stop.load(Ordering::SeqCst) {
             return None;
         }
+        let name = me.name.clone();
         // ponytail: автообновление (`recheck_queue`) со временем заполняет известные строки, так что чтение карточек (до 30 за заход) —
         // запасной путь; потолок — больше 30 чужих карточек доски без строки читались бы в том же порядке каждым заходом
         let mut rows = Vec::new();
@@ -544,7 +545,7 @@ impl AutoExport {
         let of = |id: i32| {
             let row = rows.iter().find(|r| r.id == id)?;
             let (path, place) = file_in_base(dir, row);
-            matches!(place, Place::Present | Place::Stale).then(|| InBase::read(dir, id, path))
+            matches!(place, Place::Present | Place::Stale).then(|| InBase::read(dir, id, path, &name))
         };
         let text = knowledge::open_index(&work.cards, &self.settings.columns(), &of);
         let file = dir.join(OPEN_FILE);

@@ -89,6 +89,8 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   `tests/capture.rs`, `tests/finder_rows.rs`, `tests/finder_copy.rs`.
 - С 1.0.1: значок exe — `ui/app.ico` (тот же, что у C#); `src/winres.rs` делает из него `.res`, как `rc.exe`, `build.rs`
   отдаёт его компоновщику MSVC. Проверка — `tests/winres.rs` (golden `tests/golden/app.res` от `llvm-rc`).
+- С 1.10.0: чей ход в `OPEN.md` — `last_word` и `open_index` в `src/knowledge.rs`, что не слова человека — `read::Comment::automatic`. Проверки —
+  `tests/knowledge_open.rs`, `tests/autoexport_open.rs`.
 - С 1.9.0: «Из базы знаний» в панели — разбор заявки и статьи агента: текст без разметки и подбор — `src/pages.rs`, раздел — `src/app/pages.rs`
   (спрашивает тот же поток, что «Похожие», — `src/app/similar.rs`). Чем решили — `src/export/solution.rs`, колонка `solution` таблицы. Проверки —
   `tests/pages.rs`, `tests/pages_window.rs`, `tests/solution.rs`.
