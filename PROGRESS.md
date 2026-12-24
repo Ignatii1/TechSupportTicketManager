@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-24)
 
-- **1.8.0 — the knowledge base in `Ctrl+K`: `v1.8.0`** (full release, exe @SIZE@). Every exported ticket is found by the words of its title, description and
+- **1.8.0 — the knowledge base in `Ctrl+K`: `v1.8.0`** (full release, exe 18 180 096 bytes, +128 000 to 1.7.0). Every exported ticket is found by the words of its title, description and
   correspondence, by a number, an address or an inventory code — without the server; the preview is the whole ticket with its correspondence. An index
   `base-index.tsv` next to `tickets.json`, one pass per search, nothing kept in memory: `src/export/index.rs`, `src/app/palette/base.rs`, `words::beginnings`
   (`docs/map/rust.md` § 1.8.0). Reviews: correctness 8, tests 8, the lead's `/code-review high` 7 — all fixed, each with a red check. Not verified on
