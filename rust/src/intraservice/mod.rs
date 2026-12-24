@@ -18,6 +18,7 @@ use crate::rules::{self, ClosedNames};
 use base64::Engine;
 use chrono::{DateTime, FixedOffset};
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -251,6 +252,8 @@ pub struct Client {
     file_timeouts: (Duration, Duration),
     agent: ureq::Agent,
     log: Option<Arc<Log>>,
+    /// Интрасервис выключили (`close`): работа, что ещё идёт с этим клиентом, больше ничего не спросит.
+    closed: AtomicBool,
 }
 
 /// Что пришло до тела файла (`Client::open_file`).
@@ -275,7 +278,17 @@ impl Client {
             file_timeouts: (FILE_HEADERS_TIMEOUT, FILE_IDLE_TIMEOUT),
             agent: agent(timeout, true),
             log: None,
+            closed: AtomicBool::new(false),
         }
+    }
+
+    /// Больше ни одного запроса: каждый следующий отвечает ошибкой сразу, файл, что качается, обрывается на ближайшем куске.
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
     }
 
     /// Только проверки сокращают сроки на файл.
@@ -299,6 +312,7 @@ impl Client {
         stop_at: u64,
         html_expected: bool,
     ) -> std::io::Result<Downloaded> {
+        let stop = &|| stop() || self.is_closed();
         let (idle, rx, length) = match self.open_file(file_id, None, stop, html_expected)? {
             Ok(opened) => (self.file_timeouts.1, opened.rx, opened.length),
             Err(error) => return Ok(Downloaded { error, ..Downloaded::default() }),
@@ -339,6 +353,7 @@ impl Client {
         html_expected: bool,
     ) -> std::io::Result<Result<Opened, String>> {
         const CALL: &str = "download_file";
+        let stop = &|| stop() || self.is_closed();
         let (headers, idle) = self.file_timeouts;
         let path = format!("api/taskfile/{file_id}");
         let stopped = || std::io::Error::from(std::io::ErrorKind::Interrupted);
@@ -722,6 +737,9 @@ impl Client {
     /// GET {адрес}/{path} за `limit` (`GetAsync`): тело успешного ответа — строкой; ошибка — фразой C#: срок, «сервер
     /// недоступен», «соединение оборвалось», переадресация, отказ по коду (`refusal`).
     fn get_within(&self, path: &str, not_found: &str, call: &str, limit: Duration) -> Result<String, String> {
+        if self.is_closed() {
+            return Err("Интрасервис выключен".into());
+        }
         let url = format!("{}/{path}", self.base);
         let request = self.agent.get(&url).config().timeout_global(Some(limit)).build();
         let mut resp = match request.header("Authorization", &self.auth).header("Accept", "application/json").call() {

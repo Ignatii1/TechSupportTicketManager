@@ -155,8 +155,7 @@ impl Palette {
 
     fn find_cards(&mut self, st: &Around) {
         self.number = conditions::number_of(&self.line, st.parser);
-        // условия понимает сервер: без него «тип: дом» — просто слова
-        let words = if st.alone { self.line.split_whitespace().collect() } else { conditions::words(&self.line) };
+        let words = if st.alone { conditions::plain_words(&self.line) } else { conditions::words(&self.line) };
         self.board = st.board.mentioning(&words, self.number).iter().map(|t| t.id.clone()).collect();
     }
 

@@ -32,7 +32,7 @@ impl App {
             let old = std::mem::replace(&mut st.settings, new);
             let account_moved = account_changed(&old, &st.settings);
             // клиент — из новых настроек, один раз
-            st.client = client_for(st.journal.as_deref(), &st.settings, st.client_maker.as_ref());
+            let before = std::mem::replace(&mut st.client, client_for(st.journal.as_deref(), &st.settings, st.client_maker.as_ref()));
             self.show_mode_of(&st.settings); // раньше доски и панели: они рисуются уже по нему
             self.window.set_hotkey_text(st.settings.hotkey.as_str().into());
             self.capture.set_hotkey_text(st.settings.hotkey.as_str().into()); // подвал окна добавления
@@ -51,6 +51,11 @@ impl App {
             st.parser = LinkParser::new(&st.settings.id_pattern);
             let switched_mode = old.use_intraservice != st.settings.use_intraservice;
             if switched_mode {
+                if let Ok(client) = before {
+                    client.close(); // F5 или заход посреди доски: впереди ещё запросы
+                }
+                st.sync_message = Default::default(); // «обновляю…» и ошибки прежнего режима
+                st.sync.click = None; // уведомление о закрытых: перенести их предлагал Интрасервис
                 let parser = st.parser.clone();
                 st.capture.set_alone(st.alone(), &parser);
                 App::show_capture_in_window(&self.capture, st);
@@ -115,6 +120,10 @@ impl App {
             self.forget_found(false);
             if self.state.borrow().alone() {
                 let _ = self.finder.hide();
+            }
+            // поле с фокусом могло уйти вместе с разделом; у быстрого поиска поверх доски фокус свой
+            if !self.window.get_palette_open() {
+                self.window.invoke_focus_board();
             }
         }
         if account_moved {

@@ -366,6 +366,26 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   scroll range and its end couldn't be reached.
 - Checks: `tests/words.rs`, `similar.rs`, `export_back.rs` (rules), `similar_window.rs`, `similar_layout.rs`, `repaint_similar.rs`.
 
+## 1.7.0: a personal tracker — the board without Intraservice, own names of the columns
+
+- **The switch** `UseIntraservice` (`Settings::use_intraservice`, absent = on). Off means *no client*: `client_for` answers `OFF` before anything else, so
+  auto-sync, import, F5, the export pass, quiet readings, sizes of attachments and Ctrl+K's server half stop where they already stop without a client. A new
+  request needs nothing more than taking its client from `st.client`. `State::alone()` is the same switch for words and rules.
+- **Work on its way** when it is turned off: the old client is closed (`Client::close`) — F5 in the middle of the board, a pass, a file ask nothing more and end
+  at once; the board gets its focus back (the field with it may have been in the section that left). Late answers: `receive` only takes «busy» off (`Imported`, `Refreshed`, `Synced` under `alone`); auto-sync, a quiet reading and the
+  pass drop themselves by `can_sync`, the client they were asked with and `export_can_run`. `Capture::set_alone` drops the title still being asked.
+- **What a window shows** — the global `Mode` (`ui/common.slint`): `alone`, `titles` (what the columns are called), `own` (the own name or empty). A Slint global
+  is one per window, so `App::show_mode_of` tells each of them; it runs before the board and the panel are drawn. New markup that needs the server goes under
+  `!Mode.alone`; a sentence with a column's usual name bends it («во «Входящие»»), an own name doesn't bend: `Mode.own[0] != "" ? … : …`, in Rust
+  `Columns::within(status, usual)`.
+- **Own names** (`ColumnTitles`, `board::Columns`): empty = the usual one. The number of columns and what they mean don't change: `tickets.json` knows them by
+  `Status`. `Status::title()` is only for `Columns` — anything that shows a name takes it from `settings.columns()`.
+- **A number without the server**: quick capture reads one only from a link to a ticket (`LinkParser::parse_link`: the pattern over the link itself); a number in words or
+  in another link is text, and a bare link is its own title. «без номера» isn't written, so the board's search doesn't find it either (`Filter::alone`); Ctrl+K doesn't in
+  both modes: its rows never show the caption (`Ticket::mentions`). The badge of new comments isn't shown: there is nowhere to read them.
+- Checks: `tests/settings_own.rs`, `own_board.rs` (the mode: requests, what is left, words, back on), `own_columns.rs` (names everywhere), `own_layout.rs`,
+  `repaint_own.rs`; `tests/common/own_kit.rs` — `own` starts in the mode, `turn` switches it, `asks_nothing` counts requests.
+
 ## Notes and gotchas
 
 - **Keys under the Russian layout** (0.9.1, `src/keys.rs`, `tests/keys.rs`): Slint matches Ctrl+V/C/X/A/Z/Y by the key's

@@ -306,6 +306,17 @@ fn type_name(e: &Env, hint: &str, text: &str) {
     }
 }
 
+/// Пояснения окна настроек называют колонки так же, как доска.
+fn the_notes_of_the_settings_have_own_names(jobs: &Jobs) {
+    let e = named_board("col-form-notes", jobs, cards(), settings());
+    form(&e);
+    for usual in ["Входящ", "В работе", "Ждёт ответа", "Готово"] {
+        none_of(&e.app.settings, usual, "окно настроек");
+    }
+    some_of(&e.app.settings, "попадают в «Стол»", "пояснение об автообновлении");
+    some_of(&e.app.settings, "«Стол», «Дела», «Жду»", "пояснение об открытых заявках");
+}
+
 /// И в самом узком окне настроек каждое поле — целиком в окне: четыре названия в ряд уходили за правый край.
 fn every_field_of_the_settings_is_inside_the_window(jobs: &Jobs) {
     let e = named_board("col-form-narrow", jobs, cards(), settings());
@@ -381,6 +392,7 @@ fn own_columns() {
         ("12: подсказка трея", the_tray_tip_of_the_app_names_the_work_column),
         ("12: пустая первая колонка", the_empty_inbox_note_names_the_inbox),
         ("12: окно настроек", the_settings_window_sets_the_names),
+        ("пояснения настроек", the_notes_of_the_settings_have_own_names),
         ("поля настроек в окне", every_field_of_the_settings_is_inside_the_window),
         ("12: окно настроек — отмена", cancel_drops_the_typed_names),
     ]);

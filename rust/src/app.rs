@@ -458,7 +458,8 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> CardD
             AgeState::Warn => 1,
             AgeState::Overdue => 2,
         },
-        unread: t.unread_comments,
+        // переписки без Интрасервиса не видно — и звать к ней незачем; включат — число на месте
+        unread: if settings.use_intraservice { t.unread_comments } else { 0 },
         files: t.files.as_ref().map_or(0, Vec::len) as i32,
         notes: t.notes.len() as i32,
         has_link: !t.url.trim().is_empty(),
@@ -1391,8 +1392,12 @@ impl App {
                 state.borrow_mut().refreshing = false;
                 w.set_refreshing(false);
             }
-            Message::Synced { key, .. } if alone => {
-                state.borrow_mut().syncing.remove(&key);
+            Message::Synced { key, mark, .. } if alone => {
+                {
+                    let mut st = state.borrow_mut();
+                    st.syncing.remove(&key);
+                    st.unmark_read(&key, mark); // не прочлась: включат — прочтётся
+                }
                 App::show_panel_in(w, &state.borrow(), false);
             }
             Message::Title { generation, result } => {

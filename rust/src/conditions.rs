@@ -292,11 +292,16 @@ fn scan(line: &str) -> Result<Scanned<'_>, String> {
 
 /// Слова строки без условий — по ним ищутся карточки доски; условие, что ещё набирают, — не слово, кавычки снимаются.
 pub fn words(line: &str) -> Vec<&str> {
-    parts(line)
-        .into_iter()
-        .filter_map(|(_, _, part)| if let Part::Word(w) = part { Some(w.trim_matches(['"', '«', '»'])) } else { None })
-        .filter(|w| !w.is_empty())
-        .collect()
+    unquoted(parts(line).into_iter().filter_map(|(_, _, part)| if let Part::Word(w) = part { Some(w) } else { None }))
+}
+
+/// Все слова строки: условия понимает сервер, без него «тип: дом» — просто слова.
+pub fn plain_words(line: &str) -> Vec<&str> {
+    unquoted(line.split_whitespace())
+}
+
+fn unquoted<'a>(words: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    words.map(|w| w.trim_matches(['"', '«', '»'])).filter(|w| !w.is_empty()).collect()
 }
 
 /// Условия по порядку: их предлагает `Tab`.

@@ -200,6 +200,88 @@ fn the_late_export_pass_leaves_no_line(jobs: &Jobs) {
     quiet_after_off(&e);
 }
 
+/// Выключили посреди работы, у которой впереди ещё много запросов: ни одного больше, и «обновляю статусы…» уходит сразу, а не после
+/// всей доски (мёртвый сервер отвечал бы на каждую карточку по десять секунд).
+#[track_caller]
+fn asks_no_more_after_off(e: &Env, prefix: &str, first: usize, start: impl FnOnce(), ended: impl Fn() -> bool) {
+    e.world.holds.lock().unwrap().push(prefix.into());
+    start();
+    e.wait("первые запросы дошли до сервера", || e.count(prefix) >= first);
+    settle(&e.jobs, Duration::from_millis(200), || false); // соседние запросы той же работы — тоже
+    turn(e, false);
+    e.fence();
+    let before = e.paths();
+    e.world.holds.lock().unwrap().clear();
+    e.wait("работа кончилась", &ended);
+    settle(&e.jobs, Duration::from_millis(300), || false);
+    e.fence();
+    let new: Vec<String> = e.paths().split_off(before.len());
+    assert!(new.is_empty(), "после выключения к серверу ушли {new:?}");
+}
+
+fn f5_asks_no_more_after_the_switch(jobs: &Jobs) {
+    let many = (901..925).map(|n| card(n, "InProgress")).collect();
+    let e = boot("own-more-f5", jobs, Setup { cards: many, ..Setup::default() });
+    asks_no_more_after_off(&e, "/api/task/", 4, || e.app.window.invoke_refresh_all(), || !e.app.window.get_refreshing());
+    quiet_after_off(&e);
+}
+
+fn auto_sync_asks_no_more_after_the_switch(jobs: &Jobs) {
+    let many = (901..925).map(|n| card(n, "InProgress")).collect();
+    let e = boot("own-more-sync", jobs, Setup { cards: many, ..Setup::default() });
+    asks_no_more_after_off(&e, "/api/task/", 1, || assert!(e.app.auto_sync_now()), || !e.app.auto_sync_running());
+    quiet_after_off(&e);
+}
+
+/// ⟳ на только что выбранной карточке (тихого чтения ещё не было), выключили до ответа, включили снова: ничего не «обновляю…», и карточка, что так и не прочлась, читается заново.
+fn a_reading_cut_by_the_switch_leaves_no_trace(jobs: &Jobs) {
+    let e = boot("own-cut-card", jobs, Setup { cards: cards(), ..Setup::default() });
+    let w = &e.app.window;
+    show(&e, 901);
+    turned_off_midway(&e, "/api/task/901", || w.invoke_sync(), || !w.get_syncing());
+    assert_eq!(w.get_sync_message().as_str(), "", "«обновляю…» ушло вместе с чтением");
+    let asked = e.count("/api/task/901");
+    turn(&e, true);
+    assert_eq!(w.get_sync_message().as_str(), "", "и после включения его нет");
+    e.wait("карточка прочитана заново", || e.count("/api/task/901") > asked);
+}
+
+/// Щёлкнули по старому уведомлению о закрытых, когда Интрасервис уже выключен: вопроса о нём нет.
+fn an_old_notification_asks_nothing(jobs: &Jobs) {
+    let e = boot("own-old-note", jobs, Setup { cards: cards(), ..Setup::default() });
+    let notes = Rc::new(RefCell::new(0));
+    let n = notes.clone();
+    e.app.use_notify(move |_| {
+        *n.borrow_mut() += 1;
+        true
+    });
+    e.world.cards.lock().unwrap().iter_mut().for_each(|r| r.status = 28);
+    assert!(e.app.auto_sync_now(), "проверка сама: заход");
+    e.wait("уведомление о закрытых", || *notes.borrow() > 0);
+    kit::pass_over(&e);
+    turn(&e, false);
+    e.app.notification_clicked();
+    assert!(!e.app.window.get_dialog_open(), "вопроса нет: {}", e.app.window.get_dialog_heading());
+}
+
+/// Выделяли текст переписки, выключили Интрасервис — раздел ушёл вместе с фокусом, а клавиши доска слышит.
+fn the_board_hears_the_keys_after_the_switch(jobs: &Jobs) {
+    let e = boot("own-keys", jobs, Setup { cards: cards(), ..Setup::default() });
+    let life = json!({"TaskLifetimes": [{"Date": "2026-10-02T14:00:48", "EditorId": 1, "Editor": "Иванов", "Comments": "Проверьте кабель"}],
+        "Statuses": [], "Paginator": {"Count": 1, "Page": 1, "PageCount": 1}});
+    e.world.lives.lock().unwrap().insert(901, life.to_string());
+    let w = &e.app.window;
+    w.window().set_size(slint::PhysicalSize::new(1280, 1400));
+    show(&e, 901);
+    e.wait("переписка на экране", || !with(w, "Проверьте кабель").is_empty());
+    let (x, y) = look::input_with(w, "Проверьте кабель").centre();
+    look::click_at(w.window(), x, y);
+    turn(&e, false);
+    slint::platform::update_timers_and_animations();
+    look::key(w.window(), slint::platform::Key::Escape, false);
+    assert!(!w.get_panel_open(), "Esc закрывает панель — доска слышит клавиши");
+}
+
 fn a_finished_state_leaves_the_title_and_the_tray(jobs: &Jobs) {
     let e = boot("own-was", jobs, Setup { cards: cards(), ..Setup::default() });
     e.app.auto_tick(); // автообновление, а за ним выгрузка
@@ -270,6 +352,16 @@ fn the_hidden_caption_is_not_found(jobs: &Jobs) {
     assert_eq!(rows, ["Купить без скидки"], "и в Ctrl+K");
 }
 
+/// Прочитать новые комментарии без Интрасервиса негде — и метки о них нет; включили — она на месте.
+fn unread_comments_are_not_marked(jobs: &Jobs) {
+    let mut c = card(901, "Inbox");
+    c["UnreadComments"] = json!(2);
+    let e = own("own-unread", jobs, vec![c], json!({}));
+    assert_eq!(top(&e, 0).unread, 0, "метки новых комментариев нет");
+    turn(&e, true);
+    assert_eq!(top(&e, 0).unread, 2, "число не потеряно");
+}
+
 fn the_panel_of_a_numbered_card_loses_what_needs_the_server(jobs: &Jobs) {
     let mut c = card(901, "InProgress");
     c["ExternalStatus"] = "Ждём поставщика".into();
@@ -335,6 +427,16 @@ fn the_quick_search_has_only_the_board(jobs: &Jobs) {
     pal::paste(&e, "принтер");
     e.wait("карточки нашлись", || pal::rows(&e).iter().filter(|r| r.kind == 1).count() == 2);
     none_of(&e.app.window, "Интрасервис", "со словами");
+}
+
+fn quotes_and_colons_are_just_words(jobs: &Jobs) {
+    let e = own("own-quotes", jobs, vec![web_card(), numberless(7, "тип: дом, принтер")], json!({}));
+    pal::open(&e);
+    for (line, found) in [("\"принтер\"", 2), ("«первый»", 1), ("тип: дом", 1)] {
+        pal::paste(&e, line);
+        let rows: Vec<String> = pal::rows(&e).iter().filter(|r| r.kind == 1).map(|r| r.title.to_string()).collect();
+        assert_eq!(rows.len(), found, "{line}: {rows:?}");
+    }
 }
 
 fn the_actions_of_a_card_with_a_link(jobs: &Jobs) {
@@ -568,10 +670,17 @@ fn own_board() {
         ("4: посреди F5", the_late_f5_changes_nothing),
         ("4: посреди импорта", the_late_import_changes_nothing),
         ("4: посреди захода выгрузки", the_late_export_pass_leaves_no_line),
+        ("4: F5 больше не спрашивает", f5_asks_no_more_after_the_switch),
+        ("4: автообновление больше не спрашивает", auto_sync_asks_no_more_after_the_switch),
+        ("4: чтение карточки оборвано", a_reading_cut_by_the_switch_leaves_no_trace),
+        ("4: старое уведомление", an_old_notification_asks_nothing),
+        ("4: клавиши после выключения", the_board_hears_the_keys_after_the_switch),
         ("4: прежнее «обновлено» уходит", a_finished_state_leaves_the_title_and_the_tray),
         ("5: кнопки доски", the_toolbar_keeps_only_what_works),
         ("6: пустая доска", an_empty_board_speaks_of_tasks),
         ("6: без номера", a_card_without_a_number_does_not_say_so),
+        ("5: метка новых комментариев", unread_comments_are_not_marked),
+        ("5: Ctrl+K — кавычки", quotes_and_colons_are_just_words),
         ("6: подпись не ищется", the_hidden_caption_is_not_found),
         ("5: панель", the_panel_of_a_numbered_card_loses_what_needs_the_server),
         ("7р: обычный режим", the_ordinary_mode_keeps_numbers_and_drops_the_empty_conversation),
