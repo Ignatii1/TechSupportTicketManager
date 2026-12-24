@@ -9,6 +9,7 @@ use std::fmt::Write;
 pub mod ask;
 pub mod closed;
 pub mod files;
+pub mod index;
 pub mod pass;
 pub mod read;
 pub mod run;
