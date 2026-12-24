@@ -157,6 +157,25 @@ fn before_any_pass_the_state_says_whether_it_runs(jobs: &Jobs) {
     assert!(!f.get_base_line().is_empty());
 }
 
+/// Окно открыто, а в настройках выключили автообновление: шапка говорит об этом сразу, а не после следующего захода.
+fn the_header_follows_the_settings(jobs: &Jobs) {
+    let e = Env::new("b3-live", jobs, Opts { settings: json!({"KnowledgeOpenTickets": true}), ..Opts::default() });
+    let f = &e.app.finder;
+    let was = f.get_base_line();
+    assert_eq!(f.get_base_state(), 1, "проверка сама: обновляется сама: {was}");
+    // пароля в файле настроек проверки нет: без своего клиента «не обновляется» вышло бы из-за него
+    let url = e.url.clone();
+    e.app.use_client_maker(move |_| Some(ticketboard::intraservice::Client::new(&url, "me", "p", Duration::from_secs(20))));
+    for (minutes, state) in [(5, 1), (0, 0), (5, 1)] {
+        let mut s = ticketboard::settings::read_settings(&e.dir).0;
+        s.auto_sync_minutes = minutes;
+        s.clone().save(&e.dir).unwrap();
+        e.app.apply_settings(s);
+        assert_eq!(f.get_base_state(), state, "автообновление раз в {minutes} мин: {}", f.get_base_line());
+        assert_eq!(f.get_base_line() == was, state == 1, "{}", f.get_base_line());
+    }
+}
+
 fn pick_folder(e: &Env, dir: Option<PathBuf>) {
     let dir = dir.map(|d| d.display().to_string());
     e.app.use_folder_picker(move |_| dir.clone());
@@ -312,6 +331,7 @@ fn finder_base() {
         ("B2 после захода", the_auto_pass_rereads_the_base_and_shows_its_line),
         ("B2 беда в заходе", a_troubled_pass_is_marked),
         ("B3 захода не было", before_any_pass_the_state_says_whether_it_runs),
+        ("B3 настройки сменились", the_header_follows_the_settings),
         ("B4 выбор папки", a_chosen_folder_is_saved_and_read),
         ("B4 отмена", a_cancelled_pick_changes_nothing),
         ("B4 только чтение", a_read_only_board_keeps_the_folder_to_itself),

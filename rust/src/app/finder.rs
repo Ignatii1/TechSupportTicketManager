@@ -2138,6 +2138,7 @@ impl App {
         };
         let Some(key) = key else { return };
         w.invoke_select(key.as_str().into());
+        w.set_reveal(true); // она может быть за краем колонки
         show_board(w, true);
     }
 

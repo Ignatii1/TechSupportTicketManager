@@ -240,6 +240,59 @@ fn the_selected_words_stay_with_their_comment(jobs: &Jobs) {
     assert_eq!((count(&env), copied(&env).as_str()), (4, "Проверил"), "глаз закрыли");
 }
 
+/// Текст, где выделяли слово, ушёл из панели вместе с фокусом: клавиши слышит доска, а не никто.
+fn keys_live_on_after_the_text_in_focus_is_gone(jobs: &Jobs) {
+    type Go = fn(&Env);
+    let cases: [(&str, &str, Go); 5] = [
+        ("⟳ «Обновить переписку»", "Проверил, бумага есть", |env| {
+            let before = lifetime_reads(env, 7101);
+            look::click(env.app.window.window(), &env.app.window, "Обновить переписку", look::Role::Button);
+            env.until("переписка прочитана снова", || lifetime_reads(env, 7101) > before && count(env) == 3);
+        }),
+        ("⟳ карточки, фокус в сообщении", "у заявки ошибка", |env| {
+            look::click(env.app.window.window(), &env.app.window, "Обновить из Интрасервиса", look::Role::Button);
+            env.until("сообщения больше нет", || {
+                !env.app.window.get_syncing() && env.app.window.get_sync_message().is_empty()
+            });
+        }),
+        ("другая карточка не щелчком", "Проверил, бумага есть", |env| {
+            env.select(7102);
+            env.until("её переписка", || count(env) == 2);
+        }),
+        ("новая карточка из быстрого добавления", "Проверил, бумага есть", |env| {
+            quick_capture(env, "купить картридж")
+        }),
+        ("другая учётная запись", "Проверил, бумага есть", |env| {
+            let before = lifetime_reads(env, 7101);
+            env.apply(|s| s.login = "me2".into());
+            env.until("переписка прочитана снова", || lifetime_reads(env, 7101) > before && count(env) == 3);
+        }),
+    ];
+    let mut deaf = Vec::new();
+    for (i, (what, text, go)) in cases.into_iter().enumerate() {
+        let env = opened_main(&format!("deaf-{i}"), jobs);
+        let w = &env.app.window;
+        w.window().set_size(slint::LogicalSize::new(1100.0, 1400.0));
+        slint::platform::update_timers_and_animations();
+        if text == "у заявки ошибка" {
+            w.set_sync_message(text.into());
+        }
+        let r = look::input_with(w, text);
+        look::double_click(w.window(), r.x + 10.0, r.y + r.h / 2.0);
+        assert!(text.contains(&copied(&env)) && !copied(&env).is_empty(), "проверка сама: слово выделено — {what}");
+        go(&env);
+        let _ = env.app.capture.hide();
+        // поле, что ушло, исчезает при следующей раскладке
+        let _ = look::inputs(w);
+        env.settle(Duration::from_millis(30));
+        look::key(w.window(), "n", false);
+        if !env.app.capture.window().is_visible() {
+            deaf.push(what);
+        }
+    }
+    assert!(deaf.is_empty(), "N не слышно после: {deaf:?}");
+}
+
 fn the_eye_survives_selecting_another_card_and_coming_back(jobs: &Jobs) {
     // состояние глаза живёт, пока идёт запуск (`ShowAllEvents` — свойство доски, не карточки)
     let env = opened_main("eye-keeps", jobs);
@@ -622,6 +675,7 @@ fn the_panel_shows_the_conversation_as_rows_like_the_csharp_app() {
         ("первое чтение — после паузы панели", the_first_read_waits_for_the_pause),
         ("число — видимые строки; глаз", the_count_is_the_visible_rows_and_the_eye_shows_the_status_only_ones),
         ("выделенные слова — на своём комментарии", the_selected_words_stay_with_their_comment),
+        ("клавиши после ушедшего текста", keys_live_on_after_the_text_in_focus_is_gone),
         ("глаз переживает выбор другой карточки", the_eye_survives_selecting_another_card_and_coming_back),
         ("«—» без даты и без автора", a_row_without_a_date_has_a_dash_and_one_without_an_author_has_a_dash),
         ("«показаны последние 50 записей»", more_pages_on_the_server_mean_the_last_fifty_note),

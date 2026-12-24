@@ -1223,6 +1223,11 @@ component Panel inherits Rectangle {
     // есть ли с кем переписываться
     property <bool> talks: root.panel.has-number && !Mode.alone;
     in property <PanelData> panel;
+    // чья панель: у другой карточки — с начала, а не там, где читали прежнюю
+    in property <string> about;
+    changed about => {
+        scroll.content-y = 0px;
+    }
     in property <bool> writable;
     in property <bool> can-sync;
     in property <bool> syncing;
@@ -1489,7 +1494,9 @@ component Panel inherits Rectangle {
                                         hover-tint: Theme.accent;
                                         label: "Обновить из Интрасервиса";
                                         enabled: root.can-sync && !root.syncing;
+                                        // сообщение под кнопкой сменится и уйдёт: выделяли текст в нём — клавиши должна слышать доска
                                         clicked => {
+                                            root.leave-field();
                                             root.sync();
                                         }
                                     }
@@ -1748,7 +1755,9 @@ component Panel inherits Rectangle {
                             hover-tint: Theme.accent;
                             label: "Обновить переписку";
                             enabled: root.can-sync;
+                            // строки уйдут на время чтения — и та, где выделяли слово: фокус на ней оставил бы окно глухим к клавишам
                             clicked => {
+                                root.leave-field();
                                 root.refresh-comments();
                             }
                         }
@@ -2408,6 +2417,7 @@ export component MainWindow inherits Window {
                         can-sync: root.can-sync;
                         syncing: root.syncing;
                         sync-message: root.sync-message;
+                        about: root.selected-key;
                         comments: root.comments;
                         hidden-events: root.hidden-events;
                         show-all-events: root.show-all-events;

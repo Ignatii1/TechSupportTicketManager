@@ -360,6 +360,7 @@ fn with_a_new_file_on_the_server(tag: &str, jobs: &Jobs, o: Opts) -> Env {
         w.files.insert(900107, FileSpec { body: bytes(20, 7), fail_code: 503, ..FileSpec::default() });
         w.cards.get_mut(&7101).unwrap().files.push((900107, Some("второй.png".into())));
     });
+    env.app.use_panel_pause(LONG);
     env
 }
 
@@ -367,18 +368,14 @@ fn two_files() -> Vec<File> {
     vec![file(900101, "экран.png", bytes(3000, 1)), file(900104, "отчёт.docx", bytes(7000, 4))]
 }
 
-/// Размер нового файла спрошен сразу после чтения карточки (без паузы панели): между чтением и запросом — меньше паузы.
+/// Пауза панели, до конца которой проверка не доживает: пришло — значит, спросили без неё, как бы ни тормозила машина.
+const LONG: Duration = Duration::from_secs(600);
+
+/// Размер нового файла спрошен сразу после чтения карточки, без паузы панели (она здесь — `LONG`).
 #[track_caller]
-fn the_new_file_is_asked_at_once(env: &Env, card_read: usize) {
+fn the_new_file_is_asked_at_once(env: &Env) {
     env.until("размер нового вложения пришёл", || env.size_of("второй.png") == "20 Б");
     assert_eq!(env.server.file_requests(900107, true), 1, "{}", env.dump());
-    let read = env.server.arrival("/api/task/7101", card_read).expect("карточка прочитана");
-    let probe = env.server.arrival("/api/taskfile/900107", 0).expect("размер спрошен");
-    assert!(
-        probe.duration_since(read) < PANEL_PAUSE - Duration::from_millis(100),
-        "размер спрошен через {:?} после чтения карточки",
-        probe.duration_since(read)
-    );
 }
 
 fn the_sync_button_brings_a_new_attachment_and_its_size_at_once(jobs: &Jobs) {
@@ -387,24 +384,28 @@ fn the_sync_button_brings_a_new_attachment_and_its_size_at_once(jobs: &Jobs) {
     env.app.window.invoke_sync();
     env.until("новое вложение в панели", || env.names().contains(&"второй.png".to_string()));
     assert_eq!(env.names(), ["экран.png", "отчёт.docx", "второй.png"], "{}", env.dump());
-    the_new_file_is_asked_at_once(&env, 1);
+    the_new_file_is_asked_at_once(&env);
     assert_eq!(env.server.count("/api/task/7101"), 2, "карточка: тихое чтение и ⟳, не больше: {}", env.dump());
 }
 
 fn f5_brings_a_new_attachment_and_reads_the_card_once(jobs: &Jobs) {
     // PC 377-386: F5 по открытой карточке, у которой сменились вложения, — карточка читается один раз: новая строка вложений не
     // запускает второе чтение, а F5 делает карточку свежей, и тихое чтение панели её не повторяет
-    let env = Env::open("f5-new", jobs, Opts { cards: vec![card(7101, two_files())], ..Opts::default() });
-    env.select(7101);
-    env.server.with(|w| {
-        w.files.insert(900107, FileSpec { body: bytes(20, 7), fail_code: 503, ..FileSpec::default() });
-        w.cards.get_mut(&7101).unwrap().files.push((900107, Some("второй.png".into())));
-    });
-    env.app.window.invoke_refresh_all();
-    env.until("новое вложение в панели", || env.names().contains(&"второй.png".to_string()));
-    the_new_file_is_asked_at_once(&env, 0);
-    env.settle(PANEL_PAUSE * 2);
-    assert_eq!(env.server.count("/api/task/7101"), 1, "карточка прочитана один раз: {}", env.dump());
+    // первый раз — с настоящей паузой: она проходит, и второго чтения нет; второй — с долгой: размер спрошен без неё
+    for (tag, pause) in [("f5-new", PANEL_PAUSE), ("f5-new-at-once", LONG)] {
+        let env = Env::open(tag, jobs, Opts { cards: vec![card(7101, two_files())], ..Opts::default() });
+        env.app.use_panel_pause(pause);
+        env.select(7101);
+        env.server.with(|w| {
+            w.files.insert(900107, FileSpec { body: bytes(20, 7), fail_code: 503, ..FileSpec::default() });
+            w.cards.get_mut(&7101).unwrap().files.push((900107, Some("второй.png".into())));
+        });
+        env.app.window.invoke_refresh_all();
+        env.until("новое вложение в панели", || env.names().contains(&"второй.png".to_string()));
+        the_new_file_is_asked_at_once(&env);
+        env.settle(PANEL_PAUSE * 2);
+        assert_eq!(env.server.count("/api/task/7101"), 1, "карточка прочитана один раз: {}", env.dump());
+    }
 }
 
 fn a_sync_pass_that_sees_the_open_card_change_brings_its_new_attachment(jobs: &Jobs) {
@@ -424,7 +425,7 @@ fn a_sync_pass_that_sees_the_open_card_change_brings_its_new_attachment(jobs: &J
     });
     env.sync_pass();
     env.until("новое вложение в панели", || env.names().contains(&"второй.png".to_string()));
-    the_new_file_is_asked_at_once(&env, 1);
+    the_new_file_is_asked_at_once(&env);
 }
 
 fn a_sync_pass_that_only_changes_the_open_cards_files_asks_the_new_size_at_once(jobs: &Jobs) {
@@ -437,7 +438,7 @@ fn a_sync_pass_that_only_changes_the_open_cards_files_asks_the_new_size_at_once(
     env.server.with(|w| w.list = vec![(7101, "Заявка 7101".into(), NEW.into())]);
     env.sync_pass();
     env.until("новое вложение в панели", || env.names().contains(&"второй.png".to_string()));
-    the_new_file_is_asked_at_once(&env, 1);
+    the_new_file_is_asked_at_once(&env);
 }
 
 fn a_sync_pass_that_changes_nothing_of_the_open_card_leaves_its_rows(jobs: &Jobs) {

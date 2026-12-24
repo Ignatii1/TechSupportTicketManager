@@ -11,6 +11,8 @@
 //! называются все разом. Поддельный сервер — один на раздел, его ответы меняются из проверки между заходами.
 
 mod common;
+#[path = "common/look.rs"]
+mod look;
 
 use common::window::{Jobs, conversation_text};
 use common::{Reply, route_parallel};
@@ -816,6 +818,40 @@ fn a_click_on_a_new_ticket_selects_it_and_opens_the_panel(jobs: &Jobs) {
     env.app.window.set_panel_open(false);
     env.app.notification_clicked();
     assert_eq!((env.app.window.get_selected_key().as_str(), env.app.window.get_panel_open()), (new.as_str(), true));
+}
+
+/// Колонку прокрутили вниз, а новая заявка встала наверх: щелчок по уведомлению подводит её под глаза.
+fn a_click_on_a_new_ticket_brings_it_into_view(jobs: &Jobs) {
+    let tickets = (201..=230).map(|n| card(n, &format!("Старая {n}"), "Inbox", "")).collect();
+    let env = Env::open("click-deep", jobs, Opts { tickets, skip: Some(vec![]), ..Opts::default() });
+    let mut list: Vec<Row> = (201..=230).map(|n| row(n, &format!("Старая {n}"), "Открыта", NEW)).collect();
+    list.push(row(106, "Не работает VPN", "Открыта", NEW));
+    env.with(|w| w.list = list);
+    env.first_pass();
+    let w = &env.app.window;
+    w.window().set_size(slint::LogicalSize::new(1100.0, 700.0));
+    slint::platform::update_timers_and_animations();
+    let in_view = |label: &str| {
+        let col = look::place(w, "Входящие", look::Role::List);
+        look::find(w, label, look::Role::ListItem).iter().map(look::rect).any(|c| c.y >= col.y + 24.0 && c.bottom() <= col.bottom() + 0.5)
+    };
+    let brought = |label: &str| {
+        let until = Instant::now() + Duration::from_secs(2);
+        while !in_view(label) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+            slint::platform::update_timers_and_animations();
+        }
+        in_view(label)
+    };
+    assert_eq!(keys(&env.app, 0).len(), 31, "проверка сама: новая на доске");
+    let last = keys(&env.app, 0).last().unwrap().clone();
+    let n = last.trim_start_matches(|c: char| !c.is_ascii_digit()).rsplit('-').next().unwrap().trim_start_matches('0').to_string();
+    w.invoke_select(keys(&env.app, 0)[1].as_str().into());
+    look::key(w.window(), slint::platform::Key::End, false);
+    assert!(brought(&format!("#{n} Старая {n}")), "проверка сама: колонка прокручена до последней");
+    assert!(!in_view("#106 Не работает VPN"), "проверка сама: новая — выше видимого");
+    env.app.notification_clicked();
+    assert!(brought("#106 Не работает VPN"), "новая — на виду");
 }
 
 fn a_click_that_shows_a_card_again_does_not_bring_back_its_old_sync_answer(jobs: &Jobs) {
@@ -2086,6 +2122,7 @@ fn the_board_window_with_auto_sync() {
         ("24. щелчок, пока идёт F5 — ничего", a_click_while_f5_runs_does_nothing),
         ("25. счётчик после F5 и «Оставить»", the_counter_is_recomputed_after_f5_keeps_a_ticket_open),
         ("24. щелчок по новой заявке — выбрана, панель открыта", a_click_on_a_new_ticket_selects_it_and_opens_the_panel),
+        ("24. щелчок по новой заявке — и на виду", a_click_on_a_new_ticket_brings_it_into_view),
         (
             "24а. щелчок возвращает карточку — без её старого ответа под ⟳",
             a_click_that_shows_a_card_again_does_not_bring_back_its_old_sync_answer,

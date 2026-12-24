@@ -258,6 +258,65 @@ fn another_card_does_not_inherit_the_selection(_: &Jobs) {
     assert_eq!(clipboard().as_deref(), Some(""), "у другой карточки ничего не выделено");
 }
 
+/// Ту же карточку показали не щелчком (уведомление, окно поиска), пока человек пишет заметку: фокус остаётся в поле.
+fn the_same_card_shown_again_does_not_take_the_keys(_: &Jobs) {
+    let k = open("busy", &json(&[full("")]), None);
+    k.size(1100, 1200);
+    k.select(&id(1));
+    let (x, y) = input_asking(&k.app.window, "Что сделано — Enter добавит запись").centre();
+    click_at(k.w(), x, y);
+    k.key("щ");
+    k.select(&id(1));
+    k.key("щ");
+    k.key(Key::Return);
+    assert_eq!(saved_card(&k).notes[0].text, "щщ", "пишут дальше в то же поле");
+}
+
+/// Панель одной карточки прокрутили вниз, перешли к другой: у неё видно начало. А правка той же карточки прокрутку не трогает.
+fn another_card_is_shown_from_its_top(_: &Jobs) {
+    let notes = |n: u32, about: &str| {
+        let all: Vec<String> = (1..=30).map(|i| format!(r#"{{"Id": "{}", "Text": "запись {n}-{i}"}}"#, id(n * 100 + i))).collect();
+        format!(r#", "Description": "{about}", "Notes": [{}]"#, all.join(","))
+    };
+    let lines = |n: u32| format!(r#", "Description": "Начало {n}{}""#, "\\nещё строка описания".repeat(60));
+    let mut wrong = Vec::new();
+    for (what, extra) in [
+        ("заметки", [notes(1, "Начало 1"), notes(2, "Начало 2")]),
+        ("заметки, описания одинаковы", [notes(1, "Начало"), notes(2, "Начало")]),
+        ("описание", [lines(1), lines(2)]),
+    ] {
+        let k = open("top", &json(&[card(1, "Первая", "Inbox", &extra[0]), card(2, "Вторая", "Inbox", &extra[1])]), None);
+        k.size(1100, 700);
+        k.focus_board();
+        k.select(&id(1));
+        let p = k.panel();
+        // верх описания на виду
+        let at_top = || inputs(&k.app.window).iter().any(|(t, r)| t.starts_with("Начало") && r.y >= p.y + 20.0 && r.y <= p.bottom());
+        assert!(at_top(), "проверка сама: описание вверху панели");
+        for _ in 0..6 {
+            k.w().dispatch_event(WindowEvent::PointerScrolled {
+                position: LogicalPosition::new(p.x + p.w / 2.0, p.y + p.h / 2.0),
+                delta_x: 0.0,
+                delta_y: -120.0,
+            });
+            settle();
+        }
+        assert!(!at_top(), "проверка сама: панель прокручена");
+        k.app.window.invoke_set_priority(2);
+        settle();
+        assert_eq!(k.app.window.get_panel().priority_level, 2, "проверка сама: панель показана заново");
+        assert!(!at_top(), "{what}: та же карточка — место в панели прежнее");
+        k.focus_board();
+        k.key(Key::DownArrow);
+        assert_eq!(k.selected(), id(2), "проверка сама: выбрана вторая");
+        settle();
+        if !at_top() {
+            wrong.push(what);
+        }
+    }
+    assert!(wrong.is_empty(), "у другой карточки начала не видно, длинное — {wrong:?}");
+}
+
 /// Щелчок по пустому месту панели — из поля на доску, как щелчок по самой доске.
 fn a_click_on_the_empty_panel_leaves_the_field(_: &Jobs) {
     let k = open("blank", &json(&[full("")]), None);
@@ -323,7 +382,7 @@ fn a_question_takes_the_keys_and_gives_them_back(_: &Jobs) {
     assert_eq!(k.app.window.get_description_text(), "Не печатает с утра", "под вопросом в поле не печатается");
     let cancel = || find(&k.app.window, "Отмена", Role::Button);
     assert_eq!(cancel().len(), 1, "проверка сама: вопрос на экране");
-    // Tab — по кнопкам, пока Enter не ответит «Отмена»: вопрос закрыт, карточка на месте
+    // Tab уводит на поля под вопросом, до его кнопок не доходит (PROGRESS): Enter оттуда — всё равно ответ на вопрос
     k.key(Key::Tab);
     k.key(Key::Tab);
     k.key(Key::Return);
@@ -679,6 +738,8 @@ fn what_the_board_and_its_panel_do() {
         ("клавиши после ушедшей кнопки", keys_live_on_after_the_pressed_button_is_gone),
         ("Enter и Esc под вопросом", enter_and_esc_answer_the_question),
         ("другая карточка без чужого выделения", another_card_does_not_inherit_the_selection),
+        ("другая карточка — с начала", another_card_is_shown_from_its_top),
+        ("та же карточка клавиш не отбирает", the_same_card_shown_again_does_not_take_the_keys),
         ("вопрос берёт и возвращает клавиши", a_question_takes_the_keys_and_gives_them_back),
         ("Tab мимо карточек", tab_does_not_walk_through_the_cards),
         ("длинная ссылка", a_long_link_stays_in_its_field),

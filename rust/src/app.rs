@@ -294,6 +294,8 @@ struct State {
     syncing: HashSet<String>,
     /// Сообщение ⟳ у карточки (`SyncMessage`): видно, пока она выбрана.
     sync_message: (String, String),
+    /// Пауза перед тихим чтением открытой карточки; None — `PANEL_PAUSE`.
+    panel_pause: Option<Duration>,
     /// Чьи заметки и переписка сейчас в панели: у другой карточки строки — новые элементы, без чужого выделения.
     panel_of: RefCell<String>,
     /// Что спрошено в окне поверх доски.
@@ -627,6 +629,7 @@ impl App {
             dirty: false,
             syncing: HashSet::new(),
             sync_message: Default::default(),
+            panel_pause: None,
             panel_of: Default::default(),
             similar: Default::default(),
             asking: Ask::Nothing,
@@ -833,6 +836,11 @@ impl App {
     /// боевые — `Shell::default()`.
     pub fn use_shell(&self, shell: crate::shell::Shell) {
         self.state.borrow_mut().attachments.shell = shell;
+    }
+
+    /// Пауза перед тихим чтением открытой карточки (`PANEL_PAUSE`; проверки окна — свой срок).
+    pub fn use_panel_pause(&self, pause: Duration) {
+        self.state.borrow_mut().panel_pause = Some(pause);
     }
 
     /// Окно выбора папки выгрузки («Выбрать…»): проверки окна подставляют своё; боевое — `finder::pick_folder`. Получает папку,
@@ -1516,6 +1524,10 @@ impl App {
         }
         w.set_selected_key(key.into());
         w.set_palette_open(false); // выбрали карточку — её и показать, а не слой поверх неё
+        // тексты прежней уйдут из панели вместе с фокусом, если он в них, и клавиш не услышал бы никто
+        if changed {
+            w.invoke_focus_board();
+        }
         changed
     }
 

@@ -177,8 +177,9 @@ impl App {
     /// своя, номер и API есть и карточка не свежая. Берутся люди, поля и вложения (`ApplyCard`), статус — нет; в панель —
     /// ни слова.
     pub(super) fn look_up(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, timer: &Timer, key: &str) {
+        let pause = state.borrow().panel_pause.unwrap_or(PANEL_PAUSE);
         let (weak, state, inbox, key) = (w.as_weak(), state.clone(), inbox.clone(), key.to_string());
-        timer.start(TimerMode::SingleShot, PANEL_PAUSE, move || {
+        timer.start(TimerMode::SingleShot, pause, move || {
             if let Some(w) = weak.upgrade()
                 && w.get_selected_key() == key.as_str()
             {

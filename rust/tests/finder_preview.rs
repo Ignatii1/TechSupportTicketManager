@@ -2,6 +2,8 @@
 //! P1–P6 карточки 1.2.0-3; docs/HISTORY.md 2026-12-22, решение 7).
 
 mod common;
+#[path = "common/look.rs"]
+mod look;
 #[path = "common/finder_world.rs"]
 mod world;
 
@@ -190,6 +192,33 @@ fn a_ticket_on_the_board_opens_there(jobs: &Jobs) {
     assert!(!f.get_preview_on_board(), "другая — не на доске");
 }
 
+/// Карточка — внизу длинной колонки: «Открыть на доске» подводит её под глаза, а не только выбирает.
+fn a_deep_card_is_brought_into_view(jobs: &Jobs) {
+    let mut board: Vec<(i32, &'static str)> = (801..=830).map(|n| (n, "Inbox")).collect();
+    board.push((900, "Inbox"));
+    let e = shown("p5-deep", jobs, Opts { board, ..Opts::default() });
+    let w = &e.app.window;
+    w.window().set_size(slint::LogicalSize::new(1100.0, 700.0));
+    slint::platform::update_timers_and_animations();
+    assert!(in_column(w, 801) && !in_column(w, 900), "проверка сама: карточка ниже видимого");
+    e.app.finder.invoke_open_on_board();
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while !in_column(w, 900) && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+        slint::platform::update_timers_and_animations();
+    }
+    assert!(in_column(w, 900), "карточка на виду");
+}
+
+/// Карточка с этим номером видна в колонке целиком (уехавшую за край поиск по именам не отдаёт).
+fn in_column(w: &ticketboard::MainWindow, n: i32) -> bool {
+    let col = look::place(w, "Входящие", look::Role::List);
+    look::find(w, &format!("#{n} Карточка {n}"), look::Role::ListItem)
+        .iter()
+        .map(look::rect)
+        .any(|c| c.y >= col.y + 24.0 && c.bottom() <= col.bottom() + 0.5)
+}
+
 fn the_work_line_can_be_dismissed(jobs: &Jobs) {
     let e = shown("p6", jobs, Opts::default());
     let f = &e.app.finder;
@@ -210,6 +239,7 @@ fn finder_preview() {
         ("P4 только чтение", a_read_only_board_refuses_in_the_row),
         ("P1 переписка на месте", the_conversation_stays_as_it_was),
         ("P5 на доске", a_ticket_on_the_board_opens_there),
+        ("P5 внизу колонки", a_deep_card_is_brought_into_view),
         ("P6 убрать итог", the_work_line_can_be_dismissed),
     ]);
 }

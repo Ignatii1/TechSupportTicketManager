@@ -299,6 +299,7 @@ impl App {
         }
         App::select_key(w, state, key);
         w.set_panel_open(true);
+        w.set_reveal(true); // она может быть за краем колонки
         // выбрали её — её переписка из памяти (заход её только что прочитал), как при выборе карточки; нет — пусто
         state.borrow_mut().conversations.select(key);
         App::show_panel_in(w, &state.borrow(), true);

@@ -149,8 +149,7 @@ impl App {
         if let Some(host) = host {
             host(&settings);
         }
-        App::look_at_base(&self.state);
-        App::tell_quick_search(&self.state); // папка базы могла смениться
+        App::base_changed(&self.state); // папка базы, автообновление, выгрузка: и окно поиска говорит о них в шапке
     }
 
     /// Режим и названия колонок — окнам, где о них есть слова: глобальное свойство Slint у каждого окна своё.
