@@ -34,9 +34,20 @@ impl LinkParser {
         LinkParser { pattern: regex_lite::Regex::new(&format!("(?i){}", fold_pattern(pattern))).ok() }
     }
 
+    /// Свой режим (Интрасервис выключен): номер даёт только ссылка на заявку — регулярка по самой ссылке. Число в словах и в чужой
+    /// ссылке («shop.ru/item/55512») — просто число.
+    pub fn parse_link(&self, input: &str) -> Link {
+        let url = link_in(input);
+        Link { id: self.matched(&url), url }
+    }
+
+    fn matched(&self, text: &str) -> Option<i32> {
+        self.pattern.as_ref().and_then(|re| re.captures(&fold(text))?.get(1).and_then(|g| integer(g.as_str())))
+    }
+
     pub fn parse(&self, input: &str) -> Link {
-        let url = find_url(input).map(|u| u.trim_end_matches(['.', ',', ')', ';', '>']).to_string()).unwrap_or_default();
-        let mut id = self.pattern.as_ref().and_then(|re| re.captures(&fold(input))?.get(1).and_then(|g| integer(g.as_str())));
+        let url = link_in(input);
+        let mut id = self.matched(input);
         if id.is_none() && !url.is_empty() {
             id = last_number(&url);
         }
@@ -47,6 +58,11 @@ impl LinkParser {
         }
         Link { url, id }
     }
+}
+
+/// Первая ссылка текста — без знаков препинания в конце; нет — пусто.
+fn link_in(input: &str) -> String {
+    find_url(input).map(|u| u.trim_end_matches(['.', ',', ')', ';', '>']).to_string()).unwrap_or_default()
 }
 
 /// Первая `https?://\S+` (схема — без учёта регистра).

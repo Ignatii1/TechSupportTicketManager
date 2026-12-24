@@ -53,7 +53,11 @@ fn presets_stand_after_our_switches_and_before_unknown_members() {
     let text = settings_json(&s);
     let names = top_names(&text);
     let at = |n: &str| names.iter().position(|x| x == n);
-    assert_eq!(at("SearchPresets"), at("KnowledgeGitPush").map(|i| i + 1), "сразу за KnowledgeGitPush: {names:?}");
+    assert_eq!(
+        at("SearchPresets"),
+        at("UseIntraservice").map(|i| i + 1),
+        "сразу за UseIntraservice (своих названий колонок нет): {names:?}"
+    );
     assert_eq!(&names[names.len() - 2..], ["Alpha", "Future"], "незнакомые поля — после: {names:?}");
 }
 

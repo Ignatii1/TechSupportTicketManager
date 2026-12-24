@@ -4,14 +4,14 @@
 // правила — в Rust (src/app.rs); здесь только вид и клавиши.
 
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, TextEdit, Palette } from "std-widgets.slint";
-import { AttachmentData, Badge, CommentData, Counter, IconButton, Kbd, SearchField, SmallButton, Theme, Toggle } from "common.slint";
+import { AttachmentData, Badge, CommentData, Counter, IconButton, Kbd, Mode, SearchField, SmallButton, Theme, Toggle } from "common.slint";
 
 import { CentreWindow, JournalData, OpenRowData, TileData } from "centre.slint";
 import { PaletteData, PaletteRow, QuickSearch } from "palette.slint";
 
 // окно «Поиск заявок» — в своём файле
 export * from "search.slint";
-export { AttachmentData, CentreWindow, CommentData, JournalData, OpenRowData, PaletteData, PaletteRow, TileData }
+export { AttachmentData, CentreWindow, CommentData, JournalData, Mode, OpenRowData, PaletteData, PaletteRow, TileData }
 
 // тема — для снимков без Windows (examples/shot.rs); окно само следует теме Windows
 export { Palette }
@@ -164,32 +164,32 @@ component Card inherits Rectangle {
         menu := ContextMenuArea {
             Menu {
                 MenuItem {
-                    title: "Во входящие";
+                    title: Mode.own[0] != "" ? Mode.own[0] : "Во входящие";
                     activated => {
                         root.move-to(0);
                     }
                 }
                 MenuItem {
-                    title: "В работу";
+                    title: Mode.own[1] != "" ? Mode.own[1] : "В работу";
                     activated => {
                         root.move-to(1);
                     }
                 }
                 MenuItem {
-                    title: "Ждёт ответа";
+                    title: Mode.own[2] != "" ? Mode.own[2] : "Ждёт ответа";
                     activated => {
                         root.move-to(2);
                     }
                 }
                 MenuItem {
-                    title: "Готово";
+                    title: Mode.own[3] != "" ? Mode.own[3] : "Готово";
                     activated => {
                         root.move-to(3);
                     }
                 }
                 MenuSeparator { }
                 MenuItem {
-                    title: "Открыть в Интрасервисе";
+                    title: Mode.alone ? "Открыть ссылку" : "Открыть в Интрасервисе";
                     activated => {
                         root.open-link();
                     }
@@ -200,7 +200,7 @@ component Card inherits Rectangle {
                         root.copy-link();
                     }
                 }
-                MenuItem {
+                if !Mode.alone: MenuItem {
                     title: "Обновить из Интрасервиса";
                     activated => {
                         root.sync();
@@ -374,7 +374,7 @@ component Card inherits Rectangle {
                     icon: @image-url("icons/open.svg");
                     tint: Theme.text-secondary;
                     hover-tint: Theme.accent;
-                    label: "Открыть в Интрасервисе";
+                    label: Mode.alone ? "Открыть ссылку" : "Открыть в Интрасервисе";
                     tab-stop: false;
                     clicked => {
                         root.open-url();
@@ -468,6 +468,9 @@ component Column inherits Rectangle {
                     font-weight: 600;
                     color: Theme.text-primary;
                     vertical-alignment: center;
+                    // обычные названия влезают целиком; своё длинное — обрезано, а счётчик и «перегруз» на месте
+                    min-width: min(self.preferred-width, 96px);
+                    overflow: elide;
                 }
 
                 Rectangle {
@@ -562,7 +565,7 @@ component Column inherits Rectangle {
                         padding-bottom: 16px;
                         spacing: 4px;
                         Text {
-                            text: "Входящих нет — всё в работе.";
+                            text: Mode.own[0] != "" ? "В «" + Mode.own[0] + "» пусто." : "Входящих нет — всё в работе.";
                             font-size: 12px;
                             color: Theme.text-secondary;
                             horizontal-alignment: center;
@@ -573,7 +576,7 @@ component Column inherits Rectangle {
                             alignment: center;
                             spacing: 4px;
                             Text {
-                                text: "Новая заявка:";
+                                text: Mode.alone ? "Новая задача:" : "Новая заявка:";
                                 font-size: 12px;
                                 color: Theme.text-secondary;
                                 vertical-alignment: center;
@@ -1198,7 +1201,7 @@ component SimilarRow inherits Rectangle {
             HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
-                SmallButton {
+                if !Mode.alone: SmallButton {
                     text: "В окне поиска";
                     clicked => {
                         root.find();
@@ -1217,6 +1220,8 @@ component SimilarRow inherits Rectangle {
 }
 
 component Panel inherits Rectangle {
+    // есть ли с кем переписываться
+    property <bool> talks: root.panel.has-number && !Mode.alone;
     in property <PanelData> panel;
     in property <bool> writable;
     in property <bool> can-sync;
@@ -1270,7 +1275,7 @@ component Panel inherits Rectangle {
     callback leave-field();
 
     accessible-role: complementary;
-    accessible-label: "Заявка";
+    accessible-label: Mode.alone ? "Задача" : "Заявка";
     background: Theme.card;
 
     // щелчок по пустому месту панели — из поля на доску, но не сквозь панель (узкое окно: доска под ней); и колесо — не доске
@@ -1320,7 +1325,7 @@ component Panel inherits Rectangle {
                         horizontal-stretch: 1;
                         Ghost {
                             text <=> root.url-text;
-                            placeholder: "добавить ссылку на заявку";
+                            placeholder: Mode.alone ? "добавить ссылку" : "добавить ссылку на заявку";
                             font-size: 12px;
                             text-color: Theme.accent;
                             one-line: true;
@@ -1339,7 +1344,7 @@ component Panel inherits Rectangle {
                             icon-size: 14px;
                             icon: @image-url("icons/open.svg");
                             tint: Theme.accent;
-                            label: "Открыть заявку в браузере";
+                            label: Mode.alone ? "Открыть ссылку" : "Открыть заявку в браузере";
                             clicked => {
                                 root.open-link();
                             }
@@ -1403,7 +1408,7 @@ component Panel inherits Rectangle {
                         ComboBox {
                             width: 160px;
                             accessible-label: "Колонка карточки";
-                            model: ["Входящие", "В работе", "Ждёт ответа", "Готово"];
+                            model: Mode.titles;
                             current-index <=> root.status-index;
                             enabled: root.writable;
                             selected(value) => {
@@ -1444,8 +1449,9 @@ component Panel inherits Rectangle {
                         value: root.panel.age;
                     }
 
-                    // статус в Интрасервисе и что с ним; у карточки без номера строки нет совсем (`TicketPanel.xaml`)
-                    if root.panel.has-number: HorizontalLayout {
+                    // статус в Интрасервисе и что с ним; у карточки без номера строки нет совсем (`TicketPanel.xaml`). Интрасервис выключен —
+                    // последний известный, если был
+                    if root.panel.has-number && (!Mode.alone || root.panel.external-status != ""): HorizontalLayout {
                         VerticalLayout {
                             padding-top: 2px;
                             alignment: start;
@@ -1472,7 +1478,7 @@ component Panel inherits Rectangle {
                                     }
                                 }
 
-                                VerticalLayout {
+                                if !Mode.alone: VerticalLayout {
                                     alignment: start;
                                     IconButton {
                                         width: 24px;
@@ -1490,7 +1496,7 @@ component Panel inherits Rectangle {
                                 }
                             }
 
-                            if root.sync-message != "": Selectable {
+                            if root.sync-message != "" && !Mode.alone: Selectable {
                                 text: root.sync-message;
                                 font-size: 12px;
                                 color: Theme.text-tertiary;
@@ -1505,7 +1511,7 @@ component Panel inherits Rectangle {
                         note2: root.panel.creator-contacts;
                     }
 
-                    if root.panel.has-number: Field {
+                    if root.panel.has-number && (!Mode.alone || root.panel.executors != ""): Field {
                         label: "Исполнители";
                         value: root.panel.executors;
                         note: root.panel.executor-group == "" ? "" : "группа: " + root.panel.executor-group;
@@ -1527,7 +1533,7 @@ component Panel inherits Rectangle {
                     }
 
                     // заявка и база знаний: файл в базу сейчас, запрос агенту — в буфер
-                    if root.panel.has-number: FlexboxLayout {
+                    if root.panel.has-number && !Mode.alone: FlexboxLayout {
                         padding-top: 4px;
                         spacing: 6px;
                         SmallButton {
@@ -1623,7 +1629,8 @@ component Panel inherits Rectangle {
                                 vertical-alignment: center;
                             }
 
-                            IconButton {
+                            // файл лежит в Интрасервисе: выключен — видно только, что вложения были
+                            if !Mode.alone: IconButton {
                                 width: 24px;
                                 height: 24px;
                                 icon-size: 14px;
@@ -1636,7 +1643,7 @@ component Panel inherits Rectangle {
                                 }
                             }
 
-                            IconButton {
+                            if !Mode.alone: IconButton {
                                 width: 24px;
                                 height: 24px;
                                 icon-size: 14px;
@@ -1671,7 +1678,7 @@ component Panel inherits Rectangle {
                             count: root.notes.length;
                         }
 
-                        Text {
+                        if !Mode.alone: Text {
                             text: "· не уходят в Интрасервис";
                             font-size: 12px;
                             color: Theme.text-tertiary;
@@ -1718,10 +1725,11 @@ component Panel inherits Rectangle {
                     }
                 }
 
-                Line { }
+                if root.talks: Line { }
 
-                // переписка: заголовок с числом видимых строк, ⟳ и глаз, строка про состояние, строки, «последние 50»
-                VerticalLayout {
+                // переписка: заголовок с числом видимых строк, ⟳ и глаз, строка про состояние, строки, «последние 50»; у карточки без номера
+                // и без Интрасервиса её нет — нет и раздела
+                if root.talks: VerticalLayout {
                     spacing: 6px;
                     HorizontalLayout {
                         spacing: 2px;
@@ -2147,7 +2155,7 @@ export component MainWindow inherits Window {
                             preferred-width: 280px;
                             max-width: 280px;
                             text <=> root.search-text;
-                            placeholder: "Номер или название";
+                            placeholder: Mode.alone ? "Название" : "Номер или название";
                             label: "Поиск по доске";
                             key: "/";
                             edited(text) => {
@@ -2184,9 +2192,9 @@ export component MainWindow inherits Window {
                         }
 
                         KeyButton {
-                            text: "Заявка";
+                            text: Mode.alone ? "Задача" : "Заявка";
                             key: "N";
-                            label: "Новая заявка";
+                            label: Mode.alone ? "Новая задача" : "Новая заявка";
                             enabled: root.writable;
                             clicked => {
                                 root.new-ticket();
@@ -2194,7 +2202,7 @@ export component MainWindow inherits Window {
                         }
 
                         // окно поиска в Интрасервисе; доступно и с доской только для чтения. С подписью: это главное окно работы
-                        Button {
+                        if !Mode.alone: Button {
                             text: "Поиск заявок";
                             icon: @image-url("icons/ticket-search.svg");
                             icon-size: 16px;
@@ -2206,7 +2214,7 @@ export component MainWindow inherits Window {
 
                         HorizontalLayout {
                             spacing: 4px;
-                            IconButton {
+                            if !Mode.alone: IconButton {
                                 icon: @image-url("icons/import.svg");
                                 label: "Импорт моих заявок";
                                 enabled: root.writable && !root.importing;
@@ -2215,7 +2223,7 @@ export component MainWindow inherits Window {
                                 }
                             }
 
-                            IconButton {
+                            if !Mode.alone: IconButton {
                                 icon: @image-url("icons/sync.svg");
                                 label: "Обновить статусы (F5)";
                                 enabled: root.writable && !root.refreshing;
@@ -2316,7 +2324,7 @@ export component MainWindow inherits Window {
                                 }
 
                                 Text {
-                                    text: "Заявок пока нет";
+                                    text: Mode.alone ? "Задач пока нет" : "Заявок пока нет";
                                     font-size: 20px;
                                     font-weight: 600;
                                     color: Theme.text-primary;
@@ -2339,7 +2347,7 @@ export component MainWindow inherits Window {
                                 }
 
                                 Text {
-                                    text: "или вставьте ссылку из Интрасервиса через быстрое добавление —";
+                                    text: Mode.alone ? "или откройте быстрое добавление —" : "или вставьте ссылку из Интрасервиса через быстрое добавление —";
                                     font-size: 14px;
                                     color: Theme.text-secondary;
                                     horizontal-alignment: center;
@@ -2365,7 +2373,7 @@ export component MainWindow inherits Window {
                                     alignment: center;
                                     padding-top: 8px;
                                     Button {
-                                        text: "Добавить заявку";
+                                        text: Mode.alone ? "Добавить задачу" : "Добавить заявку";
                                         primary: true;
                                         enabled: root.writable;
                                         clicked => {
@@ -2667,7 +2675,7 @@ export component CaptureWindow inherits Window {
 
             input := LineEdit {
                 text <=> root.text;
-                placeholder-text: "Вставьте ссылку из Интрасервиса или введите название";
+                placeholder-text: Mode.alone ? "Введите название задачи" : "Вставьте ссылку из Интрасервиса или введите название";
                 font-size: 14px;
                 edited(text) => {
                     root.edited(text);
@@ -2728,13 +2736,11 @@ export component CaptureWindow inherits Window {
                 }
 
                 Text {
-                    text: "во «Входящие»";
+                    text: Mode.own[0] != "" ? "в «" + Mode.own[0] + "»" : "во «Входящие»";
                     font-size: 12px;
                     color: Theme.text-tertiary;
                     vertical-alignment: center;
-                }
-
-                Rectangle {
+                    overflow: elide;
                     horizontal-stretch: 1;
                 }
 
@@ -2873,6 +2879,12 @@ export component SettingsWindow inherits Window {
     in-out property <bool> auto-export-closed;
     in-out property <bool> knowledge-open-tickets;
     in-out property <bool> knowledge-git-push;
+    in-out property <bool> use-intraservice: true;
+    // свои названия колонок; пусто — обычное
+    in-out property <string> title-inbox;
+    in-out property <string> title-work;
+    in-out property <string> title-waiting;
+    in-out property <string> title-done;
     // «Какие»: 0 — мои закрытые, 1 — все закрытые, 2 — все заявки; «Вложения»: 0 — моих, 1 — всех выгружаемых, 2 — не скачивать
     in-out property <int> reach-index;
     in-out property <int> attachments-index;
@@ -2962,9 +2974,10 @@ export component SettingsWindow inherits Window {
                         VerticalLayout {
                             alignment: start;
                             SettingsLabeled {
-                                label: "Скрывать «Готово» старше, дней";
+                                label: "Скрывать «" + Mode.titles[3] + "» старше, дней";
                                 LineEdit {
                                     text <=> root.hide-done-days;
+                                    min-width: 80px; // число: и в самом узком окне все три поля в ряд
                                     edited => { root.edited(); }
                                 }
                             }
@@ -2975,9 +2988,10 @@ export component SettingsWindow inherits Window {
                         VerticalLayout {
                             alignment: start;
                             SettingsLabeled {
-                                label: "Лимит «В работе»";
+                                label: "Лимит «" + Mode.titles[1] + "»";
                                 LineEdit {
                                     text <=> root.wip-limit;
+                                    min-width: 80px; // число: и в самом узком окне все три поля в ряд
                                     edited => { root.edited(); }
                                 }
                             }
@@ -2991,6 +3005,7 @@ export component SettingsWindow inherits Window {
                                 label: "Просрочена через, дней";
                                 LineEdit {
                                     text <=> root.overdue-days;
+                                    min-width: 80px; // число: и в самом узком окне все три поля в ряд
                                     edited => { root.edited(); }
                                 }
                             }
@@ -2999,10 +3014,54 @@ export component SettingsWindow inherits Window {
                         }
                     }
 
-                    FieldNote { text: "За день до просрочки карточка желтеет. «Готово» не подсвечивается."; }
+                    FieldNote { text: "За день до просрочки карточка желтеет. «" + Mode.titles[3] + "» не подсвечивается."; }
+
+                    // свои названия колонок (1.7.0): смысл колонок прежний — последняя «готово», у второй лимит
+                    SettingsLabeled {
+                        label: "Названия колонок";
+                        // по два в ряд: четыре поля в ряд уходят за край окна (у LineEdit своя наименьшая ширина)
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit {
+                                text <=> root.title-inbox;
+                                placeholder-text: "Входящие";
+                                edited => { root.edited(); }
+                            }
+
+                            LineEdit {
+                                text <=> root.title-work;
+                                placeholder-text: "В работе";
+                                edited => { root.edited(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit {
+                                text <=> root.title-waiting;
+                                placeholder-text: "Ждёт ответа";
+                                edited => { root.edited(); }
+                            }
+
+                            LineEdit {
+                                text <=> root.title-done;
+                                placeholder-text: "Готово";
+                                edited => { root.edited(); }
+                            }
+                        }
+                    }
+
+                    FieldNote { text: "Пусто — обычное название. Меняются только слова: первая колонка — новое, у второй лимит, последняя — сделанное."; }
 
                     // ===== API Интрасервиса =====
                     SectionTitle { text: "API Интрасервиса"; }
+                    CheckBox {
+                        text: "Работать с Интрасервисом";
+                        checked <=> root.use-intraservice;
+                        toggled => { root.edited(); }
+                    }
+
+                    FieldNote { text: "Выключено — доска работает сама по себе, со своими задачами: ни запросов, ни кнопок для Интрасервиса. Адрес, логин и пароль остаются."; }
                     FieldNote { text: "Название и статус заявки подтягиваются по номеру. Пустой адрес — API выключен."; }
                     SettingsLabeled {
                         label: "Адрес";
@@ -3045,7 +3104,7 @@ export component SettingsWindow inherits Window {
                         alignment: start;
                         Button {
                             text: "Проверить подключение";
-                            enabled: !root.checking;
+                            enabled: !root.checking && root.use-intraservice;
                             clicked => { root.check-connection(); }
                         }
 
@@ -3190,6 +3249,8 @@ export component Tray inherits SystemTrayIcon {
     in property <string> capture-title: "Быстрое добавление";
     in property <bool> import-enabled: true;
     in property <bool> refresh-enabled: true;
+    // Интрасервис выключен: пунктов, которым он нужен, нет
+    in property <bool> alone;
     // запись автозапуска в реестре; щелчок по пункту переключает галочку сам, поэтому связь двусторонняя: одностороннюю он бы снял, и реестр больше не доходил бы до пункта
     in-out property <bool> autostart: false;
     tooltip: root.tip;
@@ -3222,7 +3283,7 @@ export component Tray inherits SystemTrayIcon {
             }
         }
 
-        MenuItem {
+        if !root.alone: MenuItem {
             title: "Импорт моих заявок";
             enabled: root.import-enabled;
             activated => {
@@ -3230,7 +3291,7 @@ export component Tray inherits SystemTrayIcon {
             }
         }
 
-        MenuItem {
+        if !root.alone: MenuItem {
             title: "Обновить статусы\u{9}F5";
             enabled: root.refresh-enabled;
             activated => {
@@ -3238,7 +3299,7 @@ export component Tray inherits SystemTrayIcon {
             }
         }
 
-        MenuItem {
+        if !root.alone: MenuItem {
             title: "Поиск заявок и выгрузка…";
             activated => {
                 root.open-search();

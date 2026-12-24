@@ -427,7 +427,7 @@ fn slint_tray_menu() -> Vec<(Option<String>, bool, bool)> {
         quoted.strip_prefix('"').and_then(|q| q.strip_suffix('"')).expect("заголовок — строка в кавычках").replace("\\u{9}", "\t")
     };
     let mut items: Vec<(Option<String>, bool, bool)> = Vec::new();
-    for line in tray.lines().map(str::trim) {
+    for line in tray.lines().map(|l| l.trim().trim_start_matches("if !root.alone: ")) {
         if line.starts_with("MenuSeparator") {
             items.push((None, false, false));
         } else if line.starts_with("MenuItem") {
@@ -464,6 +464,22 @@ fn the_tray_markup_lists_the_items_of_the_model_in_order() {
     let greyable: Vec<bool> = drawn.iter().map(|d| d.2).collect();
     let want_greyable: Vec<bool> = model.iter().zip(menu("x", true, true, true, false)).map(|(a, b)| a.enabled != b.enabled).collect();
     assert_eq!(greyable, want_greyable, "серыми разметка делает те же пункты, что модель");
+}
+
+/// Интрасервис выключен (1.7.0): в разметке под условием — ровно те пункты, которых тогда нет в модели.
+#[test]
+fn the_tray_markup_hides_what_the_model_hides_without_intraservice() {
+    let texts = |on: bool| -> Vec<String> { tray::menu("x", on, false, false, false).into_iter().map(|i| i.text).collect() };
+    let left = texts(false);
+    let gone: Vec<String> = texts(true).into_iter().filter(|t| !left.contains(t)).collect();
+    let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
+    let tray = &source[source.find("export component Tray").expect("в board.slint есть Tray")..];
+    let hidden: Vec<String> = tray
+        .split("if !root.alone: MenuItem {")
+        .skip(1)
+        .map(|body| body.split('"').nth(1).expect("title пункта").replace("\\u{9}", "\t"))
+        .collect();
+    assert_eq!(hidden, gone, "под условием — те же пункты, что убирает tray::menu");
 }
 
 #[test]

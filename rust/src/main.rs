@@ -219,11 +219,14 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
         let Some(t) = weak.upgrade() else { return };
         let items = watched.tray_menu(mark.get());
         let by = |a: TrayAction| items.iter().find(|i| i.action == Some(a)).cloned();
-        if let (Some(capture), Some(import), Some(refresh)) = (by(TrayAction::Capture), by(TrayAction::Import), by(TrayAction::Refresh)) {
+        if let Some(capture) = by(TrayAction::Capture) {
             t.set_capture_title(capture.text.into());
-            t.set_import_enabled(import.enabled);
-            t.set_refresh_enabled(refresh.enabled);
         }
+        // Интрасервис выключен — пунктов, которым он нужен, в меню нет
+        let (import, refresh) = (by(TrayAction::Import), by(TrayAction::Refresh));
+        t.set_alone(import.is_none());
+        t.set_import_enabled(import.is_some_and(|i| i.enabled));
+        t.set_refresh_enabled(refresh.is_some_and(|i| i.enabled));
         // размер значка и темы Windows меняются без событий для нас — тот же опрос
         if let Some(w) = window.upgrade() {
             redraw_tray(&t, &w, shown.get(), &last);

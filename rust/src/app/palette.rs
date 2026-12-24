@@ -150,12 +150,14 @@ impl Palette {
         let words = conditions::words(&self.line).join(" ").encode_utf16().count();
         let conditions = conditions::typed(&self.line, &SearchFilter::default(), &st.lists)
             .map_or(true, |f| SearchFilter { words: String::new(), ..f } != SearchFilter::default());
-        !on_board && (id.is_some() || words >= search::MIN_WORDS || conditions)
+        !st.alone && !on_board && (id.is_some() || words >= search::MIN_WORDS || conditions)
     }
 
     fn find_cards(&mut self, st: &Around) {
         self.number = conditions::number_of(&self.line, st.parser);
-        self.board = st.board.mentioning(&conditions::words(&self.line), self.number).iter().map(|t| t.id.clone()).collect();
+        // условия понимает сервер: без него «тип: дом» — просто слова
+        let words = if st.alone { self.line.split_whitespace().collect() } else { conditions::words(&self.line) };
+        self.board = st.board.mentioning(&words, self.number).iter().map(|t| t.id.clone()).collect();
     }
 
     /// Найденного на сервере больше нет.
@@ -191,7 +193,7 @@ impl Palette {
                 kind: TICKET,
                 number: if t.intraservice_id.is_some() { t.number().into() } else { SharedString::new() },
                 title: if t.title.trim().is_empty() { "без названия".into() } else { t.title.as_str().into() },
-                place: t.status.title().into(),
+                place: st.columns.title(t.status).into(),
                 ..Default::default()
             };
             (row, Some(Pick::Card(t.id.clone())))
@@ -220,6 +222,7 @@ impl Palette {
             })
             .collect();
         match &self.server {
+            Server::Idle if st.alone && cards.is_empty() && !self.line.trim().is_empty() => rows.push(line(NOTE, "На доске нет".into())),
             Server::Idle if cards.is_empty() && !self.line.trim().is_empty() => {
                 rows.push(line(
                     NOTE,
@@ -340,13 +343,16 @@ struct Around<'a> {
     on_board: &'a HashSet<i32>,
     parser: &'a LinkParser,
     lists: conditions::Lists<'a>,
+    columns: &'a Columns,
+    /// Интрасервис выключен: ищем только по доске.
+    alone: bool,
 }
 
 /// Палитру — с тем, что вокруг неё.
 fn with<T>(st: &mut State, act: impl FnOnce(&mut Palette, &Around) -> T) -> T {
-    let on_board = st.board.numbers();
+    let (on_board, columns, alone) = (st.board.numbers(), st.settings.columns(), st.alone());
     let State { palette, board, finder, parser, .. } = st;
-    act(palette, &Around { board, on_board: &on_board, parser, lists: finder.lists() })
+    act(palette, &Around { board, on_board: &on_board, parser, lists: finder.lists(), columns: &columns, alone })
 }
 
 /// Заявка выбранной строки: номер (нет — у карточки без номера) и ссылка.
@@ -679,7 +685,10 @@ impl Desk {
 
     fn key(&self, key: &str) {
         let Some(w) = self.window.upgrade() else { return };
+        let alone = self.state.borrow().alone();
         match key {
+            // этих действий без Интрасервиса нет — и клавиш у них тоже
+            "add" | "export" | "ask" | "tab" if alone => return,
             "open" => return self.open(),
             "add" => self.add(&w),
             "export" => self.base(Command::Export),
@@ -782,7 +791,7 @@ impl Desk {
                 return;
             }
             let Some(row) = row else { return };
-            st.palette.said = "На доске, во «Входящих»".into();
+            st.palette.said = format!("На доске, {}", st.settings.columns().within(Status::Inbox, "во «Входящих»"));
             st.palette.moved = true; // карточка может встать в группу «На доске» — выбор остаётся на этой заявке
             App::put_on_board(st, &row)
         };
@@ -815,7 +824,10 @@ impl Desk {
         let ticket = ticket_of(&self.state.borrow());
         match ticket {
             Some((_, url)) if panel::is_web(&url) => App::open_web(&self.state, &url),
-            Some(_) => self.state.borrow_mut().palette.said = "у заявки нет ссылки".into(),
+            Some(_) => {
+                let mut st = self.state.borrow_mut();
+                st.palette.said = if st.alone() { "у задачи нет ссылки" } else { "у заявки нет ссылки" }.into();
+            }
             None => {}
         }
     }
@@ -860,10 +872,10 @@ impl Desk {
                     let title = if t.title.trim().is_empty() { "без названия" } else { t.title.as_str() };
                     data.title = if t.intraservice_id.is_some() { format!("{} {title}", t.number()) } else { title.to_string() }.into();
                     let status = t.external_status.clone().unwrap_or_default();
-                    let meta = [t.status.title().to_string(), t.context(), status.trim().to_string()];
+                    let meta = [st.settings.columns().title(t.status).to_string(), t.context(), status.trim().to_string()];
                     data.meta = meta.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ").into();
                     data.description = t.description.trim().into();
-                    if let Some(n) = t.notes.first().filter(|_| t.intraservice_id.is_none()) {
+                    if let Some(n) = t.notes.first().filter(|_| t.intraservice_id.is_none() || st.alone()) {
                         data.note_head = format!("Последняя заметка · {}", panel::shown(&n.created_at)).into();
                         data.note = n.text.as_str().into();
                     }

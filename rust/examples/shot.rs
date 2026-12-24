@@ -288,8 +288,81 @@ fn main() {
     empty.window.show().unwrap();
     save(&empty_window, size, &out.join("board-empty.png"));
     std::fs::remove_dir_all(&empty_dir).unwrap();
+    own_shots(&windows, out, scale, size);
     std::fs::remove_dir_all(&dir).unwrap();
     tray_sheet(&out.join("tray.png"));
+}
+
+/// Личный трекер (1.7.0): Интрасервис выключен, колонки названы по-своему — доска, панель своей задачи, Ctrl+K, быстрое добавление,
+/// пустая доска.
+fn own_shots(windows: &std::cell::RefCell<Vec<Rc<MinimalSoftwareWindow>>>, out: &Path, scale: f32, size: PhysicalSize) {
+    let settings = r#"{"UseIntraservice": false, "ColumnTitles": ["План на неделю", "Делаю", "Жду ответа от людей", "Сделано"]}"#;
+    let ago = |days: i64| (chrono::Local::now() - chrono::Duration::days(days)).to_rfc3339();
+    let key = |n: i32| format!("00000000-0000-4000-8000-{n:012}");
+    let card = |n: i32, title: &str, status: &str, days: i64, more: &str| {
+        format!(
+            r#"{{"Id": "{}", "Title": "{title}", "Status": "{status}", "Priority": "Mid", "CreatedAt": "{}", "StatusChangedAt": "{}"{more}}}"#,
+            key(n),
+            ago(days + 1),
+            ago(days)
+        )
+    };
+    let note = format!(
+        r#", "Description": "Взять у снабжения счёт, согласовать до пятницы.", "Notes": [{{"Id": "n", "Text": "Счёт прислали, жду подписи", "CreatedAt": "{}"}}]"#,
+        ago(0)
+    );
+    let cards = [
+        card(1, "Заказать картриджи на второй квартал", "Inbox", 0, &note),
+        card(2, "Разобрать архив фотографий с объекта", "Inbox", 2, ""),
+        card(3, "Собрать стенд для обучения", "InProgress", 1, r#", "Url": "https://wiki.example.ru/stand""#),
+        card(
+            4,
+            "Сервер мониторинга: обновить сертификат",
+            "InProgress",
+            0,
+            r#", "IntraserviceId": 702180, "ExternalStatus": "В работе", "Url": "https://hd.example.ru/Task/View/702180""#,
+        ),
+        card(5, "Договор с провайдером", "Waiting", 4, ""),
+        card(6, "Отчёт за ноябрь", "Done", 1, ""),
+    ];
+    for (name, cards) in [("own-empty", String::new()), ("own", cards.join(","))] {
+        let dir = std::env::temp_dir().join(format!("tb-rs-shot-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tickets.json"), format!("[{cards}]")).unwrap();
+        std::fs::write(dir.join("settings.json"), settings).unwrap();
+        let at = windows.borrow().len();
+        let app = App::open(&dir, true).unwrap();
+        let window = windows.borrow()[at].clone();
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        window.set_size(size);
+        app.window.show().unwrap();
+        settle();
+        save(&window, size, &out.join(format!("{name}.png")));
+        if name == "own" {
+            app.window.invoke_select(key(1).into());
+            settle();
+            save(&window, size, &out.join("own-panel.png"));
+            app.window.invoke_select(key(4).into());
+            settle();
+            save(&window, size, &out.join("own-panel-numbered.png"));
+            app.window.set_panel_open(false);
+            app.window.invoke_open_palette();
+            app.window.set_palette_line("сер".into());
+            app.window.invoke_palette_edited("сер".into());
+            settle();
+            save(&window, size, &out.join("own-palette.png"));
+            let small = PhysicalSize::new(480 * 2, 230 * 2);
+            let capture = windows.borrow()[at + 1].clone();
+            capture.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+            capture.set_size(small);
+            app.show_capture();
+            app.capture.set_text("".into());
+            app.capture.invoke_edited("".into());
+            save(&capture, small, &out.join("own-capture.png"));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 /// Окно «База знаний»: обычный день (светлая и тёмная), самое маленькое окно с отказом git, база не обновляется. Слова — те, что

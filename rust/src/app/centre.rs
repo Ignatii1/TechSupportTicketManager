@@ -106,12 +106,12 @@ fn tone(tone: Tone) -> i32 {
     }
 }
 
-fn row_data(row: OpenRow) -> OpenRowData {
+fn row_data(row: OpenRow, columns: &Columns) -> OpenRowData {
     OpenRowData {
         id: row.id,
         number: format!("#{}", row.id).into(),
         title: row.title.into(),
-        column: row.status.title().into(),
+        column: columns.title(row.status).into(),
         base: match row.place {
             None => 0,
             Some(Place::Present) => 1,
@@ -185,9 +185,10 @@ impl App {
             detail_tone: tone(t.detail.tone),
         };
         put(&c.tiles, tiles.into_iter().map(tile).collect());
+        let columns = st.settings.columns();
         // выбранная строка — заявка, а не место: строки сдвинулись — выбор за ней, её нет — не выбрано ничего
         let chosen = open.iter().position(|card| card.id == w.get_current_id());
-        put(&c.open, centre::rows(&open, look).into_iter().map(row_data).collect());
+        put(&c.open, centre::rows(&open, look).into_iter().map(|row| row_data(row, &columns)).collect());
         w.set_current(chosen.map_or(-1, |i| i as i32));
         let line = |e: &centre::Entry| JournalData {
             time: centre::moment(e.at, now).into(),
@@ -206,7 +207,10 @@ impl App {
         w.set_busy(busy(st));
         w.set_can_refresh(why.is_empty() && !busy(st));
         w.set_can_push(can_push(st));
-        w.set_trouble(centre::troubles(&c.refused, &why, look.map(|l| &l.git), &st.settings).into());
+        // Интрасервис выключен по воле — это не беда: обычной строкой
+        let (idle, why) = if st.alone() && writable(st) { (why.as_str(), "") } else { ("", why.as_str()) };
+        w.set_idle(idle.into());
+        w.set_trouble(centre::troubles(&c.refused, why, look.map(|l| &l.git), &st.settings).into());
         w.set_can_switch(writable(st));
         w.set_keep_open(st.settings.knowledge_open_tickets);
         w.set_keep_closed(st.settings.auto_export_closed);

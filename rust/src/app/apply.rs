@@ -26,16 +26,14 @@ impl App {
 
     /// Новые настройки (окно их уже записало) — в работу сразу, без перезапуска.
     pub fn apply_settings(&self, new: Settings) {
-        let account_moved = {
+        let (account_moved, switched_mode) = {
             let mut guard = self.state.borrow_mut();
             let st = &mut *guard;
             let old = std::mem::replace(&mut st.settings, new);
             let account_moved = account_changed(&old, &st.settings);
             // клиент — из новых настроек, один раз
-            st.client = match &st.client_maker {
-                Some(make) => make(&st.settings).map(Arc::new).ok_or_else(|| NO_API.to_string()),
-                None => client_for(st.journal.as_deref(), &st.settings),
-            };
+            st.client = client_for(st.journal.as_deref(), &st.settings, st.client_maker.as_ref());
+            self.show_mode_of(&st.settings); // раньше доски и панели: они рисуются уже по нему
             self.window.set_hotkey_text(st.settings.hotkey.as_str().into());
             self.capture.set_hotkey_text(st.settings.hotkey.as_str().into()); // подвал окна добавления
             st.me = None;
@@ -51,6 +49,12 @@ impl App {
                 App::show_notice(&self.window, st);
             }
             st.parser = LinkParser::new(&st.settings.id_pattern);
+            let switched_mode = old.use_intraservice != st.settings.use_intraservice;
+            if switched_mode {
+                let parser = st.parser.clone();
+                st.capture.set_alone(st.alone(), &parser);
+                App::show_capture_in_window(&self.capture, st);
+            }
             st.capture.forget_lookup();
             // переписка прежнего ответа не годится всегда; свежесть карточек и размеры вложений — только у другой учётной записи
             // (лимит, пороги их не меняют: `ForgetPanelLookups`)
@@ -101,10 +105,17 @@ impl App {
             App::show_panel_in(&self.window, st, false);
             App::show_sync_state(&self.window, st);
             st.dirty |= cleared;
-            account_moved
+            (account_moved, switched_mode)
         };
         if self.state.borrow().dirty {
             App::changed_all(&self.window, &self.state, &self.save_timer, Scope::Nothing, &[""]);
+        }
+        if switched_mode {
+            // найденное и справочники — заново, запомненные условия (та же учётная запись) целы; искать не у кого — окно ни к чему
+            self.forget_found(false);
+            if self.state.borrow().alone() {
+                let _ = self.finder.hide();
+            }
         }
         if account_moved {
             self.forget_found(true);
@@ -126,6 +137,30 @@ impl App {
             host(&settings);
         }
         App::look_at_base(&self.state);
+    }
+
+    /// Режим и названия колонок — окнам, где о них есть слова: глобальное свойство Slint у каждого окна своё.
+    pub(super) fn show_mode(&self) {
+        self.show_mode_of(&self.state.borrow().settings);
+    }
+
+    fn show_mode_of(&self, s: &Settings) {
+        fn tell<'a, W>(w: &'a W, s: &Settings)
+        where
+            W: ComponentHandle,
+            Mode<'a>: slint::Global<'a, W>,
+        {
+            let columns = s.columns();
+            let names = |name: &dyn Fn(Status) -> SharedString| ModelRc::from(Status::ALL.map(name));
+            let mode = w.global::<Mode>();
+            mode.set_alone(!s.use_intraservice);
+            mode.set_titles(names(&|status| columns.title(status).into()));
+            mode.set_own(names(&|status| columns.own(status).into()));
+        }
+        tell(&self.window, s);
+        tell(&self.capture, s);
+        tell(&self.settings, s);
+        tell(&self.centre, s);
     }
 
     /// Правило учётной записи: чужая «была моей», пропуски и отметка выгрузки забываются; новая — в настройки и, если адрес

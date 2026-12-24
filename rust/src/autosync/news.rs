@@ -2,7 +2,7 @@
 //! `OneLine`, `ShowAutoSyncState`): одно уведомление на заход и строка в заголовке доски.
 
 use super::{Memory, News};
-use crate::board::{Board, Columns, Ticket};
+use crate::board::{Board, Columns, Status, Ticket};
 use crate::intraservice::{Event, User};
 use crate::refresh::waits_to_move;
 use crate::rules::{ClosedNames, same_name};
@@ -27,7 +27,7 @@ pub struct Note {
 /// комментарии, снова открытые, переданные, новые; один раздел — его заголовок (для одной заявки — свой), несколько —
 /// «Заявки — …» из кратких; щелчок — первое действие по порядку разделов. Новостей нет — None. Карточку, которой уже нет
 /// на доске, пропускает. `closed` — закрытые названия захода (для щелчка по закрытым); `me` — себя в «кто теперь» не называем.
-pub fn note(news: &News, board: &Board, closed: &ClosedNames, me: Option<&User>, _columns: &Columns) -> Option<Note> {
+pub fn note(news: &News, board: &Board, closed: &ClosedNames, me: Option<&User>, columns: &Columns) -> Option<Note> {
     // сколько · заголовок для одной · для нескольких · кратко в общий заголовок · текст · щелчок
     struct Section {
         count: usize,
@@ -50,7 +50,7 @@ pub fn note(news: &News, board: &Board, closed: &ClosedNames, me: Option<&User>,
             one: "Заявка закрыта в Интрасервисе".into(),
             many: format!("Закрыты в Интрасервисе: {n}"),
             short: format!("закрыты: {n}"),
-            text: format!("Щёлкните, чтобы перенести в «Готово»:\n{}", titles(&list)),
+            text: format!("Щёлкните, чтобы перенести в «{}»:\n{}", columns.title(Status::Done), titles(&list)),
             click: Some(Click::MoveClosed(keys, closed.clone())),
         });
     }
@@ -62,7 +62,7 @@ pub fn note(news: &News, board: &Board, closed: &ClosedNames, me: Option<&User>,
             one: format!("Ответ инициатора в {}", list[0].0.number()),
             many: format!("Ответили инициаторы: {n}"),
             short: format!("ответили: {n}"),
-            text: format!("Снова «В работе»:\n{}", comment_lines(&list)),
+            text: format!("Снова {}:\n{}", columns.within(Status::InProgress, "«В работе»"), comment_lines(&list)),
             click: Some(Click::Reveal(list[0].0.id.clone())),
         });
     }
@@ -86,7 +86,7 @@ pub fn note(news: &News, board: &Board, closed: &ClosedNames, me: Option<&User>,
             one: "Заявку открыли снова".into(),
             many: format!("Открыты снова: {n}"),
             short: format!("открыты снова: {n}"),
-            text: format!("Снова во «Входящих»:\n{}", titles(&list)),
+            text: format!("Снова {}:\n{}", columns.within(Status::Inbox, "во «Входящих»"), titles(&list)),
             click: Some(Click::Reveal(list[0].id.clone())),
         });
     }

@@ -107,8 +107,8 @@ fn read_form(w: &SettingsWindow) -> Form {
         knowledge_attachments: attachments_of(w.get_attachments_index()),
         knowledge_open_tickets: w.get_knowledge_open_tickets(),
         knowledge_git_push: w.get_knowledge_git_push(),
-        use_intraservice: true,
-        column_titles: Default::default(),
+        use_intraservice: w.get_use_intraservice(),
+        column_titles: [w.get_title_inbox(), w.get_title_work(), w.get_title_waiting(), w.get_title_done()].map(String::from),
     }
 }
 
@@ -171,6 +171,12 @@ fn fill(w: &SettingsWindow, st: &State) {
     w.set_attachments_index(attachments_index(f.knowledge_attachments));
     w.set_knowledge_open_tickets(f.knowledge_open_tickets);
     w.set_knowledge_git_push(f.knowledge_git_push);
+    w.set_use_intraservice(f.use_intraservice);
+    let [inbox, work, waiting, done] = f.column_titles;
+    w.set_title_inbox(inbox.into());
+    w.set_title_work(work.into());
+    w.set_title_waiting(waiting.into());
+    w.set_title_done(done.into());
     let stored = !st.settings.password_protected.is_empty();
     w.set_password_placeholder(if stored { "сохранён — пусто, чтобы не менять" } else { "Пароль" }.into());
     w.set_check_result("".into());
@@ -237,6 +243,7 @@ fn check_connection(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<
     // — только адрес, логин и пароль формы (`CheckAsync`): чужое поле с ошибкой проверке не помеха, поэтому не `form::apply`
     let account = || {
         let mut s = st.settings.clone();
+        s.use_intraservice = form.use_intraservice;
         s.base_url = form.base_url.trim().into();
         s.login = form.login.trim().into();
         if !form.password.is_empty() {
@@ -244,10 +251,7 @@ fn check_connection(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<
         }
         Ok::<_, String>(s)
     };
-    let client = account().and_then(|s| match &st.client_maker {
-        Some(make) => make(&s).map(Arc::new).ok_or_else(|| NO_API.to_string()),
-        None => client_for(None, &s),
-    });
+    let client = account().and_then(|s| client_for(None, &s, st.client_maker.as_ref()));
     let client = match client {
         Ok(client) => client,
         Err(e) => {

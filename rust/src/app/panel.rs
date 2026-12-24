@@ -11,7 +11,7 @@ pub(super) fn shown(d: &Date) -> String {
 pub(super) fn panel_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> PanelData {
     let or_empty = |v: &Option<String>| v.clone().unwrap_or_default();
     PanelData {
-        number: t.number().into(),
+        number: number_shown(t, settings),
         has_number: t.intraservice_id.is_some(),
         priority_level: t.priority as i32,
         created: t.created_at.with_timezone(&Local).format("%d.%m.%Y").to_string().into(),

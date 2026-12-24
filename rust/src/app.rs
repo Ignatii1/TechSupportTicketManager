@@ -4,7 +4,7 @@
 //! забирает их в своём потоке (`deliver`) — состояние доски живёт только там.
 
 use crate::autoexport::{self, AutoExport, OpenWork};
-use crate::board::{AgeState, Board, Date, Filter, Priority, Status, Step, Ticket, delete_question, now, one_line, plural};
+use crate::board::{AgeState, Board, Columns, Date, Filter, Priority, Status, Step, Ticket, delete_question, now, one_line, plural};
 use crate::capture::{self, Capture};
 use crate::keys;
 use crate::link::LinkParser;
@@ -12,7 +12,7 @@ use crate::refresh::{IMPORT_TITLE, NOTHING_TO_REFRESH, READ_ONLY, REFRESH_TITLE}
 use crate::settings::{Settings, account_key, load_settings, read_settings};
 use crate::store::Store;
 use crate::{
-    AttachmentData, CaptureWindow, CardData, CentreWindow, ColumnData, CommentData, MainWindow, NoteData, PanelData, SearchWindow,
+    AttachmentData, CaptureWindow, CardData, CentreWindow, ColumnData, CommentData, MainWindow, Mode, NoteData, PanelData, SearchWindow,
     SettingsWindow, clipboard, dpapi, intraservice, journal, metrics, sync,
 };
 
@@ -349,6 +349,11 @@ struct Mark {
 }
 
 impl State {
+    /// Свой режим: Интрасервис выключен в «Настройках».
+    fn alone(&self) -> bool {
+        !self.settings.use_intraservice
+    }
+
     /// Значок трея по всем карточкам: поиск и отборы его не трогают (`ColumnViewModel.IsOverloadedTotal`).
     fn tray_badge(&self) -> crate::tray::Badge {
         let count = |status: Status| self.board.all().filter(|t| t.status == status).count();
@@ -433,10 +438,15 @@ pub struct App {
     palette_tools: Rc<palette::Tools>,
 }
 
+/// Номер на виду: у карточки без номера — «без номера», а Интрасервис выключен — ничего: своей задаче номер ни к чему.
+fn number_shown(t: &Ticket, settings: &Settings) -> SharedString {
+    if t.intraservice_id.is_none() && !settings.use_intraservice { SharedString::new() } else { t.number().into() }
+}
+
 fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> CardData {
     CardData {
         key: t.id.as_str().into(),
-        number: t.number().into(),
+        number: number_shown(t, settings),
         has_number: t.intraservice_id.is_some(),
         title: (if t.title.trim().is_empty() { "без названия" } else { t.title.as_str() }).into(),
         context: t.context().into(),
@@ -549,7 +559,7 @@ impl App {
         // доска только для чтения ничего не пишет и не откладывает, в том числе settings.json
         let (settings, problem) = if writable { load_settings(dir) } else { read_settings(dir) };
         let journal = writable.then(|| dir.to_path_buf());
-        let client = client_for(journal.as_deref(), &settings);
+        let client = client_for(journal.as_deref(), &settings, None);
         let cards: [Rc<VecModel<CardData>>; 4] = Default::default();
         let columns = Rc::new(VecModel::<ColumnData>::default());
         let notes = Rc::new(VecModel::<NoteData>::default());
@@ -640,7 +650,8 @@ impl App {
         if !problem.is_empty() {
             log(&st, &problem);
         }
-        st.capture.hint = capture::EMPTY_HINT.into();
+        let parser = st.parser.clone();
+        st.capture.set_alone(st.alone(), &parser);
         let app = App {
             window,
             capture,
@@ -654,6 +665,7 @@ impl App {
             lookup_timer: Rc::default(),
             palette_tools: Rc::default(),
         };
+        app.show_mode();
         app.refresh();
         app.show_panel(true);
         app.show_capture_state();
@@ -1165,7 +1177,9 @@ impl App {
             let mut st = state.borrow_mut();
             let Some(t) = st.board.find(&key).filter(|_| st.store.is_some()) else { return };
             let text = delete_question(t);
-            App::ask(&w, &mut st, Ask::Delete(key), "Удалить заявку с доски?", &text, "Удалить", "Отмена");
+            let title =
+                if st.alone() { "Удалить задачу с доски?" } else { "Удалить заявку с доски?" };
+            App::ask(&w, &mut st, Ask::Delete(key), title, &text, "Удалить", "Отмена");
         });
 
         // «Удалить» / «Перенести»
@@ -1366,7 +1380,21 @@ impl App {
         // `Files` изменились → `LookupPanel` без паузы); иначе их спросит обычный путь выбора — после паузы панели
         let files_of = |st: &State| st.board.find(&w.get_selected_key()).and_then(|t| t.files.clone());
         let files_before = files_of(&state.borrow());
+        let alone = state.borrow().alone();
         match m {
+            // Интрасервис выключили, пока ответ был в пути: доску он не меняет и окон не открывает — только «занято» снимается
+            Message::Imported(_) if alone => {
+                state.borrow_mut().importing = false;
+                w.set_importing(false);
+            }
+            Message::Refreshed(_) if alone => {
+                state.borrow_mut().refreshing = false;
+                w.set_refreshing(false);
+            }
+            Message::Synced { key, .. } if alone => {
+                state.borrow_mut().syncing.remove(&key);
+                App::show_panel_in(w, &state.borrow(), false);
+            }
             Message::Title { generation, result } => {
                 state.borrow_mut().capture.answer(generation, result);
                 App::show_capture_in_window(c, &state.borrow());
@@ -1579,18 +1607,20 @@ impl App {
         let today = now.date_naive();
         st.refreshed_on = today;
         let rules = st.settings.rules();
+        st.filter.alone = st.alone();
         // «Входящих нет»: во «Входящих» карточек нет совсем (отбор их не прячет), а на доске они есть
         let inbox_empty = st.board.all().all(|t| t.status != Status::Inbox) && !st.board.is_empty();
         if let Some(w) = st.main.upgrade() {
             w.set_board_empty(st.board.is_empty());
         }
+        let titles = st.settings.columns();
         for status in Status::ALL {
             let cards: Vec<CardData> =
                 st.board.visible(status, now, rules, &st.filter).iter().map(|t| card_data(t, today, &st.settings)).collect();
             let count = cards.len() as i32;
             put(&st.cards[status.index()], cards);
             let column = ColumnData {
-                title: status.title().into(),
+                title: titles.title(status).into(),
                 count,
                 hint: Board::hint(status, rules, &st.filter).into(),
                 overloaded: st.board.overloaded(status, now, rules, &st.filter),
@@ -1608,6 +1638,7 @@ impl App {
 }
 
 const NO_API: &str = "API не настроен: трей → Настройки…";
+const OFF: &str = "Интрасервис выключен в «Настройках»";
 
 /// Автовыгрузка может идти (`ExportCanRun`): включена (закрытые, открытые или отправка в GitHub), автообновление не на нуле, клиент есть, доска пишется.
 fn export_can_run(st: &State) -> bool {
@@ -1619,7 +1650,14 @@ fn export_can_run(st: &State) -> bool {
 
 /// Клиент Интрасервиса из настроек: пароль расшифровывается DPAPI; не настроен или не расшифровался — почему. Ответы,
 /// которые не разобрались, — в `errors.log`, когда доска своя.
-fn client_for(journal: Option<&Path>, settings: &Settings) -> Result<Arc<intraservice::Client>, String> {
+/// Интрасервис выключен — нет и клиента: ни одного запроса. `maker` — свой клиент проверок вместо боевого.
+fn client_for(journal: Option<&Path>, settings: &Settings, maker: Option<&ClientMaker>) -> Result<Arc<intraservice::Client>, String> {
+    if !settings.use_intraservice {
+        return Err(OFF.into());
+    }
+    if let Some(make) = maker {
+        return make(settings).map(Arc::new).ok_or_else(|| NO_API.to_string());
+    }
     if !settings.has_api() {
         return Err(NO_API.into());
     }

@@ -17,6 +17,9 @@ impl App {
     /// без API — так и сказано; ответ — `receive`.
     pub(super) fn import_mine(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
         let mut st = state.borrow_mut();
+        if st.alone() {
+            return; // Интрасервис выключен: кнопки нет, и говорить не о чем
+        }
         if st.store.is_none() {
             return App::tell(w, &mut st, IMPORT_TITLE, READ_ONLY);
         }
@@ -41,6 +44,9 @@ impl App {
     /// в панели её переписка, — и переписка. Ответ — `refreshed`.
     pub(super) fn refresh_all(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
         let mut st = state.borrow_mut();
+        if st.alone() {
+            return; // F5 по привычке — ничего
+        }
         if st.store.is_none() {
             return App::tell(w, &mut st, REFRESH_TITLE, READ_ONLY);
         }

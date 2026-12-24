@@ -79,9 +79,10 @@ fn drawn_card_menu() -> Vec<(String, String)> {
                 let open = i + area[i..].find('{').expect("у MenuItem есть тело");
                 let end = close_of(&area, open);
                 let body = &area[open..=end];
+                // «свой режим или название ? … : "обычный текст"» (1.7.0): обычный — последним в кавычках
                 let title = body
                     .split_once("title:")
-                    .and_then(|(_, t)| t.trim_start().strip_prefix('"')?.split_once('"').map(|(t, _)| t.to_string()))
+                    .and_then(|(_, t)| t.split_once(';')?.0.rsplit('"').nth(1).map(str::to_string))
                     .expect("у пункта есть title в кавычках");
                 let call = body
                     .split_once("activated")

@@ -252,6 +252,24 @@ fn a_card_without_a_number_does_not_say_so(jobs: &Jobs) {
     some_of(&e.app.window, "Позвонить поставщику", "панель на месте");
 }
 
+/// «без номера» в своём режиме не написано — по этим буквам карточки и не находятся: ни в поиске доски, ни в Ctrl+K.
+fn the_hidden_caption_is_not_found(jobs: &Jobs) {
+    let e =
+        own("own-caption", jobs, vec![numberless(7, "Позвонить"), numberless(8, "Купить без скидки"), card(901, "InProgress")], json!({}));
+    let found = |text: &str| {
+        e.app.window.invoke_filter_text(text.into());
+        board(&e).concat()
+    };
+    assert_eq!(found("без").len(), 1, "«без» — только в «Купить без скидки»: {:?}", found("без"));
+    assert!(found("номера").is_empty(), "«номера» нет нигде: {:?}", found("номера"));
+    assert_eq!(found("901").len(), 1, "по номеру карточка находится");
+    assert_eq!(found("").len(), 3, "пустой поиск — все");
+    pal::open(&e);
+    pal::paste(&e, "без");
+    let rows: Vec<String> = pal::rows(&e).iter().filter(|r| r.kind == 1).map(|r| r.title.to_string()).collect();
+    assert_eq!(rows, ["Купить без скидки"], "и в Ctrl+K");
+}
+
 fn the_panel_of_a_numbered_card_loses_what_needs_the_server(jobs: &Jobs) {
     let mut c = card(901, "InProgress");
     c["ExternalStatus"] = "Ждём поставщика".into();
@@ -270,7 +288,8 @@ fn the_panel_of_a_numbered_card_loses_what_needs_the_server(jobs: &Jobs) {
         assert!(named(w, gone).is_empty(), "своё: в панели нет «{gone}»");
     }
     show(&e, 7);
-    input_asking(w, "добавить ссылку");
+    some_of(w, "добавить ссылку", "пустая ссылка своей задачи");
+    none_of(w, "на заявку", "подсказка о ссылке");
 }
 
 fn the_ordinary_mode_keeps_numbers_and_drops_the_empty_conversation(jobs: &Jobs) {
@@ -553,6 +572,7 @@ fn own_board() {
         ("5: кнопки доски", the_toolbar_keeps_only_what_works),
         ("6: пустая доска", an_empty_board_speaks_of_tasks),
         ("6: без номера", a_card_without_a_number_does_not_say_so),
+        ("6: подпись не ищется", the_hidden_caption_is_not_found),
         ("5: панель", the_panel_of_a_numbered_card_loses_what_needs_the_server),
         ("7р: обычный режим", the_ordinary_mode_keeps_numbers_and_drops_the_empty_conversation),
         ("5: Ctrl+K — только доска", the_quick_search_has_only_the_board),

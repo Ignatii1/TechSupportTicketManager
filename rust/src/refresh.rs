@@ -9,8 +9,9 @@ use std::collections::HashSet;
 
 pub const IMPORT_TITLE: &str = "Импорт моих заявок";
 pub const REFRESH_TITLE: &str = "Обновление статусов";
-pub fn move_title(_columns: &crate::board::Columns) -> String {
-    "Перенести закрытые в «Готово»?".into()
+/// Вопрос о закрытых (F5 и щелчок по уведомлению) — с названием колонки.
+pub fn move_title(columns: &crate::board::Columns) -> String {
+    format!("Перенести закрытые в «{}»?", columns.title(Status::Done))
 }
 pub const NOTHING_TO_REFRESH: &str = "на доске нет заявок с номером — обновлять нечего";
 /// Импорт и F5 у чужой доски (её держит TicketBoard.exe или файл не прочитался): кнопки недоступны, а трей и F5 — вот.

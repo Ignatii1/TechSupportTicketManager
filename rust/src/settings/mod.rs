@@ -40,9 +40,9 @@ const CS_ORDER: [&str; 25] = [
     "StatusOnMove",
 ];
 
-/// Свои поля (1.1.0), которых у C# нет: пишутся после его полей; C# читает мимо них, а записав файл, теряет — тогда снова
-/// «включено» (нет поля = включено), а запомненные поиски пропадают.
-const OURS: [&str; 3] = ["KnowledgeOpenTickets", "KnowledgeGitPush", "SearchPresets"];
+/// Свои поля (с 1.1.0), которых у C# нет: пишутся после его полей; C# читает мимо них, а записав файл, теряет — тогда снова
+/// «включено» (нет поля = включено), а названия колонок и запомненные поиски пропадают.
+const OURS: [&str; 5] = ["KnowledgeOpenTickets", "KnowledgeGitPush", "UseIntraservice", "ColumnTitles", "SearchPresets"];
 
 /// Первые 20 полей CS_ORDER и `LastSearch` — их прототип понимает; остальное лежит в `Settings::kept`.
 const UNDERSTOOD: usize = 20;
@@ -157,11 +157,12 @@ impl Settings {
         Rules { overdue_days: self.overdue_days, hide_done_days: self.hide_done_days, wip_limit: self.wip_limit }
     }
 
-    /// Закрытые по названию — без пустых и пробелов, без учёта регистра (`AppSettings.ClosedNames`).
+    /// Названия колонок: свои, а где своего нет — обычные.
     pub fn columns(&self) -> crate::board::Columns {
-        crate::board::Columns::default()
+        crate::board::Columns::new(&self.column_titles)
     }
 
+    /// Закрытые по названию — без пустых и пробелов, без учёта регистра (`AppSettings.ClosedNames`).
     pub fn closed_names(&self) -> crate::rules::ClosedNames {
         crate::rules::ClosedNames::new(&self.closed_status_names)
     }
@@ -308,8 +309,12 @@ pub fn settings_json(s: &Settings) -> String {
         .collect();
     fields.push((OURS[0], Field::Plain(Value::from(s.knowledge_open_tickets))));
     fields.push((OURS[1], Field::Plain(Value::from(s.knowledge_git_push))));
+    fields.push((OURS[2], Field::Plain(Value::from(s.use_intraservice))));
+    if s.column_titles.iter().any(|name| !name.is_empty()) {
+        fields.push((OURS[3], Field::Plain(Value::from(s.column_titles.to_vec()))));
+    }
     if !s.search_presets.is_empty() {
-        fields.push((OURS[2], Field::Presets(&s.search_presets)));
+        fields.push((OURS[4], Field::Presets(&s.search_presets)));
     }
     fields.extend(
         s.kept
@@ -406,6 +411,9 @@ struct File {
     /// Свои поля: не bool (null, текст) — как нет поля, включено; файл из-за них не «испорчен» — C# их и не читает
     knowledge_open_tickets: Option<Value>,
     knowledge_git_push: Option<Value>,
+    use_intraservice: Option<Value>,
+    /// Своё же: не массив — своих названий нет, короче — остальные обычные, не строка — обычное
+    column_titles: Option<Value>,
     /// Своё же: не массив — поисков нет, негодный элемент пропускается
     search_presets: Option<Value>,
 }
@@ -437,6 +445,8 @@ impl Default for File {
             last_search: None,
             knowledge_open_tickets: None,
             knowledge_git_push: None,
+            use_intraservice: None,
+            column_titles: None,
             search_presets: None,
         }
     }
@@ -534,8 +544,8 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         last_search: f.last_search,
         knowledge_open_tickets: f.knowledge_open_tickets.as_ref().and_then(Value::as_bool).unwrap_or(true),
         knowledge_git_push: f.knowledge_git_push.as_ref().and_then(Value::as_bool).unwrap_or(true),
-        use_intraservice: true,
-        column_titles: Default::default(),
+        use_intraservice: f.use_intraservice.as_ref().and_then(Value::as_bool).unwrap_or(true),
+        column_titles: std::array::from_fn(|i| f.column_titles.as_ref().and_then(|v| v.get(i)?.as_str()).unwrap_or_default().to_string()),
         search_presets: match f.search_presets {
             Some(Value::Array(list)) => list.into_iter().filter_map(|p| serde_json::from_value(p).ok()).collect(),
             _ => Vec::new(),

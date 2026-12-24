@@ -271,8 +271,13 @@ impl Env {
         let s = seq.clone();
         app.use_clipboard_sequence(move || s.get());
         let env = Env { app, jobs: jobs.clone(), world, seen, url, dir, base, clip, seq };
+        // Интрасервис выключен (1.7.0): окно поиска не открывается, справочникам прийти неоткуда
+        let alone = o.settings["UseIntraservice"] == json!(false);
         env.app.window.invoke_open_search();
         env.wait("справочники окна", || {
+            if alone {
+                return true;
+            }
             let f = &env.app.finder;
             f.get_status_choices().row_count() > 3
                 && f.get_service_choices().row_count() > 1

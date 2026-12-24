@@ -72,9 +72,17 @@ impl Columns {
         }
     }
 
-    /// Названа по-своему: в готовых фразах обычное название склоняется («во «Входящих»»), а своё — нет.
-    pub fn own(&self, status: Status) -> bool {
-        !self.0[status.index()].is_empty()
+    /// Своё название или пусто: в готовых фразах обычное склоняется («во «Входящих»», «В работу»), а своё — нет.
+    pub fn own(&self, status: Status) -> &str {
+        &self.0[status.index()]
+    }
+
+    /// «в «Стол»», а с обычным названием — готовая фраза (`usual`): «во «Входящих»», «во «Входящие»», ««В работе»».
+    pub fn within(&self, status: Status, usual: &str) -> String {
+        match self.own(status) {
+            "" => usual.to_string(),
+            own => format!("в «{own}»"),
+        }
     }
 }
 
@@ -373,11 +381,13 @@ pub struct Filter {
     pub priority: Option<Priority>,
     /// Старые «Готово» скрыты (у C# — переключатель «Скрыть готовые старше N дней», включён с запуска).
     pub hide_old_done: bool,
+    /// Интрасервис выключен: «без номера» на карточках не написано — и не ищется.
+    pub alone: bool,
 }
 
 impl Default for Filter {
     fn default() -> Filter {
-        Filter { text: String::new(), priority: None, hide_old_done: true }
+        Filter { text: String::new(), priority: None, hide_old_done: true, alone: false }
     }
 }
 
@@ -482,12 +492,15 @@ impl Ticket {
             return true;
         }
         let has = |s: &str| s.to_lowercase().contains(&q);
-        has(&self.title) || has(&self.description) || has(&self.number()) || has(&self.url) || self.notes.iter().any(|n| has(&n.text))
+        let number = (self.intraservice_id.is_some() || !f.alone) && has(&self.number());
+        has(&self.title) || has(&self.description) || number || has(&self.url) || self.notes.iter().any(|n| has(&n.text))
     }
 
     /// Есть ли в карточке все слова (уже `plain`) — каждое где угодно: название, описание, номер, ссылка, заметки.
     fn mentions(&self, words: &[String]) -> bool {
-        let mut text = plain(&format!("{}\n{}\n{}\n{}", self.title, self.description, self.number(), self.url));
+        // «без номера» — подпись, а не слово карточки
+        let number = self.intraservice_id.map_or(String::new(), |n| format!("#{n}"));
+        let mut text = plain(&format!("{}\n{}\n{number}\n{}", self.title, self.description, self.url));
         for n in &self.notes {
             text.push('\n');
             text.push_str(&plain(&n.text));

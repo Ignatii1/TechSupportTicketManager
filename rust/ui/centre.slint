@@ -2,7 +2,7 @@
 // src/centre.rs, состояние — src/app/centre.rs; здесь только вид и клавиши.
 
 import { Button, CheckBox, ScrollView } from "std-widgets.slint";
-import { Divider, Theme } from "common.slint";
+import { Divider, Mode, Theme } from "common.slint";
 
 // Плитка обзора; тон строк: 0 — серая, 1 — обычная, 2 — хорошо, 3 — беда (`centre::Tone`).
 export struct TileData {
@@ -186,6 +186,8 @@ export component CentreWindow inherits Window {
     in property <string> address;
     // что не так, по строке на беду: настройка не записалась, база не обновляется, git не отправит; пусто — всё в порядке
     in property <string> trouble;
+    // почему база не обновляется, когда так и задумано (Интрасервис выключен)
+    in property <string> idle;
     // идёт заход или отправка: обе кнопки серые, «Обновляю…»
     in property <bool> busy;
     in property <bool> can-refresh;
@@ -278,7 +280,7 @@ export component CentreWindow inherits Window {
                         clicked => { root.open-folder(); }
                     }
 
-                    NavLink {
+                    if !Mode.alone: NavLink {
                         text: "Поиск заявок и выгрузка…";
                         clicked => { root.open-search(); }
                     }
@@ -341,6 +343,14 @@ export component CentreWindow inherits Window {
                         enabled: root.can-refresh;
                         clicked => { root.refresh(); }
                     }
+                }
+
+                // Интрасервис выключен в «Настройках»: так и задумано, это не беда
+                if root.idle != "": Text {
+                    text: root.idle;
+                    font-size: 13px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
                 }
 
                 if root.trouble != "": Rectangle {

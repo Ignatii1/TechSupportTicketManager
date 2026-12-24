@@ -706,24 +706,25 @@ fn the_password_is_not_copied(jobs: &Jobs) {
     let win = w.window();
     // у окна без размера фокус по Tab никуда не идёт (Slint обходит только видимое)
     win.set_size(slint::PhysicalSize::new(560, 2000));
-    tab_to(w, 6); // хоткей, регулярка, «скрывать», лимит, «просрочена», адрес → логин
+    // хоткей, регулярка, «скрывать», лимит, «просрочена», четыре названия колонок, «Работать с Интрасервисом», адрес → логин
+    tab_to(w, 11);
     press(win, "a", true);
     press(win, "c", true);
-    tab_to(w, 7);
+    tab_to(w, 12);
     for c in "секрет1".chars() {
         press(win, &c.to_string(), false);
     }
-    assert_eq!(w.get_password(), "секрет1", "фокус в поле пароля (7 полей после хоткея)");
+    assert_eq!(w.get_password(), "секрет1", "фокус в поле пароля (12 полей после хоткея)");
     for key in ["c", "x", "с", "ч", "С", "Ч"] {
         press(win, "a", true);
         press(win, key, true);
         assert_eq!(w.get_password(), "секрет1", "Ctrl+{key}: пароль в поле остался");
     }
-    tab_to(w, 6);
+    tab_to(w, 11);
     press(win, "a", true);
     press(win, "v", true);
     assert_eq!(w.get_login(), "me", "в буфере по-прежнему логин — пароль туда не попал");
-    tab_to(w, 7);
+    tab_to(w, 12);
     press(win, "a", true);
     press(win, "v", true);
     assert_eq!(w.get_password(), "me", "вставить в поле пароля можно (и буфер в проверке настоящий)");

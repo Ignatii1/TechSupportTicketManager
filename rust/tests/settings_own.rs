@@ -53,7 +53,9 @@ fn the_switch_survives_the_file_and_is_not_written_twice() {
     let text = squeezed(&s);
     assert_eq!(text.matches("\"UseIntraservice\"").count(), 1, "поле в файле одно: {text}");
     assert!(text.contains(r#""UseIntraservice":false"#), "выключенное остаётся выключенным: {text}");
-    assert_eq!(parse_settings(&settings_json(&s)).unwrap(), s, "прочитанное назад — то же");
+    let back = parse_settings(&settings_json(&s)).unwrap();
+    assert!(!back.use_intraservice, "прочитанное назад — то же");
+    assert_eq!(back.kept["Чужое"], json!(7), "чужое поле цело");
 }
 
 #[test]

@@ -306,6 +306,21 @@ fn type_name(e: &Env, hint: &str, text: &str) {
     }
 }
 
+/// И в самом узком окне настроек каждое поле — целиком в окне: четыре названия в ряд уходили за правый край.
+fn every_field_of_the_settings_is_inside_the_window(jobs: &Jobs) {
+    let e = named_board("col-form-narrow", jobs, cards(), settings());
+    e.app.show_settings();
+    for width in [460u32, 560] {
+        e.app.settings.window().set_size(slint::PhysicalSize::new(width, 2600));
+        slint::platform::update_timers_and_animations();
+        let fields = look::inputs(&e.app.settings);
+        assert!(fields.len() >= 12, "проверка сама: поля на экране: {fields:?}");
+        for (value, r) in fields.iter().filter(|(_, r)| r.w > 0.0) {
+            assert!(r.x >= 0.0 && r.right() <= width as f32 - 8.0, "{width}: поле «{value}» выходит за край: {r:?}");
+        }
+    }
+}
+
 fn the_settings_window_sets_the_names(jobs: &Jobs) {
     let e = named_board("col-form", jobs, cards(), json!({}));
     form(&e);
@@ -366,6 +381,7 @@ fn own_columns() {
         ("12: подсказка трея", the_tray_tip_of_the_app_names_the_work_column),
         ("12: пустая первая колонка", the_empty_inbox_note_names_the_inbox),
         ("12: окно настроек", the_settings_window_sets_the_names),
+        ("поля настроек в окне", every_field_of_the_settings_is_inside_the_window),
         ("12: окно настроек — отмена", cancel_drops_the_typed_names),
     ]);
 }

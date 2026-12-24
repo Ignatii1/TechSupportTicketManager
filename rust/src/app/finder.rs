@@ -1797,15 +1797,16 @@ fn send(inbox: &Arc<Mutex<Vec<Found>>>, weak: &slint::Weak<SearchWindow>, m: Fou
 impl App {
     /// Окно поиска: его кнопки и поля, кнопка и Enter доски (`App.OnStartup`: `SearchRequested`, `ServerSearchRequested`).
     pub(super) fn wire_finder(&self) {
+        // Интрасервис выключен — искать не у кого: ни кнопки, ни пункта трея нет, а Enter в поиске доски окна не открывает
         let (sw, state, inbox) = (self.finder.as_weak(), self.state.clone(), self.finder_inbox.clone());
         self.window.on_open_search(move || {
-            if let Some(s) = sw.upgrade() {
+            if let Some(s) = sw.upgrade().filter(|_| !state.borrow().alone()) {
                 App::show_search_in(&s, &state, &inbox, None);
             }
         });
         let (sw, state, inbox) = (self.finder.as_weak(), self.state.clone(), self.finder_inbox.clone());
         self.window.on_server_search(move |text| {
-            if let Some(s) = sw.upgrade() {
+            if let Some(s) = sw.upgrade().filter(|_| !state.borrow().alone()) {
                 App::show_search_in(&s, &state, &inbox, Some(&text));
             }
         });
@@ -2111,10 +2112,11 @@ impl App {
                 return index.map_or((), |i| App::add_found(s, w, state, inbox, timer, i));
             }
             let already = rows.len() - new.len();
+            let inbox = st.settings.columns().within(Status::Inbox, "во «Входящие»");
             st.finder.work_message = match (new.len(), already) {
                 (0, _) => "Все отмеченные уже на доске".to_string(),
-                (n, 0) => format!("На доску, во «Входящие»: {n}"),
-                (n, was) => format!("На доску, во «Входящие»: {n}; уже были там: {was}"),
+                (n, 0) => format!("На доску, {inbox}: {n}"),
+                (n, was) => format!("На доску, {inbox}: {n}; уже были там: {was}"),
             };
             // новая карточка встаёт наверх — с последней, чтобы первая отмеченная и оказалась первой
             let mut keys: Vec<String> = new.iter().rev().map(|f| App::put_on_board(st, f)).collect();

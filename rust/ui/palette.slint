@@ -2,7 +2,7 @@
 // Правила — `src/app/palette.rs`; здесь только вид и клавиши.
 
 import { ScrollView } from "std-widgets.slint";
-import { Divider, Kbd, LineInput, Theme } from "common.slint";
+import { Divider, Kbd, LineInput, Mode, Theme } from "common.slint";
 
 // строка списка
 export struct PaletteRow {
@@ -137,6 +137,9 @@ component Entry inherits Rectangle {
                 color: root.item.tone == 1 ? Theme.success-fg : root.item.tone == 2 ? Theme.caution-fg : Theme.text-tertiary;
                 vertical-alignment: center;
                 horizontal-stretch: 0;
+                // своё название колонки бывает длинным: название карточки важнее
+                max-width: 180px;
+                overflow: elide;
             }
         }
     }
@@ -338,8 +341,8 @@ export component QuickSearch inherits Rectangle {
                         horizontal-stretch: 1;
                         text <=> root.line;
                         font-size: 17px;
-                        placeholder: "Слова, номер или условия";
-                        label: "Слова, номер или условия";
+                        placeholder: Mode.alone ? "Слова из названия, описания или заметок" : "Слова, номер или условия";
+                        label: self.placeholder;
                         edited(text) => {
                             // новый список смотрят сверху
                             list.content-y = 0px;
@@ -425,7 +428,7 @@ export component QuickSearch inherits Rectangle {
                             x: 18px;
                             y: 18px;
                             width: parent.width - 36px;
-                            text: "Карточки доски — сразу, заявки Интрасервиса — через полсекунды.\nНомер или ссылка — сама заявка. Условия — прямо в строке: исп: я, статус: закрытые, сервис: печать, с: 01.11.2026.";
+                            text: Mode.alone ? "Все карточки доски, и давно сделанные." : "Карточки доски — сразу, заявки Интрасервиса — через полсекунды.\nНомер или ссылка — сама заявка. Условия — прямо в строке: исп: я, статус: закрытые, сервис: печать, с: 01.11.2026.";
                             font-size: 13px;
                             color: Theme.text-tertiary;
                             wrap: word-wrap;
@@ -535,7 +538,7 @@ export component QuickSearch inherits Rectangle {
                                 }
                             }
 
-                            Act {
+                            if !Mode.alone: Act {
                                 text: "На доску";
                                 key: "Ctrl+B";
                                 enabled: root.data.can-add;
@@ -544,7 +547,7 @@ export component QuickSearch inherits Rectangle {
                                 }
                             }
 
-                            Act {
+                            if !Mode.alone: Act {
                                 text: "В базу знаний";
                                 key: "Ctrl+E";
                                 enabled: root.data.can-export;
@@ -553,7 +556,7 @@ export component QuickSearch inherits Rectangle {
                                 }
                             }
 
-                            Act {
+                            if !Mode.alone: Act {
                                 text: "Спросить базу знаний";
                                 key: "Ctrl+Enter";
                                 enabled: root.data.can-ask;
@@ -562,8 +565,9 @@ export component QuickSearch inherits Rectangle {
                                 }
                             }
 
-                            Act {
-                                text: "В Интрасервисе";
+                            // своя ссылка может вести куда угодно; нет ссылки — и кнопки нет
+                            if !Mode.alone || root.data.can-browse: Act {
+                                text: Mode.alone ? "В браузере" : "В Интрасервисе";
                                 key: "Ctrl+O";
                                 enabled: root.data.can-browse;
                                 clicked => {
@@ -584,7 +588,7 @@ export component QuickSearch inherits Rectangle {
                     padding-right: 16px;
                     spacing: 6px;
                     alignment: start;
-                    for hint in [
+                    for hint in Mode.alone ? [{ key: "↑ ↓", text: "выбрать" }] : [
                         { key: "↑ ↓", text: "выбрать" },
                         { key: "Tab", text: "условие: исп: заяв: набл: статус: сервис: тип: с: по:" },
                     ]: HorizontalLayout {
