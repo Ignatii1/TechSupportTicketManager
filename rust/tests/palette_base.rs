@@ -259,6 +259,26 @@ fn a_number_finds_the_ticket_of_the_base(jobs: &Jobs) {
     assert_eq!(chosen(&e), "1 #8810 Картридж", "набран номер — выбрана его заявка");
 }
 
+/// Набран номер, а карточка его лишь упоминает: пока сервер думает, она не выбрана — Enter открыл бы не то. Такой заявки нет или
+/// Интрасервис выключен — ждать нечего: выбрана она.
+fn a_card_that_only_mentions_the_number_waits(jobs: &Jobs) {
+    let cards = vec![card(900, "Waiting", "Звонок по 8810", json!({}))];
+    let e = start("pb-mentions", jobs, Setup { cards, ..Setup::default() });
+    e.world.holds.lock().unwrap().push("/api/task/8810".into());
+    open(&e);
+    paste(&e, "8810");
+    settle(&e.jobs, Duration::from_millis(200), || false);
+    assert!(list(&e).contains(&"1 #900 Звонок по 8810".to_string()), "проверка сама: карточка видна: {:?}", list(&e));
+    assert_eq!(chosen(&e), "", "сервер ещё думает");
+    e.world.holds.lock().unwrap().clear();
+    answered(&e);
+    assert_eq!(chosen(&e), "1 #900 Звонок по 8810", "такой заявки нет, ждать больше нечего: {:?}", list(&e));
+    turn(&e, false);
+    paste(&e, "8810");
+    settle(&e.jobs, Duration::from_secs(3), || !chosen(&e).is_empty());
+    assert_eq!(chosen(&e), "1 #900 Звонок по 8810");
+}
+
 fn a_number_that_is_a_card_is_not_repeated(jobs: &Jobs) {
     let cards = vec![card(8810, "Waiting", "Картридж на доске", json!({}))];
     let e = start("pb-number-card", jobs, Setup { cards, ..Setup::default() });
@@ -1268,6 +1288,7 @@ fn the_knowledge_base_in_the_quick_search() {
         ("12: с трёх букв", the_base_is_searched_from_three_letters),
         ("12: номер", a_number_finds_the_ticket_of_the_base),
         ("12: номер карточки", a_number_that_is_a_card_is_not_repeated),
+        ("12: номер в названии карточки", a_card_that_only_mentions_the_number_waits),
         ("12: нет папки tickets", without_a_tickets_folder_there_is_no_group),
         ("12: выключен — тридцать", switched_off_shows_up_to_thirty),
         ("12: не настроен — тридцать", not_set_up_shows_up_to_thirty),
