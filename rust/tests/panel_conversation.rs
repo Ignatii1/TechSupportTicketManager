@@ -293,6 +293,46 @@ fn keys_live_on_after_the_text_in_focus_is_gone(jobs: &Jobs) {
     assert!(deaf.is_empty(), "N не слышно после: {deaf:?}");
 }
 
+/// Пишут заметку или ищут, а панель обновили или добавили карточку: набранное дальше идёт туда же, а не в клавиши доски.
+fn typing_goes_on_where_it_was(jobs: &Jobs) {
+    type Go = fn(&Env);
+    let refresh: Go = |env| look::click(env.app.window.window(), &env.app.window, "Обновить переписку", look::Role::Button);
+    let sync: Go = |env| look::click(env.app.window.window(), &env.app.window, "Обновить из Интрасервиса", look::Role::Button);
+    let add: Go = |env| quick_capture(env, "купить картридж");
+    let mut lost = Vec::new();
+    for (i, (what, field, go)) in [
+        ("⟳ переписки", "заметка", refresh),
+        ("⟳ карточки", "заметка", sync),
+        ("⟳ и название", "название", refresh),
+        ("новая карточка", "поиск", add),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let env = opened_main(&format!("typing-{i}"), jobs);
+        let w = &env.app.window;
+        w.window().set_size(slint::LogicalSize::new(1100.0, 1400.0));
+        slint::platform::update_timers_and_animations();
+        // сперва выделяли слово в переписке, потом перешли в поле: помнится последнее
+        let r = look::input_with(w, "Проверил, бумага есть");
+        look::double_click(w.window(), r.x + 10.0, r.y + r.h / 2.0);
+        let (x, y) = match field {
+            "заметка" => look::input_asking(w, "Что сделано — Enter добавит запись").centre(),
+            "название" => look::input_with(w, &w.get_title_text()).centre(),
+            _ => look::place(w, "Поиск по доске", look::Role::TextInput).centre(),
+        };
+        look::click_at(w.window(), x, y);
+        look::key(w.window(), "щ", false);
+        go(&env);
+        env.settle(Duration::from_millis(100));
+        look::key(w.window(), "ш", false);
+        if !look::inputs(w).iter().any(|(text, _)| text.contains("щш")) {
+            lost.push(what);
+        }
+    }
+    assert!(lost.is_empty(), "набор прервали: {lost:?}");
+}
+
 fn the_eye_survives_selecting_another_card_and_coming_back(jobs: &Jobs) {
     // состояние глаза живёт, пока идёт запуск (`ShowAllEvents` — свойство доски, не карточки)
     let env = opened_main("eye-keeps", jobs);
@@ -676,6 +716,7 @@ fn the_panel_shows_the_conversation_as_rows_like_the_csharp_app() {
         ("число — видимые строки; глаз", the_count_is_the_visible_rows_and_the_eye_shows_the_status_only_ones),
         ("выделенные слова — на своём комментарии", the_selected_words_stay_with_their_comment),
         ("клавиши после ушедшего текста", keys_live_on_after_the_text_in_focus_is_gone),
+        ("набор не прерывается", typing_goes_on_where_it_was),
         ("глаз переживает выбор другой карточки", the_eye_survives_selecting_another_card_and_coming_back),
         ("«—» без даты и без автора", a_row_without_a_date_has_a_dash_and_one_without_an_author_has_a_dash),
         ("«показаны последние 50 записей»", more_pages_on_the_server_mean_the_last_fifty_note),

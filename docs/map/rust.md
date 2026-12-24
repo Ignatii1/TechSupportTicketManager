@@ -419,6 +419,11 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 
 ## Notes and gotchas
 
+- **A read-only text can go away with the focus** (1.8.1, `Reading` in `ui/board.slint`): Slint destroys the element and tells nobody, and then no one hears the keys.
+  `Reading.last` — the last focus was taken by a `Selectable`, not by a field one types in; whoever removes such texts (both ⟳ of the panel, a change of the
+  card in `select_key`) gives the focus to the board only then. A new field in the board window that takes typing must set it to `false`.
+- **`reveal`** scrolls a column to the selected card only once the card fits in it: a minimized window is 0×0.
+
 - **Keys under the Russian layout** (0.9.1, `src/keys.rs`, `tests/keys.rs`): Slint matches Ctrl+V/C/X/A/Z/Y by the key's
   text (`InternalKeyEvent::shortcut`: `"v"`), and the V key gives «м» under the Russian layout. Each window's root
   FocusScope (`capture-key-pressed`, before any field) sends Ctrl+«м/с/ч/ф/я/н» to `latin-key`, which dispatches the same

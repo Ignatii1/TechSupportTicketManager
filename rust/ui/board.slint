@@ -663,7 +663,8 @@ component Column inherits Rectangle {
                                     root.over = -1;
                                 }
                             }
-                            reveal: root.reveal;
+                            // окно свёрнуто или ещё не показано — карточка в колонку не влезает, и место вышло бы неверным: подвести, когда влезет
+                            reveal: root.reveal && self.height <= cards.visible-height;
                             revealed(top, bottom) => {
                                 root.reveal = false;
                                 if top - 6px < -cards.content-y {
@@ -687,8 +688,20 @@ component RowLabel inherits Text {
     color: Theme.text-tertiary;
 }
 
+// последним фокус взял текст для чтения (его выделяли), а не поле, где пишут. Такой текст может уйти с экрана вместе с
+// фокусом, и о том Slint не скажет: клавиш не услышал бы никто. Помнится взятый фокус, а не нынешний: неактивное окно фокуса не держит,
+// а строки в нём меняются
+global Reading {
+    in-out property <bool> last;
+}
+
 // значение, которое можно выделить и скопировать (SelectableBody / SelectableText у C#)
 component Selectable inherits TextInput {
+    changed has-focus => {
+        if self.has-focus {
+            Reading.last = true;
+        }
+    }
     read-only: true;
     wrap: word-wrap;
     single-line: false;
@@ -783,6 +796,11 @@ component Ghost inherits Rectangle {
                 font-weight: root.font-weight;
                 color: root.text-color;
                 read-only: root.read-only;
+                changed has-focus => {
+                    if self.has-focus {
+                        Reading.last = false;
+                    }
+                }
                 edited => {
                     root.edited(self.text);
                 }
@@ -1278,6 +1296,12 @@ component Panel inherits Rectangle {
     callback open-attachment(int);
     callback save-attachment(int);
     callback leave-field();
+    // то, что сейчас уйдёт, могло держать фокус; поле, где пишут, никуда не денется — его не трогать
+    function leave-text() {
+        if Reading.last {
+            root.leave-field();
+        }
+    }
 
     accessible-role: complementary;
     accessible-label: Mode.alone ? "Задача" : "Заявка";
@@ -1496,7 +1520,7 @@ component Panel inherits Rectangle {
                                         enabled: root.can-sync && !root.syncing;
                                         // сообщение под кнопкой сменится и уйдёт: выделяли текст в нём — клавиши должна слышать доска
                                         clicked => {
-                                            root.leave-field();
+                                            root.leave-text();
                                             root.sync();
                                         }
                                     }
@@ -1757,7 +1781,7 @@ component Panel inherits Rectangle {
                             enabled: root.can-sync;
                             // строки уйдут на время чтения — и та, где выделяли слово: фокус на ней оставил бы окно глухим к клавишам
                             clicked => {
-                                root.leave-field();
+                                root.leave-text();
                                 root.refresh-comments();
                             }
                         }
@@ -1821,6 +1845,11 @@ component Panel inherits Rectangle {
             padding-bottom: 16px;
             LineEdit {
                 placeholder-text: "Что сделано — Enter добавит запись";
+                changed has-focus => {
+                    if self.has-focus {
+                        Reading.last = false;
+                    }
+                }
                 font-size: 14px;
                 accepted(text) => {
                     root.add-note(text);
@@ -1888,6 +1917,8 @@ export component MainWindow inherits Window {
     in property <string> similar-answer;
     in property <[CommentData]> similar-comments;
     in-out property <bool> similar-focused;
+    // последним фокус брал текст для чтения (`Reading`)
+    out property <bool> reading-text: Reading.last;
     // пауза после выбора прошла — искать; раскрыть или закрыть строку; показать заявку в окне поиска, в браузере
     public function focus-board() {
         keys.focus();
@@ -2167,6 +2198,11 @@ export component MainWindow inherits Window {
                             text <=> root.search-text;
                             placeholder: Mode.alone ? "Название" : "Номер или название";
                             label: "Поиск по доске";
+                            changed has-focus => {
+                                if self.has-focus {
+                                    Reading.last = false;
+                                }
+                            }
                             key: "/";
                             edited(text) => {
                                 root.filter-text(text);

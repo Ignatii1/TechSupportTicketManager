@@ -5,6 +5,10 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-24)
 
+- **1.8.1 — small repairs: `v1.8.1`** (full release, exe @SIZE@). The keyboard no longer dies when a text of the panel that had the focus goes away (`Reading`
+  in `ui/board.slint`); a card opened from the search window or a notification is scrolled into view; another card's panel starts from its top; the
+  search window's header follows the settings. `build.yml` (the frozen C# app) is green again: it had failed on every push since 2026-12-06, because two
+  parity tables were recorded on Linux. The lead's `/code-review high` 3 — all fixed, each with a red check. Not verified on Windows: a restored minimized board.
 - **1.8.0 — the knowledge base in `Ctrl+K`: `v1.8.0`** (full release, exe 18 180 096 bytes, +128 000 to 1.7.0). Every exported ticket is found by the words of its title, description and
   correspondence, by a number, an address or an inventory code — without the server; the preview is the whole ticket with its correspondence. An index
   `base-index.tsv` next to `tickets.json`, one pass per search, nothing kept in memory: `src/export/index.rs`, `src/app/palette/base.rs`, `words::beginnings`
@@ -496,10 +500,9 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Open work
 
-- [ ] **Нестабильная проверка: `tests/panel_files_save.rs:377` (`the_new_file_is_asked_at_once`)** — «размер спрошен
-  раньше `PANEL_PAUSE` − 100 мс после чтения карточки»: под нагрузкой гейта (4 цели сразу) однажды 441 мс (2026-12-19,
-  раздел «13. заход автообновления: новое вложение»); одна — 4 из 4 зелёные. Порог по часам — флейк на медленной машине.
-  Починка: шов паузы панели (`App::use_panel_pause`), в этой проверке — секунды, и «сразу» от «после паузы» отличать с запасом.
+- [ ] **`Tab` под вопросом** (найдено в 1.8.1): вопрос поверх доски («Удалить заявку с доски?») открыт, а `Tab` идёт по полям и кнопкам под ним
+  и до «Удалить» / «Отмена» за восемь нажатий не доходит; набранное после `Tab` уходит в поиск доски. `Enter` и `Esc` отвечают верно. У C# вопрос — своё
+  окно, `Tab` ходит по его кнопкам. Починка: пока вопрос открыт, `Tab` — между его кнопками.
 - [ ] **1.2.0 на рабочем ПК** — 0ц. (1) «Поиск заявок»: строки, линии и фишки не пропадают под мышью и при прокрутке, на
   своём масштабе экрана. (2) `исп: я статус: открытые принтер` + Enter — две фишки и слово; × на фишке — новый поиск;
   номер заявки + Enter — сама заявка. (3) «Мои открытые», «Запомнить этот поиск», перезапуск — он на месте. (4) Галочки:

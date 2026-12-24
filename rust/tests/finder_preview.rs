@@ -210,6 +210,31 @@ fn a_deep_card_is_brought_into_view(jobs: &Jobs) {
     assert!(in_column(w, 900), "карточка на виду");
 }
 
+/// Доска свёрнута — высоты у колонок нет (Windows сообщает размер 0×0): место считается, когда окно развернётся, а не по нулю.
+fn a_minimized_board_scrolls_when_it_is_restored(jobs: &Jobs) {
+    let mut board: Vec<(i32, &'static str)> = vec![(900, "Inbox")];
+    board.extend((801..=830).map(|n| (n, "Inbox")));
+    let e = shown("p5-min", jobs, Opts { board, ..Opts::default() });
+    let w = &e.app.window;
+    let wait = |ms: u64| {
+        let until = std::time::Instant::now() + Duration::from_millis(ms);
+        while std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+            slint::platform::update_timers_and_animations();
+        }
+    };
+    w.window().set_size(slint::LogicalSize::new(1100.0, 700.0));
+    wait(20);
+    assert!(in_column(w, 900), "проверка сама: карточка первая");
+    w.window().set_size(slint::PhysicalSize::new(0, 0));
+    wait(20);
+    e.app.finder.invoke_open_on_board();
+    wait(50);
+    w.window().set_size(slint::LogicalSize::new(1100.0, 700.0));
+    wait(100);
+    assert!(in_column(w, 900), "карточка на виду и после развёртывания");
+}
+
 /// Карточка с этим номером видна в колонке целиком (уехавшую за край поиск по именам не отдаёт).
 fn in_column(w: &ticketboard::MainWindow, n: i32) -> bool {
     let col = look::place(w, "Входящие", look::Role::List);
@@ -240,6 +265,7 @@ fn finder_preview() {
         ("P1 переписка на месте", the_conversation_stays_as_it_was),
         ("P5 на доске", a_ticket_on_the_board_opens_there),
         ("P5 внизу колонки", a_deep_card_is_brought_into_view),
+        ("P5 свёрнутая доска", a_minimized_board_scrolls_when_it_is_restored),
         ("P6 убрать итог", the_work_line_can_be_dismissed),
     ]);
 }
