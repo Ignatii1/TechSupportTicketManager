@@ -284,7 +284,10 @@ fn the_table_after_an_export_agrees_with_csharp_on_every_row() {
 
 #[test]
 fn schema_agrees_with_csharp() {
-    let ours = |line: &&str| !line.starts_with("| `solution` |"); // колонки 1.9.0 у C# нет
+    // чего у C# нет: колонка 1.9.0 и что программа показывает из написанного агентом
+    let new = ["| `solution` |", "- `answers/<номер>.md` — разбор заявки", "- `Knowledge Base/` — статьи"];
+    assert!(new.iter().all(|start| table::schema().lines().any(|l| l.starts_with(start))), "{}", table::schema());
+    let ours = |line: &&str| !new.iter().any(|start| line.starts_with(start));
     let wrong = common::parity_mismatches("table-schema", |_| table::schema().split_inclusive('\n').filter(ours).collect());
     assert!(wrong.is_empty(), "SCHEMA.md расходится с C#:\n{}", wrong.join("\n"));
 }

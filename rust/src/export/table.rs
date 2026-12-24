@@ -8,6 +8,7 @@ use super::read::unentity;
 use super::solution::solution;
 use crate::disk::{write_atomic, write_atomic_from_start};
 use crate::intraservice::Date;
+use crate::pages::{ANSWERS_FOLDER, ARTICLES_FOLDER};
 use crate::rules::fold;
 use chrono::{Local, NaiveDate, TimeZone};
 use std::collections::{HashMap, HashSet};
@@ -706,6 +707,8 @@ pub fn schema() -> String {
     sb.push_str("Раздел — с TicketBoard 0.19.0 (формат файла 7): у файлов, выгруженных раньше, его нет до следующей полной выгрузки.\n");
     sb.push_str(&format!("- `{LFS_FOLDER}/ГГГГ-ММ/<номер заявки>/…` — то же для файлов от {}, через Git LFS: в клоне без git-lfs на их месте — короткие текстовые указатели (`version https://git-lfs.github.com/spec/v1`).\n", super::files::size(50 * 1024 * 1024)));
     sb.push_str(&format!("- `{TABLE_FILE}` — таблица: строка на заявку, колонки ниже.\n"));
+    sb.push_str(&format!("- `{ANSWERS_FOLDER}/<номер>.md` — разбор заявки, его пишете вы: TicketBoard показывает его текст на карточке этой заявки, разделами по заголовкам `## `.\n"));
+    sb.push_str(&format!("- `{ARTICLES_FOLDER}/` — статьи, их тоже пишете вы: страницу со свойством `ключевые_слова: [...]` TicketBoard показывает у подходящих заявок — по словам названия, ключевых слов, вступления и заголовков и по сервису заявок, номера которых в ней названы.\n"));
     sb.push_str(&format!(
         "- `{INDEX_FILE}` — оглавление по месяцам; `{AGENT_FILE}` — как работать с базой (его TicketBoard не меняет).\n\n"
     ));

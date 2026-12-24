@@ -6,16 +6,16 @@ use crate::export::table::Row;
 use crate::rules::fold;
 use crate::similar::{Question, distinct};
 use crate::words::words;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::time::SystemTime;
 use std::{fs, io};
 
 /// Разборы заявок: по файлу на номер.
-const ANSWERS_FOLDER: &str = "answers";
+pub const ANSWERS_FOLDER: &str = "answers";
 /// Где искать статьи.
 // ponytail: папка — имя из базы пользователя, без настройки: база одна; появится вторая с другим именем — сюда просится поле окна «База знаний»
-const ARTICLES_FOLDER: &str = "Knowledge Base";
+pub const ARTICLES_FOLDER: &str = "Knowledge Base";
 /// Свойство, по которому страница — статья, а не заметка или исходник.
 const KEYWORDS: &str = "ключевые_слова:";
 const STAGE: &str = "этап:";
@@ -258,7 +258,8 @@ const SHOWN: usize = 3;
 /// Статьи к карточке, лучшая первой; та, где назван номер заявки, — раньше всех и без порога. `text_of` — текст файла заявки.
 pub fn fitting(question: &Question, articles: &[Article], table: &[Row], text_of: &dyn Fn(&str) -> Option<String>) -> Vec<Page> {
     let known = |word: &String| articles.iter().any(|a| a.strong.contains(word) || a.body.contains(word));
-    let mut weights: HashMap<String, f64> = HashMap::new();
+    // по алфавиту — суммы складываются одинаково: равные статьи не меняются местами от чтения к чтению
+    let mut weights: BTreeMap<String, f64> = BTreeMap::new();
     for (text, limit, weight) in [(&question.title, usize::MAX, 1.0), (&question.description, DESCRIPTION_WORDS, DESCRIPTION)] {
         for word in distinct(text, limit).into_iter().filter(|w| !w.bytes().all(|b| b.is_ascii_digit()) && known(w)) {
             weights.entry(word).or_insert(weight);

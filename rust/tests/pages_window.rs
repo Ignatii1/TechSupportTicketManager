@@ -167,6 +167,18 @@ fn a_folder_without_the_table_still_shows_the_answer(jobs: &Jobs) {
     shows(jobs, &k, &[ANSWER], "таблицы нет, а разбор есть");
 }
 
+/// Доска без Интрасервиса: заявок в ней нет — и в словах тоже.
+fn a_board_of_its_own_speaks_of_tasks(jobs: &Jobs) {
+    let dir = folder("pages-own");
+    fs::write(dir.join("tickets.json"), json(&[card(1, TITLE, "Inbox", r#", "IntraserviceId": 702180"#)])).unwrap();
+    fs::write(dir.join("settings.json"), r#"{"UseIntraservice": false}"#).unwrap();
+    write_base(&dir.join("knowledge"), &[Tk { solution: "Доступ выдан".into(), ..tk(1011, "zulu yankee") }]);
+    put(&dir.join("knowledge"), "answers/702180.md", &answer_text("служба стоит"));
+    let k = started(launch(&dir, true, 1100, 1600));
+    k.select(&id(1));
+    shows(jobs, &k, &["Разбор задачи"], "свой режим");
+}
+
 /// Таблицу пересохранили в Excel не в UTF-8: выгрузка её не трогает и просит переименовать, а разбор и статьи ни при чём.
 fn a_table_that_is_not_ours_does_not_hide_the_pages(jobs: &Jobs) {
     use common::window::posted;
@@ -572,6 +584,7 @@ fn pages_of_the_knowledge_base_in_the_panel() {
         ("показать нечего", a_base_with_nothing_for_the_card_has_no_section),
         ("разбор, статьи, начала", the_answer_comes_first_and_the_articles_after_it_with_the_beginnings_of_their_texts),
         ("без таблицы", a_folder_without_the_table_still_shows_the_answer),
+        ("свой режим", a_board_of_its_own_speaks_of_tasks),
         ("чужая таблица", a_table_that_is_not_ours_does_not_hide_the_pages),
         ("таблицу переписывают", a_table_being_rewritten_keeps_the_articles),
         ("сервис из таблицы", an_article_is_chosen_with_the_service_from_the_table),

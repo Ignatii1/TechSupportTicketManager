@@ -92,7 +92,8 @@ impl Pages {
     }
 
     pub(super) fn show(&self, w: &MainWindow) {
-        let answer = self.answer.as_ref().map(|p| data(p, "Разбор заявки"));
+        let name = if w.global::<Mode>().get_alone() { "Разбор задачи" } else { "Разбор заявки" };
+        let answer = self.answer.as_ref().map(|p| data(p, name));
         w.set_page_answer(answer.is_some());
         put(&self.rows, answer.into_iter().chain(self.articles.iter().map(|p| data(p, &p.title))).collect());
         w.set_page_open(self.open.as_str().into());

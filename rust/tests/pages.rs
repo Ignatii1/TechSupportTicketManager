@@ -322,6 +322,17 @@ fn the_best_three_the_best_first_and_equal_ones_by_name() {
     assert_eq!(found(&ask("alpha bravo charlie delta"), &all), ["я", "а", "б"]);
 }
 
+/// Счёт складывается из дробей: в разном порядке — чуть разный, и равные статьи менялись бы местами при каждом чтении базы.
+#[test]
+fn equal_articles_keep_their_order_every_time() {
+    let table: Vec<Row> = (0..60).map(|i| row(1000 + i, ["zulu", "alpha", "alpha bravo", "charlie"][i as usize % 4], "Печать")).collect();
+    let all = [about("б", "alpha bravo charlie delta echo, 1001", ""), about("а", "alpha bravo charlie delta foxtrot, 1001", "")];
+    let q = ask("alpha bravo charlie delta echo foxtrot golf hotel");
+    for n in 0..200 {
+        assert_eq!(names(&fitting(&q, &all, &table, &no_files)), ["а", "б"], "раз {n}");
+    }
+}
+
 #[test]
 fn an_article_that_names_the_ticket_goes_first_and_needs_no_words() {
     let all = [about("похожа", "alpha bravo charlie, 1001", ""), about("о ней", "nothing", "разбирали в 70114, помогло")];
