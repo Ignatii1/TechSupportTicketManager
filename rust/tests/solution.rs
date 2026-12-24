@@ -47,7 +47,14 @@ fn file(id: i32, title: &str, events: &[Event]) -> String {
         extra: Some(Extra { closed: Some(day(20)), ..Extra::default() }),
         ..Found::default()
     };
-    format(&found, events, "https://is.example", &day(30), false, &Context { closed: ClosedNames::new(&["Закрыта".to_string()]), ..Context::default() })
+    format(
+        &found,
+        events,
+        "https://is.example",
+        &day(30),
+        false,
+        &Context { closed: ClosedNames::new(&["Закрыта".to_string()]), ..Context::default() },
+    )
 }
 
 /// Ответ по существу у заявки с такой перепиской.

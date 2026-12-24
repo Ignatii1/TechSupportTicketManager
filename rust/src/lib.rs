@@ -26,6 +26,7 @@ pub mod knowledge;
 pub mod link;
 pub mod metrics;
 pub mod notify;
+pub mod pages;
 pub mod refresh;
 pub mod rules;
 pub mod search;

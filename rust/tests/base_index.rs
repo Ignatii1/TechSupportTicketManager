@@ -331,7 +331,12 @@ fn in_a_git_repository_the_index_goes_into_its_gitignore_once_and_first() {
     w.put(&ticket(1, "альфа", ""), &[]);
     let ignored = || fs::read_to_string(w.data.path(".gitignore")).unwrap();
     let mut before_the_file = None;
-    index::refresh(&w.base.0, &w.index(), &mut |_| before_the_file = before_the_file.take().or(Some((ignored(), w.index().exists()))), &|| false);
+    index::refresh(
+        &w.base.0,
+        &w.index(),
+        &mut |_| before_the_file = before_the_file.take().or(Some((ignored(), w.index().exists()))),
+        &|| false,
+    );
     assert_eq!(before_the_file, Some(("settings.json\nbase-index.tsv*\n".into(), false)), "строка — раньше самого файла");
     w.refresh();
     assert_eq!(ignored(), "settings.json\nbase-index.tsv*\n", "второй раз не дописана");

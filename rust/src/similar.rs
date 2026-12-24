@@ -63,7 +63,7 @@ struct Candidate<'a> {
 }
 
 /// Слова без повторов, по порядку, не больше `limit`.
-fn distinct(text: &str, limit: usize) -> Vec<String> {
+pub fn distinct(text: &str, limit: usize) -> Vec<String> {
     let mut seen = HashSet::new();
     words(text).into_iter().filter(|w| seen.insert(w.clone())).take(limit).collect()
 }
