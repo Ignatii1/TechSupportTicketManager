@@ -599,6 +599,8 @@ fn the_actions_of_a_card_without_a_link(jobs: &Jobs) {
     pal::paste(&e, "принтер");
     e.wait("карточка нашлась", || pal::selected(&e) >= 0);
     palette_actions(&e, &["Открыть на доске (Enter)"]);
+    pal::ctrl(&e, "o");
+    assert_eq!(e.app.window.get_palette().said.as_str(), "у задачи нет ссылки");
 }
 
 fn nothing_found_is_said_in_board_words(jobs: &Jobs) {
