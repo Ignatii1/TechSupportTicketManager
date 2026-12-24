@@ -482,6 +482,13 @@ fn the_tray_markup_hides_what_the_model_hides_without_intraservice() {
     assert_eq!(hidden, gone, "под условием — те же пункты, что убирает tray::menu");
 }
 
+/// Меню и разметка проверены порознь, а соединяет их main.rs, которого на Linux не запустить: строка на месте.
+#[test]
+fn the_tray_is_told_that_intraservice_is_off() {
+    let main = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs")).unwrap();
+    assert!(main.contains("t.set_alone(import.is_none());"), "значок трея узнаёт режим по пунктам модели");
+}
+
 #[test]
 fn the_autostart_item_mark_is_bound_two_way_to_the_registry_property() {
     // Slint переключает `checked` пункта сам при щелчке; у односторонней привязки это её снимает — и запись реестра («галочка встаёт

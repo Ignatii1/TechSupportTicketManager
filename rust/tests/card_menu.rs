@@ -105,6 +105,24 @@ fn drawn_card_menu() -> Vec<(String, String)> {
     items
 }
 
+/// Свои названия колонок и доска без Интрасервиса (1.7.0). Открытого меню в дереве окна нет — его пункты держит разметка: у переноса
+/// — своё название той же колонки, куда он переносит; без Интрасервиса нет только «Обновить», а ссылка — просто ссылка.
+#[test]
+fn the_card_menu_follows_the_names_and_the_mode() {
+    let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
+    let menu = &source[source.find("menu := ContextMenuArea {").expect("меню карточки")..];
+    let menu = &menu[..=close_of(menu, menu.find('{').unwrap())];
+    for (i, usual) in ["Во входящие", "В работу", "Ждёт ответа", "Готово"].iter().enumerate() {
+        let item =
+            format!("MenuItem {{ title: Mode.own[{i}] != \"\" ? Mode.own[{i}] : \"{usual}\"; activated => {{ root.move-to({i}); }} }}");
+        let squeezed = menu.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(squeezed.contains(&item), "в меню нет пункта: {item}\n{squeezed}");
+    }
+    assert!(menu.contains(r#"title: Mode.alone ? "Открыть ссылку" : "Открыть в Интрасервисе";"#));
+    let hidden: Vec<&str> = menu.split("if !Mode.alone: MenuItem {").skip(1).map(|t| t.split('"').nth(1).unwrap()).collect();
+    assert_eq!(hidden, ["Обновить из Интрасервиса"], "без Интрасервиса уходит только он");
+}
+
 #[test]
 fn the_card_menu_markup_has_csharps_items_in_order_calling_the_right_callbacks() {
     let expected: Vec<(String, String)> = [

@@ -21,7 +21,7 @@ use look::{Role, click_at, find, input_asking, key, named, one};
 use own::{OWN, none_of, shown, some_of, turn};
 use serde_json::{Value, json};
 use slint::ComponentHandle;
-use slint::platform::{Key, PointerEventButton};
+use slint::platform::Key;
 use std::cell::RefCell;
 use std::fs;
 use std::rc::Rc;
@@ -102,6 +102,7 @@ fn the_open_list_of_the_base_has_the_own_headings() {
     for head in ["## Стол — 0", "## Дела — 1", "## Жду — 0"] {
         assert!(text.contains(head), "в OPEN.md нет «{head}»:\n{text}");
     }
+    assert!(text.contains("кроме «Сдано»,") && !text.contains("Готово"), "и во вступлении: {text}");
     assert!(!text.contains("## Входящие") && !text.contains("## Сдано"), "без обычных названий и без «Готово»:\n{text}");
 }
 
@@ -168,20 +169,6 @@ fn the_panel_list_has_own_names(jobs: &Jobs) {
         let value = list.first().and_then(|c| c.accessible_value()).unwrap_or_default();
         assert_eq!(value.as_str(), name, "список колонок в панели, карточка {n}");
     }
-}
-
-fn the_card_menu_has_own_names(jobs: &Jobs) {
-    let e = named_board("col-menu", jobs, vec![card(901, "InProgress")], settings());
-    let (x, y) = look::place(&e.app.window, "#901 Заявка 901", Role::ListItem).centre();
-    look::move_to(e.app.window.window(), x, y);
-    look::button(e.app.window.window(), x, y, PointerEventButton::Right, true);
-    look::button(e.app.window.window(), x, y, PointerEventButton::Right, false);
-    let menu = shown(&e.app.window);
-    assert!(menu.iter().any(|t| t.contains("Удалить")), "проверка сама: меню карточки открыто: {menu:?}");
-    for name in OWN {
-        assert!(menu.iter().any(|t| t.contains(name)), "в меню карточки нет «{name}»: {menu:?}");
-    }
-    assert!(!menu.iter().any(|t| t == "Во входящие" || t == "Ждёт ответа" || t == "Готово"), "обычных названий в меню нет: {menu:?}");
 }
 
 fn the_quick_search_rows_have_own_names(jobs: &Jobs) {
@@ -381,7 +368,6 @@ fn own_columns() {
         ("12: применяются сразу", names_apply_at_once_and_go_back),
         ("12: без Интрасервиса тоже", names_are_there_without_intraservice),
         ("12: список в панели", the_panel_list_has_own_names),
-        ("12: меню карточки", the_card_menu_has_own_names),
         ("12: строки Ctrl+K", the_quick_search_rows_have_own_names),
         ("12: добавление из Ctrl+K", adding_from_the_quick_search_names_the_inbox),
         ("12: добавление из окна поиска", adding_from_the_search_window_names_the_inbox),

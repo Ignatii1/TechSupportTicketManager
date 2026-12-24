@@ -67,6 +67,7 @@ enum Message {
         asked: Instant,
         /// Выбор, когда чтение началось: сменился — ответ пробу размеров не начинает.
         generation: u64,
+        client: Arc<intraservice::Client>,
     },
     Title {
         generation: u64,
@@ -96,7 +97,10 @@ enum Message {
     Base(ask::Done),
     /// Похожие решённые или комментарии раскрытой (`app/similar.rs`).
     Similar(similar::Answer),
-    Imported(Box<intraservice::MyOpen>),
+    Imported {
+        mine: Box<intraservice::MyOpen>,
+        client: Arc<intraservice::Client>,
+    },
     Refreshed(Box<Refreshed>),
     /// Тихое чтение открытой карточки; `mark` — её отметка свежести (не прочиталась — прежняя обратно); `client` — кто
     /// читал: сменили сервер, пока шёл запрос, — ответ не про эту доску.
@@ -1381,18 +1385,18 @@ impl App {
         // `Files` изменились → `LookupPanel` без паузы); иначе их спросит обычный путь выбора — после паузы панели
         let files_of = |st: &State| st.board.find(&w.get_selected_key()).and_then(|t| t.files.clone());
         let files_before = files_of(&state.borrow());
-        let alone = state.borrow().alone();
         match m {
-            // Интрасервис выключили, пока ответ был в пути: доску он не меняет и окон не открывает — только «занято» снимается
-            Message::Imported(_) if alone => {
+            // Интрасервис выключили, пока ответ был в пути (даже если уже включили снова): доску он не меняет и окон не открывает —
+            // только «занято» снимается
+            Message::Imported { client, .. } if client.is_closed() => {
                 state.borrow_mut().importing = false;
                 w.set_importing(false);
             }
-            Message::Refreshed(_) if alone => {
+            Message::Refreshed(r) if r.client.is_closed() => {
                 state.borrow_mut().refreshing = false;
                 w.set_refreshing(false);
             }
-            Message::Synced { key, mark, .. } if alone => {
+            Message::Synced { key, mark, client, .. } if client.is_closed() => {
                 {
                     let mut st = state.borrow_mut();
                     st.syncing.remove(&key);
@@ -1439,7 +1443,7 @@ impl App {
             Message::Pushed { outcome, started } => App::push_done(state, &outcome, &started),
             Message::Similar(answer) => App::similar_answered(w, state, inbox, answer),
             Message::ExportEnded => App::show_centre_in(&state.borrow()),
-            Message::Imported(mine) => {
+            Message::Imported { mine, .. } => {
                 let report = {
                     let mut st = state.borrow_mut();
                     st.importing = false;

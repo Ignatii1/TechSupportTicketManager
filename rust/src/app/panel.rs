@@ -239,7 +239,7 @@ impl App {
                 std::thread::spawn(move || {
                     let card = client.get_task(n).map(Box::new);
                     let life = (new_card || card.is_ok()).then(|| client.get_lifetime_page(n, 1));
-                    post(&inbox, &weak, Message::Synced { key, n, card, life, mark, asked, generation });
+                    post(&inbox, &weak, Message::Synced { key, n, card, life, mark, asked, generation, client });
                 });
                 "обновляю…".to_string()
             }
@@ -272,7 +272,7 @@ impl App {
                 let asked = Instant::now();
                 let card = client.get_task(n).map(Box::new);
                 let life = Some(client.get_lifetime_page(n, 1));
-                post(&inbox, &weak, Message::Synced { key, n, card, life, mark, asked, generation });
+                post(&inbox, &weak, Message::Synced { key, n, card, life, mark, asked, generation, client: client.clone() });
             }
         });
     }
@@ -313,6 +313,11 @@ impl App {
             let current = st.client.as_ref().is_ok_and(|c| Arc::ptr_eq(c, &client));
             let writable = st.store.is_some() && current;
             let changed = match (&card, mark) {
+                // сервер или режим сменили, пока шёл запрос: ответ не взят — значит, и не прочитана
+                (Some(Ok(_)), Some(mark)) if !current => {
+                    st.unmark_read(&key, mark);
+                    false
+                }
                 (Some(Ok(task)), _) => st.board.find_mut(&key).filter(|_| writable).is_some_and(|t| {
                     let before = t.clone();
                     sync::apply_card(t, task);

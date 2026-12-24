@@ -7,6 +7,7 @@ const REFRESH_PARALLEL: usize = 4;
 
 /// Ответ F5: карточки (ключ, номер, ответ), справочник статусов, переписка открытой карточки — если её показывали.
 pub(super) struct Refreshed {
+    pub client: Arc<intraservice::Client>,
     results: Vec<(String, i32, Result<Box<intraservice::Task>, String>)>,
     statuses: Result<Vec<intraservice::Status>, String>,
     life: Option<(String, Result<intraservice::LifetimePage, String>)>,
@@ -36,7 +37,7 @@ impl App {
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
             let mine = client.my_open(&closed);
-            post(&inbox, &weak, Message::Imported(Box::new(mine)));
+            post(&inbox, &weak, Message::Imported { mine: Box::new(mine), client });
         });
     }
 
@@ -95,7 +96,7 @@ impl App {
                 Some((key, life))
             });
             let statuses = statuses.join().unwrap_or_else(|_| Err("справочник статусов не прочитан".into()));
-            let answer = Refreshed { results, statuses, life };
+            let answer = Refreshed { client, results, statuses, life };
             post(&inbox, &weak, Message::Refreshed(Box::new(answer)));
         });
     }

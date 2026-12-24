@@ -76,12 +76,12 @@ fn try_fields(text: &str) -> Result<Vec<(String, Value)>, String> {
     serde_json::from_str::<Ordered>(text).map(|o| o.0).map_err(|e| format!("не JSON-объект ({e}): {text:?}"))
 }
 
-/// Свои поля 1.1.0 (`KnowledgeOpenTickets`, `KnowledgeGitPush`): C# их не знает, Rust пишет сразу после 25 полей C#. Сверка
+/// Свои поля 1.1.0 (`KnowledgeOpenTickets`, `KnowledgeGitPush`) и 1.7.0 (`UseIntraservice`): C# их не знает, Rust пишет сразу после 25 полей C#. Сверка
 /// с C# — по остальному: эта функция требует их ровно там и убирает.
 fn csharp_part(mut fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
-    let ours: Vec<&str> = fields.iter().skip(25).take(2).map(|(k, _)| k.as_str()).collect();
-    assert_eq!(ours, ["KnowledgeOpenTickets", "KnowledgeGitPush"], "свои поля — сразу после полей C#: {:?}", names(&fields));
-    fields.drain(25..27);
+    let ours: Vec<&str> = fields.iter().skip(25).take(3).map(|(k, _)| k.as_str()).collect();
+    assert_eq!(ours, ["KnowledgeOpenTickets", "KnowledgeGitPush", "UseIntraservice"], "свои поля — сразу после полей C#: {:?}", names(&fields));
+    fields.drain(25..28);
     fields
 }
 
@@ -169,7 +169,8 @@ fn the_written_file_looks_like_csharp_pretty_json() {
         "  \"LastSearch\": null,",
         "  \"StatusOnMove\": null,",
         "  \"KnowledgeOpenTickets\": true,",
-        "  \"KnowledgeGitPush\": true",
+        "  \"KnowledgeGitPush\": true,",
+        "  \"UseIntraservice\": true",
         "    \"Закрыта\",",
     ] {
         assert!(text.lines().any(|l| l == line), "нет строки «{line}»:\n{text}");

@@ -90,7 +90,10 @@ def parallel(commands, cwd):
     with ThreadPoolExecutor(JOBS) as pool:
         results = list(pool.map(lambda nc: (nc[0], *run_command(nc[1], cwd)), commands))
     results.sort(key=lambda r: not r[1])  # failed ones last: the step prints the tail of the output
-    return all(ok for _, ok, _ in results), "\n".join(f"=== {name}{'' if ok else ' - FAILED'}\n{out}" for name, ok, out in results)
+    # the names come last: the tail holds one or two logs, and a failure above it looked like none
+    failed = [name for name, ok, _ in results if not ok]
+    text = "\n".join(f"=== {name}{'' if ok else ' - FAILED'}\n{out}" for name, ok, out in results)
+    return not failed, text + (f"\nFAILED ({len(failed)}): {', '.join(failed)}" if failed else "")
 
 
 def rust_tests(targets, cwd):

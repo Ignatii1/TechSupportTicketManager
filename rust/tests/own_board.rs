@@ -229,7 +229,7 @@ fn f5_asks_no_more_after_the_switch(jobs: &Jobs) {
 fn auto_sync_asks_no_more_after_the_switch(jobs: &Jobs) {
     let many = (901..925).map(|n| card(n, "InProgress")).collect();
     let e = boot("own-more-sync", jobs, Setup { cards: many, ..Setup::default() });
-    asks_no_more_after_off(&e, "/api/task/", 1, || assert!(e.app.auto_sync_now()), || !e.app.auto_sync_running());
+    asks_no_more_after_off(&e, "/api/task/", 4, || assert!(e.app.auto_sync_now()), || !e.app.auto_sync_running());
     quiet_after_off(&e);
 }
 
@@ -244,6 +244,70 @@ fn a_reading_cut_by_the_switch_leaves_no_trace(jobs: &Jobs) {
     turn(&e, true);
     assert_eq!(w.get_sync_message().as_str(), "", "и после включения его нет");
     e.wait("карточка прочитана заново", || e.count("/api/task/901") > asked);
+}
+
+/// То же с тихим чтением выбранной карточки.
+fn a_quiet_reading_cut_by_the_switch_is_repeated(jobs: &Jobs) {
+    let e = boot("own-cut-quiet", jobs, Setup { cards: cards(), ..Setup::default() });
+    turned_off_midway(&e, "/api/task/901", || show(&e, 901), || true);
+    let asked = e.count("/api/task/901");
+    turn(&e, true);
+    e.wait("карточка прочитана заново", || e.count("/api/task/901") > asked);
+}
+
+/// Выключили и тут же включили, а прежний ответ ещё в пути: его ошибки («Интрасервис выключен») — не про нынешний режим.
+#[track_caller]
+fn off_and_on(e: &Env, prefix: &str, first: usize, start: impl FnOnce(), ended: impl Fn() -> bool) {
+    e.world.holds.lock().unwrap().push(prefix.into());
+    start();
+    e.wait("запросы дошли до сервера", || e.count(prefix) >= first);
+    turn(e, false);
+    turn(e, true);
+    e.world.holds.lock().unwrap().clear();
+    e.wait("работа кончилась", &ended);
+    settle(&e.jobs, Duration::from_millis(500), || false);
+    assert!(!e.app.window.get_dialog_open(), "окна с ошибками нет: {}", e.app.window.get_dialog_text());
+    assert!(!e.app.window.get_sync_state().contains("не удалось"), "в заголовке: {}", e.app.window.get_sync_state());
+}
+
+fn f5_across_off_and_on_says_nothing(jobs: &Jobs) {
+    let many = (901..925).map(|n| card(n, "InProgress")).collect();
+    let e = boot("own-flip-f5", jobs, Setup { cards: many, ..Setup::default() });
+    off_and_on(&e, "/api/task/", 4, || e.app.window.invoke_refresh_all(), || !e.app.window.get_refreshing());
+}
+
+fn the_import_across_off_and_on_says_nothing(jobs: &Jobs) {
+    let e = boot("own-flip-import", jobs, Setup { cards: cards(), ..Setup::default() });
+    off_and_on(&e, "/api/user?", 1, || e.app.window.invoke_import_mine(), || !e.app.window.get_importing());
+}
+
+fn auto_sync_across_off_and_on_says_nothing(jobs: &Jobs) {
+    let many = (901..925).map(|n| card(n, "InProgress")).collect();
+    let e = boot("own-flip-sync", jobs, Setup { cards: many, ..Setup::default() });
+    off_and_on(&e, "/api/task/", 4, || assert!(e.app.auto_sync_now()), || !e.app.auto_sync_running());
+    kit::pass_over(&e);
+}
+
+/// Режим сменили, не перезапуская: быстрое добавление понимает набранное уже по-новому, и обратно.
+fn the_capture_window_follows_the_switch(jobs: &Jobs) {
+    let e = boot("own-flip-capture", jobs, Setup { cards: cards(), ..Setup::default() });
+    let c = &e.app.capture;
+    let typed = |text: &str| {
+        set_clipboard("");
+        e.app.show_capture();
+        c.window().set_size(slint::PhysicalSize::new(520, 320));
+        c.set_text(text.into());
+        c.invoke_edited(text.into());
+        (c.get_number_text().to_string(), c.get_hint().to_string())
+    };
+    assert_eq!(typed("702180").0, "#702180", "проверка сама: обычный режим");
+    turn(&e, false);
+    let (number, hint) = typed("702180");
+    assert!(number.is_empty() && hint.contains("задача"), "выключили — число это текст: «{number}», «{hint}»");
+    input_asking(c, "Введите название задачи");
+    turn(&e, true);
+    let (number, hint) = typed("702180");
+    assert!(number == "#702180" && hint.contains("заявка"), "включили — снова номер: «{number}», «{hint}»");
 }
 
 /// Щёлкнули по старому уведомлению о закрытых, когда Интрасервис уже выключен: вопроса о нём нет.
@@ -320,6 +384,23 @@ fn an_empty_board_speaks_of_tasks(jobs: &Jobs) {
 /// Что написано на месте номера у карточки без номера (она одна во «Входящих»).
 fn numberless_on_board(e: &Env) -> String {
     top(e, 0).number.to_string()
+}
+
+fn the_words_are_about_tasks(jobs: &Jobs) {
+    let mut c = card(901, "InProgress");
+    c["Url"] = "https://hd.example/Task/View/901".into();
+    let e = own("own-said", jobs, vec![c, numberless(7, "Своя")], json!({}));
+    let w = &e.app.window;
+    show(&e, 901);
+    assert_eq!(find(w, "Открыть ссылку", Role::Button).len(), 2, "↗ на карточке и в панели");
+    assert!(find(w, "Задача", Role::Complementary).len() == 1, "и панель — задача");
+    show(&e, 7);
+    w.invoke_delete_card();
+    assert_eq!(w.get_dialog_heading().as_str(), "Удалить задачу с доски?");
+    w.invoke_dialog_close();
+    // подпись кнопки скрыта от чтеца — её держит разметка
+    let markup = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
+    assert!(markup.contains(r#"text: Mode.alone ? "Задача" : "Заявка";"#), "на кнопке — «+ Задача»");
 }
 
 fn a_card_without_a_number_does_not_say_so(jobs: &Jobs) {
@@ -552,6 +633,10 @@ fn similar_work_as_before(jobs: &Jobs) {
     similar_kit::rules_give(&e.base, "alpha bravo", &["Закрыта"], &[11]);
     show(&e, 901);
     e.wait("похожие в панели", || similar_kit::rows(&e.app.window) == ["#11 alpha bravo kilo"]);
+    look::click(e.app.window.window(), &e.app.window, "#11 alpha bravo kilo", Role::Button);
+    slint::platform::update_timers_and_animations();
+    some_of(&e.app.window, "Чем закрыли", "строка раскрыта");
+    none_of(&e.app.window, "В окне поиска", "окна поиска без Интрасервиса нет");
 }
 
 fn the_base_window_says_why_it_is_not_refreshed(jobs: &Jobs) {
@@ -559,6 +644,9 @@ fn the_base_window_says_why_it_is_not_refreshed(jobs: &Jobs) {
     kit::opened(&e);
     assert!(!kit::enabled(&e, "Обновить базу (F5)", Role::Button), "«Обновить базу» серая");
     some_of(&e.app.centre, OFF, "причина строкой в окне «База знаний»");
+    assert!(e.app.centre.get_idle().contains(OFF), "обычной строкой: «{}»", e.app.centre.get_idle());
+    assert_eq!(e.app.centre.get_trouble().as_str(), "", "а не бедой");
+    none_of(&e.app.centre, "Поиск заявок и выгрузка", "ссылки на окно поиска нет");
 }
 
 fn the_push_button_still_works(jobs: &Jobs) {
@@ -673,6 +761,12 @@ fn own_board() {
         ("4: F5 больше не спрашивает", f5_asks_no_more_after_the_switch),
         ("4: автообновление больше не спрашивает", auto_sync_asks_no_more_after_the_switch),
         ("4: чтение карточки оборвано", a_reading_cut_by_the_switch_leaves_no_trace),
+        ("4: тихое чтение оборвано", a_quiet_reading_cut_by_the_switch_is_repeated),
+        ("4: F5, выключили и включили", f5_across_off_and_on_says_nothing),
+        ("4: импорт, выключили и включили", the_import_across_off_and_on_says_nothing),
+        ("4: автообновление, выключили и включили", auto_sync_across_off_and_on_says_nothing),
+        ("7: быстрое добавление после переключения", the_capture_window_follows_the_switch),
+        ("6: слова", the_words_are_about_tasks),
         ("4: старое уведомление", an_old_notification_asks_nothing),
         ("4: клавиши после выключения", the_board_hears_the_keys_after_the_switch),
         ("4: прежнее «обновлено» уходит", a_finished_state_leaves_the_title_and_the_tray),
