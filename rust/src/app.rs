@@ -472,6 +472,7 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> CardD
         files: t.files.as_ref().map_or(0, Vec::len) as i32,
         notes: t.notes.len() as i32,
         has_link: !t.url.trim().is_empty(),
+        silent: SharedString::new(), // карточка S2 (docs/PLAN.md)
     }
 }
 

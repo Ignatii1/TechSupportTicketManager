@@ -383,11 +383,13 @@ pub struct Filter {
     pub hide_old_done: bool,
     /// Интрасервис выключен: «без номера» на карточках не написано — и не ищется.
     pub alone: bool,
+    /// Только молчащие — их номера в Интрасервисе; None — не отбирать (карточка S3, docs/PLAN.md).
+    pub silent: Option<std::collections::HashSet<i32>>,
 }
 
 impl Default for Filter {
     fn default() -> Filter {
-        Filter { text: String::new(), priority: None, hide_old_done: true, alone: false }
+        Filter { text: String::new(), priority: None, hide_old_done: true, alone: false, silent: None }
     }
 }
 

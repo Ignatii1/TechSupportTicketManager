@@ -46,6 +46,7 @@ Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every fi
   nothing anywhere while read-only. Its one outward write is the knowledge-base folder's `git push` (`KnowledgeGitPush`, or the button
   «Отправить в GitHub сейчас» of the window «База знаний»):
   only that folder's files, never `--force`, the password stays with git.
+- One more request leaves the PC (1.11.0): `GET api.github.com/…/releases/latest`, once a day, nothing about the user in it, `CheckUpdates`; never in the personal mode.
 - Credentials: the password stays DPAPI-encrypted; anything that can carry server text, a header or a URL goes through
   `Redact` / `redact` before it reaches a message, a log or a file. Contacts are never exported.
 - Committed samples are anonymized: no real logins, passwords, names or server addresses.

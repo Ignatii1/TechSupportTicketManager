@@ -38,6 +38,7 @@ pub mod startup;
 pub mod store;
 pub mod sync;
 pub mod tray;
+pub mod update;
 pub mod winres;
 pub mod words;
 

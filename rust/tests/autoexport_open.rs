@@ -20,7 +20,7 @@ use ticketboard::export::closed::BUDGET;
 use ticketboard::export::run::{Options, Turn};
 use ticketboard::git::{Git, GitOutcome, GitState};
 use ticketboard::intraservice::{Client, Date, Found};
-use ticketboard::knowledge::{InBase, OPEN_FILE, OpenCard, open_index};
+use ticketboard::knowledge::{InBase, OPEN_FILE, OpenCard, Silent, open_index};
 use ticketboard::settings::Settings;
 
 // ---------- время ----------
@@ -335,9 +335,9 @@ impl Env {
     }
 
     fn expected_open_md(&self, cards: &[OpenCard]) -> String {
-        open_index(cards, &ticketboard::board::Columns::default(), &|id| {
-            self.rel(id).map(|file| InBase::read(&self.kb, id, file, "Я Сам", &self.settings.closed_names()))
-        })
+        let read = |id| self.rel(id).map(|file| InBase::read(&self.kb, id, file, "Я Сам", &self.settings.closed_names()));
+        let silent = Silent { after: self.settings.silent_days, today: now().date_naive() };
+        open_index(cards, &ticketboard::board::Columns::default(), &read, silent)
     }
 }
 

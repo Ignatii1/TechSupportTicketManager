@@ -34,6 +34,8 @@ export struct CardData {
     notes: int,
     // у карточки есть ссылка — ↗ справа
     has-link: bool,
+    // «молчат 12 д» — после нас никто не ответил; пусто — не молчат
+    silent: string,
 }
 
 export struct NoteData {

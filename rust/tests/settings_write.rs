@@ -76,17 +76,17 @@ fn try_fields(text: &str) -> Result<Vec<(String, Value)>, String> {
     serde_json::from_str::<Ordered>(text).map(|o| o.0).map_err(|e| format!("не JSON-объект ({e}): {text:?}"))
 }
 
-/// Свои поля 1.1.0 (`KnowledgeOpenTickets`, `KnowledgeGitPush`) и 1.7.0 (`UseIntraservice`): C# их не знает, Rust пишет сразу после 25 полей C#. Сверка
-/// с C# — по остальному: эта функция требует их ровно там и убирает.
+/// Свои поля 1.1.0 (`KnowledgeOpenTickets`, `KnowledgeGitPush`), 1.7.0 (`UseIntraservice`) и 1.11.0 (`SilentDays`, `CheckUpdates`): C# их не знает,
+/// Rust пишет сразу после 25 полей C#. Сверка с C# — по остальному: эта функция требует их ровно там и убирает.
 fn csharp_part(mut fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
-    let ours: Vec<&str> = fields.iter().skip(25).take(3).map(|(k, _)| k.as_str()).collect();
+    let ours: Vec<&str> = fields.iter().skip(25).take(5).map(|(k, _)| k.as_str()).collect();
     assert_eq!(
         ours,
-        ["KnowledgeOpenTickets", "KnowledgeGitPush", "UseIntraservice"],
+        ["KnowledgeOpenTickets", "KnowledgeGitPush", "UseIntraservice", "SilentDays", "CheckUpdates"],
         "свои поля — сразу после полей C#: {:?}",
         names(&fields)
     );
-    fields.drain(25..28);
+    fields.drain(25..30);
     fields
 }
 
@@ -175,7 +175,9 @@ fn the_written_file_looks_like_csharp_pretty_json() {
         "  \"StatusOnMove\": null,",
         "  \"KnowledgeOpenTickets\": true,",
         "  \"KnowledgeGitPush\": true,",
-        "  \"UseIntraservice\": true",
+        "  \"UseIntraservice\": true,",
+        "  \"SilentDays\": 5,",
+        "  \"CheckUpdates\": true",
         "    \"Закрыта\",",
     ] {
         assert!(text.lines().any(|l| l == line), "нет строки «{line}»:\n{text}");
@@ -183,6 +185,31 @@ fn the_written_file_looks_like_csharp_pretty_json() {
     assert!(text.ends_with("\n}"), "{text:?}");
     let with = Settings { auto_export_seen: Some(vec![5, 2]), ..Settings::default() };
     assert!(settings_json(&with).contains("  \"AutoExportSeen\": [\n    5,\n    2\n  ],"), "{}", settings_json(&with));
+}
+
+/// Свои поля 1.11.0: нет поля, null или не того вида — по умолчанию; записанное читается тем же; пустая «пропущенная версия» не пишется.
+#[test]
+fn silence_and_updates_are_read_leniently_and_written_after_the_others() {
+    let read = |text: &str| {
+        let s = parse_settings(text).unwrap();
+        (s.silent_days, s.check_updates, s.skipped_version)
+    };
+    let usual = || (5, true, String::new());
+    assert_eq!(read("{}"), usual());
+    assert_eq!(read(r#"{"SilentDays": null, "CheckUpdates": null, "SkippedVersion": null}"#), usual());
+    assert_eq!(read(r#"{"SilentDays": "семь", "CheckUpdates": 1, "SkippedVersion": 7}"#), usual());
+    assert_eq!(read(r#"{"SilentDays": 0}"#), usual(), "ноль и меньше — не порог: молчали бы все");
+    assert_eq!(read(r#"{"SilentDays": 1.5}"#), usual());
+    assert_eq!(read(r#"{"SilentDays": 14, "CheckUpdates": false, "SkippedVersion": "1.12.0"}"#), (14, false, "1.12.0".into()));
+    let own = Settings { silent_days: 14, check_updates: false, skipped_version: "1.12.0".into(), ..Settings::default() };
+    let json = settings_json(&own);
+    let at = |k: &str| json.find(&format!("\"{k}\":")).unwrap_or_else(|| panic!("нет поля {k}: {json}"));
+    assert!(
+        at("UseIntraservice") < at("SilentDays") && at("SilentDays") < at("CheckUpdates") && at("CheckUpdates") < at("SkippedVersion"),
+        "{json}"
+    );
+    assert_eq!(parse_settings(&json).unwrap(), own);
+    assert!(!settings_json(&Settings::default()).contains("SkippedVersion"));
 }
 
 #[test]

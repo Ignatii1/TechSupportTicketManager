@@ -11,7 +11,7 @@ use crate::export::run::{Options, export_rows};
 use crate::git::{Git, GitOutcome, GitState};
 use crate::intraservice::{Client, Date, Found, User};
 use crate::journal;
-use crate::knowledge::{self, InBase, OPEN_FILE};
+use crate::knowledge::{self, InBase, OPEN_FILE, Silent};
 use crate::settings::Settings;
 pub use crate::settings::account_key; // одна функция на всех (`settings/mod.rs`); путь `autoexport::` остаётся для вызывающих
 use chrono::DateTime;
@@ -454,7 +454,7 @@ impl AutoExport {
         let dir = self.settings.knowledge_path(&self.data_dir);
         let mut parts = Vec::new();
         if self.settings.knowledge_open_tickets {
-            parts.push(self.open_part(client, work, &dir, stop, options)?);
+            parts.push(self.open_part(client, work, &dir, now, stop, options)?);
         }
         if stop.load(Ordering::SeqCst) {
             return None;
@@ -469,7 +469,15 @@ impl AutoExport {
     }
 
     /// Открытая часть: текст для трея или None, если остановили.
-    fn open_part(&mut self, client: &Client, work: &OpenWork, dir: &Path, stop: &AtomicBool, options: &Options) -> Option<String> {
+    fn open_part(
+        &mut self,
+        client: &Client,
+        work: &OpenWork,
+        dir: &Path,
+        now: Date,
+        stop: &AtomicBool,
+        options: &Options,
+    ) -> Option<String> {
         let settings = self.settings.clone();
         if let Err(e) = std::fs::create_dir_all(dir) {
             return self.open_failed(format!("{}: {e}", dir.display()), stop);
@@ -542,6 +550,7 @@ impl AutoExport {
             }
         }
         // OPEN.md — после выгрузки: ссылка только там, где файл заявки лежит
+        let silent = Silent { after: settings.silent_days, today: now.date_naive() };
         let of = |id: i32| {
             let row = rows.iter().find(|r| r.id == id)?;
             let (path, place) = file_in_base(dir, row);
@@ -552,7 +561,7 @@ impl AutoExport {
                 Place::Missing | Place::Unknown => None,
             }
         };
-        let text = knowledge::open_index(&work.cards, &self.settings.columns(), &of);
+        let text = knowledge::open_index(&work.cards, &self.settings.columns(), &of, silent);
         let file = dir.join(OPEN_FILE);
         if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str())
             && let Err(e) = crate::disk::write_atomic(&file, &text)

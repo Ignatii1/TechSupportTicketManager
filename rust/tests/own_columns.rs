@@ -29,7 +29,7 @@ use ticketboard::autosync::News;
 use ticketboard::autosync::news::note;
 use ticketboard::board::{Board, Columns, Priority, Status, Ticket};
 use ticketboard::intraservice::Event;
-use ticketboard::knowledge::{OpenCard, open_index};
+use ticketboard::knowledge::{OpenCard, Silent, open_index};
 use ticketboard::refresh::move_title;
 use ticketboard::rules::ClosedNames;
 use ticketboard::tray::{Badge, tip};
@@ -98,7 +98,7 @@ fn the_tray_tip_names_the_overloaded_column() {
 fn the_open_list_of_the_base_has_the_own_headings() {
     let card = |status| OpenCard { id: 5, title: "Принтер".into(), status, priority: Priority::Mid, unread: 0 };
     let cards = [card(Status::InProgress)];
-    let text = open_index(&cards, &own_names(), &|_| None);
+    let text = open_index(&cards, &own_names(), &|_| None, Silent { after: 5, today: ticketboard::board::now().date_naive() });
     for head in ["## Стол — 0", "## Дела — 1", "## Жду — 0"] {
         assert!(text.contains(head), "в OPEN.md нет «{head}»:\n{text}");
     }

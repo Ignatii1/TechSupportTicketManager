@@ -6,7 +6,7 @@ use crate::board::{Board, Columns, Priority, Status};
 use crate::export::{cut_at_word, escape, mask, one_line, read};
 use crate::pages;
 use crate::rules::{ClosedNames, same_name};
-use chrono::{DateTime, Local, NaiveDateTime};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
 use std::path::Path;
 
 /// Имя списка открытых в корне базы — латиницей, как `SCHEMA.md` и `CLAUDE.md`: git и ссылки без кодирования.
@@ -120,6 +120,12 @@ impl InBase {
         }
     }
 
+    /// Сколько дней молчат после нас; None — последнее слово не за нами, или заявка не наша.
+    // заготовка карточки S1 (docs/PLAN.md)
+    pub fn silent_days(&self, _today: NaiveDate) -> Option<i64> {
+        None
+    }
+
     /// Последним писал кто-то третий: чей ход, видно только по словам.
     fn unclear(&self) -> bool {
         self.live && !self.outdated && matches!(&self.word, Word::Said(last) if last.role == Role::Other)
@@ -205,11 +211,18 @@ fn inline(text: &str) -> String {
     escape(&one_line(text).replace('\\', "\\\\")).replace('[', "\\[").replace(']', "\\]").replace('<', "\\<")
 }
 
+/// Кого в `OPEN.md` считать молчащим: от скольких дней и какой сегодня день.
+#[derive(Clone, Copy, Debug)]
+pub struct Silent {
+    pub after: i64,
+    pub today: NaiveDate,
+}
+
 /// Текст `OPEN.md`: чей ход — с самых давних; по разделу на колонку (все три, и пустые), строка на заявку — номер и тема ссылкой на файл
 /// заявки (`of` — что о ней есть в базе; None — файла ещё нет, тогда без ссылки), приоритет, статус, непрочитанные, разбор — и под ней, за
 /// кем последнее слово. «Сколько дней назад» в тексте нет: он меняется, только когда меняется доска или заявка, — иначе каждый заход был бы
 /// новым коммитом.
-pub fn open_index(cards: &[OpenCard], columns: &Columns, of: &dyn Fn(i32) -> Option<InBase>) -> String {
+pub fn open_index(cards: &[OpenCard], columns: &Columns, of: &dyn Fn(i32) -> Option<InBase>, _silent: Silent) -> String {
     // своё название колонки — текст человека, как и тема
     let heading = |status| escape(columns.title(status));
     let known: Vec<(&OpenCard, Option<InBase>)> = cards.iter().map(|c| (c, of(c.id))).collect();

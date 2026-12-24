@@ -5,7 +5,7 @@ use chrono::{DateTime, Duration, FixedOffset, NaiveDateTime};
 use ticketboard::board::{Board, Columns, Priority, Status, Ticket, now};
 use ticketboard::export::{Context, format};
 use ticketboard::intraservice::{Event, Found};
-use ticketboard::knowledge::{Answer, InBase, Last, OPEN_FILE, OpenCard, Role, Word, in_text, last_word, open_cards, open_index};
+use ticketboard::knowledge::{Answer, InBase, Last, OPEN_FILE, OpenCard, Role, Silent, Word, in_text, last_word, open_cards, open_index};
 use ticketboard::rules::ClosedNames;
 use ticketboard::settings::{Settings, parse_settings, settings_json};
 
@@ -83,8 +83,13 @@ fn the_open_index_is_the_golden_file() {
     };
     let golden = include_str!("golden/open.md");
     assert_eq!(OPEN_FILE, "OPEN.md");
-    let text = open_index(&cards, &Columns::default(), &of);
+    let text = open_index(&cards, &Columns::default(), &of, today());
     assert!(text == golden, "OPEN.md не как образец tests/golden/open.md:\n--- вышло ---\n{text}\n--- образец ---\n{golden}");
+}
+
+/// Молчащие — от пяти дней; сегодня — тот же день, что и последние слова образцов: не молчит никто.
+fn today() -> Silent {
+    Silent { after: 5, today: at("12.12.2026 00:00").unwrap().date() }
 }
 
 /// Кто последним писал: файл — такой, как пишет выгрузка.
@@ -242,7 +247,7 @@ fn line_under(status: &str, word: Word, answer: Option<Answer>) -> Vec<String> {
     let cards = [card(5, "Тема", Status::Inbox, Priority::Mid, 1)];
     let of =
         |_: i32| Some(InBase { file: "t/5.md".into(), status: status.into(), word: word.clone(), answer, live: true, ..InBase::default() });
-    let text = open_index(&cards, &Columns::default(), &of);
+    let text = open_index(&cards, &Columns::default(), &of, today());
     text.lines().skip_while(|l| !l.starts_with("- ")).take_while(|l| !l.is_empty()).map(String::from).collect()
 }
 
@@ -277,8 +282,12 @@ fn in_a_closed_or_handed_over_ticket_the_turn_is_not_ours() {
         2 => said(Role::Other, "В", "01.12.2026 10:00", "x"),
         _ => Word::Nobody(Role::Requester, at("03.12.2026 10:00")),
     };
-    let text =
-        open_index(&cards, &Columns::default(), &|id| Some(InBase { file: "t".into(), word: words(id), live: false, ..InBase::default() }));
+    let text = open_index(
+        &cards,
+        &Columns::default(),
+        &|id| Some(InBase { file: "t".into(), word: words(id), live: false, ..InBase::default() }),
+        today(),
+    );
     assert!(!text.contains("Ход за нами —") && !text.contains("Последним написал"), "{text}");
     for line in [
         "  - последнее слово — заявитель А, 05.12.2026 10:00: «Спасибо»",
@@ -299,7 +308,7 @@ fn a_file_older_than_the_ticket_says_so_instead_of_whose_turn_it_is() {
         word: said(Role::Requester, "А", "05.12.2026 10:00", "x"),
         ..InBase::default()
     };
-    let text = open_index(&[card(5, "т", Status::Inbox, Priority::Mid, 0)], &Columns::default(), &|_| Some(base.clone()));
+    let text = open_index(&[card(5, "т", Status::Inbox, Priority::Mid, 0)], &Columns::default(), &|_| Some(base.clone()), today());
     assert!(
         text.contains("\n- [#5 т](<t/5.md>) · Средний · выгружена до последних изменений\n\n"),
         "ни статуса, ни хода из старого файла:\n{text}"
@@ -325,16 +334,16 @@ fn those_who_wait_for_us_are_named_above_the_columns_the_longest_waiting_first()
         _ => Word::Nobody(Role::Executor, at("01.11.2026 10:00")),
     };
     let of = |id: i32| Some(InBase { file: format!("t/{id}.md"), word: words(id), live: true, ..InBase::default() });
-    let text = open_index(&cards, &Columns::default(), &of);
+    let text = open_index(&cards, &Columns::default(), &of, today());
     let line = "\nХод за нами — 4, с самых давних: #6, #3, #1, #5\n\nПоследним написал участник — 1: #4. Кому он писал, видно по его словам\n\n## Входящие";
     assert!(text.contains(line), "«без даты» — в конце:\n{text}");
-    let quiet = open_index(&cards, &Columns::default(), &|_| None);
+    let quiet = open_index(&cards, &Columns::default(), &|_| None, today());
     assert!(!quiet.contains("Ход за нами —") && !quiet.contains("Последним написал"), "ждать некому — строк нет:\n{quiet}");
 }
 
 #[test]
 fn the_open_index_of_an_empty_board_names_every_column() {
-    let text = open_index(&[], &Columns::default(), &|_| None);
+    let text = open_index(&[], &Columns::default(), &|_| None, today());
     for header in ["## Входящие — 0", "## В работе — 0", "## Ждёт ответа — 0"] {
         assert!(text.contains(header), "нет «{header}»:\n{text}");
     }
@@ -373,7 +382,8 @@ fn the_new_switches_are_read_and_written_after_the_csharp_fields() {
 /// Строка `OPEN.md` одной карточки с этим названием: путь файла — всегда `tickets/2026-11/5.md`.
 fn line_of(title: &str) -> String {
     let cards = vec![card(5, title, Status::Inbox, Priority::Mid, 0)];
-    let text = open_index(&cards, &Columns::default(), &|_| Some(InBase { file: "tickets/2026-11/5.md".into(), ..InBase::default() }));
+    let text =
+        open_index(&cards, &Columns::default(), &|_| Some(InBase { file: "tickets/2026-11/5.md".into(), ..InBase::default() }), today());
     text.lines().find(|l| l.starts_with("- ")).unwrap_or_default().to_string()
 }
 
