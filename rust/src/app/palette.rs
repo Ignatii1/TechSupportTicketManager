@@ -87,6 +87,8 @@ pub(super) struct Palette {
     said: String,
     /// Идёт «В базу знаний» или «Спросить базу знаний».
     working: bool,
+    /// Пауза перед поиском по базе знаний; None — `INDEX_PAUSE`.
+    index_pause: Option<Duration>,
 }
 
 /// Ответ потока.
@@ -932,6 +934,11 @@ impl Desk {
 }
 
 impl App {
+    /// Пауза после буквы перед поиском по базе знаний (проверки ставят ноль); боевая — `INDEX_PAUSE`.
+    pub fn use_index_pause(&self, pause: Duration) {
+        self.state.borrow_mut().palette.index_pause = Some(pause);
+    }
+
     /// Справочники или база знаний сменились: открытый быстрый поиск — заново (`Desk::refresh`).
     pub(super) fn tell_quick_search(state: &Rc<RefCell<State>>) {
         let board = state.borrow().main.upgrade();

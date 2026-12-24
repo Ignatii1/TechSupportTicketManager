@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Паузы перед повторами записи, когда файл на миг держит антивирус или индексатор Windows (`WriteRetryDelays`).
-const WRITE_RETRY: [Duration; 3] = [Duration::from_millis(100), Duration::from_millis(300), Duration::from_secs(1)];
+pub const WRITE_RETRY: [Duration; 3] = [Duration::from_millis(100), Duration::from_millis(300), Duration::from_secs(1)];
 /// Старше — точно не пишется сейчас: убираем (`StaleTemp`).
 const STALE_TEMP: Duration = Duration::from_secs(10 * 60);
 

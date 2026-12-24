@@ -107,6 +107,17 @@ fn normal(raw: &str) -> Option<String> {
     Some(stem(&word)) // в латинском слове русских окончаний нет
 }
 
+/// Наборы из букв, цифр и знаков между ними, где есть цифра, — целиком: «10.0.0.15», «srv-01», «8.3.25». `words` делит их на куски и
+/// короткие числа бросает, а ищут их так, как написано. Регистр, «ё» и латинские двойники — как у слов.
+pub fn codes(text: &str) -> Vec<String> {
+    let inner = ['.', '-', '_', '/', '\\'];
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || cyrillic(c) && c.is_alphabetic() || inner.contains(&c)))
+        .map(|token| token.trim_matches(inner))
+        .filter(|token| token.contains(inner) && token.contains(|c: char| c.is_ascii_digit()) && token.len() <= 64)
+        .map(|token| token.to_lowercase().replace('ё', "е").chars().map(twin).collect())
+        .collect()
+}
+
 /// Слова текста по порядку, с повторами: строчными, «ё» — «е», русские — основами. Слово — буквы и цифры подряд; латинские двойники в слове с
 /// русской буквой или цифрой — русскими («1C» = «1С»). Не в счёт: пустые слова («не», «прошу», «здравствуйте»), одна буква, число короче трёх цифр.
 pub fn words(text: &str) -> Vec<String> {

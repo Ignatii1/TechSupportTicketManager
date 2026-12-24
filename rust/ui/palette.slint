@@ -2,7 +2,7 @@
 // Правила — `src/app/palette.rs`; здесь только вид и клавиши.
 
 import { ScrollView } from "std-widgets.slint";
-import { Divider, Kbd, LineInput, Mode, Theme } from "common.slint";
+import { CommentData, Divider, Kbd, LineInput, Mode, Theme } from "common.slint";
 
 // строка списка
 export struct PaletteRow {
@@ -30,6 +30,8 @@ export struct PaletteData {
     // последний комментарий (у карточки без номера — последняя заметка): кто и когда, что
     note-head: string,
     note: string,
+    // вся переписка — у заявки из базы знаний: файл лежит здесь, читать его ничего не стоит
+    talk: [CommentData],
     // читается; не прочиталась — почему
     busy: bool,
     failed: string,

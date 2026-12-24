@@ -107,7 +107,7 @@ pub fn place_of(tickets_dir: &Path, f: &Found) -> (String, String) {
 }
 
 /// Папка месяца, а не пользовательская папка со своими заметками (`IsShard`): «гггг-мм» или «без даты».
-fn is_shard(name: &str) -> bool {
+pub(super) fn is_shard(name: &str) -> bool {
     let b = name.as_bytes();
     name == NO_DATE_FOLDER
         || (b.len() == 7 && b[..4].iter().all(u8::is_ascii_digit) && b[4] == b'-' && b[5..].iter().all(u8::is_ascii_digit))
@@ -127,7 +127,7 @@ fn leading_id(s: &str) -> Option<i32> {
 
 /// Имя подходит под «номер — название.md» или «номер.md» (`IdInName.IsMatch`) — номер не разбирается: оглавления считают и
 /// перечисляют файлы по шаблону, как C#.
-fn is_ticket_name(name: &str) -> bool {
+pub(super) fn is_ticket_name(name: &str) -> bool {
     name.strip_suffix(".md").and_then(id_digits).is_some()
 }
 
@@ -326,6 +326,11 @@ pub fn read_props(path: &Path) -> Option<Vec<(String, String)>> {
     }
     (&mut file).take(PROPS_MAX - PROPS_HEAD).read_to_end(&mut raw).ok()?;
     props_in(&String::from_utf8_lossy(&raw), true).flatten()
+}
+
+/// То же — из уже прочитанного текста файла.
+pub(super) fn props_of(text: &str) -> Option<Props> {
+    props_in(text, true).flatten()
 }
 
 const PROPS_HEAD: u64 = 8 * 1024;
