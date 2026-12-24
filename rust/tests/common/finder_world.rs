@@ -436,10 +436,12 @@ pub fn run(scenarios: &[Scenario]) {
     WINDOWS.with(|w| *w.borrow_mut() = Some(windows));
     let mut failed = Vec::new();
     for &(name, scenario) in scenarios {
+        let start = Instant::now();
         if catch_unwind(AssertUnwindSafe(|| scenario(&jobs))).is_err() {
             eprintln!("УПАЛ: {name}");
             failed.push(name);
         }
+        eprintln!("{} мс: {name}", start.elapsed().as_millis()); // видно с --nocapture: какой сценарий тянет весь файл
     }
     assert!(failed.is_empty(), "упали сценарии: {failed:?}");
 }

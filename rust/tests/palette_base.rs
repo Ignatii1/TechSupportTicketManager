@@ -54,6 +54,18 @@ fn cartridges(base: &Path, ids: impl IntoIterator<Item = i32>) {
     }
 }
 
+/// Много длинных заявок «Картридж N»: чтение базы идёт дольше, чем набирается строка. Файл пишется один раз, дальше меняется номер —
+/// тысяча выгрузок сама заняла бы секунды.
+fn many(base: &Path, ids: std::ops::RangeInclusive<i32>) {
+    let long = "Замена картриджа в принтере на складе, перезагрузка не помогла. ".repeat(60);
+    let pattern = file_of(&ticket(777_777, "Картридж 777777", &long), &[], &url_of(777_777));
+    for id in ids {
+        let path = base.join(rel(id));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, pattern.replace("777777", &id.to_string())).unwrap();
+    }
+}
+
 /// Доска (сервер отдаёт 900, 901, 902), паузы — ноль.
 #[track_caller]
 fn start(name: &str, jobs: &Jobs, s: Setup) -> Env {
@@ -590,10 +602,7 @@ fn a_failed_reading_is_said(jobs: &Jobs) {
 
 fn the_first_reading_shows_progress_and_then_the_results(jobs: &Jobs) {
     let e = alone("pb-progress", jobs);
-    let long = "Замена картриджа в принтере на складе, перезагрузка не помогла. ".repeat(100);
-    for id in 1001..=2200 {
-        put_in(&e.base, &ticket(id, &format!("Картридж {id}"), &long), &[]);
-    }
+    many(&e.base, 1001..=2200);
     open(&e);
     paste(&e, "картридж");
     // по одному ответу за раз: строка хода видна между ними
@@ -633,10 +642,7 @@ fn the_former_index_answers_while_the_new_one_is_built(jobs: &Jobs) {
     let e = alone("pb-former", jobs);
     cartridges(&e.base, [810]);
     index::refresh(&e.base, &e.dir.join(INDEX), &mut |_| {}, &|| false);
-    let long = "Замена картриджа в принтере на складе, перезагрузка не помогла. ".repeat(100);
-    for id in 1001..=3400 {
-        put_in(&e.base, &ticket(id, &format!("Картридж {id}"), &long), &[]);
-    }
+    many(&e.base, 1001..=2200);
     let step = || {
         let job = {
             let mut all = e.jobs.lock().unwrap();
@@ -656,13 +662,13 @@ fn the_former_index_answers_while_the_new_one_is_built(jobs: &Jobs) {
     e.app.use_index_pause(Duration::ZERO);
     e.app.window.invoke_palette_base();
     let mut heads: Vec<String> = Vec::new();
-    while heads.last().is_none_or(|h| h != "0 База знаний · 2 401") && Instant::now() < until {
+    while heads.last().is_none_or(|h| h != "0 База знаний · 1 201") && Instant::now() < until {
         step();
         assert!(!list(&e).iter().any(|l| l.contains("впервые")), "{:?}", list(&e));
         heads.extend(base_list(&e).into_iter().next());
         heads.dedup();
     }
-    assert_eq!(heads, ["0 База знаний · 1", "0 База знаний · 2 401"], "сначала — что уже есть, потом — всё");
+    assert_eq!(heads, ["0 База знаний · 1", "0 База знаний · 1 201"], "сначала — что уже есть, потом — всё");
 }
 
 fn a_second_reading_does_not_say_first_time(jobs: &Jobs) {
@@ -732,10 +738,7 @@ fn a_folder_chosen_in_the_search_window_is_the_new_base(jobs: &Jobs) {
 /// Папку сменили посреди чтения прежней: её не дочитывают — на медленном диске это минуты, — и её указатель не пишется.
 fn a_changed_folder_stops_the_reading_of_the_former_one(jobs: &Jobs) {
     let e = alone("pb-folder-stop", jobs);
-    let long = "Замена картриджа в принтере на складе, перезагрузка не помогла. ".repeat(100);
-    for id in 1001..=4000 {
-        put_in(&e.base, &ticket(id, &format!("Картридж {id}"), &long), &[]);
-    }
+    many(&e.base, 1001..=2600);
     let other = e.dir.join("other-base");
     cartridges(&other, [830]);
     open(&e);
