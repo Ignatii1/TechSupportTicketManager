@@ -447,7 +447,9 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   `open_index` gives it, `None` — no file yet.
 - **The last word** (`last_word`): the last record that is not internal, not empty and not `automatic` (the robot `IntraService`, «Пользователь … согласовал заявку» — the
   one rule for `solution` too). The role in this order: `Me` (the current user's name), `Executor` (even if the ticket is his own), `Requester`, `Other`. «Ход за нами» —
-  `Requester` or nobody at all (waiting since the ticket was created); `Other` is named in a line of its own: a colleague or a second requester, only the words tell.
+  `Requester` or nobody at all (waiting since the ticket was created, and the requester is neither me nor an executor); `Other` is named in a line of its own: a colleague
+  or a second requester, only the words tell. Both only in a `live` ticket: not closed (`ClosedStatusNames`) and mine — or nobody's; my name unknown → not hidden.
+- `outdated` — the ticket changed and could not be exported this time (`Place::Stale`): the link stays, the status and the turn of an old file are not told.
 - **No «N days ago»** in the text: it must change only when the board or a ticket does, or every pass is a commit. An answer older than the last word: the file's time is when
   git brought it, later than it was written, so «написан до последнего слова» may be missed but is never false.
 - The words are data: one line, 120 characters (`cut_at_word`), `inline` (as titles), passwords masked again after joining the lines.

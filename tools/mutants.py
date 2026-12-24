@@ -80,7 +80,7 @@ CHECKS = {
     "src/export/solution.rs": ["solution"],
     "src/export/read.rs": ["export_back", "palette_base", "solution", "knowledge_open"],
     "src/app/similar.rs": ["similar_window", "similar_layout", "pages_window"],
-    "src/knowledge.rs": ["knowledge_open", "own_columns"],
+    "src/knowledge.rs": ["knowledge_open", "autoexport_open", "local_time"],
     "src/link.rs": ["link", "capture", "own_board"],
     "src/capture.rs": ["capture", "own_board"],
     "src/refresh.rs": ["refresh", "own_columns"],
