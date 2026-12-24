@@ -397,17 +397,20 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   paths (path, `time:size`, id, date, status, title, url, words), the last one — how many. Any doubt (another folder, another version, no last line) = no
   index, it is built again. **Change what a line holds or how words are made → raise `VERSION`.** A file that isn't ours has a line with id 0: it isn't read again.
   One that failed to read (the share blinked, an antivirus holds it) has no line at all: it is read the next time. Two files of one ticket (a git
-  merge) are one ticket in `find`, the later path wins. A `.tmp` left by a program closed mid-build is swept after ten minutes.
+  merge) are one ticket in `find`, the later path speaks for it even when only the earlier one matches. A `.tmp` left by a program closed mid-build is swept after ten minutes.
 - `refresh` — a walk of `tickets/*`, then the old index and the walk merged as two sorted lists into a new file (`disk::write_atomic_with`): only files with another
   time or size are read, four at once, 200 a batch. `find` — one pass over the file, `None` = there is no index yet. Neither keeps the base in memory:
-  20 000 tickets are 30 MB on disk and 12 MB of the process; the first build 2 s here, a re-check 0.1 s, a search 0.06–0.23 s.
-- **Words**: `words::words` (stems, as in «Похожие») plus `words::codes` — addresses, versions, inventory numbers whole, because `words` drops their short pieces. A word
-  of the line is the beginning of a word of the ticket. A typed code must be found whole; one with letters («hp-1020») may be found by its pieces.
+  20 000 tickets of ~220 words are 64 MB on disk and 11 MB of the process; the first build 5 s here (a loaded machine), a re-check 0.2 s, a search 0.12–0.21 s.
+- **Words**: `words::beginnings` is what a ticket is found by the beginning of — each word as written (every beginning of it works: a half-typed «доступнос» is longer
+  than the stem; «hp» finds «HP1020»), its stem when it isn't the written word's own beginning, and codes: addresses, versions, inventory numbers whole, because
+  `words` drops their short pieces. The line is cut by `words::tokens` («srv-01,принтер» — two), all are required; a word matches by its stem or as typed. A typed code must be found whole; one with letters («hp-1020») may be found by its pieces.
   A path gives its beginning (64 signs) and every code inside it; a typed path is found whole or by all its names («srv-01\обмен»).
 - **The group** (`Base::rows`): `wanted` — the line is long enough, `found` — the last answer, `stale` — it is of the former line (pale, never chosen by itself: `Enter` would
   open another ticket). `line_changed` runs before `arrange`, or the old group outlives its line. `none` — no `tickets` folder. Three rows beside a live server, thirty without one or after «ещё N». Dedup: cards → base → server; `above` in `arrange` grows as it goes.
 - **When**: the layer opens or `palette-refresh` comes (a pass, an export, another folder) → `refresh_index`; one at a time, asked again meanwhile → once more (`again`). It
-  changed something → the same line is looked up again. A read-only board only looks, never writes.
+  changed something → the same line is looked up again. A read-only board only looks, never writes. Another folder → `stop` ends the former one's reading. An
+  unreachable folder (`ask::listable`) is `Failed`, not `NoBase`: the index goes on answering, the preview says «папка базы знаний недоступна».
+  «читаю впервые» only after `find` has said there is no index (`first`).
 - **The preview** is the ticket's file (`FilePage`), the whole correspondence in `PaletteData.talk`, newest first; no request. A new answer for the same line reads the
   chosen file again in place (`about` stays, so does the scroll). A row that moves between the base and the others (Ctrl+B, an export) starts its preview
   over: one comes from a file, the other from the server. `Enter` without a client or with a silent server (`no_server`) opens the file (`Shell::open`);

@@ -5,11 +5,17 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-24)
 
+- **1.8.0 — the knowledge base in `Ctrl+K`: `v1.8.0`** (full release, exe @SIZE@). Every exported ticket is found by the words of its title, description and
+  correspondence, by a number, an address or an inventory code — without the server; the preview is the whole ticket with its correspondence. An index
+  `base-index.tsv` next to `tickets.json`, one pass per search, nothing kept in memory: `src/export/index.rs`, `src/app/palette/base.rs`, `words::beginnings`
+  (`docs/map/rust.md` § 1.8.0). Reviews: correctness 8, tests 8, the lead's `/code-review high` 7 — all fixed, each with a red check. Not verified on
+  Windows: rendering, the first reading of a big base (antivirus, a network drive). **Next:** the three rounds of «one after another» are done; the
+  user's Windows checks 0ц, 0ч, 0ш, 0щ, 0ы, 0ь, 0э wait for a PC. The writes to Intraservice (layer 6) — only with the user at the PC.
 - **1.7.0 — a personal tracker: the board without Intraservice, own names of the columns: `v1.7.0`** (full release, exe 18 052 096 bytes, +248 832 to 1.6.0). «Настройки» → «Работать с
   Интрасервисом» off: no request ever, nothing on the screen that needs the server, words about tasks; on again — everything is back. Four own column names,
   seen wherever a column is named, in both modes. `Settings::{use_intraservice, column_titles}`, `board::Columns`, the global `Mode` of the windows
   (`docs/map/rust.md` § 1.7.0). Reviews: correctness 8, tests 8, the lead's `/code-review high` 7 — all fixed, each with a red check. Not verified on Windows:
-  rendering, the tray menu without the hidden items. **Next:** 1.8.0 (search inside the base from Ctrl+K).
+  rendering, the tray menu without the hidden items.
 - **1.6.0 — «Похожие решённые» in the ticket panel: `v1.6.0`** (full release, exe 17 803 264 bytes, +320 512 to 1.5.0). An open card shows up to five solved tickets of the
   knowledge base that look like it and what closed them, from the base's own files: no server, no model, nothing leaves the PC. `src/similar.rs`,
   `src/words.rs`, `src/export/read.rs`, `src/app/similar.rs` (`docs/map/rust.md` § 1.6.0). Reviews: correctness 6, tests 10, the lead's
@@ -517,6 +523,9 @@ add a short entry there when you finish; don't read it unless you need the why.
   что ждали и что показано — по ним подбираются числа в `rust/src/similar.rs` (сейчас они подобраны по выдуманному образцу
   `rust/tests/similar/`). (2) Сколько ждать после щелчка по карточке, если база на сетевом диске. (3) Раскрыть строку: ответ, комментарии,
   «В окне поиска», «В браузере». **Прислать:** номера неудачных и снимок раздела.
+- [ ] **1.8.0 на рабочем ПК** — 0э. (1) `Ctrl+K`, слово из старой закрытой заявки: сколько шло «читаю впервые» и сколько заявок в базе; второй раз — сразу ли. (2) Найти 5–10
+  заявок, про которые помните только слова из переписки: нашлась ли, какой по счёту. (3) «ещё N в базе», просмотр с перепиской, прокрутка; `Enter`, `Ctrl+O`. (4) Выключить VPN: группа
+  на месте, `Enter` открывает файл — в чём? (5) Размер `base-index.tsv`. **Прислать:** слова, по которым не нашлось, и снимок списка.
 - [ ] **1.7.0 на рабочем ПК** — 0ь. (1) «Настройки» → снять «Работать с Интрасервисом», сохранить: на доске «+ Задача», в меню трея нет импорта, обновления статусов
   и поиска, в заголовке только «Заявки». (2) Быстрое добавление: «Позвонить 702180» — просто название. (3) Поставить галочку обратно: кнопки, переписка и
   автообновление на месте, пароль вводить не пришлось. (4) «Названия колонок»: свои слова — в шапке, в меню карточки, в уведомлении. **Прислать:** что мешает
