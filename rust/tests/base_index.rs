@@ -233,7 +233,7 @@ fn a_file_without_our_properties_is_found_by_nothing_and_is_not_read_again() {
     let ours = file_of(&ticket(3, "альфа", ""), &[], &url_of(3));
     w.base.put(&rel(3), ours.replace("\nid: 3\n", "\n").as_bytes());
     w.base.put(&rel(4), "альфа: заметка человека\n".as_bytes());
-    for (file, id) in [(5, "0"), (6, "-6")] {
+    for (file, id) in [(5, "-5"), (6, "0")] {
         let ours = file_of(&ticket(file, "альфа", ""), &[], &url_of(file));
         w.base.put(&rel(file), ours.replace(&format!("\nid: {file}\n"), &format!("\nid: {id}\n")).as_bytes());
     }
