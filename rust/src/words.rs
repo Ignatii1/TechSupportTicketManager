@@ -107,15 +107,40 @@ fn normal(raw: &str) -> Option<String> {
     Some(stem(&word)) // в латинском слове русских окончаний нет
 }
 
+/// Знаки внутри адресов, версий и инвентарных номеров; косые делят путь на имена.
+const INNER: [char; 5] = ['.', '-', '_', '/', '\\'];
+pub const SLASHES: [char; 2] = ['/', '\\'];
+
+/// Код — буквы, цифры и знаки между ними, и есть цифра; сам по себе, без знаков по краям.
+fn code(token: &str) -> Option<&str> {
+    let token = token.trim_matches(INNER);
+    (token.contains(INNER) && token.contains(|c: char| c.is_ascii_digit())).then_some(token)
+}
+
 /// Наборы из букв, цифр и знаков между ними, где есть цифра, — целиком: «10.0.0.15», «srv-01», «8.3.25». `words` делит их на куски и
 /// короткие числа бросает, а ищут их так, как написано. Регистр, «ё» и латинские двойники — как у слов.
-pub fn codes(text: &str) -> Vec<String> {
-    let inner = ['.', '-', '_', '/', '\\'];
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || cyrillic(c) && c.is_alphabetic() || inner.contains(&c)))
-        .map(|token| token.trim_matches(inner))
-        .filter(|token| token.contains(inner) && token.contains(|c: char| c.is_ascii_digit()) && token.len() <= 64)
+pub fn whole_codes(text: &str) -> Vec<String> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || cyrillic(c) && c.is_alphabetic() || INNER.contains(&c)))
+        .filter_map(code)
         .map(|token| token.to_lowercase().replace('ё', "е").chars().map(twin).collect())
         .collect()
+}
+
+/// Начало длинного кода: дальше — хвост пути или закодированный мусор, ищут не по нему.
+pub fn shorten(code: &str) -> String {
+    code.chars().take(64).collect()
+}
+
+/// Коды текста, как они лежат в указателе: начало каждого и коды внутри путей — «srv-01» из «\\srv-01\Обмен».
+pub fn codes(text: &str) -> Vec<String> {
+    let mut all = Vec::new();
+    for whole in whole_codes(text) {
+        if whole.contains(SLASHES) {
+            all.extend(whole.split(SLASHES).filter_map(code).map(shorten));
+        }
+        all.push(shorten(&whole));
+    }
+    all
 }
 
 /// Слова текста по порядку, с повторами: строчными, «ё» — «е», русские — основами. Слово — буквы и цифры подряд; латинские двойники в слове с

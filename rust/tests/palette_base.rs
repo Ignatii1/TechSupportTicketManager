@@ -408,6 +408,66 @@ fn the_group_comes_before_the_server_and_stays(jobs: &Jobs) {
     assert!(e.app.window.get_palette().title.contains("809"), "и просмотр о ней: {}", e.app.window.get_palette().title);
 }
 
+/// Первый щелчок раскрывает группу, и на месте «ещё» под мышью уже заявка: вторым её не открывают.
+fn a_double_click_on_more_opens_no_ticket(jobs: &Jobs) {
+    let e = twelve("pb-more-twice", jobs);
+    let (x, y) = look::place(&e.app.window, "ещё 9 в базе", Role::ListItem).centre();
+    look::double_click(e.app.window.window(), x, y);
+    settle(&e.jobs, Duration::from_millis(300), || false);
+    assert_eq!(base_numbers(&e).len(), 12, "раскрылись");
+    assert!(is_open(&e), "палитра остаётся");
+    assert!(!e.app.finder.window().is_visible(), "заявка под мышью не открыта");
+    let (x, y) = look::place(&e.app.window, "#809 Картридж 809", Role::ListItem).centre();
+    std::thread::sleep(Duration::from_millis(600)); // иначе это третий и четвёртый щелчки того же места
+    look::double_click(e.app.window.window(), x, y);
+    assert!(!is_open(&e), "двойной щелчок по самой заявке — открывает");
+}
+
+/// Набрано другое, а ответа базы на него ещё нет: найденное по прежней строке не выбрано, и Enter его не откроет.
+fn a_row_of_the_older_line_is_not_chosen(jobs: &Jobs) {
+    for (name, api) in [("pb-stale-alone", false), ("pb-stale-noapi", true)] {
+        let e = plain(name, jobs);
+        if api {
+            e.app.use_client(None);
+        } else {
+            turn(&e, false);
+        }
+        put_in(&e.base, &ticket(811, "Сканер", ""), &[]);
+        cartridges(&e.base, [810]);
+        let opened = shell_opens(&e, Ok(()));
+        open(&e);
+        paste(&e, "картридж");
+        base_of(&e, "1");
+        assert_eq!(chosen(&e), "1 #810 Картридж 810", "проверка сама: {name}");
+        e.app.use_index_pause(Duration::from_millis(400));
+        paste(&e, "сканер");
+        settle(&e.jobs, Duration::from_millis(150), || false);
+        assert_eq!(base_numbers(&e), numbers([810]), "{name}: прежнее пока видно");
+        assert!(group(&e)[1].stale, "{name}: и бледно");
+        assert_eq!(chosen(&e), "", "{name}: но не выбрано");
+        press(&e, Key::Return);
+        settle(&e.jobs, Duration::from_millis(100), || false);
+        assert!(opened.borrow().is_empty(), "{name}: Enter открыл не то, что набрано: {:?}", opened.borrow());
+        base_is(&e, &["0 База знаний · 1", "1 #811 Сканер"], name);
+        assert_eq!(chosen(&e), "1 #811 Сканер", "{name}: ответ пришёл — выбрана");
+        // короче трёх букв группы нет — сразу, а не после следующего ответа
+        for short in ["ск", ""] {
+            paste(&e, "сканер");
+            base_is(&e, &["0 База знаний · 1", "1 #811 Сканер"], name);
+            settle(&e.jobs, Duration::from_millis(100), || false); // и просмотр прочитан: ждать больше нечего
+            if short.is_empty() {
+                ctrl(&e, "a");
+                press(&e, Key::Backspace);
+                assert_eq!(line(&e), "", "проверка сама: строка стёрта");
+            } else {
+                paste(&e, short);
+            }
+            assert!(base_list(&e).is_empty(), "{name}, «{short}»: группы нет сразу: {:?}", list(&e));
+            assert_eq!(chosen(&e), "", "{name}, «{short}»");
+        }
+    }
+}
+
 // ---------- 14. без повторов ----------
 
 fn a_ticket_shown_as_a_card_is_not_repeated(jobs: &Jobs) {
@@ -678,6 +738,41 @@ fn a_file_that_is_gone_is_said(jobs: &Jobs) {
     assert_eq!(e.app.window.get_palette().talk.row_count(), 0);
 }
 
+/// Файл выбранной переписали или вернули — просмотр читает его снова, а место в нём остаётся: это та же заявка.
+fn a_rewritten_file_is_read_again(jobs: &Jobs) {
+    let e = plain("pb-reread", jobs);
+    e.world.cards.lock().unwrap().push(row(810));
+    let old = ticket(810, "Заявка из базы", "Прежнее описание.");
+    put_in(&e.base, &old, &[comment("Иванов Иван", "Прежний ответ.")]);
+    open(&e);
+    paste(&e, "заявка");
+    answered(&e);
+    base_of(&e, "1");
+    go_to(&e, 810);
+    let shown = |e: &Env, text: &str| e.app.window.get_palette().description.contains(text);
+    e.wait("прежнее описание", || shown(&e, "Прежнее описание."));
+    let about = e.app.window.get_palette().about;
+    // переписали, пока слой закрыт
+    put_in(&e.base, &ticket(810, "Заявка из базы", "Новое описание."), &[comment("Иванов Иван", "Новый ответ.")]);
+    reopen_layer(&e);
+    e.wait("новое описание", || shown(&e, "Новое описание."));
+    assert_eq!(talk(&e).iter().map(|c| c.3.as_str()).collect::<Vec<_>>(), ["Новый ответ."]);
+    assert_eq!(e.app.window.get_palette().about, about, "просмотр тот же: место в нём не сброшено");
+    // пропал и вернулся под другим именем
+    let file = e.base.join(rel(810));
+    fs::remove_file(&file).unwrap();
+    press(&e, Key::DownArrow);
+    go_to(&e, 810);
+    e.wait("файла нет", || e.app.window.get_palette().failed.contains("уже нет"));
+    fs::write(file.with_file_name("810 — Заявка.md"), file_of(&old, &[], &url_of(810))).unwrap();
+    reopen_layer(&e);
+    e.wait("файл снова есть", || shown(&e, "Прежнее описание.") && e.app.window.get_palette().failed.is_empty());
+    // «В базу знаний» переписывает его при открытом слое
+    ctrl(&e, "e");
+    e.wait("выгружено", || said(&e).starts_with("в базе знаний"));
+    e.wait("выгруженное описание", || shown(&e, "Описание заявки 810."));
+}
+
 // ---------- 17. действия ----------
 
 fn enter_on_a_ticket_that_is_a_card_shows_the_card(jobs: &Jobs) {
@@ -740,6 +835,24 @@ fn enter_with_no_api_opens_the_file(jobs: &Jobs) {
     opens_the_file(&e);
 }
 
+/// API настроен, а сервер не отвечает (VPN выключен): окно поиска спросило бы его же.
+fn enter_with_a_dead_server_opens_the_file(jobs: &Jobs) {
+    let e = plain("pb-enter-dead", jobs);
+    e.app.use_client(Some(Client::new("http://127.0.0.1:1/", "me", "p", Duration::from_secs(5))));
+    cartridges(&e.base, [810]);
+    let opened = shell_opens(&e, Ok(()));
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    e.wait("ошибка сервера", || list(&e).iter().any(|l| l == "0 Интрасервис"));
+    go_to(&e, 810);
+    assert_eq!(e.app.window.get_palette().open_label, "Открыть файл заявки");
+    press(&e, Key::Return);
+    settle(&e.jobs, Duration::from_secs(3), || !opened.borrow().is_empty());
+    assert_eq!(*opened.borrow(), [e.base.join(rel(810))]);
+    assert!(!e.app.finder.window().is_visible());
+}
+
 fn a_file_that_does_not_open_is_said(jobs: &Jobs) {
     let e = alone("pb-enter-fail", jobs);
     cartridges(&e.base, [810]);
@@ -795,6 +908,44 @@ fn ctrl_b_adds_a_ticket_of_the_base(jobs: &Jobs) {
     assert!(saved.contains("810"), "записана: {saved}");
     assert_eq!(list(&e).iter().filter(|l| l.starts_with("1 #810 ")).count(), 1, "в списке одна: {:?}", list(&e));
     assert!(chosen(&e).starts_with("1 #810 "), "выбор на ней: {}", chosen(&e));
+}
+
+/// Название заявки подходит строке: она переходит в «На доске», и просмотр — о карточке, а не пустой.
+fn ctrl_b_keeps_the_preview(jobs: &Jobs) {
+    let e = plain("pb-add-shown", jobs);
+    e.world.cards.lock().unwrap().push(world::Row { name: "Картридж 810".into(), ..row(810) });
+    let life = json!({"TaskLifetimes": [{"Date": "2026-10-02T14:00:48", "EditorId": 1, "Editor": "Иванов Иван", "Comments": "Ответ с сервера."}],
+        "Statuses": [], "Paginator": {"Count": 1, "Page": 1, "PageCount": 1}});
+    e.world.lives.lock().unwrap().insert(810, life.to_string());
+    cartridges(&e.base, [810]);
+    open(&e);
+    paste(&e, "картридж");
+    answered(&e);
+    base_of(&e, "1");
+    go_to(&e, 810);
+    ctrl(&e, "b");
+    assert_eq!(list(&e)[..2], ["0 На доске · 1", "1 #810 Картридж 810"], "карточка — в «На доске»");
+    assert_eq!(chosen(&e), "1 #810 Картридж 810");
+    assert_eq!(said(&e), ADDED, "сказанное не пропало");
+    e.wait("описание и последний комментарий", || {
+        let p = e.app.window.get_palette();
+        p.description.contains("Описание заявки 810.") && p.note.contains("Ответ с сервера.")
+    });
+    assert_eq!(said(&e), ADDED);
+}
+
+/// Без сервера «На доску» нет: карточка осталась бы без ссылки и статуса, и сказать об этом было бы некому.
+fn ctrl_b_needs_the_api(jobs: &Jobs) {
+    let e = plain("pb-add-noapi", jobs);
+    e.app.use_client(None);
+    cartridges(&e.base, [810]);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "1");
+    go_to(&e, 810);
+    assert!(!e.app.window.get_palette().can_add, "кнопка погашена");
+    ctrl(&e, "b");
+    assert!(e.column(0).is_empty(), "на доску не добавлено");
 }
 
 fn ctrl_e_exports_a_ticket_of_the_base(jobs: &Jobs) {
@@ -918,6 +1069,8 @@ fn the_knowledge_base_in_the_quick_search() {
         ("13: не больше тридцати", expanding_stops_at_thirty),
         ("13: новая строка свёрнута", a_new_line_is_folded_again),
         ("13: до ответа сервера", the_group_comes_before_the_server_and_stays),
+        ("13: двойной щелчок по «ещё»", a_double_click_on_more_opens_no_ticket),
+        ("13: прежняя строка не выбрана", a_row_of_the_older_line_is_not_chosen),
         ("14: карточка не повторяется", a_ticket_shown_as_a_card_is_not_repeated),
         ("14: сервер не повторяет базу", a_ticket_shown_in_the_base_is_not_repeated_by_the_server),
         ("15: ход первого чтения", the_first_reading_shows_progress_and_then_the_results),
@@ -929,13 +1082,17 @@ fn the_knowledge_base_in_the_quick_search() {
         ("16: просмотр из файла", the_preview_shows_the_whole_file_and_asks_nothing),
         ("16: прокрутка переписки", a_long_talk_scrolls),
         ("16: файла нет", a_file_that_is_gone_is_said),
+        ("16: файл переписан", a_rewritten_file_is_read_again),
         ("17: Enter — карточка", enter_on_a_ticket_that_is_a_card_shows_the_card),
         ("17: Enter — окно поиска", enter_with_a_server_opens_the_search_window),
         ("17: Enter — файл, выключен", enter_without_intraservice_opens_the_file),
         ("17: Enter — файл, нет API", enter_with_no_api_opens_the_file),
+        ("17: Enter — файл, сервер молчит", enter_with_a_dead_server_opens_the_file),
         ("17: файл не открылся", a_file_that_does_not_open_is_said),
         ("17: Ctrl+O", ctrl_o_gives_the_link_from_the_file),
         ("17: Ctrl+B", ctrl_b_adds_a_ticket_of_the_base),
+        ("17: Ctrl+B, просмотр", ctrl_b_keeps_the_preview),
+        ("17: Ctrl+B без API", ctrl_b_needs_the_api),
         ("17: Ctrl+E", ctrl_e_exports_a_ticket_of_the_base),
         ("17: Ctrl+Enter", ctrl_enter_asks_about_a_ticket_of_the_base),
         ("18: свой режим без запросов", own_mode_searches_the_base_without_a_request),

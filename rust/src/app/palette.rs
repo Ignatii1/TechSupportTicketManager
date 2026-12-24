@@ -99,6 +99,8 @@ pub(super) struct Palette {
     base: Base,
     /// Пауза перед поиском по базе знаний; None — `INDEX_PAUSE`.
     index_pause: Option<Duration>,
+    /// На что пришлись два последних щелчка: список под мышью мог сдвинуться, и второй — уже о другой строке.
+    clicked: [Option<Pick>; 2],
 }
 
 /// Ответ потока.
@@ -340,7 +342,9 @@ impl Palette {
             let same = |p: &&Pick| *p == old || number(p).is_some() && number(p) == number(old);
             if let Some(now) = self.picks.iter().flatten().find(same).cloned() {
                 if self.shown.as_ref() == Some(old) {
-                    self.shown = Some(now.clone());
+                    // просмотр заявки базы — из её файла, остальных — от сервера: один вместо другого не годится
+                    let from_file = |p: &Pick| matches!(p, Pick::Base(_));
+                    self.shown = (from_file(old) == from_file(&now)).then(|| now.clone());
                 }
                 self.selected = Some(now);
                 return;
@@ -352,9 +356,11 @@ impl Palette {
         let asked = self.picks.iter().flatten().find(|p| self.number.is_some() && number(p) == self.number);
         let unanswered = waiting || matches!(self.server, Server::Failed(_));
         let first = || {
+            let of_base = |p: &Pick| matches!(p, Pick::Base(_) | Pick::More);
             // ответ сервера ещё в пути, а карточки и база — уже по этой строке
-            let ready = |p: &&Pick| matches!(p, Pick::Card(_)) || matches!(p, Pick::Base(_)) && !self.base.is_stale();
-            let fits = |p: &&Pick| if self.number.is_some() { !unanswered } else { !waiting || ready(p) };
+            let ready = |p: &Pick| matches!(p, Pick::Card(_)) || of_base(p);
+            let answered = |p: &Pick| if self.number.is_some() { !unanswered } else { !waiting || ready(p) };
+            let fits = |p: &&Pick| answered(p) && !(of_base(p) && self.base.is_stale());
             self.picks.iter().flatten().find(fits)
         };
         self.selected = asked.or_else(first).cloned();
@@ -409,6 +415,11 @@ fn with<T>(st: &mut State, act: impl FnOnce(&mut Palette, &Around) -> T) -> T {
     let (on_board, columns, alone, server) = (st.board.numbers(), st.settings.columns(), st.alone(), st.client.is_ok());
     let State { palette, board, finder, parser, .. } = st;
     act(palette, &Around { board, on_board: &on_board, parser, lists: finder.lists(), columns: &columns, alone, server })
+}
+
+/// Спрашивать некого: API не настроен или на эту строку сервер не ответил.
+fn no_server(st: &State) -> bool {
+    st.client.is_err() || matches!(st.palette.server, Server::Failed(_))
 }
 
 /// Заявка выбранной строки: номер (нет — у карточки без номера) и ссылка.
@@ -482,7 +493,7 @@ impl Desk {
     /// Набрали: карточки — сразу, сервер — через паузу.
     fn edited(&self, text: &str) {
         let Some(w) = self.window.upgrade() else { return };
-        let ask = {
+        let (ask, look) = {
             let mut st = self.state.borrow_mut();
             let ttl = st.finder.text_ttl();
             // та же строка — слой открыли снова: чем кончилось начатое в прошлый раз, ещё не видели
@@ -504,12 +515,14 @@ impl Desk {
                 } else {
                     p.forget_found();
                 }
-                p.arrange(around);
                 ask
             });
-            ask.then(|| st.palette.pause.unwrap_or(PAUSE))
+            // база — до списка: по короткой строке её группы уже нет, а прежнее в ней бледно
+            let look = base::line_changed(&mut st);
+            with(&mut st, |p, around| p.arrange(around));
+            (ask.then(|| st.palette.pause.unwrap_or(PAUSE)), look)
         };
-        self.base_edited();
+        self.look_after(look);
         self.tools.search.stop();
         if let Some(pause) = ask {
             let weak = self.window.clone();
@@ -768,6 +781,17 @@ impl Desk {
             // этих действий без Интрасервиса нет — и клавиш у них тоже
             "add" | "export" | "ask" | "tab" if alone => return,
             "open" => return self.open(),
+            // двойной щелчок: оба — по одной строке
+            "twice" => {
+                let same = {
+                    let [first, second] = &self.state.borrow().palette.clicked;
+                    first == second
+                };
+                if same {
+                    self.open();
+                }
+                return;
+            }
             "add" => self.add(&w),
             "export" => self.base(Command::Export),
             "ask" => self.base(Command::Ask),
@@ -803,6 +827,8 @@ impl Desk {
         {
             let mut st = self.state.borrow_mut();
             let Some(pick) = usize::try_from(index).ok().and_then(|i| st.palette.picks.get(i).cloned().flatten()) else { return };
+            let last = st.palette.clicked[1].take();
+            st.palette.clicked = [last, Some(pick.clone())];
             if pick == Pick::More {
                 drop(st);
                 return self.expand(false);
@@ -834,7 +860,7 @@ impl Desk {
             }
             (Some(Pick::More), _) => return self.expand(true),
             // без сервера окно поиска ничего не покажет — сам файл
-            (Some(Pick::Base(id)), _) if self.state.borrow().client.is_err() => {
+            (Some(Pick::Base(id)), _) if no_server(&self.state.borrow()) => {
                 self.open_file(id);
                 return self.show(&w);
             }
@@ -884,6 +910,9 @@ impl Desk {
             let row = match &st.palette.selected {
                 Some(Pick::Ticket(id)) if !st.board.numbers().contains(id) => st.palette.found(*id).cloned(),
                 Some(Pick::Base(id)) if !st.board.numbers().contains(id) => {
+                    if st.client.is_err() {
+                        return; // без API у карточки не будет ни ссылки, ни статуса
+                    }
                     st.palette.base.hit(*id).map(|h| intraservice::Found { id: h.id, name: h.title.clone(), ..Default::default() })
                 }
                 Some(Pick::Ticket(_) | Pick::Base(_) | Pick::Card(_)) => {
@@ -1033,13 +1062,13 @@ impl Desk {
         data.open_label = match &p.selected {
             Some(_) if on_board => "Открыть на доске",
             Some(Pick::More) => "Показать все",
-            Some(Pick::Base(_)) if st.client.is_err() => "Открыть файл заявки",
+            Some(Pick::Base(_)) if no_server(&st) => "Открыть файл заявки",
             Some(_) => "Открыть в окне поиска",
             None => "",
         }
         .into();
         let writable = st.store.is_some();
-        data.can_add = matches!(p.selected, Some(Pick::Ticket(_) | Pick::Base(_))) && !on_board && writable;
+        data.can_add = matches!(p.selected, Some(Pick::Ticket(_) | Pick::Base(_))) && !on_board && writable && st.client.is_ok();
         data.can_export = numbered && writable && !p.working;
         data.can_ask = numbered && !p.working;
         data.can_browse = ticket.is_some_and(|(_, url)| panel::is_web(&url));

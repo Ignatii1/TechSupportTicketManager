@@ -264,6 +264,58 @@ fn one_bad_file_does_not_stop_the_rest() {
     assert_eq!(w.set("чарли"), Some(vec![]), "слишком большой файл не читается");
 }
 
+/// Сетевая папка моргнула, антивирус держит файл: прочтётся в следующий раз, а не «чужой навсегда». Ход чтения говорится между
+/// партиями — тогда файл второй партии и пропадает; вернулся он с тем же временем и размером.
+#[test]
+fn a_file_that_could_not_be_read_this_time_is_read_the_next_time() {
+    let w = World::new();
+    (1001..=1250).for_each(|id| drop(w.put(&ticket(id, "альфа", ""), &[])));
+    let (file, away) = (w.base.path(&rel(1250)), w.data.path("унесли"));
+    let result = index::refresh(&w.base.0, &w.index(), &mut |_| drop(fs::rename(&file, &away)), &|| false);
+    assert_eq!(result, Refreshed::Changed);
+    assert!(!file.exists() && away.is_file(), "проверка сама: файла при чтении не было");
+    assert_eq!(w.find("альфа").map(|f| f.total), Some(249), "остальные — в указателе");
+    fs::rename(&away, &file).unwrap();
+    assert_eq!(w.refresh(), Refreshed::Changed, "непрочитанный читается снова");
+    assert_eq!(w.find("альфа").map(|f| (f.total, f.hits[0].id)), Some((250, 1250)), "и находится");
+    assert_eq!(w.refresh(), Refreshed::Same, "а потом — как все");
+}
+
+/// После слияния git у заявки бывает два файла (переименовали на двух компьютерах; закрыли снова в другом месяце): заявка одна.
+#[test]
+fn two_files_of_one_ticket_are_one_ticket() {
+    let w = World::new();
+    for (path, title) in [("tickets/2026-10/7 — старое.md", "альфа старая"), ("tickets/2026-11/7 — новое.md", "альфа новая")]
+    {
+        w.base.put(path, file_of(&ticket(7, title, ""), &[], &url_of(7)).as_bytes());
+    }
+    w.put(&ticket(5, "альфа", ""), &[]);
+    w.refresh();
+    let found = w.find("альфа").unwrap();
+    assert_eq!((found.total, found.hits.len()), (2, 2), "{:?}", found.hits);
+    let seven = found.hits.iter().find(|h| h.id == 7).unwrap();
+    assert_eq!(seven.file, "tickets/2026-11/7 — новое.md", "из двух — последний по порядку месяцев");
+    assert_eq!(w.find("старая").map(|f| f.total), Some(1), "слова только прежнего файла её тоже находят");
+}
+
+/// Программу закрыли посреди чтения базы: недописанный указатель — десятки мегабайт — рядом не остаётся навсегда.
+#[test]
+fn an_unfinished_index_of_a_closed_program_is_swept() {
+    let w = World::new();
+    w.put(&ticket(1, "альфа", ""), &[]);
+    w.refresh();
+    let old = SystemTime::now() - std::time::Duration::from_secs(3600);
+    for (name, stays) in [("base-index.tsv.1a2b.tmp", false), ("tickets.json.1a2b.tmp", true), ("base-index.tsv.заметка.tmp", true)]
+    {
+        let path = w.data.put(name, b"x");
+        set_modified(&path, old);
+        let fresh = w.data.put("base-index.tsv.2b3c.tmp", b"x");
+        assert_eq!(w.refresh(), Refreshed::Same);
+        assert_eq!(path.exists(), stays, "{name}");
+        assert!(fresh.exists(), "свежий — чей-то, что пишется сейчас");
+    }
+}
+
 #[test]
 fn without_the_tickets_folder_there_is_no_base() {
     let w = World::new();
@@ -551,6 +603,44 @@ fn addresses_versions_and_inventory_numbers_are_found_as_typed() {
             ("8.3.24", &[9]),
             ("сервер 10.0.0.15", &[1]),
             ("монитор 10.0.0.15", &[]),
+        ],
+    );
+}
+
+/// Имена серверов стоят внутри путей: «\\srv-01\Бухгалтерия» — ищут и сервер, и начало пути, и путь целиком, как скопировали.
+#[test]
+fn a_code_inside_a_path_or_a_link_is_found() {
+    let w = World::new();
+    for (id, text) in [
+        (1, r"папка \\srv-01\Бухгалтерия\Отчётность\Квартальные_отчеты\Архив_за_прошлые_годы\2026 не открывается"),
+        (2, r"диск \\10.0.0.15\Обмен"),
+        (3, r"образ на \\dc\srv-02\образы"),
+        (4, "страница https://portal.example/wiki/kb-0042/print"),
+        (5, "акт 1941/2"),
+        (6, "акт 1941, лист 2"),
+        (7, "подсеть 192.168.0.0/24"),
+        (8, "маска 24 у 192.168.0.0"),
+    ] {
+        w.put(&ticket(id, "заявка", text), &[]);
+    }
+    w.refresh();
+    table(
+        &w,
+        &[
+            ("srv-01", &[1]),
+            (r"\\srv-01", &[1]),
+            (r"\\srv-01\бухгалтерия", &[1]),
+            (r"\\srv-01\Бухгалтерия\Отчётность\Квартальные_отчеты\Архив_за_прошлые_годы\2026", &[1]),
+            (r"srv-01\отчётность", &[1]),
+            (r"srv-01\образы", &[]),
+            ("10.0.0.15", &[2]),
+            ("srv-02", &[3]),
+            (r"srv-02\образы", &[3]),
+            ("kb-0042", &[4]),
+            ("1941/2", &[5]),
+            ("1941", &[5, 6]),
+            ("192.168.0.0/24", &[7]),
+            ("192.168.0.0", &[7, 8]),
         ],
     );
 }

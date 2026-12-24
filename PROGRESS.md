@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-24)
 
-- **1.7.0 — a personal tracker: the board without Intraservice, own names of the columns: `v1.7.0`** (full release, exe @SIZE@). «Настройки» → «Работать с
+- **1.7.0 — a personal tracker: the board without Intraservice, own names of the columns: `v1.7.0`** (full release, exe 18 052 096 bytes, +248 832 to 1.6.0). «Настройки» → «Работать с
   Интрасервисом» off: no request ever, nothing on the screen that needs the server, words about tasks; on again — everything is back. Four own column names,
   seen wherever a column is named, in both modes. `Settings::{use_intraservice, column_titles}`, `board::Columns`, the global `Mode` of the windows
   (`docs/map/rust.md` § 1.7.0). Reviews: correctness 8, tests 8, the lead's `/code-review high` 7 — all fixed, each with a red check. Not verified on Windows:

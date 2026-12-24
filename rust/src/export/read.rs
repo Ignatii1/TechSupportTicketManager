@@ -2,7 +2,7 @@
 
 use super::{SOURCE_NAME, containers, letter};
 use std::fs::File;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Component, Path};
 
 /// Запись переписки из файла заявки.
@@ -22,18 +22,23 @@ const LIMIT: u64 = 4 * 1024 * 1024;
 
 /// Текст файла заявки по пути от корня базы; путь вон из базы, нет файла, не прочитать — None.
 pub fn text(dir: &Path, file: &str) -> Option<String> {
+    checked_text(dir, file).ok().flatten()
+}
+
+/// То же, но «не прочитался» — ошибкой: в другой раз прочтётся. None — это не файл заявки: путь вон из базы, не .md, слишком большой.
+pub(super) fn checked_text(dir: &Path, file: &str) -> io::Result<Option<String>> {
     // путь берётся из таблицы, а она приезжает по git: только вниз от корня и только .md
     let path = Path::new(file);
     if !file.ends_with(".md") || !path.components().all(|c| matches!(c, Component::Normal(_))) {
-        return None;
+        return Ok(None);
     }
     let mut bytes = Vec::new();
-    File::open(dir.join(path)).ok()?.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    File::open(dir.join(path))?.take(LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > LIMIT {
-        return None;
+        return Ok(None);
     }
     let text = String::from_utf8_lossy(&bytes);
-    Some(text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_string())
+    Ok(Some(text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_string()))
 }
 
 /// Без замен, что прячут html и команды плагинов (`inert`): только они есть и в свойствах файла, а значит и в таблице.

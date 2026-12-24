@@ -2,14 +2,14 @@
 //! не держа базу в памяти и не открывая тысячи файлов.
 //!
 //! Первая строка файла — чья это база и какой версии указатель; дальше строка на файл заявки, по порядку путей; поля через табуляцию:
-//! путь, отметка файла (время и размер), номер, дата, статус, название, ссылка, слова. Номер 0 — файл не наш или не прочитался:
-//! искать в нём нечего, а помнить о нём надо, чтобы не читать снова. Последняя строка — сколько их: нет её — файл обрезан, это не указатель.
+//! путь, отметка файла (время и размер), номер, дата, статус, название, ссылка, слова. Номер 0 — файл не наш: искать в нём
+//! нечего, а помнить о нём надо, чтобы не читать снова. Последняя строка — сколько их: нет её — файл обрезан, это не указатель.
 
 use super::files::{self, TICKETS_FOLDER, is_shard, is_ticket_name, ours_props, prop};
 use super::{read, table};
 use crate::disk;
-use crate::words::{codes, words};
-use std::collections::{BTreeSet, HashMap};
+use crate::words::{SLASHES, codes, shorten, whole_codes, words};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
@@ -142,10 +142,11 @@ fn on_disk(dir: &Path) -> io::Result<Vec<(String, String)>> {
     Ok(found)
 }
 
-/// Строка указателя по файлу заявки.
-fn line_of(dir: &Path, file: &str, stamp: &str) -> String {
-    let empty = || format!("{file}\t{stamp}\t0\t\t\t\t\t");
-    let Some(text) = read::text(dir, file) else { return empty() };
+/// Строка указателя по файлу заявки; чужой файл — с номером 0, чтобы не читать его каждый раз. None — не прочитался (сеть моргнула, файл
+/// занят): строки о нём нет, и в следующий раз он читается снова.
+fn line_of(dir: &Path, file: &str, stamp: &str) -> Option<String> {
+    let empty = || Some(format!("{file}\t{stamp}\t0\t\t\t\t\t"));
+    let Some(text) = read::checked_text(dir, file).ok()? else { return empty() };
     let Some(props) = files::props_of(&text).filter(|p| ours_props(p)) else { return empty() };
     let value = |key| read::unentity(prop(&props, key).unwrap_or(""));
     let Some(id) = value("id").parse::<i32>().ok().filter(|id| *id > 0) else { return empty() };
@@ -164,7 +165,12 @@ fn line_of(dir: &Path, file: &str, stamp: &str) -> String {
     let day = date.map_or(String::new(), |d| d.chars().take(10).collect());
     let mut line = format!("{file}\t{stamp}\t{id}\t{day}\t{}\t{}\t{}\t", field(&value("status")), field(&title), field(&value("url")));
     words.iter().for_each(|word| line.extend([" ", word]));
-    line
+    Some(line)
+}
+
+/// Недописанный указатель закрытой посреди чтения программы: «base-index.tsv.xxxx.tmp».
+fn is_unfinished(name: &str) -> bool {
+    disk::temp_base(name).is_some_and(|base| base == INDEX_FILE)
 }
 
 /// Привести указатель `index` к папке базы `dir`: прочесть новые и изменившиеся файлы, забыть исчезнувшие. Прежний указатель читается
@@ -172,6 +178,9 @@ fn line_of(dir: &Path, file: &str, stamp: &str) -> String {
 pub fn refresh(dir: &Path, index: &Path, told: &mut dyn FnMut(Progress), stop: &dyn Fn() -> bool) -> Refreshed {
     if !dir.join(TICKETS_FOLDER).is_dir() {
         return Refreshed::NoBase;
+    }
+    if let Some(data) = index.parent() {
+        disk::sweep_with(data, is_unfinished);
     }
     let files = match on_disk(dir) {
         Ok(files) => files,
@@ -190,7 +199,7 @@ pub fn refresh(dir: &Path, index: &Path, told: &mut dyn FnMut(Progress), stop: &
         let mut out = BufWriter::new(File::create(to)?);
         writeln!(out, "{}", head(dir))?;
         let mut old = known.as_ref().and_then(|_| Lines::of(dir, index)).into_iter().flatten().peekable();
-        let mut read = 0;
+        let (mut read, mut count) = (0, 0);
         for batch in files.chunks(BATCH) {
             // прежняя строка или None — читать файл; строки прежнего идут в том же порядке, что пути
             let mut ready: Vec<Option<String>> = Vec::with_capacity(batch.len());
@@ -212,16 +221,17 @@ pub fn refresh(dir: &Path, index: &Path, told: &mut dyn FnMut(Progress), stop: &
                     .collect();
                 threads.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect::<Vec<_>>()
             });
-            fresh.into_iter().for_each(|(i, line)| ready[i] = Some(line));
+            fresh.into_iter().for_each(|(i, line)| ready[i] = line);
             for line in ready.into_iter().flatten() {
                 writeln!(out, "{line}")?;
+                count += 1;
             }
             if !todo.is_empty() {
                 read += todo.len();
                 told(Progress { read, of });
             }
         }
-        writeln!(out, "{END}{}", files.len())?;
+        writeln!(out, "{END}{count}")?;
         out.flush()
     };
     match disk::write_atomic_with(index, &[], |tmp, _| build(tmp), |from, to| fs::rename(from, to), &disk::WRITE_RETRY) {
@@ -234,25 +244,33 @@ pub fn refresh(dir: &Path, index: &Path, told: &mut dyn FnMut(Progress), stop: &
 /// Что искать по одному слову строки: началом слова заявки.
 enum Needle {
     Word(String),
-    /// Адрес, версия, номер — как написано; а «1с-бухгалтерия» и «hp-1020» — и по кускам, в любом порядке.
-    Code(String, Vec<String>),
+    /// Адрес, версия, номер, путь — как написано; а «1с-бухгалтерия», «hp-1020» и путь из середины другого — и по кускам, в любом порядке.
+    Code(String, Vec<Needle>),
 }
 
 impl Needle {
     fn all(token: &str) -> Vec<Needle> {
         let spaced = |w: String| format!(" {w}");
-        let (parts, codes) = (words(token), codes(token));
-        let [code] = &codes[..] else { return parts.into_iter().map(|w| Needle::Word(spaced(w))).collect() };
+        let as_words = |text: &str| words(text).into_iter().map(|w| Needle::Word(spaced(w))).collect::<Vec<_>>();
+        let whole = whole_codes(token);
+        let [code] = &whole[..] else { return as_words(token) };
+        // путь — по именам в нём: «srv-01\обмен» — это «srv-01» и «обмен»; остальное — по буквам и цифрам подряд
+        let path = code.contains(SLASHES);
+        let pieces: Vec<Vec<Needle>> = code
+            .split(|c: char| if path { SLASHES.contains(&c) } else { !c.is_alphanumeric() })
+            .filter(|piece| !piece.is_empty())
+            .map(|piece| if path { Needle::all(piece) } else { as_words(piece) })
+            .collect();
         // кусок потерян («10», «01») или кроме чисел ничего нет — по кускам нашлось бы не то
-        let pieces = code.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).count();
-        let named = parts.len() == pieces && parts.iter().any(|p| p.chars().all(char::is_alphabetic));
-        vec![Needle::Code(spaced(code.clone()), if named { parts.into_iter().map(spaced).collect() } else { Vec::new() })]
+        let named = pieces.iter().all(|p| !p.is_empty())
+            && pieces.iter().flatten().any(|n| matches!(n, Needle::Word(w) if w.trim().chars().all(char::is_alphabetic)));
+        vec![Needle::Code(spaced(shorten(code)), if named { pieces.into_iter().flatten().collect() } else { Vec::new() })]
     }
 
     fn is_in(&self, words: &str) -> bool {
         match self {
             Needle::Word(w) => words.contains(w),
-            Needle::Code(code, parts) => words.contains(code) || !parts.is_empty() && parts.iter().all(|p| words.contains(p)),
+            Needle::Code(code, parts) => words.contains(code) || !parts.is_empty() && parts.iter().all(|p| p.is_in(words)),
         }
     }
 }
@@ -267,13 +285,19 @@ pub fn find(dir: &Path, index: &Path, line: &str, number: Option<i32>, limit: us
     }
     // порядок: сама заявка с этим номером, слова в названии, новее, больший номер
     let mut best: Vec<((bool, usize, String, i32), Hit)> = Vec::new();
+    let mut seen = HashSet::new();
     for text in all.by_ref() {
         let Some(l) = Line::of(&text).filter(|l| l.id > 0) else { continue };
         let mine = number == Some(l.id);
         if !mine && (needles.is_empty() || !needles.iter().all(|n| n.is_in(l.words))) {
             continue;
         }
-        found.total += 1;
+        // второй файл той же заявки (слияние git оставило оба): заявка одна, файл — последний по порядку месяцев
+        if seen.insert(l.id) {
+            found.total += 1;
+        } else {
+            best.retain(|(_, hit)| hit.id != l.id);
+        }
         let title = words(l.title).into_iter().chain(codes(l.title)).fold(String::new(), |all, w| all + " " + &w);
         let rank = (mine, needles.iter().filter(|n| n.is_in(&title)).count(), l.date.to_string(), l.id);
         // хуже худшего из набранных — не нужна

@@ -175,21 +175,8 @@ impl Desk {
         });
     }
 
-    /// Строка сменилась: найденное по прежней пока видно, но бледно; короткой группа не нужна.
-    pub(super) fn base_edited(&self) {
-        let pause = {
-            let mut guard = self.state.borrow_mut();
-            let st = &mut *guard;
-            let long = st.palette.number.is_some() || words_for_base(st).encode_utf16().count() >= search::MIN_WORDS;
-            let pause = st.palette.index_pause.unwrap_or(INDEX_PAUSE);
-            let b = &mut st.palette.base;
-            b.generation += 1; // ответ на прежнюю строку уже не нужен
-            (b.wanted, b.stale, b.all) = (long, b.found.is_some(), false);
-            if !long {
-                (b.found, b.stale) = (None, false);
-            }
-            long.then_some(pause)
-        };
+    /// После паузы — поискать; None — искать нечего.
+    pub(super) fn look_after(&self, pause: Option<Duration>) {
         self.tools.base.stop();
         if let Some(pause) = pause {
             let weak = self.window.clone();
@@ -233,7 +220,7 @@ impl Desk {
     }
 
     pub(super) fn base_answered(&self, answer: BaseAnswer) {
-        let mut look = false;
+        let (mut look, mut found_now) = (false, false);
         {
             let mut guard = self.state.borrow_mut();
             let st = &mut *guard;
@@ -265,6 +252,7 @@ impl Desk {
                 BaseAnswer::Found { generation, found } => {
                     if generation == p.base.generation {
                         (p.base.found, p.base.stale) = (found, false);
+                        found_now = true;
                     }
                 }
                 BaseAnswer::File { generation, page } => {
@@ -277,6 +265,17 @@ impl Desk {
         with(&mut self.state.borrow_mut(), |p, around| p.arrange(around));
         if look {
             self.look_in_base();
+        }
+        // выбрана та же, а файл её могли переписать или вернуть: перечитать, не сбивая просмотра
+        let same = {
+            let p = &self.state.borrow().palette;
+            match p.shown {
+                Some(Pick::Base(id)) if found_now && p.selected == p.shown => Some((id, p.page_generation)),
+                _ => None,
+            }
+        };
+        if let Some((id, generation)) = same {
+            self.read_file(id, generation);
         }
     }
 
@@ -313,6 +312,19 @@ pub(super) fn talk(c: &read::Comment) -> CommentData {
 
 /// Файла в базе нет, хотя указатель его помнит: удалили только что.
 pub(super) const GONE: &str = "файла заявки в базе уже нет";
+
+/// Строка сменилась: найденное по прежней пока видно, но бледно; короткой группа не нужна. Ответ — через сколько искать (`look_after`).
+pub(super) fn line_changed(st: &mut State) -> Option<Duration> {
+    let long = st.palette.number.is_some() || words_for_base(st).encode_utf16().count() >= search::MIN_WORDS;
+    let pause = st.palette.index_pause.unwrap_or(INDEX_PAUSE);
+    let b = &mut st.palette.base;
+    b.generation += 1; // ответ на прежнюю строку уже не нужен
+    (b.wanted, b.stale, b.all) = (long, b.found.is_some(), false);
+    if !long {
+        (b.found, b.stale) = (None, false);
+    }
+    long.then_some(pause)
+}
 
 /// Слова строки для базы: условия относятся к серверу; без него «тип: дом» — просто слова.
 fn words_for_base(st: &State) -> String {
