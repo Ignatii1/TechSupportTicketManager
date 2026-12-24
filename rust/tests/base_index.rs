@@ -232,8 +232,12 @@ fn a_file_without_our_properties_is_found_by_nothing_and_is_not_read_again() {
     let ours = file_of(&ticket(3, "альфа", ""), &[], &url_of(3));
     w.base.put(&rel(3), ours.replace("\nid: 3\n", "\n").as_bytes());
     w.base.put(&rel(4), "альфа: заметка человека\n".as_bytes());
+    for (file, id) in [(5, "0"), (6, "-6")] {
+        let ours = file_of(&ticket(file, "альфа", ""), &[], &url_of(file));
+        w.base.put(&rel(file), ours.replace(&format!("\nid: {file}\n"), &format!("\nid: {id}\n")).as_bytes());
+    }
     w.refresh();
-    assert_eq!(w.set("альфа"), Some(vec![1]), "нет source или id — не заявка");
+    assert_eq!(w.set("альфа"), Some(vec![1]), "нет source или id (или он не номер) — не заявка");
     let by_number = index::find(&w.base.0, &w.index(), "", Some(2), 10).map(|f| f.total);
     assert_eq!(by_number, Some(0), "и по номеру чужой файл не находится");
     age_index(&w);

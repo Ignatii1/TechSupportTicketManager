@@ -287,7 +287,7 @@ pub fn find(dir: &Path, index: &Path, line: &str, number: Option<i32>, limit: us
     let mut best: Vec<((bool, usize, String, i32), Hit)> = Vec::new();
     let mut seen = HashSet::new();
     for text in all.by_ref() {
-        let Some(l) = Line::of(&text).filter(|l| l.id > 0) else { continue };
+        let Some(l) = Line::of(&text) else { continue };
         let mine = number == Some(l.id);
         if !mine && (needles.is_empty() || !needles.iter().all(|n| n.is_in(l.words))) {
             continue;
