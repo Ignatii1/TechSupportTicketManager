@@ -80,7 +80,12 @@ fn try_fields(text: &str) -> Result<Vec<(String, Value)>, String> {
 /// с C# — по остальному: эта функция требует их ровно там и убирает.
 fn csharp_part(mut fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
     let ours: Vec<&str> = fields.iter().skip(25).take(3).map(|(k, _)| k.as_str()).collect();
-    assert_eq!(ours, ["KnowledgeOpenTickets", "KnowledgeGitPush", "UseIntraservice"], "свои поля — сразу после полей C#: {:?}", names(&fields));
+    assert_eq!(
+        ours,
+        ["KnowledgeOpenTickets", "KnowledgeGitPush", "UseIntraservice"],
+        "свои поля — сразу после полей C#: {:?}",
+        names(&fields)
+    );
     fields.drain(25..28);
     fields
 }
