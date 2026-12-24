@@ -82,6 +82,31 @@ fn heads_at(width: u32) {
     }
 }
 
+/// Обычные названия влезают целиком и в самых узких колонках (окно 1000 с открытой панелью, перегруз, глаз): ширина та же, что в широком.
+fn usual_heads_are_whole(_: &Jobs) {
+    let usual = ["Входящие", "В работе", "Ждёт ответа", "Готово"];
+    let widths = |k: &Kit| -> Vec<f32> {
+        usual
+            .iter()
+            .map(|name| {
+                let column = k.col(name);
+                let head = Rect { x: column.x, y: column.y, w: column.w, h: 32.0 };
+                texts(k, head).iter().find(|t| t.0 == *name).unwrap_or_else(|| panic!("в шапке нет «{name}»")).1.w
+            })
+            .collect()
+    };
+    let wide = board::open("own-layout-usual-1900", &json(&full()), Some(r#"{"WipLimit": 1}"#));
+    wide.size(1900, 720);
+    let narrow = board::open("own-layout-usual-1100", &json(&full()), Some(r#"{"WipLimit": 1}"#));
+    for (width, panel) in [(1000, false), (1100, true), (720, false)] {
+        narrow.size(width, 720);
+        if panel {
+            narrow.select(&id(4));
+        }
+        assert_eq!(widths(&narrow), widths(&wide), "{width}, панель открыта: {panel}");
+    }
+}
+
 fn heads_1000(_: &Jobs) {
     heads_at(1000);
 }
@@ -142,6 +167,7 @@ fn own_layout() {
         ("14: шапки 1000", heads_1000),
         ("14: шапки 1280", heads_1280),
         ("14: шапки 1900", heads_1900),
+        ("14: обычные названия целиком", usual_heads_are_whole),
         ("14: пустая первая колонка", the_empty_first_column_note_stays_inside),
         ("14: список в панели", the_list_in_the_panel_stays_inside),
         ("14: строки Ctrl+K", the_quick_search_rows_do_not_overlap),
