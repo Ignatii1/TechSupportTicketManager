@@ -101,6 +101,50 @@ fn what_the_window_shows_and_asks() {
 // (пустое поле). N на доске и пункт трея только показывают. Платформа Slint ставится один раз на процесс: проверка одна,
 // разделы — под `catch_unwind`, у каждого свой каталог и своё окно.
 
+/// Интрасервис выключен (1.7.0): номер даёт только ссылка на заявку; число в словах, «#702180» и число в чужой ссылке — просто текст.
+#[test]
+fn a_task_from_what_was_typed_without_intraservice() {
+    let parser = LinkParser::new(DEFAULT_ID_PATTERN);
+    let alone = Settings { use_intraservice: false, ..settings() };
+    let link = "https://hd.example.ru/Task/View/702180";
+    for (typed, title, url, id) in [
+        ("702180", "702180", "", None),
+        ("#702180", "#702180", "", None),
+        ("Позвонить № 702180", "Позвонить № 702180", "", None),
+        (link, "Заявка #702180", link, Some(702180)),
+        ("Проверить https://hd.example.ru/Task/View/702180", "Проверить", link, Some(702180)),
+        ("https://shop.example.ru/item/55512", "https://shop.example.ru/item/55512", "https://shop.example.ru/item/55512", None),
+        ("Купить https://shop.example.ru/item/55512", "Купить", "https://shop.example.ru/item/55512", None),
+        ("—", "Задача", "", None),
+    ] {
+        let t = add_from_capture(typed, Priority::Mid, &parser, &alone, at("2026-12-24T10:00:00+03:00"));
+        assert_eq!((t.title.as_str(), t.url.as_str(), t.intraservice_id), (title, url, id), "набрано «{typed}»");
+    }
+}
+
+/// Выключили, пока спрашивали название: ответ, что придёт потом, не показывается; то, что набрано, понимается по-новому, и обратно.
+#[test]
+fn the_switch_rereads_what_is_typed() {
+    let parser = LinkParser::new(DEFAULT_ID_PATTERN);
+    let mut c = Capture::default();
+    let link = "https://hd.example.ru/Task/View/702180";
+    let asked = c.set_text(link, &parser, true).expect("название спрашивают");
+    assert_eq!(c.preview, LOOKING);
+    c.set_alone(true, &parser);
+    assert_eq!((c.preview.as_str(), c.number, c.hint.as_str()), ("", Some(702180), OWN_TYPED_HINT));
+    assert!(!c.current(asked.generation), "прежний вопрос не в счёт");
+    c.answer(asked.generation, Ok("Поздний ответ".into()));
+    assert_eq!(c.preview, "", "поздний ответ не показывается");
+    c.set_text("702180", &parser, false);
+    assert_eq!(c.number, None, "число — просто текст");
+    c.set_alone(false, &parser);
+    assert_eq!((c.number, c.hint.as_str()), (Some(702180), TYPED_HINT), "включили — снова номер");
+    c.reset(&parser);
+    assert_eq!(c.hint, EMPTY_HINT);
+    c.set_alone(true, &parser);
+    assert_eq!(c.hint, OWN_EMPTY_HINT);
+}
+
 fn open_window(name: &str, settings: &str) -> (App, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("tb-rs-capture-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
