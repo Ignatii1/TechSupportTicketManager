@@ -471,6 +471,48 @@ fn palette_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size
         tone,
         stale: false,
     };
+    // база знаний: группа между доской и сервером, просмотр — весь файл (1.8.0)
+    let from_base = vec![
+        row(0, "", "На доске · 1", "", 0),
+        row(1, "#702180", "Не печатает принтер в бухгалтерии, 3 этаж", "Входящие", 0),
+        row(0, "", "База знаний · 38", "", 0),
+        row(1, "#698214", "Не печатает принтер на складе", "Закрыта · 14.10.2026", 0),
+        row(1, "#700377", "Принтер в приёмной не реагирует на печать", "Закрыта · 02.11.2026", 0),
+        row(1, "#691005", "Документы висят в очереди печати", "Закрыта · 21.08.2026", 0),
+        row(3, "", "ещё 35 в базе", "", 0),
+        row(0, "", "Интрасервис · 128", "", 0),
+        row(1, "#702185", "Принтер не печатает на складе", "нет в базе", 0),
+        row(1, "#701977", "Сетевой принтер не виден после смены IP-адреса", "нет в базе", 0),
+        row(3, "", "Все результаты — в окне поиска", "", 0),
+    ];
+    let said = |when: &str, author: &str, text: &str, internal: bool, status: &str| ticketboard::CommentData {
+        when: when.into(),
+        author: author.into(),
+        text: text.into(),
+        internal,
+        status: status.into(),
+    };
+    w.set_palette_line("принтер печат".into());
+    w.set_palette_rows(ModelRc::new(VecModel::from(from_base)));
+    w.set_palette(PaletteData {
+        selected: 3,
+        title: "#698214 Не печатает принтер на складе".into(),
+        meta: "Закрыта · Печать · 14.10.2026".into(),
+        description: "С утра не печатает принтер на складе, в очереди висят задания.".into(),
+        talk: ModelRc::new(VecModel::from(vec![
+            said("14.10.2026 11:48", "Иванов И. И.", "Очередь зависла: очистили и перезапустили службу печати.", false, "Закрыта"),
+            said("14.10.2026 11:20", "Иванов И. И.", "Удалённо не пускает, иду на склад.", true, "В работе"),
+            said("14.10.2026 09:05", "Сидорова О.", "Перезагрузили — не помогло.", false, ""),
+        ])),
+        open_label: "Открыть в окне поиска".into(),
+        can_add: true,
+        can_export: true,
+        can_ask: true,
+        can_browse: true,
+        ..Default::default()
+    });
+    settle();
+    save(window, normal, &out.join("palette-base.png"));
     let rows = vec![
         row(0, "", "На доске · 2", "", 0),
         row(1, "#702180", "Не печатает принтер в бухгалтерии, 3 этаж", "Входящие", 0),
