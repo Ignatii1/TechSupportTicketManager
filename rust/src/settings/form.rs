@@ -17,6 +17,7 @@ pub struct Form {
     pub hide_done_days: String,
     pub wip_limit: String,
     pub overdue_days: String,
+    pub silent_days: String,
     pub base_url: String,
     pub login: String,
     pub password: String,
@@ -39,6 +40,7 @@ impl Form {
             hide_done_days: s.hide_done_days.to_string(),
             wip_limit: s.wip_limit.to_string(),
             overdue_days: s.overdue_days.to_string(),
+            silent_days: s.silent_days.to_string(),
             base_url: s.base_url.clone(),
             login: s.login.clone(),
             password: String::new(),
@@ -68,15 +70,25 @@ pub struct Errors {
     pub hide_done_days: String,
     pub wip_limit: String,
     pub overdue_days: String,
+    pub silent_days: String,
     pub base_url: String,
     pub auto_sync_minutes: String,
 }
 
 impl Errors {
     pub fn any(&self) -> bool {
-        [&self.hotkey, &self.id_pattern, &self.hide_done_days, &self.wip_limit, &self.overdue_days, &self.base_url, &self.auto_sync_minutes]
-            .iter()
-            .any(|e| !e.is_empty())
+        [
+            &self.hotkey,
+            &self.id_pattern,
+            &self.hide_done_days,
+            &self.wip_limit,
+            &self.overdue_days,
+            &self.silent_days,
+            &self.base_url,
+            &self.auto_sync_minutes,
+        ]
+        .iter()
+        .any(|e| !e.is_empty())
     }
 }
 
@@ -127,7 +139,7 @@ fn is_valid_url(url: &str) -> bool {
     !host.is_empty() && host.split('.').all(|l| !l.is_empty()) && host.chars().all(char_ok) && port_ok(port)
 }
 
-/// Ошибки по полям — те же семь проверок и тексты, что у окна C#.
+/// Ошибки по полям — те же семь проверок и тексты, что у окна C#, и своя — «Молчат».
 pub fn check(form: &Form) -> Errors {
     let url = form.base_url.trim();
     Errors {
@@ -140,6 +152,7 @@ pub fn check(form: &Form) -> Errors {
         hide_done_days: range_error(&form.hide_done_days, 0, 365),
         wip_limit: range_error(&form.wip_limit, 1, 50),
         overdue_days: range_error(&form.overdue_days, 1, 90),
+        silent_days: range_error(&form.silent_days, 1, 90),
         base_url: if url.is_empty() || is_valid_url(url) { String::new() } else { BAD_URL.into() },
         auto_sync_minutes: range_error(&form.auto_sync_minutes, 0, 120),
     }
@@ -178,6 +191,7 @@ pub fn apply(s: &Settings, form: &Form, protect: &dyn Fn(&str) -> Result<String,
     n.hide_done_days = number("Скрыть «Готово» старше", &form.hide_done_days)?.into();
     n.wip_limit = number("Лимит «В работе»", &form.wip_limit)?.into();
     n.overdue_days = number("Просрочена через", &form.overdue_days)?.into();
+    n.silent_days = number("Молчат", &form.silent_days)?.into();
     n.auto_sync_minutes = number("Автообновление", &form.auto_sync_minutes)?;
     n.hotkey = form.hotkey.trim().into();
     n.id_pattern = form.id_pattern.clone();

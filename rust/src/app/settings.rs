@@ -98,6 +98,7 @@ fn read_form(w: &SettingsWindow) -> Form {
         hide_done_days: w.get_hide_done_days().into(),
         wip_limit: w.get_wip_limit().into(),
         overdue_days: w.get_overdue_days().into(),
+        silent_days: w.get_silent_days().into(),
         base_url: w.get_base_url().into(),
         login: w.get_login().into(),
         password: w.get_password().into(),
@@ -147,6 +148,7 @@ fn show_errors(w: &SettingsWindow, st: &State) {
     w.set_hide_done_days_error(e.hide_done_days.into());
     w.set_wip_limit_error(e.wip_limit.into());
     w.set_overdue_days_error(e.overdue_days.into());
+    w.set_silent_days_error(e.silent_days.into());
     w.set_base_url_error(e.base_url.into());
     w.set_auto_sync_minutes_error(e.auto_sync_minutes.into());
     w.set_base_url_warning(form::http_warning(&f).into());
@@ -162,6 +164,7 @@ fn fill(w: &SettingsWindow, st: &State) {
     w.set_hide_done_days(f.hide_done_days.into());
     w.set_wip_limit(f.wip_limit.into());
     w.set_overdue_days(f.overdue_days.into());
+    w.set_silent_days(f.silent_days.into());
     w.set_base_url(f.base_url.into());
     w.set_login(f.login.into());
     w.set_password(f.password.into());

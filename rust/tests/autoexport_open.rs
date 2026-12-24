@@ -567,6 +567,53 @@ fn open_md_is_not_touched_on_a_pass_over_an_unchanged_board_and_is_rewritten_whe
     assert!(leftovers.is_empty(), "временного файла записи не осталось: {leftovers:?}");
 }
 
+/// Заявка, где я ответил 18 ноября — за восемь дней до «сегодня» стенда, и с тех пор молчат.
+fn answered_long_ago(tag: &str) -> Env {
+    let env = Env::new(tag, vec![T::new(1)]);
+    env.fake.edit(1, |t| t.talk = vec![(at(2026, 11, 18, 10, 0), "Я Сам", "Проверьте, пожалуйста")]);
+    env
+}
+
+#[test]
+fn a_ticket_i_answered_long_ago_is_named_silent_in_open_md() {
+    let env = answered_long_ago("silent");
+    assert_eq!(env.settings.silent_days, 5, "порог по умолчанию");
+    env.tail(&mut env.export(), &env.work(&[card(1, Status::Waiting)], &[1]));
+    let md = env.open_md().unwrap_or_default();
+    assert!(md.contains("\nМолчат 5 дней и дольше — 1, с самых давних: #1\n"), "{md}");
+}
+
+#[test]
+fn the_silence_threshold_of_the_settings_decides_who_is_named() {
+    let mut env = answered_long_ago("silent-setting");
+    let cards = [card(1, Status::Waiting)];
+    env.settings.silent_days = 9;
+    env.tail(&mut env.export(), &env.work(&cards, &[1]));
+    let md = env.open_md().unwrap_or_default();
+    assert!(md.contains("Проверьте, пожалуйста") && !md.contains("Молчат"), "восемь дней из девяти — ещё не молчит:\n{md}");
+    env.settings.silent_days = 8;
+    env.tail(&mut env.export(), &env.work(&cards, &[1]));
+    let md = env.open_md().unwrap_or_default();
+    assert!(md.contains("\nМолчат 8 дней и дольше — 1, с самых давних: #1\n"), "порог восемь:\n{md}");
+}
+
+#[test]
+fn a_second_pass_on_the_same_day_does_not_rewrite_the_open_md_with_a_silent_ticket() {
+    let env = answered_long_ago("silent-quiet");
+    let work = env.work(&[card(1, Status::Waiting)], &[1]);
+    let mut ax = env.export();
+    env.tail(&mut ax, &work);
+    let md = env.open_md().unwrap_or_default();
+    assert!(md.contains("\nМолчат "), "молчащий назван:\n{md}");
+    let path = env.kb.join(OPEN_FILE);
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+    let stamp = fs::metadata(&path).unwrap().modified().unwrap();
+    env.tail_at(&mut ax, &work, at(2026, 11, 26, 23, 59));
+    assert_eq!(env.open_md(), Some(md), "текст тот же");
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), stamp, "файл не переписан");
+}
+
 #[test]
 fn with_the_open_part_off_nothing_is_asked_and_an_old_open_md_stays() {
     // решения 1–2: выключено — ни запроса, ни OPEN.md; прежний остаётся как есть; без отправки в GitHub заход — None

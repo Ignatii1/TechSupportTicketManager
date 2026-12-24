@@ -80,11 +80,13 @@ struct Opts {
     reach: &'static str,
     /// `KnowledgeAttachments` по имени (`Mine`, `All`, `None`).
     attachments: &'static str,
+    /// `SilentDays`; None — поля в файле нет.
+    silent: Option<i64>,
 }
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { stored_password: true, writable: true, nameless_reach: false, reach: "Mine", attachments: "All" }
+        Opts { stored_password: true, writable: true, nameless_reach: false, reach: "Mine", attachments: "All", silent: Some(12) }
     }
 }
 
@@ -124,7 +126,7 @@ impl Env {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("tickets.json"), r#"[{"Id":"00000000-0000-4000-8000-00000000000a","Title":"Первая","Status":"InProgress"}]"#)
             .unwrap();
-        let settings = serde_json::json!({
+        let mut settings = serde_json::json!({
             "Hotkey": "Ctrl+Alt+T",
             "IntraserviceIdPattern": r"Task/(\d+)",
             "IntraserviceBaseUrl": url,
@@ -140,6 +142,9 @@ impl Env {
             "ClaudeRelayEnabled": true,
             "FieldOfTheFuture": 42
         });
+        if let Some(days) = o.silent {
+            settings["SilentDays"] = days.into();
+        }
         fs::write(dir.join("settings.json"), serde_json::to_string(&settings).unwrap()).unwrap();
         let app = App::open(&dir, o.writable).unwrap();
         let applied = Rc::new(Cell::new(0));
@@ -706,25 +711,33 @@ fn the_password_is_not_copied(jobs: &Jobs) {
     let win = w.window();
     // у окна без размера фокус по Tab никуда не идёт (Slint обходит только видимое)
     win.set_size(slint::PhysicalSize::new(560, 2000));
-    // хоткей, регулярка, «скрывать», лимит, «просрочена», четыре названия колонок, «Работать с Интрасервисом», адрес → логин
-    tab_to(w, 11);
+    // сколько раз Tab от хоткея до логина — найдено набором, а не посчитано: полей над ним становится больше
+    let to_login = (1..30)
+        .find(|n| {
+            tab_to(w, *n);
+            press(win, "ю", false);
+            w.get_login() != "me"
+        })
+        .expect("до поля логина доходит Tab");
+    w.set_login("me".into());
+    tab_to(w, to_login);
     press(win, "a", true);
     press(win, "c", true);
-    tab_to(w, 12);
+    tab_to(w, to_login + 1);
     for c in "секрет1".chars() {
         press(win, &c.to_string(), false);
     }
-    assert_eq!(w.get_password(), "секрет1", "фокус в поле пароля (12 полей после хоткея)");
+    assert_eq!(w.get_password(), "секрет1", "фокус в поле пароля (следующее после логина)");
     for key in ["c", "x", "с", "ч", "С", "Ч"] {
         press(win, "a", true);
         press(win, key, true);
         assert_eq!(w.get_password(), "секрет1", "Ctrl+{key}: пароль в поле остался");
     }
-    tab_to(w, 11);
+    tab_to(w, to_login);
     press(win, "a", true);
     press(win, "v", true);
     assert_eq!(w.get_login(), "me", "в буфере по-прежнему логин — пароль туда не попал");
-    tab_to(w, 12);
+    tab_to(w, to_login + 1);
     press(win, "a", true);
     press(win, "v", true);
     assert_eq!(w.get_password(), "me", "вставить в поле пароля можно (и буфер в проверке настоящий)");
@@ -763,6 +776,65 @@ fn the_two_lists_follow_the_csharp_order(jobs: &Jobs) {
     }
 }
 
+/// «Молчат, дней» (своё поле, у C# его нет): открытое окно показывает сохранённое, без поля в файле — пять.
+fn the_silence_threshold_is_shown_as_saved(jobs: &Jobs) {
+    let e = Env::open("silent-fill", jobs, Opts::default());
+    e.gear();
+    assert_eq!(e.app.settings.get_silent_days(), "12", "сохранённый порог");
+    assert_eq!(e.app.settings.get_silent_days_error(), "");
+    let e = Env::open("silent-default", jobs, Opts { silent: None, ..Opts::default() });
+    e.gear();
+    assert_eq!(e.app.settings.get_silent_days(), "5", "поля в файле нет — пять дней");
+}
+
+/// Поле — сразу после «Просрочена через, дней»: пятый Tab от хоткея (регулярка, «скрывать», лимит, «просрочена», «молчат»).
+fn the_silence_field_is_right_after_the_overdue_one(jobs: &Jobs) {
+    let e = Env::open("silent-place", jobs, Opts::default());
+    e.gear();
+    let w = &e.app.settings;
+    let win = w.window();
+    win.set_size(slint::PhysicalSize::new(560, 2000));
+    tab_to(w, 5);
+    press(win, "a", true);
+    press(win, "7", false);
+    assert_eq!(w.get_silent_days(), "7", "набранное после «Просрочена» — в «Молчат, дней»");
+    assert_eq!(w.get_overdue_days(), "4", "«Просрочена» не тронута");
+}
+
+/// Неверный порог: ошибка под полем по мере набора, «Сохранить» отказывает и ничего не пишет; 1 и 90 верны.
+fn a_wrong_silence_threshold_is_refused(jobs: &Jobs) {
+    let e = Env::open("silent-errors", jobs, Opts::default());
+    e.gear();
+    let before = e.listing();
+    for bad in ["0", "91", "пять", ""] {
+        e.typed(|w| w.set_silent_days(bad.into()));
+        assert_eq!(e.app.settings.get_silent_days_error(), "Целое число от 1 до 90", "«{bad}»");
+        e.app.settings.invoke_save();
+        assert_eq!(e.app.settings.get_save_error(), FIX_FIELDS, "«{bad}»: не сохраняет");
+        assert!(e.visible(), "«{bad}»: окно открыто");
+        assert_eq!(e.listing(), before, "«{bad}»: ничего не записано");
+    }
+    for good in ["1", "90"] {
+        e.typed(|w| w.set_silent_days(good.into()));
+        assert_eq!(e.app.settings.get_silent_days_error(), "", "«{good}»");
+    }
+    assert_eq!(e.applied.get(), 0);
+}
+
+/// Набранный порог — в settings.json и в работу; следующее открытие показывает его.
+fn the_silence_threshold_is_saved_and_applied(jobs: &Jobs) {
+    let e = Env::open("silent-save", jobs, Opts::default());
+    e.gear();
+    e.typed(|w| w.set_silent_days("21".into()));
+    e.app.settings.invoke_save();
+    assert!(!e.visible(), "сохранили — окно закрыто");
+    assert_eq!(e.settings_file()["SilentDays"], 21, "записано");
+    assert_eq!(read_settings(&e.dir).0.silent_days, 21);
+    assert_eq!(e.applied.get(), 1, "применено");
+    e.gear();
+    assert_eq!(e.app.settings.get_silent_days(), "21", "открыли снова");
+}
+
 #[test]
 fn the_settings_window() {
     let (windows, jobs) = install();
@@ -795,5 +867,9 @@ fn the_settings_window() {
     section("доска только для чтения", &|| the_read_only_board_refuses_to_save(&jobs));
     section("пароль не копируется", &|| the_password_is_not_copied(&jobs));
     section("списки «Какие» и «Вложения»", &|| the_two_lists_follow_the_csharp_order(&jobs));
+    section("«Молчат, дней»: сохранённое", &|| the_silence_threshold_is_shown_as_saved(&jobs));
+    section("«Молчат, дней»: место поля", &|| the_silence_field_is_right_after_the_overdue_one(&jobs));
+    section("«Молчат, дней»: ошибки", &|| a_wrong_silence_threshold_is_refused(&jobs));
+    section("«Молчат, дней»: сохранение", &|| the_silence_threshold_is_saved_and_applied(&jobs));
     assert!(failed.is_empty(), "не прошли разделы:\n{}", failed.join("\n"));
 }

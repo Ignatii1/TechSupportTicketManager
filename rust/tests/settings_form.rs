@@ -587,3 +587,44 @@ fn account_changed_looks_only_at_address_and_login() {
     let c = Settings { login: "you".into(), ..a.clone() };
     assert!(account_changed(&a, &c) && account_changed(&c, &a), "сменился логин — в обе стороны");
 }
+
+// ---------- «Молчат, дней» (своё поле: у C# его нет) ----------
+
+const SILENT_RANGE: &str = "Целое число от 1 до 90";
+
+fn silent_form(text: &str) -> Form {
+    Form { silent_days: text.into(), ..default_form() }
+}
+
+#[test]
+fn form_of_shows_the_silence_threshold() {
+    assert_eq!(default_form().silent_days, "5", "по умолчанию — пять дней");
+    assert_eq!(Form::of(&Settings { silent_days: 14, ..Settings::default() }).silent_days, "14", "сохранённое");
+}
+
+#[test]
+fn a_silence_threshold_outside_one_to_ninety_is_an_error_of_that_field_alone() {
+    for bad in ["0", "91", "-1", "пять", "5.5", "", "  "] {
+        let e = check(&silent_form(bad));
+        assert_eq!(e.silent_days, SILENT_RANGE, "«{bad}»");
+        assert!(e.any(), "«{bad}»: сохранить нельзя");
+        assert_eq!(e, Errors { silent_days: SILENT_RANGE.into(), ..Errors::default() }, "«{bad}»: чужих ошибок нет");
+    }
+}
+
+#[test]
+fn a_silence_threshold_from_one_to_ninety_is_written() {
+    for (text, days) in [("1", 1), ("90", 90), (" 14 ", 14)] {
+        let f = silent_form(text);
+        assert_eq!(check(&f), Errors::default(), "«{text}» верно");
+        let s = apply(&Settings::default(), &f, &no_protect).unwrap();
+        assert_eq!(s.silent_days, days, "«{text}»");
+        assert_eq!(s.overdue_days, 3, "«{text}»: соседнее поле не тронуто");
+    }
+}
+
+#[test]
+fn apply_refuses_a_silence_threshold_that_is_not_a_number() {
+    let r = apply(&Settings::default(), &silent_form("x"), &no_protect);
+    assert!(matches!(&r, Err(e) if !e.is_empty()), "{r:?}");
+}

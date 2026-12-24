@@ -3103,6 +3103,7 @@ export component SettingsWindow inherits Window {
     in-out property <string> hide-done-days;
     in-out property <string> wip-limit;
     in-out property <string> overdue-days;
+    in-out property <string> silent-days;
     in-out property <string> base-url;
     in-out property <string> login;
     in-out property <string> password;
@@ -3124,6 +3125,7 @@ export component SettingsWindow inherits Window {
     in property <string> hide-done-days-error;
     in property <string> wip-limit-error;
     in property <string> overdue-days-error;
+    in property <string> silent-days-error;
     in property <string> base-url-error;
     in property <string> base-url-warning;
     in property <string> auto-sync-minutes-error;
@@ -3204,11 +3206,12 @@ export component SettingsWindow inherits Window {
                         spacing: 12px;
                         VerticalLayout {
                             alignment: start;
+                            horizontal-stretch: 1;
+                            preferred-width: 0px; // поля двух строк — одно под другим
                             SettingsLabeled {
                                 label: "Скрывать «" + Mode.titles[3] + "» старше, дней";
                                 LineEdit {
                                     text <=> root.hide-done-days;
-                                    min-width: 80px; // число: и в самом узком окне все три поля в ряд
                                     edited => { root.edited(); }
                                 }
                             }
@@ -3218,34 +3221,55 @@ export component SettingsWindow inherits Window {
 
                         VerticalLayout {
                             alignment: start;
+                            horizontal-stretch: 1;
+                            preferred-width: 0px; // поля двух строк — одно под другим
                             SettingsLabeled {
                                 label: "Лимит «" + Mode.titles[1] + "»";
                                 LineEdit {
                                     text <=> root.wip-limit;
-                                    min-width: 80px; // число: и в самом узком окне все три поля в ряд
                                     edited => { root.edited(); }
                                 }
                             }
 
                             FieldError { text: root.wip-limit-error; }
                         }
+                    }
 
+                    HorizontalLayout {
+                        spacing: 12px;
                         VerticalLayout {
                             alignment: start;
+                            horizontal-stretch: 1;
+                            preferred-width: 0px; // поля двух строк — одно под другим
                             SettingsLabeled {
                                 label: "Просрочена через, дней";
                                 LineEdit {
                                     text <=> root.overdue-days;
-                                    min-width: 80px; // число: и в самом узком окне все три поля в ряд
                                     edited => { root.edited(); }
                                 }
                             }
 
                             FieldError { text: root.overdue-days-error; }
                         }
+
+                        VerticalLayout {
+                            alignment: start;
+                            horizontal-stretch: 1;
+                            preferred-width: 0px; // поля двух строк — одно под другим
+                            SettingsLabeled {
+                                label: "Молчат, дней";
+                                LineEdit {
+                                    text <=> root.silent-days;
+                                    edited => { root.edited(); }
+                                }
+                            }
+
+                            FieldError { text: root.silent-days-error; }
+                        }
                     }
 
                     FieldNote { text: "За день до просрочки карточка желтеет. «" + Mode.titles[3] + "» не подсвечивается."; }
+                    FieldNote { text: "После нас никто не написал столько дней — заявка молчит."; }
 
                     // свои названия колонок (1.7.0): смысл колонок прежний — последняя «готово», у второй лимит
                     SettingsLabeled {

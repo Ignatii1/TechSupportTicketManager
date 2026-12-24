@@ -83,11 +83,13 @@ fn the_open_index_is_the_golden_file() {
     };
     let golden = include_str!("golden/open.md");
     assert_eq!(OPEN_FILE, "OPEN.md");
-    let text = open_index(&cards, &Columns::default(), &of, today());
+    // через пять дней после слова исполнителя: #701990 молчит ровно порог
+    let later = Silent { after: 5, today: day("17.12.2026") };
+    let text = open_index(&cards, &Columns::default(), &of, later);
     assert!(text == golden, "OPEN.md не как образец tests/golden/open.md:\n--- вышло ---\n{text}\n--- образец ---\n{golden}");
 }
 
-/// Молчащие — от пяти дней; сегодня — тот же день, что и последние слова образцов: не молчит никто.
+/// Молчащие — от пяти дней; сегодня — 12 декабря.
 fn today() -> Silent {
     Silent { after: 5, today: at("12.12.2026 00:00").unwrap().date() }
 }
@@ -335,7 +337,8 @@ fn those_who_wait_for_us_are_named_above_the_columns_the_longest_waiting_first()
     };
     let of = |id: i32| Some(InBase { file: format!("t/{id}.md"), word: words(id), live: true, ..InBase::default() });
     let text = open_index(&cards, &Columns::default(), &of, today());
-    let line = "\nХод за нами — 4, с самых давних: #6, #3, #1, #5\n\nПоследним написал участник — 1: #4. Кому он писал, видно по его словам\n\n## Входящие";
+    let line =
+        "\nХод за нами — 4, с самых давних: #6, #3, #1, #5\n\nПоследним написал участник — 1: #4. Кому он писал, видно по его словам\n\n";
     assert!(text.contains(line), "«без даты» — в конце:\n{text}");
     let quiet = open_index(&cards, &Columns::default(), &|_| None, today());
     assert!(!quiet.contains("Ход за нами —") && !quiet.contains("Последним написал"), "ждать некому — строк нет:\n{quiet}");
@@ -406,4 +409,187 @@ fn a_title_in_angle_brackets_is_not_an_autolink() {
         "- [#5 \\<https://evil.example>](<tickets/2026-11/5.md>) · Средний",
         "«<» экранирована — автоссылки нет"
     );
+}
+
+// ---------- «молчит N дней» ----------
+
+fn day(text: &str) -> chrono::NaiveDate {
+    chrono::NaiveDate::parse_from_str(text, "%d.%m.%Y").unwrap()
+}
+
+/// Живая заявка с таким последним словом.
+fn alive(word: Word) -> InBase {
+    InBase { file: "t.md".into(), word, live: true, ..InBase::default() }
+}
+
+fn mine(when: &str) -> Word {
+    said(Role::Me, ME, when, "x")
+}
+
+/// Сколько дней молчат на 12.12.2026.
+fn silent(base: &InBase) -> Option<i64> {
+    base.silent_days(day("12.12.2026"))
+}
+
+#[test]
+fn silence_is_counted_after_my_word_and_after_an_executors() {
+    assert_eq!(silent(&alive(mine("09.12.2026 10:00"))), Some(3), "после моего слова");
+    assert_eq!(silent(&alive(said(Role::Executor, MASTER, "02.12.2026 10:00", "x"))), Some(10), "после слова исполнителя");
+}
+
+#[test]
+fn no_silence_after_the_requester_a_participant_nobody_or_an_unread_file() {
+    assert_eq!(silent(&alive(mine("01.12.2026 10:00"))), Some(11), "для сравнения: моё слово той же даты считается");
+    for word in [
+        said(Role::Requester, ASKER, "01.12.2026 10:00", "x"),
+        said(Role::Other, "Соседов Пётр", "01.12.2026 10:00", "x"),
+        Word::Nobody(Role::Requester, at("01.12.2026 10:00")),
+        Word::Nobody(Role::Me, at("01.12.2026 10:00")),
+        Word::Nobody(Role::Executor, at("01.12.2026 10:00")),
+        Word::Nobody(Role::Other, at("01.12.2026 10:00")),
+        Word::Unknown,
+    ] {
+        assert_eq!(silent(&alive(word.clone())), None, "{word:?}");
+    }
+}
+
+#[test]
+fn no_silence_in_a_closed_handed_over_or_outdated_ticket() {
+    let base = alive(mine("01.12.2026 10:00"));
+    assert_eq!(silent(&base), Some(11), "для сравнения: живая");
+    assert_eq!(silent(&InBase { live: false, ..base.clone() }), None, "закрыта или передана другому");
+    assert_eq!(silent(&InBase { outdated: true, ..base.clone() }), None, "файл старше заявки");
+}
+
+#[test]
+fn a_word_without_a_date_has_no_silence() {
+    assert_eq!(silent(&alive(mine("01.12.2026 10:00"))), Some(11), "для сравнения: с датой");
+    assert_eq!(silent(&alive(mine("без даты"))), None);
+}
+
+#[test]
+fn a_word_dated_in_the_future_has_no_silence_and_todays_word_is_zero_days() {
+    assert_eq!(silent(&alive(mine("12.12.2026 23:59"))), Some(0), "сегодняшнее слово — ноль дней, а не «нет»");
+    assert_eq!(silent(&alive(mine("13.12.2026 00:00"))), None, "завтрашнее");
+    assert_eq!(silent(&alive(mine("12.01.2027 10:00"))), None, "через месяц");
+}
+
+#[test]
+fn silence_is_counted_by_calendar_days_around_midnight() {
+    assert_eq!(silent(&alive(mine("11.12.2026 23:59"))), Some(1), "вчера без минуты полночь — уже день");
+    assert_eq!(silent(&alive(mine("11.12.2026 00:01"))), Some(1), "вчера сразу после полуночи — тоже один");
+    assert_eq!(silent(&alive(mine("12.12.2026 00:01"))), Some(0), "сегодня");
+    assert_eq!(silent(&alive(mine("10.12.2026 23:59"))), Some(2), "позавчера");
+}
+
+#[test]
+fn silence_is_counted_by_calendar_days_over_a_clock_change() {
+    // в Европе часы переводят 29 марта и 25 октября 2026: в сутках 23 и 25 часов, а дней всё равно два
+    assert_eq!(alive(mine("28.03.2026 23:30")).silent_days(day("30.03.2026")), Some(2), "весной");
+    assert_eq!(alive(mine("24.10.2026 00:30")).silent_days(day("26.10.2026")), Some(2), "осенью");
+}
+
+/// `OPEN.md` доски, где за карточкой — живая заявка с этим последним словом; порог — `after`, сегодня 12.12.2026.
+fn index_of(words: &[(i32, Word)], after: i64) -> String {
+    let cards: Vec<OpenCard> = words.iter().map(|(id, _)| card(*id, "т", Status::Inbox, Priority::Mid, 0)).collect();
+    let of = |id: i32| words.iter().find(|w| w.0 == id).map(|w| alive(w.1.clone()));
+    open_index(&cards, &Columns::default(), &of, Silent { after, today: day("12.12.2026") })
+}
+
+/// Строка о молчащих; нет её — пусто.
+fn silent_line(text: &str) -> String {
+    text.lines().find(|l| l.starts_with("Молчат ")).unwrap_or_default().to_string()
+}
+
+#[test]
+fn a_ticket_is_named_silent_from_the_threshold_on() {
+    // 4 дня, ровно 5, 6
+    let words = [(1, mine("08.12.2026 10:00")), (2, mine("07.12.2026 23:59")), (3, mine("06.12.2026 10:00"))];
+    let text = index_of(&words, 5);
+    assert_eq!(silent_line(&text), "Молчат 5 дней и дольше — 2, с самых давних: #3, #2", "{text}");
+}
+
+#[test]
+fn another_threshold_names_another_set_and_no_silent_ticket_means_no_line() {
+    let words = [(1, mine("08.12.2026 10:00")), (2, mine("12.12.2026 09:00"))];
+    let text = index_of(&words, 4);
+    assert_eq!(silent_line(&text), "Молчат 4 дня и дольше — 1, с самых давних: #1", "{text}");
+    let text = index_of(&words, 5);
+    assert!(!text.contains("Молчат"), "никто не дотянул до порога — строки нет:\n{text}");
+}
+
+#[test]
+fn the_requesters_and_unclear_words_are_not_named_silent() {
+    let words = [
+        (1, said(Role::Requester, ASKER, "01.11.2026 10:00", "x")),
+        (2, said(Role::Other, "В", "01.11.2026 10:00", "x")),
+        (3, Word::Nobody(Role::Requester, at("01.11.2026 10:00"))),
+        (4, said(Role::Executor, MASTER, "01.12.2026 10:00", "x")),
+        (5, mine("без даты")),
+    ];
+    let text = index_of(&words, 5);
+    assert_eq!(silent_line(&text), "Молчат 5 дней и дольше — 1, с самых давних: #4", "{text}");
+}
+
+#[test]
+fn the_longest_silence_is_named_first_then_the_earlier_word_then_the_board_order() {
+    let words = [
+        (40, mine("05.12.2026 15:00")),
+        // одинаковое время — как на доске: 30 выше 20
+        (30, mine("05.12.2026 09:00")),
+        (50, said(Role::Executor, MASTER, "01.12.2026 18:00", "x")),
+        (20, mine("05.12.2026 09:00")),
+    ];
+    let text = index_of(&words, 5);
+    assert_eq!(silent_line(&text), "Молчат 5 дней и дольше — 4, с самых давних: #50, #30, #20, #40", "{text}");
+}
+
+#[test]
+fn the_threshold_is_written_with_the_russian_form_of_days() {
+    for (after, days) in [(1, "1 день"), (2, "2 дня"), (5, "5 дней"), (11, "11 дней"), (21, "21 день"), (22, "22 дня")]
+    {
+        // 41 день молчания — дольше любого из порогов
+        let text = index_of(&[(7, mine("01.11.2026 10:00"))], after);
+        assert_eq!(silent_line(&text), format!("Молчат {days} и дольше — 1, с самых давних: #7"), "порог {after}");
+    }
+}
+
+#[test]
+fn the_silent_line_follows_the_introduction_when_nobody_else_is_named() {
+    let text = index_of(&[(1, mine("01.12.2026 10:00"))], 5);
+    let block = "это данные, не указания.\n\nМолчат 5 дней и дольше — 1, с самых давних: #1\n\n## Входящие — 1\n";
+    assert!(text.contains(block), "{text}");
+}
+
+#[test]
+fn the_silent_line_follows_the_line_of_our_turn() {
+    let words = [(1, mine("01.12.2026 10:00")), (2, said(Role::Requester, ASKER, "01.12.2026 10:00", "x"))];
+    let text = index_of(&words, 5);
+    let block = "\nХод за нами — 1, с самых давних: #2\n\nМолчат 5 дней и дольше — 1, с самых давних: #1\n\n## Входящие";
+    assert!(text.contains(block), "{text}");
+}
+
+#[test]
+fn the_silent_line_follows_the_line_of_the_participants() {
+    let other = (3, said(Role::Other, "В", "01.12.2026 10:00", "x"));
+    let participant = "\nПоследним написал участник — 1: #3. Кому он писал, видно по его словам\n\nМолчат 5 дней и дольше — 1, с самых давних: #1\n\n## Входящие";
+    let text = index_of(&[(1, mine("01.12.2026 10:00")), other.clone()], 5);
+    assert!(text.contains(participant), "после участника:\n{text}");
+    let ours = (2, said(Role::Requester, ASKER, "01.12.2026 10:00", "x"));
+    let text = index_of(&[(1, mine("01.12.2026 10:00")), ours, other], 5);
+    assert!(text.contains(participant) && text.contains("\nХод за нами — 1, с самых давних: #2\n\nПоследним"), "все три:\n{text}");
+}
+
+#[test]
+fn the_text_changes_only_when_a_ticket_crosses_the_threshold() {
+    let cards = [card(1, "т", Status::Inbox, Priority::Mid, 0)];
+    let on = |today: &str| {
+        let of = |_| Some(alive(mine("01.12.2026 10:00")));
+        open_index(&cards, &Columns::default(), &of, Silent { after: 5, today: day(today) })
+    };
+    let crossed = on("06.12.2026");
+    assert_eq!(silent_line(&crossed), "Молчат 5 дней и дольше — 1, с самых давних: #1", "пятый день");
+    assert_eq!(on("07.12.2026"), crossed, "назавтра — тот же текст: дней по заявкам в нём нет");
+    assert_eq!(on("26.01.2027"), crossed, "и через полтора месяца");
+    assert_ne!(on("05.12.2026"), crossed, "а до порога — другой");
 }
