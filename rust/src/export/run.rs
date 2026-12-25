@@ -108,6 +108,9 @@ pub struct Options {
     /// Встать в очередь, если пишет другая выгрузка (`queue` C#); `false` — сразу `ExportResult { busy: true, .. }`, ничего не
     /// прочитано и не записано (кнопка «В базу знаний»).
     pub queue: bool,
+    /// Чем читать снимки базы и сколько за заход (`texts_queue`).
+    pub reader: crate::ocr::Reader,
+    pub texts: super::texts_queue::Budget,
 }
 
 impl Default for Options {
@@ -124,6 +127,8 @@ impl Default for Options {
             list_files: files::list_files,
             started: None,
             queue: true,
+            reader: Default::default(),
+            texts: Default::default(),
         }
     }
 }

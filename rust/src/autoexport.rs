@@ -413,6 +413,8 @@ pub struct Report {
     pub rows: Vec<Found>,
     /// Номер заявки → что о ней знает база: только те, чей файл этот заход прочёл (по нему и `OPEN.md`).
     pub known: HashMap<i32, InBase>,
+    /// Снимки базы: сколько прочитано; None — этот заход их не читал.
+    pub texts: Option<crate::export::texts_queue::Outcome>,
 }
 
 impl Part {
