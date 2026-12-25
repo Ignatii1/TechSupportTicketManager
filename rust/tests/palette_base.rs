@@ -14,8 +14,8 @@ mod pal;
 #[path = "common/finder_world.rs"]
 mod world;
 
-use common::index_kit::{comment, day, file_of, rel, ticket, url_of};
-use common::window::Jobs;
+use common::index_kit::{comment, day, file_of, put_texts, rel, shot, ticket, url_of};
+use common::window::{Jobs, clipboard, set_clipboard};
 use i_slint_backend_testing::ElementHandle;
 use kit::{apply, settle};
 use look::{Role, click, find, rect};
@@ -1330,6 +1330,194 @@ fn a_read_only_board_writes_no_index(jobs: &Jobs) {
     assert!(!e.dir.join(INDEX).exists(), "только для чтения: указатель не создаётся");
 }
 
+// ---------- 1.12.0: слова на снимках ----------
+
+const PICTURES: &str = "Текст на снимках";
+const QUIET: &str = "Распознано программой: номера сверяйте со снимком";
+
+/// Снимки заявки базы: по строке на снимок.
+fn pictures(base: &Path, id: i32, lines: &[&str]) {
+    let shots: Vec<_> = lines.iter().enumerate().map(|(i, line)| shot(i as i32 + 1, &[line])).collect();
+    put_texts(base, "2026-10", id, &shots);
+}
+
+fn shown_pictures(e: &Env) -> String {
+    e.app.window.get_palette().pictures.to_string()
+}
+
+#[track_caller]
+fn pictures_are(e: &Env, want: &str, what: &str) {
+    settle(&e.jobs, Duration::from_secs(5), || shown_pictures(e) == want);
+    assert_eq!(shown_pictures(e), want, "{what}; выбрано «{}»", chosen(e));
+}
+
+/// Верх первого видимого элемента с такой подписью или значением.
+fn top_of(e: &Env, text: &str) -> Option<f32> {
+    let labelled = ElementHandle::find_by_accessible_label(&e.app.window, text).map(|h| rect(&h));
+    labelled.chain(look::inputs(&e.app.window).into_iter().filter(|(v, _)| v == text).map(|(_, r)| r)).find(|r| r.h > 0.0).map(|r| r.y)
+}
+
+fn a_ticket_found_by_a_picture_says_so(jobs: &Jobs) {
+    let e = alone("pb-pic-row", jobs);
+    let mut t = ticket(811, "Накладная не открывается", "");
+    t.status = "Закрыта".into();
+    t.extra = Some(Extra { closed: Some(day("2026-10-14")), ..Extra::default() });
+    put_in(&e.base, &t, &[]);
+    put_in(&e.base, &ticket(805, "Сканер", "пропала квитанция"), &[]);
+    pictures(&e.base, 811, &["квитанция"]);
+    open(&e);
+    paste(&e, "квитанция");
+    base_is(&e, &["0 База знаний · 2", "1 #805 Сканер", "1 #811 Накладная не открывается"], "своим текстом — выше, чем по снимку");
+    let places: Vec<String> = group(&e).iter().filter(|r| r.kind == 1).map(|r| r.place.to_string()).collect();
+    assert_eq!(places, ["Открыта · 01.10.2026", "Закрыта · 14.10.2026 · слова на снимке"]);
+    paste(&e, "накладная");
+    base_of(&e, "1");
+    assert_eq!(group(&e)[1].place, "Закрыта · 14.10.2026", "та же заявка, найденная по названию, — без приписки");
+}
+
+fn the_preview_shows_the_text_of_the_pictures(jobs: &Jobs) {
+    let e = plain("pb-pic-preview", jobs);
+    e.world.cards.lock().unwrap().push(row(810));
+    let (t, events) = told();
+    put_in(&e.base, &t, &events);
+    put_texts(&e.base, "2026-10", 810, &[shot(1, &["первая строка снимка", "вторая строка"]), shot(2, &["третья строка"])]);
+    // снимки другого месяца — не этой заявки
+    put_texts(&e.base, "2026-11", 810, &[shot(1, &["чужая строка"])]);
+    let text = "первая строка снимка\nвторая строка\n\nтретья строка";
+    open(&e);
+    // найдена по названию, а не по снимку
+    paste(&e, "картридж");
+    answered(&e);
+    base_of(&e, "1");
+    go_to(&e, 810);
+    pictures_are(&e, text, "все снимки по порядку, между ними пустая строка");
+    assert!(on_screen(&e, PICTURES) && on_screen(&e, QUIET), "заголовок раздела и тихая строка: {:?}", own::shown(&e.app.window));
+    assert!(on_screen(&e, "третья строка"), "сам текст виден");
+    let (talk_end, head) = (top_of(&e, "Пришлите фото листа."), top_of(&e, PICTURES));
+    assert!(talk_end.is_some() && head.is_some_and(|y| y > talk_end.unwrap()), "раздел — после переписки: {talk_end:?} и {head:?}");
+    assert_eq!(e.count("/api/task/810"), 0, "у сервера не спрашивают: {:?}", e.paths());
+}
+
+/// У заявки `810` раздел есть, у `id` — нет: перейти туда и обратно.
+#[track_caller]
+fn no_section(e: &Env, id: i32, why: &str) {
+    go_to(e, 810);
+    pictures_are(e, "квитанция", "проверка сама: у этой раздел есть");
+    go_to(e, id);
+    e.wait("файл прочитан", || e.app.window.get_palette().description == format!("Описание {id}."));
+    assert_eq!(shown_pictures(e), "", "{why}");
+    assert!(!on_screen(e, PICTURES) && !on_screen(e, QUIET), "{why}: раздела нет");
+}
+
+fn without_text_on_pictures_there_is_no_section(jobs: &Jobs) {
+    let e = alone("pb-pic-none", jobs);
+    for id in 806..=810 {
+        put_in(&e.base, &ticket(id, "Картридж", &format!("Описание {id}.")), &[]);
+    }
+    pictures(&e.base, 810, &["квитанция"]);
+    let failed = ticketboard::export::texts::Shot { lines: Err("повреждённый файл".into()), ..shot(1, &[]) };
+    put_texts(&e.base, "2026-10", 808, &[failed, shot(2, &[])]);
+    put_texts(&e.base, "2026-11", 807, &[shot(1, &["накладная"])]);
+    fs::write(e.base.join("texts/2026-10/806.md"), "накладная: заметка человека\n").unwrap();
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "5");
+    no_section(&e, 809, "файла со снимками нет");
+    no_section(&e, 808, "на снимках нет текста или они не прочитаны");
+    no_section(&e, 807, "снимки другого месяца");
+    no_section(&e, 806, "файл не наш");
+}
+
+fn a_very_long_text_of_pictures_is_cut(jobs: &Jobs) {
+    let e = alone("pb-pic-long", jobs);
+    // ровно 20 000 знаков: 199 строк по 99 и одна в 100, между ними переводы строк
+    let line = format!("{}абвгдежзи", "абвгдежзи ".repeat(9));
+    let mut lines = vec![line.clone(); 199];
+    lines.push(format!("{line}я"));
+    let exact = lines.join("\n");
+    assert_eq!(exact.chars().count(), 20_000, "проверка сама");
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    put_in(&e.base, &ticket(810, "Картридж", ""), &[]);
+    put_texts(&e.base, "2026-10", 810, &[shot(1, &refs)]);
+    put_in(&e.base, &ticket(809, "Картридж", ""), &[]);
+    put_texts(&e.base, "2026-10", 809, &[shot(1, &refs), shot(2, &["хвост"])]);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "2");
+    go_to(&e, 810);
+    settle(&e.jobs, Duration::from_secs(10), || shown_pictures(&e) == exact);
+    assert!(shown_pictures(&e) == exact, "20 000 знаков — целиком: получено {}", shown_pictures(&e).chars().count());
+    go_to(&e, 809);
+    settle(&e.jobs, Duration::from_secs(10), || shown_pictures(&e).ends_with('…'));
+    let got = shown_pictures(&e);
+    let count = got.chars().count();
+    assert!(got.ends_with('…'), "длиннее — обрезано с «…»: получено {count} знаков");
+    assert!((19_999..=20_001).contains(&count), "около 20 000 знаков, а не байт: {count}");
+    assert!(exact.starts_with(got.trim_end_matches('…')), "это начало того же текста");
+}
+
+fn the_text_of_pictures_can_be_selected(jobs: &Jobs) {
+    let e = alone("pb-pic-select", jobs);
+    put_in(&e.base, &ticket(810, "Картридж", "Описание."), &[]);
+    put_in(&e.base, &ticket(809, "Картридж", "Другая."), &[]);
+    pictures(&e.base, 810, &["квитанция номер пять"]);
+    open(&e);
+    paste(&e, "картридж");
+    base_of(&e, "2");
+    go_to(&e, 810);
+    pictures_are(&e, "квитанция номер пять", "раздел есть");
+    let field = look::inputs(&e.app.window).into_iter().find(|(v, _)| v == "квитанция номер пять");
+    let (_, at) = field.expect("текст снимков — выделяемый (поле только для чтения)");
+    look::click_at(e.app.window.window(), at.x + 5.0, at.y + 5.0);
+    set_clipboard("");
+    ctrl(&e, "a");
+    ctrl(&e, "c");
+    assert_eq!(clipboard().as_deref(), Some("квитанция номер пять"), "выделили и скопировали");
+    ctrl(&e, "x");
+    press(&e, "щ");
+    assert_eq!(shown_pictures(&e), "квитанция номер пять", "текст только для чтения");
+    // фокус в тексте, а заявку сменили: раздел исчез, клавиши слоя работают дальше
+    press(&e, Key::DownArrow);
+    assert!(chosen(&e).starts_with("1 #809 "), "стрелка из текста ведёт по списку: {}", chosen(&e));
+    pictures_are(&e, "", "у другой заявки раздела нет");
+    press(&e, Key::Escape);
+    assert!(!is_open(&e), "Esc закрывает и после щелчка по тексту снимков");
+}
+
+fn own_mode_finds_by_a_picture(jobs: &Jobs) {
+    let e = alone("pb-pic-own", jobs);
+    put_in(&e.base, &ticket(810, "Картридж", ""), &[]);
+    pictures(&e.base, 810, &["квитанция"]);
+    asks_nothing(&e, "поиск по снимку и просмотр", 700, || {
+        open(&e);
+        paste(&e, "квитанция");
+        base_is(&e, &["0 База знаний · 1", "1 #810 Картридж"], "слово только на снимке");
+        pictures_are(&e, "квитанция", "раздел в просмотре");
+    });
+    assert_eq!(group(&e)[1].place, "Открыта · 01.10.2026 · слова на снимке");
+}
+
+fn a_read_only_board_finds_by_a_picture_and_writes_nothing(jobs: &Jobs) {
+    let e = start("pb-pic-readonly", jobs, Setup { owner: false, ..Setup::default() });
+    cartridges(&e.base, [810, 811]);
+    pictures(&e.base, 810, &["квитанция"]);
+    let at = e.dir.join(INDEX);
+    index::refresh(&e.base, &at, &mut |_| {}, &|| false);
+    let was = fs::read(&at).expect("проверка сама: указатель собран");
+    pictures(&e.base, 811, &["накладная"]);
+    open(&e);
+    paste(&e, "квитанция");
+    base_of(&e, "1");
+    assert_eq!(base_numbers(&e), numbers([810]), "по снимку — из готового указателя");
+    go_to(&e, 810);
+    pictures_are(&e, "квитанция", "и раздел в просмотре");
+    reopen_layer(&e);
+    paste(&e, "накладная");
+    settle(&e.jobs, Duration::from_millis(700), || false);
+    assert!(base_numbers(&e).is_empty(), "новые снимки без записи указателя не находятся: {:?}", list(&e));
+    assert_eq!(fs::read(&at).unwrap(), was, "только для чтения: указатель не переписан");
+}
+
 #[test]
 fn the_knowledge_base_in_the_quick_search() {
     run(&[
@@ -1391,5 +1579,12 @@ fn the_knowledge_base_in_the_quick_search() {
         ("19: где указатель", the_index_lives_beside_the_data_not_in_the_base),
         ("19: только чтение — читает", a_read_only_board_reads_the_index_and_never_writes_it),
         ("19: только чтение — не создаёт", a_read_only_board_writes_no_index),
+        ("1.12.0: строка «слова на снимке»", a_ticket_found_by_a_picture_says_so),
+        ("1.12.0: раздел в просмотре", the_preview_shows_the_text_of_the_pictures),
+        ("1.12.0: нет текста — нет раздела", without_text_on_pictures_there_is_no_section),
+        ("1.12.0: длинный текст обрезан", a_very_long_text_of_pictures_is_cut),
+        ("1.12.0: текст выделяется", the_text_of_pictures_can_be_selected),
+        ("1.12.0: свой режим", own_mode_finds_by_a_picture),
+        ("1.12.0: только чтение", a_read_only_board_finds_by_a_picture_and_writes_nothing),
     ]);
 }

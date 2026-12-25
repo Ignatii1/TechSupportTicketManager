@@ -93,6 +93,7 @@ fn a_hit_says_the_ticket_as_its_file_does() {
         date: "2026-10-07".into(),
         url: url_of(5),
         file: name.into(),
+        by_picture: false,
     };
     assert_eq!(w.find("принтер"), Some(Answer { total: 1, hits: vec![expected] }));
 }
@@ -975,4 +976,273 @@ fn tabs_in_a_title_status_or_link_do_not_break_the_index() {
     assert_eq!(got, Some(vec![expected]));
     assert_eq!(w.set("чай"), Some(vec![1, 2]), "соседняя строка цела");
     assert_eq!(w.refresh(), Refreshed::Same, "указатель читается и во второй раз");
+}
+
+// ---------- 1.12.0: слова со снимков ----------
+
+/// Всё, что нашлось, по порядку: номер и «только по снимку».
+fn marked(w: &World, line: &str) -> Option<Vec<(i32, bool)>> {
+    w.find(line).map(|f| f.hits.iter().map(|h| (h.id, h.by_picture)).collect())
+}
+
+/// Снимки заявки `id` из папки «2026-10», по строке на снимок.
+fn pictures(w: &World, id: i32, lines: &[&str]) -> PathBuf {
+    let shots: Vec<_> = lines.iter().enumerate().map(|(i, line)| shot(i as i32 + 1, &[line])).collect();
+    put_texts(&w.base.0, "2026-10", id, &shots)
+}
+
+#[test]
+fn a_word_written_only_on_a_screenshot_finds_the_ticket() {
+    let w = World::new();
+    w.put(&ticket(1, "заявка", "не работает кофеварка"), &[]);
+    w.put(&ticket(2, "заявка", "не работает чайник"), &[]);
+    pictures(&w, 1, &["Нет доступа к родителю", "сервер 10.0.0.15"]);
+    w.refresh();
+    assert_eq!(marked(&w, "родитель"), Some(vec![(1, true)]), "слово есть только на снимке");
+    assert_eq!(marked(&w, "родите"), Some(vec![(1, true)]), "набранное наполовину");
+    assert_eq!(marked(&w, "10.0.0.15"), Some(vec![(1, true)]), "адрес на втором снимке");
+    assert_eq!(marked(&w, "кофеварка родителя"), Some(vec![(1, true)]), "одно слово в тексте, другое на снимке");
+    assert_eq!(marked(&w, "доступа 10.0.0.15"), Some(vec![(1, true)]), "слова на разных снимках");
+    assert_eq!(marked(&w, "родитель чайник"), Some(vec![]), "все слова — в одной заявке");
+    assert_eq!(marked(&w, "кофеварка"), Some(vec![(1, false)]), "своим текстом нашлась и без снимков");
+}
+
+#[test]
+fn a_ticket_found_without_its_pictures_is_not_marked() {
+    let w = World::new();
+    w.put(&ticket(1, "квитанция", ""), &[]);
+    w.put(&ticket(2, "заявка", "квитанция"), &[comment("Иванов Иван", "пропала")]);
+    w.put(&ticket(3, "заявка", ""), &[]);
+    for id in 1..=3 {
+        pictures(&w, id, &["квитанция пропала"]);
+    }
+    w.refresh();
+    let got = w.find("квитанция").map(|f| {
+        let mut all: Vec<(i32, bool)> = f.hits.iter().map(|h| (h.id, h.by_picture)).collect();
+        all.sort_unstable();
+        all
+    });
+    assert_eq!(got, Some(vec![(1, false), (2, false), (3, true)]), "пометка — только без своего слова");
+    let asked = index::find(&w.base.0, &w.index(), "квитанция", Some(3), 10).map(|f| (f.hits[0].id, f.hits[0].by_picture));
+    assert_eq!(asked, Some((3, false)), "спрошенная по номеру нашлась бы и без снимков");
+}
+
+#[test]
+fn finds_by_the_own_text_stand_before_finds_by_pictures() {
+    let w = World::new();
+    // своим текстом — старые; только по снимку — новее и с большими номерами
+    w.put(&closed(1, "заявка", "альфа браво", "2026-01-01"), &[]);
+    w.put(&closed(2, "заявка", "альфа браво", "2026-02-01"), &[]);
+    w.put(&closed(3, "альфа", "", "2025-01-01"), &[]);
+    w.put(&closed(4, "заявка", "альфа", "2026-05-05"), &[]);
+    w.put(&closed(5, "заявка", "альфа", "2026-05-05"), &[]);
+    w.put(&closed(6, "заявка", "", "2026-09-09"), &[]);
+    pictures(&w, 3, &["браво"]);
+    pictures(&w, 4, &["браво"]);
+    pictures(&w, 5, &["браво"]);
+    pictures(&w, 6, &["альфа браво"]);
+    w.refresh();
+    // сперва слова в названии (3), потом свой текст (2, 1), потом по снимкам: новее, больший номер
+    let expected = vec![(3, true), (2, false), (1, false), (6, true), (5, true), (4, true)];
+    assert_eq!(marked(&w, "альфа браво"), Some(expected));
+    let cut =
+        index::find(&w.base.0, &w.index(), "альфа браво", None, 3).map(|f| (f.total, f.hits.iter().map(|h| h.id).collect::<Vec<_>>()));
+    assert_eq!(cut, Some((6, vec![3, 2, 1])), "снимки не выталкивают настоящие находки за предел; всего — все");
+    let asked = index::find(&w.base.0, &w.index(), "альфа браво", Some(4), 3).map(|f| f.hits.iter().map(|h| h.id).collect::<Vec<_>>());
+    assert_eq!(asked, Some(vec![4, 3, 2]), "спрошенный номер — первым");
+}
+
+/// Три заявки; указатель собран.
+fn three_for_pictures() -> World {
+    let w = World::new();
+    for id in 1..=3 {
+        w.put(&ticket(id, "заявка", "кофеварка"), &[]);
+    }
+    w.refresh();
+    w
+}
+
+#[test]
+fn a_new_texts_file_makes_only_its_ticket_read_again() {
+    let w = three_for_pictures();
+    pictures(&w, 2, &["квитанция"]);
+    let (result, told) = w.refresh_told();
+    assert_eq!(result, Refreshed::Changed, "появился только файл со снимками");
+    assert_eq!(told.last(), Some(&Progress { read: 1, of: 1 }), "читается только эта заявка");
+    assert_eq!(marked(&w, "квитанция"), Some(vec![(2, true)]));
+}
+
+#[test]
+fn a_changed_texts_file_makes_its_ticket_read_again() {
+    for (word, shift) in [("квитанция подлиннее", 0), ("накладная", 10)] {
+        let w = three_for_pictures();
+        let path = pictures(&w, 2, &["квитанция"]);
+        w.refresh();
+        assert_eq!(marked(&w, "квитанция"), Some(vec![(2, true)]), "проверка сама: прочитано");
+        // «квитанция» и «накладная» — одной длины: во втором случае меняется только время
+        rewrite(&path, texts_of("2026-10", 2, &[shot(1, &[word])]).as_bytes(), shift);
+        let (result, told) = w.refresh_told();
+        assert_eq!(result, Refreshed::Changed, "«{word}»: переписан только файл со снимками");
+        assert_eq!(told.last(), Some(&Progress { read: 1, of: 1 }), "«{word}»: читается только эта заявка");
+        assert_eq!(marked(&w, word), Some(vec![(2, true)]), "«{word}»: новые слова");
+    }
+}
+
+#[test]
+fn a_texts_file_that_is_gone_takes_its_words_away() {
+    let w = three_for_pictures();
+    let path = pictures(&w, 2, &["квитанция"]);
+    w.refresh();
+    assert_eq!(marked(&w, "квитанция"), Some(vec![(2, true)]), "пока файл есть — находится");
+    fs::remove_file(path).unwrap();
+    let (result, told) = w.refresh_told();
+    assert_eq!(result, Refreshed::Changed, "файл со снимками удалён");
+    assert_eq!(told.last(), Some(&Progress { read: 1, of: 1 }), "заявка прочитана заново, остальные — нет");
+    assert_eq!(marked(&w, "квитанция"), Some(vec![]));
+    assert_eq!(w.set("кофеварка"), Some(vec![1, 2, 3]), "сами заявки на месте");
+}
+
+#[test]
+fn with_pictures_and_nothing_new_nothing_is_read_or_written() {
+    let w = three_for_pictures();
+    pictures(&w, 2, &["квитанция"]);
+    w.refresh();
+    assert_eq!(marked(&w, "квитанция"), Some(vec![(2, true)]), "проверка сама: снимки в указателе");
+    age_index(&w);
+    let before = w.snapshot();
+    let (result, told) = w.refresh_told();
+    assert_eq!((result, told), (Refreshed::Same, vec![]), "в базе ничего не менялось");
+    assert!(w.snapshot() == before, "указатель не переписан");
+}
+
+#[test]
+fn a_changed_ticket_file_keeps_the_words_of_its_pictures() {
+    let w = three_for_pictures();
+    pictures(&w, 2, &["квитанция"]);
+    w.refresh();
+    w.put(&ticket(2, "заявка", "кофемолка подлиннее"), &[]);
+    w.refresh();
+    assert_eq!(marked(&w, "кофемолка квитанция"), Some(vec![(2, true)]), "новый текст и прежние снимки");
+}
+
+#[test]
+fn an_index_of_version_1_is_built_once_again() {
+    let w = three_for_pictures();
+    pictures(&w, 2, &["квитанция"]);
+    w.refresh();
+    let good = fs::read(w.index()).unwrap();
+    let head = std::str::from_utf8(&good[..first_line(&good)]).unwrap();
+    let fields: Vec<&str> = head.split('\t').collect();
+    // 1 — версия указателя программы 1.8.0–1.11.0
+    let mut old = format!("{}\t1\t{}", fields[0], fields[2..].join("\t")).into_bytes();
+    old.extend(&good[first_line(&good)..]);
+    fs::write(w.index(), old).unwrap();
+    assert_eq!(w.find("кофеварка"), None, "указатель прежней версии — как «указателя нет»");
+    let (result, told) = w.refresh_told();
+    assert_eq!(result, Refreshed::Changed, "собран заново, без ошибки");
+    assert_eq!(told.last(), Some(&Progress { read: 3, of: 3 }), "прочитаны все");
+    assert_eq!(marked(&w, "квитанция"), Some(vec![(2, true)]));
+    assert_eq!(w.refresh(), Refreshed::Same, "и только один раз");
+}
+
+#[test]
+fn a_texts_file_that_is_not_ours_or_broken_changes_nothing() {
+    let w = World::new();
+    for id in 1..=5 {
+        w.put(&ticket(id, "заявка", ""), &[]);
+    }
+    pictures(&w, 1, &["квитанция"]);
+    let ours = texts_of("2026-10", 2, &[shot(1, &["квитанция"])]);
+    w.base.put(&texts_rel("2026-10", 2), ours.replace("source: intraservice", "source: другое").as_bytes());
+    let mut bytes = texts_of("2026-10", 3, &[shot(1, &["квитанция"])]).into_bytes();
+    bytes.extend([0xFF, 0xFE, 0xC0]);
+    w.base.put(&texts_rel("2026-10", 3), &bytes);
+    w.base.put(&texts_rel("2026-10", 4), "квитанция: заметка человека\n".as_bytes());
+    let failed = ticketboard::export::texts::Shot { lines: Err("квитанция повреждена".into()), ..shot(1, &[]) };
+    put_texts(&w.base.0, "2026-10", 5, &[failed, shot(2, &["накладная"])]);
+    assert_eq!(w.refresh(), Refreshed::Changed, "негодный файл — не ошибка");
+    assert_eq!(marked(&w, "квитанция"), Some(vec![(1, true)]), "только из своего файла; причина «не прочитан» — не слова");
+    assert_eq!(marked(&w, "накладная"), Some(vec![(5, true)]), "прочитанный рядом снимок — слова");
+    assert_eq!(marked(&w, "распознано"), Some(vec![]), "шапка файла — не слова снимков");
+    assert_eq!(w.set("заявка"), Some(vec![1, 2, 3, 4, 5]), "сами заявки на месте");
+    assert_eq!(w.refresh(), Refreshed::Same, "и не перечитываются каждый раз");
+}
+
+#[test]
+fn a_texts_file_without_a_ticket_file_changes_nothing() {
+    let w = three_for_pictures();
+    pictures(&w, 99, &["квитанция"]);
+    assert_eq!(w.refresh(), Refreshed::Same, "заявки 99 в базе нет — в указателе ничего не изменилось");
+    assert_eq!(marked(&w, "квитанция"), Some(vec![]));
+    let by_number = index::find(&w.base.0, &w.index(), "", Some(99), 10).map(|f| f.total);
+    assert_eq!(by_number, Some(0));
+    w.put(&ticket(99, "заявка", ""), &[]);
+    w.refresh();
+    assert_eq!(marked(&w, "квитанция"), Some(vec![(99, true)]), "появился файл заявки — нашлась по снимку");
+}
+
+#[test]
+fn the_texts_file_is_that_of_the_month_folder_of_the_ticket() {
+    let w = World::new();
+    w.put(&ticket(1, "заявка", ""), &[]);
+    w.put(&ticket(2, "заявка", ""), &[]);
+    w.base.put("tickets/без даты/3 — старая.md", file_of(&ticket(3, "заявка", ""), &[], &url_of(3)).as_bytes());
+    put_texts(&w.base.0, "2026-11", 1, &[shot(1, &["квитанция"])]);
+    put_texts(&w.base.0, "2026-10", 2, &[shot(1, &["квитанция"])]);
+    put_texts(&w.base.0, "без даты", 3, &[shot(1, &["квитанция"])]);
+    w.refresh();
+    let got = w.find("квитанция").map(|f| {
+        let mut ids: Vec<i32> = f.hits.iter().map(|h| h.id).collect();
+        ids.sort_unstable();
+        ids
+    });
+    assert_eq!(got, Some(vec![2, 3]), "снимки чужого месяца — не этой заявки");
+}
+
+#[test]
+fn two_files_of_one_ticket_have_each_its_own_pictures() {
+    let w = World::new();
+    for month in ["2026-10", "2026-11"] {
+        let text = file_of(&ticket(7, "заявка", ""), &[], &url_of(7));
+        w.base.put(&format!("tickets/{month}/7.md"), text.as_bytes());
+    }
+    put_texts(&w.base.0, "2026-10", 7, &[shot(1, &["накладная"])]);
+    put_texts(&w.base.0, "2026-11", 7, &[shot(1, &["квитанция"])]);
+    w.refresh();
+    let got = w.find("квитанция").map(|f| f.hits.iter().map(|h| (h.id, h.file.clone(), h.by_picture)).collect::<Vec<_>>());
+    assert_eq!(got, Some(vec![(7, "tickets/2026-11/7.md".to_string(), true)]), "у позднего файла — свои снимки");
+    assert_eq!(marked(&w, "накладная"), Some(vec![]), "заявка — по позднему файлу, снимки прежнего не в счёт");
+    fs::remove_file(w.base.path("tickets/2026-11/7.md")).unwrap();
+    w.refresh();
+    assert_eq!(marked(&w, "накладная"), Some(vec![(7, true)]), "остался прежний файл — с его снимками");
+    assert_eq!(marked(&w, "квитанция"), Some(vec![]));
+}
+
+/// Скорость на большой базе (карта 1.12.0): 20 000 заявок, у 5 000 — текст снимков. Границы с большим запасом: сборка для проверок
+/// без оптимизации. Руками: `cargo test --test base_index -- --ignored --nocapture`.
+#[test]
+#[ignore = "25 000 файлов: запускается руками"]
+fn a_big_base_with_pictures_is_built_and_searched_in_time() {
+    let w = World::new();
+    let pattern = file_of(&ticket(777_777, "заявка 777777", &"замена картриджа на складе ".repeat(40)), &[], &url_of(777_777));
+    let pictured = texts_of("2026-10", 777_777, &[shot(1, &["окно программы квитанция 777777", &"Файл Сервис Правка ".repeat(30)])]);
+    fs::create_dir_all(w.base.path("tickets/2026-10")).unwrap();
+    fs::create_dir_all(w.base.path("texts/2026-10")).unwrap();
+    for id in 1..=20_000 {
+        fs::write(w.base.path(&rel(id)), pattern.replace("777777", &id.to_string())).unwrap();
+        if id <= 5_000 {
+            fs::write(w.base.path(&texts_rel("2026-10", id)), pictured.replace("777777", &id.to_string())).unwrap();
+        }
+    }
+    let timed = |what: &str, limit: u64, act: &dyn Fn()| {
+        let start = std::time::Instant::now();
+        act();
+        let took = start.elapsed();
+        eprintln!("{what}: {took:?}");
+        assert!(took < std::time::Duration::from_secs(limit), "{what}: {took:?}, граница {limit} с");
+    };
+    timed("первая сборка", 120, &|| assert_eq!(w.refresh(), Refreshed::Changed));
+    timed("повторная проверка", 10, &|| assert_eq!(w.refresh(), Refreshed::Same));
+    timed("поиск по снимкам", 5, &|| assert_eq!(w.find("квитанция").map(|f| f.total), Some(5_000)));
+    timed("поиск по тексту", 5, &|| assert_eq!(w.find("картридж").map(|f| f.total), Some(20_000)));
 }

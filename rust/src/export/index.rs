@@ -36,6 +36,8 @@ pub struct Hit {
     pub url: String,
     /// Путь от корня базы через «/».
     pub file: String,
+    /// Без слов на снимках не нашлась бы (1.12.0).
+    pub by_picture: bool,
 }
 
 /// Что нашлось: сколько всего и первые по порядку.
@@ -313,7 +315,18 @@ pub fn find(dir: &Path, index: &Path, line: &str, number: Option<i32>, limit: us
         let own = str::to_string;
         best.insert(
             at,
-            (rank, Hit { id: l.id, title: own(l.title), status: own(l.status), date: own(l.date), url: own(l.url), file: own(l.file) }),
+            (
+                rank,
+                Hit {
+                    id: l.id,
+                    title: own(l.title),
+                    status: own(l.status),
+                    date: own(l.date),
+                    url: own(l.url),
+                    file: own(l.file),
+                    by_picture: false,
+                },
+            ),
         );
         best.truncate(limit);
     }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 use ticketboard::export::files::TICKETS_FOLDER;
+use ticketboard::export::texts::{self, Owner, Shot};
 use ticketboard::export::{Context, format};
 use ticketboard::intraservice::{Date, Event, Extra, Found};
 
@@ -99,4 +100,28 @@ pub fn rewrite(path: &Path, bytes: &[u8], shift: i64) {
     fs::write(path, bytes).unwrap();
     let by = Duration::from_secs(shift.unsigned_abs());
     set_modified(path, if shift < 0 { was - by } else { was + by });
+}
+
+/// Снимок с прочитанными строками (1.12.0).
+pub fn shot(file: i32, lines: &[&str]) -> Shot {
+    let lines = Ok(lines.iter().map(|l| l.to_string()).collect());
+    Shot { file, name: format!("{file} — снимок.png"), size: 100, lines }
+}
+
+/// Текст файла со снимками заявки, как его пишет программа.
+pub fn texts_of(month: &str, id: i32, shots: &[Shot]) -> String {
+    texts::format(&Owner { id, month: month.into() }, shots)
+}
+
+/// Путь файла со снимками заявки: «texts/2026-10/5.md».
+pub fn texts_rel(month: &str, id: i32) -> String {
+    texts::file_of(&Owner { id, month: month.into() })
+}
+
+/// Положить в папку базы `base` текст снимков заявки `id` месяца `month`.
+pub fn put_texts(base: &Path, month: &str, id: i32, shots: &[Shot]) -> PathBuf {
+    let path = base.join(texts_rel(month, id));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, texts_of(month, id, shots)).unwrap();
+    path
 }
