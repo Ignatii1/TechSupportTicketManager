@@ -11,7 +11,7 @@ use crate::export::run::{Options, export_rows};
 use crate::git::{Git, GitOutcome, GitState};
 use crate::intraservice::{Client, Date, Found, User};
 use crate::journal;
-use crate::knowledge::{self, InBase, OPEN_FILE, Silent};
+use crate::knowledge::{self, InBase, OPEN_FILE, Silent, Word};
 use crate::settings::Settings;
 pub use crate::settings::account_key; // одна функция на всех (`settings/mod.rs`); путь `autoexport::` остаётся для вызывающих
 use chrono::DateTime;
@@ -412,7 +412,7 @@ pub struct Report {
     /// Строки сервера открытых заявок этого захода: по ним окно смотрит, свежи ли файлы.
     pub rows: Vec<Found>,
     /// Номер заявки → что о ней знает база: только те, чей файл этот заход прочёл (по нему и `OPEN.md`).
-    pub known: HashMap<i32, InBase>, // заготовка: пуст; карточка S2 (docs/PLAN.md)
+    pub known: HashMap<i32, InBase>,
 }
 
 impl Part {
@@ -551,19 +551,19 @@ impl AutoExport {
                 first_error = format!("не выгружена #{}: {why}", row.id);
             }
         }
-        // OPEN.md — после выгрузки: ссылка только там, где файл заявки лежит
+        // OPEN.md — после выгрузки: ссылка только там, где файл заявки лежит. Файлы читаются один раз — и для него, и для доски
         let silent = Silent { after: settings.silent_days, today: now.date_naive() };
-        let of = |id: i32| {
-            let row = rows.iter().find(|r| r.id == id)?;
+        let in_base = |row: &Found| {
             let (path, place) = file_in_base(dir, row);
-            let read = |outdated| InBase { outdated, ..InBase::read(dir, id, path, &name, &closed) };
+            let read = |outdated| InBase { outdated, ..InBase::read(dir, row.id, path, &name, &closed) };
             match place {
-                Place::Present => Some(read(false)),
-                Place::Stale => Some(read(true)),
+                Place::Present => Some((row.id, read(false))),
+                Place::Stale => Some((row.id, read(true))),
                 Place::Missing | Place::Unknown => None,
             }
         };
-        let text = knowledge::open_index(&work.cards, &self.settings.columns(), &of, silent);
+        let mut known: HashMap<i32, InBase> = rows.iter().filter_map(in_base).collect();
+        let text = knowledge::open_index(&work.cards, &self.settings.columns(), &|id| known.get(&id).cloned(), silent);
         let file = dir.join(OPEN_FILE);
         if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str())
             && let Err(e) = crate::disk::write_atomic(&file, &text)
@@ -571,6 +571,9 @@ impl AutoExport {
         {
             first_error = format!("{}: {e}", file.display());
         }
+        // файл лежит, но не прочёлся: ссылка на него верна, а сказать доске нечего — у неё останется прежнее
+        known.retain(|_, base| base.word != Word::Unknown);
+        self.report.known = known;
         self.report.rows = rows;
         self.report.open = Some(Part { written, error: String::new(), skipped: unreadable, more: false });
         if !first_error.is_empty() {

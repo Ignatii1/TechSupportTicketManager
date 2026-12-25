@@ -1315,6 +1315,22 @@ fn a_ticket_without_a_file_is_not_in_the_report_and_one_with_an_old_file_is_told
 }
 
 #[test]
+fn a_file_too_big_to_read_is_linked_but_not_reported() {
+    // ссылка в OPEN.md верна, а сказать по файлу нечего: у доски останется то, что она знала
+    let env = Env::new("k-big", vec![T::new(1), T::new(2)]);
+    let work = env.work(&[card(1, Status::Inbox), card(2, Status::Inbox)], &[1, 2]);
+    let mut ax = env.export();
+    env.tail(&mut ax, &work);
+    assert_eq!(known_ids(&ax.take_report().known), [1, 2], "для сравнения: оба прочитаны");
+    let path = env.kb.join(env.rel(1).unwrap());
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(&path, text + &" ".repeat(4 * 1024 * 1024 + 1)).unwrap();
+    env.tail(&mut ax, &work);
+    assert_eq!(known_ids(&ax.take_report().known), [2]);
+    assert!(env.open_md().unwrap_or_default().contains("- [#1 "), "ссылка на файл на месте");
+}
+
+#[test]
 fn a_stopped_pass_knows_nothing() {
     let stop = Arc::new(AtomicBool::new(false));
     let env = Env::with("k-stop", Fake::raising(vec![T::new(1), T::new(2)], Some((2, stop.clone()))));

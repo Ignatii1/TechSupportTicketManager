@@ -226,13 +226,13 @@ impl App {
                 if !st.syncing.insert(key.to_string()) {
                     return; // ⟳ уже идёт (AsyncRelayCommand не запускается второй раз)
                 }
-                let generation = st.attachments.generation();
+                let (generation, account) = (st.attachments.generation(), account_key(&st.settings));
                 let mark = st.mark_read(key);
                 let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.to_string(), Instant::now());
                 std::thread::spawn(move || {
                     let card = client.get_task(n).map(Box::new);
                     let life = (new_card || card.is_ok()).then(|| client.get_lifetime_page(n, 1));
-                    post(&inbox, &weak, Message::Synced { key, n, card, life, mark, asked, generation, client });
+                    post(&inbox, &weak, Message::Synced { key, n, card, life, mark, asked, generation, client, account });
                 });
                 "обновляю…".to_string()
             }
@@ -250,7 +250,7 @@ impl App {
         let mut guard = state.borrow_mut();
         let st = &mut *guard;
         let Ok(client) = st.client.clone() else { return };
-        let generation = st.attachments.generation();
+        let (generation, account) = (st.attachments.generation(), account_key(&st.settings));
         let mut cards = Vec::new();
         for key in keys {
             if let Some(n) = st.board.find(key).and_then(|t| t.intraservice_id)
@@ -265,7 +265,8 @@ impl App {
                 let asked = Instant::now();
                 let card = client.get_task(n).map(Box::new);
                 let life = Some(client.get_lifetime_page(n, 1));
-                post(&inbox, &weak, Message::Synced { key, n, card, life, mark, asked, generation, client: client.clone() });
+                let (client, account) = (client.clone(), account.clone());
+                post(&inbox, &weak, Message::Synced { key, n, card, life, mark, asked, generation, client, account });
             }
         });
     }
@@ -325,6 +326,7 @@ impl App {
             // переписка — в память и, если карточка всё ещё выбрана, в панель (`LoadComments`)
             if let Some(life) = life.filter(|_| current && !stale) {
                 st.conversations.take(&key, &life, w.get_selected_key() == key.as_str());
+                App::hear(&mut st, &key, &life);
             }
             changed
         };
@@ -351,6 +353,7 @@ impl App {
         life: Option<Result<intraservice::LifetimePage, String>>,
         mark: Mark,
         asked: Instant,
+        account: &str,
     ) {
         let applied = {
             let mut st = state.borrow_mut();
@@ -366,6 +369,10 @@ impl App {
             // страница новее («Обновить переписку» ответила, пока шёл ⟳) — эту не берём
             if let Some(life) = life.as_ref().filter(|_| !st.conversations.newer_than(&key, asked)) {
                 st.conversations.take(&key, life, w.get_selected_key() == key.as_str());
+                // сервер или логин сменили, пока шёл ⟳: слова не о той заявке, что теперь под этим номером
+                if account == account_key(&st.settings) {
+                    App::hear(&mut st, &key, life);
+                }
             }
             let writable = st.store.is_some();
             let applied = match (&card, st.board.find_mut(&key)) {

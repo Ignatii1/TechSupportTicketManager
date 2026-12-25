@@ -932,6 +932,37 @@ fn a_late_conversation_of_the_former_server_is_not_heard(jobs: &Jobs) {
     check(&e, "заход под другой учётной записью", &[(901, Some(12))]);
 }
 
+/// ⟳ и F5 ушли, а настройки сохранили раньше ответа: другая учётная запись — слова не о той заявке, другое поле — о той же.
+fn an_answer_that_outlived_the_settings_is_heard_only_from_the_same_account(jobs: &Jobs) {
+    let ways: [(&str, fn(&Env)); 2] = [("⟳", |e| e.app.window.invoke_sync()), ("F5", |e| e.app.window.invoke_refresh_all())];
+    let mut out = Vec::new();
+    for (i, (what, ask)) in ways.into_iter().enumerate() {
+        for other in [true, false] {
+            let e = board(&format!("sb-outlived-{i}-{other}"), jobs, &[(901, Some(12))]);
+            pass(&e);
+            read(&e, 901, "");
+            check(&e, "проверка сама: заход, переписка открыта", &[(901, Some(12))]);
+            e.app.use_panel_pause(Duration::from_secs(3600)); // под новой учётной записью панель сама переписку не перечитает
+            answered(&e, 901);
+            let before = e.count("/api/tasklifetime");
+            e.world.holds.lock().unwrap().push("/api/tasklifetime".into());
+            ask(&e);
+            e.wait("переписку спросили", || e.count("/api/tasklifetime") > before);
+            apply(&e, |s| if other { s.login = "other".into() } else { s.wip_limit = 7 });
+            release(&e);
+            heard(&e, 901, NEWS);
+            if other {
+                talk(&e, 901, &[mine(901, 12)]);
+                pass(&e);
+                note(&mut out, &e, &format!("{what}: другая учётная запись, её заход"), &[(901, Some(12))]);
+            } else {
+                note(&mut out, &e, &format!("{what}: сменили лимит"), &[(901, None)]);
+            }
+        }
+    }
+    none_of(out);
+}
+
 // ---------- 9. новости захода доску не пересоздают ----------
 
 /// Что модель сказала окну: какие строки изменены; добавлено, убрано и «всё заново» — `moved`.
@@ -1145,6 +1176,7 @@ fn silent_board() {
         ("8: заход по новому файлу", a_pass_over_the_new_file_decides_again),
         ("8: слова с другого сервера", words_heard_on_another_server_are_about_another_ticket),
         ("8: поздняя переписка прежнего сервера", a_late_conversation_of_the_former_server_is_not_heard),
+        ("8: ответ пережил сохранение настроек", an_answer_that_outlived_the_settings_is_heard_only_from_the_same_account),
         ("9: перерисованы только изменившиеся", a_pass_redraws_only_the_cards_whose_mark_changed),
         ("9: карточка под курсором", a_card_under_the_mouse_survives_the_end_of_a_pass),
         ("10: запросов столько же", a_pass_asks_what_it_asked_before),

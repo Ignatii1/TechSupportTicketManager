@@ -121,7 +121,7 @@ impl InBase {
     }
 
     /// С каких пор молчат после нас (последнее слово — наше или исполнителя); None — не после нас или не сказать.
-    fn unanswered(&self) -> Option<NaiveDateTime> {
+    pub(crate) fn unanswered(&self) -> Option<NaiveDateTime> {
         match &self.word {
             _ if !self.live || self.outdated => None,
             Word::Said(last) if matches!(last.role, Role::Me | Role::Executor) => last.since,

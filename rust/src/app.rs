@@ -30,6 +30,7 @@ mod panel;
 mod refresh;
 pub mod repaint;
 mod settings;
+mod silence;
 mod similar;
 mod update;
 use chrono::Local;
@@ -70,6 +71,8 @@ enum Message {
         /// Выбор, когда чтение началось: сменился — ответ пробу размеров не начинает.
         generation: u64,
         client: Arc<intraservice::Client>,
+        /// Чья учётная запись спрашивала (`account_key`): у другой под этим номером — другая заявка.
+        account: String,
     },
     Title {
         generation: u64,
@@ -150,11 +153,17 @@ enum Message {
 struct ExportStart {
     account: String,
     folder: String,
+    /// Что о молчащих с тех пор забыли, этот заход уже не вернёт (`Silence::learn`).
+    silence: u64,
 }
 
 impl ExportStart {
     fn of(st: &State) -> ExportStart {
-        ExportStart { account: account_key(&st.settings), folder: st.settings.knowledge_dir.trim().to_string() }
+        ExportStart {
+            account: account_key(&st.settings),
+            folder: st.settings.knowledge_dir.trim().to_string(),
+            silence: st.silence.generation(),
+        }
     }
 
     /// Учётная запись и папка — те же.
@@ -344,6 +353,8 @@ struct State {
     sync: autosync::AutoSync,
     /// Переписка: в памяти (`_commentCache`) и в панели (`_commentsShownFor`).
     conversations: conversations::Conversations,
+    /// Кто молчит после нас: отметки карточек (`app/silence.rs`).
+    silence: silence::Silence,
     /// Чем открывать ссылку: оболочка Windows (`open_url`); проверки подменяют.
     opener: Rc<dyn Fn(&str)>,
     /// Окно доски: `refresh_in` говорит ему, пуста ли доска.
@@ -460,7 +471,7 @@ fn number_shown(t: &Ticket, settings: &Settings) -> SharedString {
     if t.intraservice_id.is_none() && !settings.use_intraservice { SharedString::new() } else { t.number().into() }
 }
 
-fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> CardData {
+fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings, silence: &silence::Silence) -> CardData {
     CardData {
         key: t.id.as_str().into(),
         number: number_shown(t, settings),
@@ -480,7 +491,7 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings) -> CardD
         files: t.files.as_ref().map_or(0, Vec::len) as i32,
         notes: t.notes.len() as i32,
         has_link: !t.url.trim().is_empty(),
-        silent: SharedString::new(), // карточка S2 (docs/PLAN.md)
+        silent: silence.text(t, today, settings.silent_days).into(),
     }
 }
 
@@ -656,6 +667,7 @@ impl App {
             settings_problem: problem.clone(),
             sync: autosync::AutoSync::default(),
             conversations: Default::default(),
+            silence: Default::default(),
             opener: Rc::new(open_url),
             main: window.as_weak(),
             client_maker: None,
@@ -1446,6 +1458,8 @@ impl App {
                     }
                     // что записано и отправлено — то сделано, даже если заход остановили (переключили галочку посреди него)
                     report.cut = stop.load(Ordering::SeqCst);
+                    let known = std::mem::take(&mut report.known);
+                    App::change_silence(&mut st, |silence| silence.learn(known, started.silence));
                     st.centre.passed(*report);
                     if stop.load(Ordering::SeqCst) || !export_can_run(&st) {
                         drop(st);
@@ -1494,7 +1508,9 @@ impl App {
                 App::quiet_read_answered(w, state, timer, key, card, mark, life, client, by_person, asked)
             }
             Message::AutoSynced(r) => App::auto_synced(w, state, inbox, timer, *r),
-            Message::Synced { key, n, card, life, mark, asked, .. } => App::synced(w, state, timer, key, n, card, life, mark, asked),
+            Message::Synced { key, n, card, life, mark, asked, account, .. } => {
+                App::synced(w, state, timer, key, n, card, life, mark, asked, &account)
+            }
             Message::Probed { row, generation, size } => App::probed(w, state, inbox, row, generation, size),
             Message::AttachmentStatus { row, text } => App::attachment_status(w, state, row, text),
             Message::Fetched { job, result } => App::fetched(w, state, job, result),
@@ -1593,7 +1609,7 @@ impl App {
         let Some(t) = st.board.find(key) else { return };
         let model = &st.cards[t.status.index()];
         if let Some(row) = (0..model.row_count()).find(|&i| model.row_data(i).is_some_and(|c| c.key == key)) {
-            model.set_row_data(row, card_data(t, now.date_naive(), &st.settings));
+            model.set_row_data(row, card_data(t, now.date_naive(), &st.settings, &st.silence));
         }
     }
 
@@ -1659,7 +1675,7 @@ impl App {
         let titles = st.settings.columns();
         for status in Status::ALL {
             let cards: Vec<CardData> =
-                st.board.visible(status, now, rules, &st.filter).iter().map(|t| card_data(t, today, &st.settings)).collect();
+                st.board.visible(status, now, rules, &st.filter).iter().map(|t| card_data(t, today, &st.settings, &st.silence)).collect();
             let count = cards.len() as i32;
             put(&st.cards[status.index()], cards);
             let column = ColumnData {
@@ -1689,6 +1705,11 @@ fn export_can_run(st: &State) -> bool {
         && st.settings.auto_sync_minutes > 0
         && st.client.is_ok()
         && st.journal.is_some()
+}
+
+/// Заходы читают файлы открытых заявок: только по ним и видно, кто молчит.
+fn open_can_run(st: &State) -> bool {
+    st.settings.knowledge_open_tickets && export_can_run(st)
 }
 
 /// Клиент Интрасервиса из настроек: пароль расшифровывается DPAPI; не настроен или не расшифровался — почему. Ответы,

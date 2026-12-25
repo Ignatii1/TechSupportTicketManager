@@ -328,16 +328,16 @@ pub fn settings_json(s: &Settings) -> String {
     fields.push((OURS[0], Field::Plain(Value::from(s.knowledge_open_tickets))));
     fields.push((OURS[1], Field::Plain(Value::from(s.knowledge_git_push))));
     fields.push((OURS[2], Field::Plain(Value::from(s.use_intraservice))));
-    fields.push((OURS[5], Field::Plain(Value::from(s.silent_days))));
-    fields.push((OURS[6], Field::Plain(Value::from(s.check_updates))));
-    if !s.skipped_version.is_empty() {
-        fields.push((OURS[7], Field::Plain(Value::from(s.skipped_version.clone()))));
-    }
     if s.column_titles.iter().any(|name| !name.is_empty()) {
         fields.push((OURS[3], Field::Plain(Value::from(s.column_titles.to_vec()))));
     }
     if !s.search_presets.is_empty() {
         fields.push((OURS[4], Field::Presets(&s.search_presets)));
+    }
+    fields.push((OURS[5], Field::Plain(Value::from(s.silent_days))));
+    fields.push((OURS[6], Field::Plain(Value::from(s.check_updates))));
+    if !s.skipped_version.is_empty() {
+        fields.push((OURS[7], Field::Plain(Value::from(s.skipped_version.clone()))));
     }
     fields.extend(
         s.kept

@@ -212,7 +212,9 @@ impl App {
             // и отойти от экрана (погасит значок его действие)
             let mut reread = false;
             for (key, page) in &applied.lifetimes {
-                st.conversations.take(key, &Ok(page.clone()), *key == selected);
+                let life = Ok(page.clone());
+                st.conversations.take(key, &life, *key == selected);
+                App::hear(st, key, &life);
                 if *key == selected {
                     // с комментарием часто приходит снимок: открытую в панели — перечитать; закрытая панель — карточка просто
                     // перестаёт быть свежей

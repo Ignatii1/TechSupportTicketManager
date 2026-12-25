@@ -1761,6 +1761,7 @@ fn remember_folder(st: &mut State, dir: &str) -> String {
         st.export_stop = Arc::default();
         st.export = Arc::new(Mutex::new(AutoExport::new(&st.settings, &st.data_dir, st.journal.clone())));
         st.centre.forget();
+        App::change_silence(st, silence::Silence::forget); // отметки «молчат» — по файлам прежней папки
     }
     // ponytail: запись — как `autosync::save_settings` (один писатель, это окно), но с текстом ошибки для итога; общий
     // `save_settings` отдаёт только «вышло или нет»

@@ -89,6 +89,9 @@ impl App {
             if moved {
                 st.centre.forget();
             }
+            if moved || !open_can_run(st) {
+                st.silence.forget(); // доска ниже рисуется заново — уже без отметок
+            }
             let switched = (old.auto_export_closed, old.knowledge_open_tickets, old.knowledge_git_push)
                 != (st.settings.auto_export_closed, st.settings.knowledge_open_tickets, st.settings.knowledge_git_push);
             if moved || switched || !export_can_run(st) {

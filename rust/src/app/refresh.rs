@@ -8,6 +8,8 @@ const REFRESH_PARALLEL: usize = 4;
 /// Ответ F5: карточки (ключ, номер, ответ), справочник статусов, переписка открытой карточки — если её показывали.
 pub(super) struct Refreshed {
     pub client: Arc<intraservice::Client>,
+    /// Чья учётная запись спрашивала (`account_key`).
+    account: String,
     results: Vec<(String, i32, Result<Box<intraservice::Task>, String>)>,
     statuses: Result<Vec<intraservice::Status>, String>,
     life: Option<(String, Result<intraservice::LifetimePage, String>)>,
@@ -66,6 +68,7 @@ impl App {
         w.set_refreshing(true);
         let selected = w.get_selected_key().to_string();
         let open = st.conversations.is_shown(&selected).then_some(selected);
+        let account = account_key(&st.settings);
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
             let statuses = {
@@ -96,7 +99,7 @@ impl App {
                 Some((key, life))
             });
             let statuses = statuses.join().unwrap_or_else(|_| Err("справочник статусов не прочитан".into()));
-            let answer = Refreshed { client, results, statuses, life };
+            let answer = Refreshed { client, account, results, statuses, life };
             post(&inbox, &weak, Message::Refreshed(Box::new(answer)));
         });
     }
@@ -126,6 +129,9 @@ impl App {
             st.conversations.clear();
             if let Some((key, life)) = &r.life {
                 st.conversations.take(key, life, w.get_selected_key() == key.as_str());
+                if r.account == account_key(&st.settings) {
+                    App::hear(&mut st, key, life);
+                }
             }
             let closed = crate::refresh::closed_names(&st.settings, &r.statuses);
             let status_error = r.statuses.as_ref().err().map(String::as_str);
