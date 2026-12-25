@@ -937,7 +937,8 @@ fn a_late_conversation_of_the_former_server_is_not_heard(jobs: &Jobs) {
 
 /// ⟳ и F5 ушли, а настройки сохранили раньше ответа: другая учётная запись — слова не о той заявке, другое поле — о той же.
 fn an_answer_that_outlived_the_settings_is_heard_only_from_the_same_account(jobs: &Jobs) {
-    let ways: [(&str, fn(&Env)); 2] = [("⟳", |e| e.app.window.invoke_sync()), ("F5", |e| e.app.window.invoke_refresh_all())];
+    type Way = (&'static str, fn(&Env));
+    let ways: [Way; 2] = [("⟳", |e| e.app.window.invoke_sync()), ("F5", |e| e.app.window.invoke_refresh_all())];
     let mut out = Vec::new();
     for (i, (what, ask)) in ways.into_iter().enumerate() {
         for other in [true, false] {
