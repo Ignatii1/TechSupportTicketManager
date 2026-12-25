@@ -4,9 +4,9 @@
 
 #[cfg(not(windows))]
 use std::path::Path;
-use ticketboard::ocr::scale;
 #[cfg(not(windows))]
 use ticketboard::ocr::{Failure, Lines, Reader, read, read_in, ready};
+use ticketboard::ocr::{no_engine, on_white, scale, top_down, unread};
 
 // ---------- во сколько раз увеличить ----------
 
@@ -104,6 +104,49 @@ fn picture_larger_than_the_limit_is_reduced_to_it() {
 }
 
 /// Пустых картинок и нулевого предела не бывает у хорошего файла, но у битого — сколько угодно: масштаб — 1, а не бесконечность и не 0.
+/// Прозрачное — на белый лист: чёрный текст на прозрачном фоне (его цвет обычно тоже чёрный) остаётся чёрным на белом.
+#[test]
+fn a_transparent_picture_is_put_on_white() {
+    let mut pixels = vec![
+        0, 0, 0, 0, // прозрачная точка
+        0, 0, 0, 255, // чёрный текст
+        10, 20, 30, 255, // непрозрачный цвет — как был
+        0, 0, 0, 128, // край буквы
+        200, 100, 0, 51, // едва видный цвет
+    ];
+    on_white(&mut pixels);
+    assert_eq!(pixels, [255, 255, 255, 255, 0, 0, 0, 255, 10, 20, 30, 255, 127, 127, 127, 255, 244, 224, 204, 255]);
+}
+
+#[test]
+fn lines_go_by_height_trimmed_and_without_empty_ones() {
+    let line = |top: f32, text: &str| (top, text.to_string());
+    let got =
+        top_down(vec![line(70.5, " вторая "), line(140.0, "третья"), line(100.0, "  "), line(16.0, "первая"), line(f32::INFINITY, "")]);
+    assert_eq!(got, ["первая", "вторая", "третья"]);
+}
+
+/// Почему файл не прочёлся — словами программы: текст системы был бы на языке Windows. Номера — ошибки Windows.
+#[test]
+fn a_file_that_was_not_read_says_why() {
+    let os = |code: i32| unread(&std::io::Error::from_raw_os_error(code));
+    assert_eq!((os(32), os(33)), ("файл занят другой программой".to_string(), "файл занят другой программой".to_string()));
+    assert_eq!(unread(&std::io::ErrorKind::NotFound.into()), "файл не найден");
+    assert_eq!(unread(&std::io::ErrorKind::PermissionDenied.into()), "нет доступа к файлу");
+    assert_eq!(unread(&std::io::ErrorKind::UnexpectedEof.into()), "файл не прочитался");
+}
+
+#[test]
+fn without_an_engine_the_words_lead_to_the_settings_of_windows() {
+    let russian = no_engine("ru", " (0x80004005)");
+    for words in ["русского распознавания", "(0x80004005)", "Параметры", "Время и язык", "Русский", "Оптическое распознавание символов"]
+    {
+        assert!(russian.contains(words), "нет «{words}»: {russian}");
+    }
+    let other = no_engine("de-DE", "");
+    assert!(other.contains("«de-DE»") && !other.contains("Параметры"), "{other}");
+}
+
 #[test]
 fn zero_sizes_leave_the_picture_as_it_is() {
     scales("ноль не делит", &[(0, 0, 10_000, 1.0), (100, 0, 10_000, 1.0), (20_000, 0, 10_000, 1.0), (100, 100, 0, 1.0), (0, 0, 0, 1.0)]);
@@ -365,6 +408,32 @@ mod on_windows {
         Rj3h7Ym8nAcx2B9e9eFRuYu7m4s9cirSwGwIG1o528HP9o8iSD42ehtXsjPPn3Y6rDj7lfhajnnfYiLGxtZ2QCfmJPXW1WysEEti3KMRlKmU24Rz0Q7Uv+1xc39vfW\
         +Sscb9bNYS5erTTPNJ0E74I+YbIS0968Dz34VFmLgx9/JMyGOydj3rL54JajpS17Xd8SGOABB350rD6MmMdgb9bFzxwVveE9WJxmkj9wefu7vz/Kt491m360lvOpWI\
         KpoCON8sZbyIk339j2ej3rtdMiIiIiIiIiIiIiIiIiIqTsdC7MMyRdJ77IDAG7HHiXA78b3sfdXURERERERERERERERERERERERERERERf/Z";
+    /// Та же строка, снятая телефоном на боку: точки лежат повёрнутыми, как показывать — сказано в EXIF (Orientation 6).
+    const SIDEWAYS: &str = "\
+        /9j/4AAQSkZJRgABAQAAAQABAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOk\
+        o+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//wAALCAFKADABAREA/8QAGwABAQEAAwEBAAAAAAAAAAAAAAYFAgQHAwH/xAAzEAABBAIBAwMDAgUDBQAAAAABAAIDBAUR\
+        BhIhMRNBURQVImFxJDJCUpFTVXJigZKU0f/aAAgBAQAAPwD05ERERERERERERFnff8J/vGP/APZZ/wDVyjzeIllZFFlaL5HkNa1thhLifAA33K76IihuYY3D0b2FdPjKkG\
+        LdYcLckddrdHp/AOIGw0ne/wBl8ci3jz+R4Icahx8twWmmUVWMc1sP9Tna7AjsQfI0r9ERYXJcnPXko4ujXrz28k9zGCwCY2taNuLgPPb2WHgs26vhMBkGY+hD90tuq2PQ\
+        h9PRLnBhGv8Aj33tXKIiweSU47dzGGveiqZaGR8lL1B1CTTfzaR7jXnSwcTxuziRiIeQ5SoKlKxqnBECPVneSW9RPuCToBXiIijsvgOSW+SUb8GWriKu+cxONcbrteNAa3\
+        +ex2321ra7BwGTu5Gkczn47UdOZtlleOq2Ml7f5STsnQ2qlERSvMJvo8tgL1oSHHV7EjrBYwuDXFmo3EDv2O1jS1f4/BZdsUkeVyOVdIS7Yd9N+X4kfAZ0/wCV6GiIp/k+\
+        Tv17WNxWJdHFbyUj2tnkb1CJrBtx17nv2XRksZ7juUxrcjlWZSlfsNqu6q7Ynxvd/KR0+R291XIiLE5Tj6FyjHYu3jj31H+pDbDw0xO/7+d/HusXBV6GXy8Fm1yn71PTJf\
+        BCGNiDD/d0jyR8q1REUZz2xRq5PAWMq9rqUc8jpYHDfX+IAdr3DSRsfqszO5/jNrNYWXG268UtayJZrLYywNiAO2E62d9hr91dYzKUcvXdYxtlliJrywubvQdoHXf9CF3E\
+        RcXMY/XWxrteNja4+hD/AKTP/ELm1jWDTGho+ANL9RFNcqnsyZTC4iG1LUhyEsgmmhd0v0xuw0O9tqfw+Sus41xCcXJ3z2Mg6GVrpCfVjL3gl3zrQ/ZeioiLE5YcK3FB2d\
+        kMcTZAYXMJEgk9izp77/ZTvEoeK1stDDWfkBdY130seRDm9IOy70wQB37/AK+f1V6iIoDO5xlzK4fI18Rl5ft8z3PhfScOprhrYPyNAhfTKZcZ7N4OGLE5SCOvdZM+xLUc\
+        3XsG/sSRsnwB7q7REXEvY17WOc0OdvpBPc6+Ee9jNdbmt6j0jZ1s/C5IiKJzVXlU/LMXbr0qD46j7HoP9R/SGuboep27EjWtb7rtT43keZu445X7XBVpW2Wj9M97nuczeh\
+        3Gtd1WIiKT5u/1b2Ex1qw+vjbk722ntf0dWmgtYT7Ana6F/GY7jfIMIePF1ee1abDPWZK5wkhI/JxBJ8fKu0RFicpu4itQjr5is642y/oirMi9R8jh/aPkfKxcC7DY/IR/\
+        buHZipLK4R+vJV2GAnWy4vJA+dK1REUxy6DI/ccPkMVjX3bFKSRxAka1oa4BpB2fJHgjxpditms1LZijm4xZhje8NfIbMZDAT3OgdnXlb6IinuT5DJQ3sVi8VNHWlyEj2u\
+        svZ1iMMbvsD2JP6/C5VsTyGOzFJPyl80TXhz4voIm9bQe7djuN+NrfREWBy3GUr9WCbI5abHQ1X9YfHI1g6u2jsjyNHWvkrGx8+JORqti5xesv9VgbC6dpEp2NNP499+Fc\
+        IiKb5NSktZ/j0j6z7FKKxJ67AwvDXFn4OcPgH3PhSOEjNd2AxUNKVmYx994tP9EgegXOLiXa0QQRr9v2XqSIiws5k7NTPYKjDI2KG7NIJnloOw1uw3v42SnI8nZxt7CtrS\
+        N1butryxFoPWxwOz8jXb/K3URF0cxiKWap/TX4i9gcHsc13S5jh4II8FdDG8VoUL7Lz57t21GC2KS5OZTGD/b8LdREUjlubUKXJKFJl6AVg+dl8lhJic1v4jf/AC2Pdcrn\
+        Malu7jKfHrUdqee4xs7RG49MPfrPjt7KsREU9yS7Tx93Gubivr8pK97acbSGnx+Z6j2A1ra/amS5C6zEybi0cET3gSSDIMd0N33Og3vod9KgREU7yrG5W3ZxlvDNqCzSke\
+        /1LD3DQIALdAHYI3vx4C5VLHLJJ4TYq4f6cvHqOimeT07767a3raoERFK8yDbGUwNC69zcZasPFkdRaHuDdsaT8E77KZwkzRx7hcVd/wDG/XvPQ0/l6PXJ6hI+NaXqCIix\
+        uTXcPVoNgzUX1Edl3RHXERkdI7/pA9x8rEwMuDx99gxnFMvVlmcI/WkpP00E62XOJ6W/KtERFJ80mFXIYO3VhfYycc7xVrNHaVpbqQE/06Gjvvr4+O7WzOdlswxz8Xmhje\
+        9rXyG3G4MBPc6Hc68rfREU7ynG5W5axlvCtqCzSke8PsPcNAgAt0Adgje/HgLnWm5abMQtVMQ2AvHqmOaQuDd99Ajzpb6Iiyc9i8Jk/Q+9NjPp9Xpdc7o/Ot+CN+ApHJYn\
+        juL5BgZcQI5JpLrGOgbZc/8AHz6n8xI6SAfg+69EREWByM4ybJ4ihkMZFemtySNi9QDUbQ0F7v8AAHZfOxDhuNX8c6th60Ru2BV9eNga6Nzgen28HWvKo0RFjciwsuVFSz\
+        StfS36MhkrylvU3uNFpHwQuhDhMzksnTt8hu0nw0ZPVhr02ODXSDw5xd37fCqERFJ83f6t7CY61YfXxtyd7bT2v6OrTQWsJ9gTtdC/jMdxvkGEPHi6vPatNhnrMlc4SQkf\
+        k4gk+PlXaIikMvmjmZrWKxnHfvMMD+ieSWVscTXj2BPkj9NLrcX+14zNto2eNfZslM1xhe6T1myAeQ1/sdewVwiIvO+E8v4/jOMV69++IrZfI+ZvpPd3LyQdhpHjS+ue5P\
+        hMxkOPx4q6JrMeVhJAje0hh2HdyB8hX6IiaHwE0PgIiIiIiIiIi//Z";
     const WEBP: &str = "\
         UklGRlwCAABXRUJQVlA4TFACAAAvH8ELAIWs2HYjSXpgBEZgBEZgBEZg/NWWnpxLd88+Ef2H4EaSIimWObKmoe6esH54Tv/95+cFxRuB3EegnNR/YBAzUwHiZcHjBe\
         IvAfECrP9Mvol4nngL8SJWVFcDoNkrAjFWGWhRMECyfo6KFiUXiFfhcpgn/ZXbQBd15AosRBfvpGEUo8fszMlly3T9QSkE0GdYshMAHt5KApgrdMBg6gYpn0OVK6JF\
@@ -550,6 +619,13 @@ mod on_windows {
             wrong.push(format!("прочитан и второй кадр: {moving:?}"));
         }
         all_good("картинка читается, как бы ни называлась", wrong);
+    }
+
+    /// Снимок телефона на боку читается так, как его показывают.
+    #[test]
+    fn photo_lying_on_its_side_is_read_as_it_is_shown() {
+        let path = file(&folder("sideways"), "фото.jpg", &from_base64(SIDEWAYS));
+        assert_eq!(unlike(&english(&path), &MESSAGE[..1]), None);
     }
 
     /// WebP читается, если в Windows есть его кодек; нет — это негодный снимок с понятным текстом, а не поломка чтения.
