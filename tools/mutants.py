@@ -75,6 +75,7 @@ CHECKS = {
     "src/git.rs": ["git_sync"],
     "src/words.rs": ["words", "similar", "base_index"],
     "src/export/index.rs": ["base_index", "palette_base"],
+    "src/export/texts_queue.rs": ["texts_queue", "autoexport_texts"],
     "src/app/palette/base.rs": ["palette_base", "palette_base_layout"],
     "src/similar.rs": ["similar"],
     "src/pages.rs": ["pages"],

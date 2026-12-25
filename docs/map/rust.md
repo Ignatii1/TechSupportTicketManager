@@ -475,6 +475,21 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   strip is at the bottom, so cards under the cursor don't move; `update-focused` gives the keyboard back to the board when it goes.
 - Tests that open a card: a reading pause of zero makes the panel read twice (the choice and the panel's opening) — use `READING` as `silent_board.rs` does.
 
+## 1.12.0: words on screenshots (`src/ocr.rs`, `src/export/texts.rs`, `src/export/texts_queue.rs`)
+
+- **Reading one picture** (`ocr.rs`): Windows' own recognition, `Reader { ready, read }` — replaceable, as checks and Linux have no engine. The bytes go to `BitmapDecoder` through memory
+  (the kind is told by the content, the file isn't held), enlarged ×3 up to 2000 px, ×2 up to 3000 (small fonts: 83 % → 96 % of characters), put on white (a transparent background
+  is usually black), EXIF turned. COM is switched on once per process (`CoIncrementMTAUsage`). `Failure::Picture` — bad for good, written down; `Failure::Reader` — the reading itself.
+- **The file** (`texts/<month>/<ticket>.md`): the golden file `tests/golden/texts.md`. Ours = `source: intraservice`, `format: 1` and the title line; anything else at that place is not touched.
+  A line of a picture is a line of the file; `mask` runs over the lines glued, `escape` and `block` keep any line from becoming markup; `format(parse(x)) == x`, so the queue may
+  rewrite a file for ever. Read it with `words_of` (search, preview), never by hand.
+- **The queue** (`texts_queue::run`, called by `AutoExport::read_pictures` after the push, so OPEN.md isn't delayed): no memory between passes — what is in the files is done. 300 pictures or 60 s a pass;
+  board tickets, then new months. «Couldn't read» is never «gone»: a folder that can't be listed keeps its texts; a file that doesn't open is skipped whatever the reader said
+  about it — one locked picture must not stop the queue for ever. News is told by comparing `Shot`s, not texts (ten times cheaper).
+- **The search**: a field of its own in `base-index.tsv` (`VERSION` 2), the mark of a ticket covers both files. Words on pictures find a ticket but rank below its own text: screenshots are
+  full of «Файл», «Сервис». `Hit::by_picture` → «слова на снимке».
+- What is known of the quality: made-up 1C-like lines on Windows Server 2025. Real screenshots — `PROGRESS.md`, the measure.
+
 ## Notes and gotchas
 
 - **A read-only text can go away with the focus** (1.8.1, `Reading` in `ui/board.slint`): Slint destroys the element and tells nobody, and then no one hears the keys.

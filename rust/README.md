@@ -89,6 +89,8 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   `tests/capture.rs`, `tests/finder_rows.rs`, `tests/finder_copy.rs`.
 - С 1.0.1: значок exe — `ui/app.ico` (тот же, что у C#); `src/winres.rs` делает из него `.res`, как `rc.exe`, `build.rs`
   отдаёт его компоновщику MSVC. Проверка — `tests/winres.rs` (golden `tests/golden/app.res` от `llvm-rc`).
+- С 1.12.0: текст на снимках — `src/ocr.rs` (одна картинка, распознавание Windows), `src/export/texts.rs` (файл `texts/…`), `src/export/texts_queue.rs` (очередь за
+  заход). Проверки — `tests/{ocr,texts,texts_queue,autoexport_texts,centre_texts}.rs`; само распознавание — только на Windows (CI, по-английски).
 - С 1.11.0: кто молчит после нас — `silent_days` в `src/knowledge.rs`, отметки доски — `src/app/silence.rs`; о новой версии — `src/update.rs` (вопрос GitHub) и
   `src/app/update.rs` (полоса). Проверки — `tests/{silent_board,silent_look,update,update_window}.rs`.
 - С 1.10.0: чей ход в `OPEN.md` — `last_word` и `open_index` в `src/knowledge.rs`, что не слова человека — `read::Comment::automatic`. Проверки —
