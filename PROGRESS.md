@@ -3,8 +3,12 @@
 Read before starting, update before finishing. Code map: `docs/map/` (index and the rules for everyone: `AGENTS.md`). Past rounds and their reasons: `docs/HISTORY.md` —
 add a short entry there when you finish; don't read it unless you need the why.
 
-## Current state (2026-12-24)
+## Current state (2026-12-25)
 
+- **1.11.0 — silent tickets on the board, a notice about a new version: `v1.11.0`** (full release, exe SIZE). A card says «молчат 12 д» when nobody has answered after us for five
+  days and longer (`SilentDays`), «Молчат · N» in the toolbar leaves only them, `OPEN.md` names them. Once a day one question to GitHub: «Вышла версия…» at the bottom of the board; never
+  in the personal mode. `src/app/silence.rs`, `src/update.rs`, `src/app/update.rs` (`docs/map/rust.md` § 1.11.0). Built by the plan `docs/PLAN.md`: checks and code by different
+  agents, reviewed by the lead. Not verified on Windows: the real request to GitHub (TLS, the work network), rendering, focus. **Next:** 1.12.0, words on screenshots (`docs/PLAN.md`).
 - **1.10.0 — whose turn it is, in `OPEN.md`: `v1.10.0`** (full release, exe 18 517 504 bytes, +46 080 to 1.9.0). Under every open ticket — who had the last public word and how it begins; above — the tickets that wait
   for us, the oldest first, and those where someone else spoke last; the server status, a link to the agent's answer. `SCHEMA.md` names the robot, so no ticket file was
   rewritten; `tickets.csv` has `exported`. `src/knowledge.rs` (`docs/map/rust.md` § 1.10.0). **Next:** by need (`docs/ROADMAP.md` → «Агент над базой знаний»): a question to the agent from
@@ -535,6 +539,9 @@ add a short entry there when you finish; don't read it unless you need the why.
   что ждали и что показано — по ним подбираются числа в `rust/src/similar.rs` (сейчас они подобраны по выдуманному образцу
   `rust/tests/similar/`). (2) Сколько ждать после щелчка по карточке, если база на сетевом диске. (3) Раскрыть строку: ответ, комментарии,
   «В окне поиска», «В браузере». **Прислать:** номера неудачных и снимок раздела.
+- [ ] **1.11.0 на рабочем ПК** — 1а, минут десять. (1) Через минуту-другую после запуска на карточках «молчат N д»: сверить две-три с перепиской — после вас правда никто не писал?
+  Пропущенные и лишние — номерами. (2) «Молчат · N» в верхней панели: нажать, поискать, перетащить карточку, `Esc`. (3) Открыть молчащую, где только что ответили: отметка уходит сразу. (4)
+  Полосы «Вышла версия…» сейчас быть не должно; когда выйдет 1.12.0 — появится сама через минуту после запуска. Не появилась — строка о GitHub в `errors.log`.
 - [ ] **1.10.0 на рабочем ПК** — 0я. После первого захода открыть `OPEN.md`: (1) «Ход за нами» — это правда они? Лишняя или пропущенная — номер заявки. (2) Своё последнее слово —
   «ваше». (3) У заявки с `answers/<номер>.md` — ссылка «разбор». (4) Второй заход без новостей не делает коммита. (5) Сказать агенту: «посмотри OPEN.md, начни с тех, где ход за нами».
 - [ ] **1.9.0 на рабочем ПК** — 0ю. (1) Карточка заявки, у которой в базе есть `answers/<номер>.md`: «Разбор заявки» над «Похожими», щелчок — весь текст; таблицы и
