@@ -244,6 +244,7 @@ fn everything_else_in_the_base_is_neither_read_nor_counted_nor_changed() {
         "files/2026-12/5/12 — папка.png/13 — a.png",
         "files/2026-12/5/старое/14 — a.png",
         // не папка заявки
+        "files/2026-12/0/16 — a.png",
         "files/2026-12/15 — a.png",
         "files/2026-12/мои снимки/16 — a.png",
         "files/2026-12/5 — копия/17 — a.png",
@@ -348,6 +349,24 @@ fn a_picture_with_any_result_is_not_read_again() {
     assert_eq!(eyes.asked().len(), 3);
     assert_eq!(base.read_all(&eyes), went(3, 3, 0), "второй раз читать нечего");
     assert_eq!(eyes.asked(), Vec::<String>::new());
+}
+
+/// Копия Проводника — с тем же номером и того же размера: у каждой своя запись, и вторым заходом они не меняются местами.
+#[test]
+fn two_pictures_of_one_number_and_size_keep_their_own_texts() {
+    let base = Base::new();
+    base.picture(DEC, 5, "1 — a.png", "первая");
+    base.picture(DEC, 5, "1 — a — копия.png", "другая");
+    let eyes = Eyes::new(&base);
+    assert_eq!(base.read_all(&eyes), went(2, 2, 2));
+    let first = base.texts(DEC, 5);
+    let both = parse(&first.clone().unwrap()).unwrap();
+    for (name, text) in [("1 — a.png", "первая"), ("1 — a — копия.png", "другая")] {
+        assert!(both.contains(&shot(name, text)), "{name}: {both:?}");
+    }
+    let times = base.files();
+    assert_eq!(base.read_all(&eyes), went(2, 2, 0));
+    assert_eq!((base.texts(DEC, 5), base.files()), (first, times), "без новостей файл тот же");
 }
 
 #[test]
@@ -936,6 +955,26 @@ fn a_picture_held_by_another_program_waits_for_the_next_call() {
     assert_eq!(eyes.asked(), [picture(DEC, 9, "2 — b.png")]);
     let want = [shot("1 — a.png", "первая"), shot("2 — b.png", "вторая"), shot("3 — c.png", "третья")];
     assert_eq!(base.texts(DEC, 9), file(DEC, 9, &want));
+}
+
+/// Файл текстов, что не прочитался (держит антивирус, моргнула сеть), — это не «пусто»: записать поверх значило бы потерять прочитанное.
+#[test]
+fn a_texts_file_that_cannot_be_opened_is_left_alone() {
+    let base = Base::new();
+    base.picture(DEC, 9, "1 — a.png", "первая");
+    base.picture(DEC, 8, "2 — b.png", "вторая");
+    let eyes = Eyes::new(&base);
+    assert_eq!(base.read_all(&eyes), went(2, 2, 2));
+    eyes.asked();
+    base.picture(DEC, 9, "3 — c.png", "третья");
+    let before = base.texts(DEC, 9);
+    let held = Held::new(&base.at(&texts(DEC, 9)), &base.at("в стороне"));
+    assert_eq!(base.read_all(&eyes), went(1, 1, 0), "заявки, чей файл заперт, как будто нет");
+    assert_eq!(eyes.asked(), Vec::<String>::new());
+    held.release();
+    assert_eq!(base.texts(DEC, 9), before, "прежнее на месте");
+    assert_eq!(base.read_all(&eyes), went(3, 3, 1), "отпустили — дочитана");
+    assert_eq!(base.texts(DEC, 9), file(DEC, 9, &[shot("1 — a.png", "первая"), shot("3 — c.png", "третья")]));
 }
 
 // ---------- 8. диск ----------
