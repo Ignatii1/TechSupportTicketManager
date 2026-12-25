@@ -98,6 +98,22 @@ fn mouse(window: &slint::Window, x: f32, y: f32, press: Option<bool>) {
     slint::platform::update_timers_and_animations();
 }
 
+/// Отметки «молчат» на каждой третьей карточке, кроме «Готово», и число на переключателе.
+fn silent(app: &App) {
+    use slint::Model;
+    let mut count = 0;
+    for column in app.window.get_columns().iter().take(3) {
+        for i in (0..column.cards.row_count()).filter(|i| i % 2 == 1 || column.cards.row_count() == 1) {
+            let mut card = column.cards.row_data(i).unwrap();
+            count += 1;
+            card.silent_days = 7 * count;
+            card.silent = format!("молчат {} д", 7 * count).into();
+            column.cards.set_row_data(i, card);
+        }
+    }
+    app.window.set_silent_count(count);
+}
+
 fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| ".".into());
     let out = Path::new(&out);
@@ -250,6 +266,7 @@ fn main() {
         .into(),
     );
     app.window.set_update_version("1.12.0".into()); // полоса «Вышла версия» внизу доски
+    silent(&app); // «молчат N д» приносит заход выгрузки — здесь отметки ставятся прямо на карточки
     settle();
     save(&window, size, &out.join("board-light.png"));
     app.window.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
@@ -273,6 +290,12 @@ fn main() {
     window.set_size(narrow);
     settle();
     save(&window, narrow, &out.join("board-narrow.png"));
+    app.window.set_panel_open(false);
+    app.window.set_silent_only(true);
+    settle();
+    save(&window, narrow, &out.join("board-silent.png"));
+    app.window.set_silent_only(false);
+    app.window.set_panel_open(true);
     window.set_size(size);
 
     palette_shots(&app, &window, out, size);

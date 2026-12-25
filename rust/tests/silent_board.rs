@@ -935,6 +935,19 @@ fn a_late_conversation_of_the_former_server_is_not_heard(jobs: &Jobs) {
     check(&e, "заход под другой учётной записью", &[(901, Some(12))]);
 }
 
+/// Страница, прочитанная до ответа, пришла после него: что окно уже слышало, она не отменяет.
+fn an_older_page_does_not_bring_the_mark_back(jobs: &Jobs) {
+    let e = board("sb-older", jobs, &[(901, Some(12))]);
+    pass(&e);
+    answered(&e, 901);
+    read(&e, 901, NEWS);
+    check(&e, "проверка сама: ответ прочитан", &[(901, None)]);
+    whisper(&e, 901, &[mine(901, 12)]);
+    e.app.window.invoke_refresh_comments();
+    e.wait("в панели страница без ответа", || !conversation_text(&e.app.window).contains(NEWS));
+    check(&e, "страница без ответа", &[(901, None)]);
+}
+
 /// ⟳ и F5 ушли, а настройки сохранили раньше ответа: другая учётная запись — слова не о той заявке, другое поле — о той же.
 fn an_answer_that_outlived_the_settings_is_heard_only_from_the_same_account(jobs: &Jobs) {
     type Way = (&'static str, fn(&Env));
@@ -1185,6 +1198,7 @@ fn silent_board() {
         ("8: заход по новому файлу", a_pass_over_the_new_file_decides_again),
         ("8: слова с другого сервера", words_heard_on_another_server_are_about_another_ticket),
         ("8: поздняя переписка прежнего сервера", a_late_conversation_of_the_former_server_is_not_heard),
+        ("8: страница старше услышанного", an_older_page_does_not_bring_the_mark_back),
         ("8: ответ пережил сохранение настроек", an_answer_that_outlived_the_settings_is_heard_only_from_the_same_account),
         ("9: перерисованы только изменившиеся", a_pass_redraws_only_the_cards_whose_mark_changed),
         ("9: карточка под курсором", a_card_under_the_mouse_survives_the_end_of_a_pass),

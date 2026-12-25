@@ -492,6 +492,7 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings, silence:
         notes: t.notes.len() as i32,
         has_link: !t.url.trim().is_empty(),
         silent: silence.text(t, today, settings.silent_days).into(),
+        silent_days: silence.days_marked(t, today, settings.silent_days).unwrap_or(0) as i32,
     }
 }
 
@@ -1148,6 +1149,9 @@ impl App {
             };
             App::filter(&weak, &state, |f| f.priority = priority);
         });
+        // пустой набор — «нажат»: кто молчит, подставит `sync_silent`
+        let (weak, state) = (self.window.as_weak(), self.state.clone());
+        self.window.on_filter_silent(move |on| App::filter(&weak, &state, |f| f.silent = on.then(Default::default)));
         let (weak, state) = (self.window.as_weak(), self.state.clone());
         self.window.on_toggle_old_done(move || App::filter(&weak, &state, |f| f.hide_old_done = !f.hide_old_done));
         self.window.on_edit_url(App::edit(self, Scope::Nothing, |st, key, text: SharedString| {
@@ -1667,6 +1671,7 @@ impl App {
         st.refreshed_on = today;
         let rules = st.settings.rules();
         st.filter.alone = st.alone();
+        App::sync_silent(st, today);
         // «Входящих нет»: во «Входящих» карточек нет совсем (отбор их не прячет), а на доске они есть
         let inbox_empty = st.board.all().all(|t| t.status != Status::Inbox) && !st.board.is_empty();
         if let Some(w) = st.main.upgrade() {

@@ -36,6 +36,8 @@ export struct CardData {
     has-link: bool,
     // «молчат 12 д» — после нас никто не ответил; пусто — не молчат
     silent: string,
+    // сколько дней молчат — короткая форма «12 д» в тесной карточке; 0 — отметки нет
+    silent-days: int,
 }
 
 export struct NoteData {
@@ -104,6 +106,8 @@ component Card inherits Rectangle {
     // узкая карточка: ноль заметок места не занимает; совсем узкая — при новых комментариях счётчиков нет вовсе (не обрезок значка)
     in property <bool> tight;
     in property <bool> cramped;
+    // чуть шире: рядом с новыми комментариями «молчат» — только числом
+    in property <bool> brief;
     property <bool> room: !root.cramped || root.card.unread == 0;
     // высота двух строк названия: её меряет колонка (высоту строки шрифта заранее не знаем)
     in property <length> two-lines;
@@ -316,7 +320,7 @@ component Card inherits Rectangle {
             }
         }
 
-        // строка 3: приоритет · заметки · вложения · непрочитанные · ↗
+        // строка 3: приоритет · непрочитанные · «молчат» · заметки · вложения · ↗
         HorizontalLayout {
             padding-top: 6px;
             height: 26px;
@@ -366,12 +370,39 @@ component Card inherits Rectangle {
                             }
                         }
                     }
+                    // чтец слышит полные слова и там, где на карточке только «12 д»; числу не поместиться — нет и отметки: обрезок «1» от
+                    // «14 д» соврал бы
+                    if root.card.silent != "" && root.room: Rectangle {
+                        width: silent.preferred-width;
+                        accessible-role: text;
+                        accessible-label: root.card.silent;
+                        silent := HorizontalLayout {
+                            spacing: 3px;
+                            Image {
+                                source: @image-url("icons/clock.svg");
+                                colorize: Theme.text-secondary;
+                                width: 12px;
+                                height: 12px;
+                                y: 4px;
+                                accessible-role: none;
+                            }
+
+                            Text {
+                                text: root.tight || (root.brief && root.card.unread > 0) ? root.card.silent-days + " д" : root.card.silent;
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                                accessible-role: none;
+                            }
+                        }
+                    }
                     // заметки — и 0 (как у C#), а в тесной карточке — только когда есть
-                    if root.room && (root.card.notes > 0 || !root.tight): Counter {
+                    // рядом с «молчат» ноль не нужен, а в тесной счётчикам места нет вовсе
+                    if root.room && (root.card.silent == "" ? (root.card.notes > 0 || !root.tight) : (root.card.notes > 0 && !root.tight)): Counter {
                         icon: @image-url("icons/note.svg");
                         count: root.card.notes;
                     }
-                    if root.room && root.card.files > 0: Counter {
+                    if root.room && root.card.files > 0 && (root.card.silent == "" || !root.tight): Counter {
                         icon: @image-url("icons/attach.svg");
                         count: root.card.files;
                     }
@@ -637,6 +668,7 @@ component Column inherits Rectangle {
                             two-lines: lines.preferred-height;
                             tight: root.tight;
                             cramped: root.width < 190px;
+                            brief: root.width < 270px;
                             payload(key) => {
                                 return root.payload(key);
                             }
@@ -929,7 +961,8 @@ component SectionHead inherits HorizontalLayout {
     }
 }
 
-// кнопка панели кнопок с клавишей: главная — «+ Заявка» N; тихая (`quiet`) — «Найти везде» Ctrl+K
+// кнопка панели кнопок: главная — «+ Заявка» N; тихая (`quiet`) — «Найти везде» Ctrl+K и переключатель «Молчат» (`checkable`,
+// нажатый — как `IconButton.checked`); без слов или клавиши — без их места
 component KeyButton inherits Rectangle {
     in property <image> icon: @image-url("icons/add.svg");
     in property <bool> quiet;
@@ -938,18 +971,23 @@ component KeyButton inherits Rectangle {
     in property <string> key;
     in property <string> label;
     in property <bool> enabled: true;
+    in property <bool> checkable;
+    in property <bool> checked;
+    out property <bool> focused: focus.has-focus;
     callback clicked;
     height: 32px;
     width: line.preferred-width;
     horizontal-stretch: 0;
     border-radius: 4px;
-    background: root.quiet ? Theme.card : Theme.accent;
+    background: root.checked ? Theme.accent-tint : root.quiet ? Theme.card : Theme.accent;
     border-width: focus.has-focus ? 2px : root.quiet ? 1px : 0px;
     border-color: focus.has-focus ? Theme.text-primary : Theme.card-stroke;
     opacity: root.enabled ? 1.0 : 0.4;
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checked;
     accessible-action-default => {
         if root.enabled {
             root.clicked();
@@ -969,14 +1007,14 @@ component KeyButton inherits Rectangle {
             width: 16px;
             Image {
                 source: root.icon;
-                colorize: root.fg;
+                colorize: root.checked ? Theme.accent : root.fg;
                 width: 16px;
                 height: 16px;
                 accessible-role: none;
             }
         }
 
-        Text {
+        if root.text != "": Text {
             text: root.text;
             font-size: 14px;
             font-weight: root.quiet ? 400 : 600;
@@ -985,7 +1023,7 @@ component KeyButton inherits Rectangle {
             accessible-role: none;
         }
 
-        VerticalLayout {
+        if root.key != "": VerticalLayout {
             alignment: center;
             Rectangle {
                 width: max(18px, key.preferred-width + 8px);
@@ -2107,6 +2145,28 @@ export component MainWindow inherits Window {
     in property <image> drag-image-dark;
     // доска своя — правки пишутся; иначе только чтение
     in property <bool> writable;
+    // отбор «Молчат · N»: сколько карточек с отметкой на всей доске и нажат ли переключатель
+    in property <int> silent-count;
+    in property <bool> silent-only;
+    callback filter-silent(bool);
+    // окно узкое, а переключатель показан: он — значок с числом, «Найти везде» — без слов
+    // не привязкой: от ширины окна зависели бы слова кнопок, а от них — ширина окна, и это кольцо
+    property <bool> squeeze;
+    function fit() {
+        root.squeeze = root.silent-count > 0 && root.width < 1120px;
+    }
+    changed width => {
+        root.fit();
+    }
+    // фокус был на переключателе, когда пропала последняя отметка: кнопка ушла вместе с ним — клавиши снова слышит доска
+    property <bool> silent-focused;
+    changed silent-count => {
+        root.fit();
+        if root.silent-count == 0 && root.silent-focused {
+            root.silent-focused = false;
+            keys.focus();
+        }
+    }
     // панель выбранной карточки
     in-out property <bool> panel-open;
     // поле поиска по доске: `/` — сюда, Esc — очистить
@@ -2380,6 +2440,8 @@ export component MainWindow inherits Window {
                     }
                     if root.panel-open {
                         root.panel-open = false;
+                    } else if root.silent-only {
+                        root.filter-silent(false);
                     } else {
                         root.select("");
                     }
@@ -2470,10 +2532,25 @@ export component MainWindow inherits Window {
                             }
                         }
 
+                        if root.silent-count > 0: KeyButton {
+                            quiet: true;
+                            icon: @image-url("icons/clock.svg");
+                            text: root.squeeze ? root.silent-count : "Молчат · " + root.silent-count;
+                            label: "Молчат · " + root.silent-count;
+                            checkable: true;
+                            checked: root.silent-only;
+                            changed focused => {
+                                root.silent-focused = self.focused;
+                            }
+                            clicked => {
+                                root.filter-silent(!root.silent-only);
+                            }
+                        }
+
                         KeyButton {
                             quiet: true;
                             icon: @image-url("icons/search.svg");
-                            text: "Найти везде";
+                            text: root.squeeze ? "" : "Найти везде";
                             key: "Ctrl+K";
                             label: "Найти везде (Ctrl+K)";
                             clicked => {

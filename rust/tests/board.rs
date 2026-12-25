@@ -574,3 +574,112 @@ fn quick_search_finds_cards_by_all_their_words() {
     assert_eq!(found(&[], None), [0u32; 0], "слов нет — не вся доска");
     assert_eq!(found(&["без"], None), [0u32; 0], "«без номера» — подпись карточки, а не её слово");
 }
+
+// ---------- отбор «Молчат» (карточка S3, 1.11.0) ----------
+
+/// Только молчащие: номера заявок в Интрасервисе.
+fn silent_of(numbers: &[i32]) -> Filter {
+    Filter { silent: Some(numbers.iter().copied().collect()), ..Filter::default() }
+}
+
+/// Четыре заявки с номерами и своя карточка без номера; во «В работе» — две из них.
+fn silent_sample() -> Board {
+    let json = format!(
+        r#"[{{"Id": "{}", "Title": "Принтер", "Status": "Inbox", "IntraserviceId": 702180, "Priority": "High"}},
+        {{"Id": "{}", "Title": "Сканер", "Status": "InProgress", "IntraserviceId": 702181, "Priority": "Low"}},
+        {{"Id": "{}", "Title": "Склад", "Status": "InProgress", "IntraserviceId": 702182, "Priority": "High"}},
+        {{"Id": "{}", "Title": "Своя 702180", "Status": "Waiting"}},
+        {{"Id": "{}", "Title": "Почта", "Status": "Waiting", "IntraserviceId": 702183}}]"#,
+        g(1),
+        g(2),
+        g(3),
+        g(4),
+        g(5)
+    );
+    Board::new(parse_tickets(&json).unwrap())
+}
+
+fn titles(board: &Board, f: &Filter) -> Vec<String> {
+    let now = at("2026-10-10T12:00:00+03:00");
+    Status::ALL.iter().flat_map(|&s| board.visible(s, now, rules(), f)).map(|t| t.title.clone()).collect()
+}
+
+#[test]
+fn the_silent_filter_keeps_the_tickets_with_these_numbers() {
+    let b = silent_sample();
+    assert_eq!(titles(&b, &Filter::default()).len(), 5, "не отбирать — вся доска");
+    assert_eq!(titles(&b, &silent_of(&[702180])), ["Принтер"], "по номеру заявки; своя с тем же числом в названии — нет");
+    assert_eq!(titles(&b, &silent_of(&[702183, 702181])), ["Сканер", "Почта"], "несколько");
+    assert_eq!(titles(&b, &silent_of(&[1])), [""; 0], "номеров таких нет");
+}
+
+#[test]
+fn an_empty_silent_set_shows_nothing() {
+    let b = silent_sample();
+    assert_eq!(titles(&b, &silent_of(&[])), [""; 0], "пустой набор — ни одной карточки, и без номера тоже");
+}
+
+#[test]
+fn the_silent_filter_narrows_together_with_words_and_priority() {
+    let b = silent_sample();
+    let set = silent_of(&[702180, 702182, 702183]);
+    assert_eq!(titles(&b, &set), ["Принтер", "Склад", "Почта"], "проверка сама: только набор");
+    let words = Filter { text: "скл".into(), ..set.clone() };
+    assert_eq!(titles(&b, &words), ["Склад"], "и слова, и отметка");
+    assert_eq!(titles(&b, &Filter { text: "скан".into(), ..set.clone() }), [""; 0], "слова есть, отметки нет");
+    let high = Filter { priority: Some(Priority::High), ..set.clone() };
+    assert_eq!(titles(&b, &high), ["Принтер", "Склад"], "и приоритет, и отметка");
+    let all = Filter { text: "скл".into(), priority: Some(Priority::High), ..set };
+    assert_eq!(titles(&b, &all), ["Склад"], "все три сразу");
+}
+
+#[test]
+fn the_overload_counts_what_the_silent_filter_leaves_visible() {
+    // как поиск по доске (`IsOverloaded` — `VisibleCount`): значок перегруза — по видимым
+    let b = silent_sample();
+    let now = at("2026-10-10T12:00:00+03:00");
+    let r = Rules { wip_limit: 1, ..rules() };
+    assert!(b.overloaded(Status::InProgress, now, r, &Filter::default()), "проверка сама: 2 при лимите 1");
+    assert!(!b.overloaded(Status::InProgress, now, r, &silent_of(&[702181])), "видна одна");
+}
+
+/// Та же доска букв, что у отбора по словам: видимые — с номерами из набора, «!» — без отметки.
+fn marked(columns: [&str; 4]) -> (Board, Filter) {
+    let mut b = lettered(columns);
+    let mut numbers = Vec::new();
+    for letter in columns.iter().flat_map(|c| c.chars()).filter(|c| *c != '!') {
+        let t = b.find_mut(&k(letter)).unwrap();
+        t.intraservice_id = Some(letter as i32);
+        if t.title == "дело" {
+            numbers.push(letter as i32);
+        }
+    }
+    (b, silent_of(&numbers))
+}
+
+#[test]
+fn a_card_dropped_under_the_silent_filter_takes_its_place_among_the_visible() {
+    let now = at("2026-11-20T10:00:00+03:00");
+    for (work, place, expected) in [("bx!c", 1, "bxac"), ("x!bc", 0, "xabc"), ("bcx!y!", 2, "bcaxy"), ("x!y!", 0, "axy")] {
+        let (mut b, f) = marked(["a", work, "", ""]);
+        assert!(b.place(&k('a'), Status::InProgress, place, now, rules(), &f), "«{work}», место {place}");
+        assert_eq!(order(&b, Status::InProgress), expected, "«{work}», место {place}");
+    }
+}
+
+#[test]
+fn arrows_walk_the_silent_cards_only() {
+    let now = at("2026-11-20T10:00:00+03:00");
+    let (b, f) = marked(["x!", "ay!bcz!", "d", ""]);
+    for (key, step, expected) in [
+        (k('a'), Step::Down, Some('b')),
+        (k('c'), Step::Down, None),
+        (k('b'), Step::Up, Some('a')),
+        (k('a'), Step::Last, Some('c')),
+        (k('c'), Step::First, Some('a')),
+        (String::new(), Step::Down, Some('a')),
+        (k('y'), Step::Down, Some('a')),
+    ] {
+        assert_eq!(b.neighbour(&key, step, now, rules(), &f).map(|n| letter(&n)), expected, "{key:?} {step:?}");
+    }
+}

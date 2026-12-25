@@ -383,7 +383,7 @@ pub struct Filter {
     pub hide_old_done: bool,
     /// Интрасервис выключен: «без номера» на карточках не написано — и не ищется.
     pub alone: bool,
-    /// Только молчащие — их номера в Интрасервисе; None — не отбирать (карточка S3, docs/PLAN.md).
+    /// Только молчащие — их номера в Интрасервисе; None — не отбирать.
     pub silent: Option<std::collections::HashSet<i32>>,
 }
 
@@ -487,6 +487,9 @@ impl Ticket {
             return false;
         }
         if f.priority.is_some_and(|p| self.priority != p) {
+            return false;
+        }
+        if f.silent.as_ref().is_some_and(|numbers| !self.intraservice_id.is_some_and(|n| numbers.contains(&n))) {
             return false;
         }
         let q = f.text.trim().to_lowercase();

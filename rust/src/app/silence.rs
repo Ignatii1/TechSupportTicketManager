@@ -44,9 +44,13 @@ impl Silence {
     /// Отметка на карточке; пусто — молчат меньше `after` дней, не после нас или не сказать. Дни считаются здесь, при рисовании:
     /// полночь наступает и без захода.
     pub fn text(&self, t: &Ticket, today: NaiveDate, after: i64) -> String {
+        self.days_marked(t, today, after).map_or_else(String::new, |days| format!("молчат {days} д"))
+    }
+
+    /// Сколько дней молчат, если карточка помечена.
+    pub fn days_marked(&self, t: &Ticket, today: NaiveDate, after: i64) -> Option<i64> {
         let id = t.intraservice_id.filter(|_| t.status != Status::Done);
-        let days = id.and_then(|id| self.days(id, today)).filter(|days| *days >= after);
-        days.map_or_else(String::new, |days| format!("молчат {days} д"))
+        id.and_then(|id| self.days(id, today)).filter(|days| *days >= after)
     }
 
     fn days(&self, id: i32, today: NaiveDate) -> Option<i64> {
@@ -78,6 +82,26 @@ impl App {
                 App::refresh_card(st, &t.id, now);
             }
         }
+        if App::sync_silent(st, now.date_naive()) {
+            App::refresh_in(st, now);
+        }
+    }
+
+    /// Число на переключателе «Молчат · N» — по всей доске; нажатый отбирает тех, кто помечен сейчас, а без отметок отпускается.
+    /// true — набор отобранных стал другим: колонки пора строить заново.
+    pub(super) fn sync_silent(st: &mut State, today: NaiveDate) -> bool {
+        let after = st.settings.silent_days;
+        let marked: Vec<&Ticket> = st.board.all().filter(|t| st.silence.days_marked(t, today, after).is_some()).collect();
+        let count = marked.len() as i32;
+        let pressed = st.filter.silent.is_some() && count > 0;
+        let numbers = pressed.then(|| marked.iter().filter_map(|t| t.intraservice_id).collect());
+        let changed = st.filter.silent != numbers;
+        st.filter.silent = numbers;
+        if let Some(w) = st.main.upgrade() {
+            w.set_silent_count(count);
+            w.set_silent_only(pressed);
+        }
+        changed
     }
 
     /// Рядом с каждым `conversations.take`: взятая переписка — это и слова, которых в файле заявки ещё может не быть.
