@@ -221,7 +221,7 @@ export component CentreWindow inherits Window {
     in-out property <int> current-id;
     // высота строки — целые пиксели экрана: линии между строками не мажутся
     property <length> row-height: Math.round(36px / 1phx) * 1phx;
-    // узкое окно: колонку доски и так видно на доске
+    // узкое окно: колонку доски и так видно на доске, а внизу не нужна подпись к галочкам
     // (не связью: от неё зависела бы раскладка, а от раскладки — ширина)
     property <bool> narrow;
     changed width => { root.narrow = root.width < 1000px; }
@@ -585,7 +585,11 @@ export component CentreWindow inherits Window {
                     height: 32px;
                     spacing: 16px;
                     alignment: start;
-                    Text {
+                    // без подписи первая галочка встала бы у края таблицы, и перерисовка на месте резала бы ей угол (tests/repaint_centre.rs):
+                    // отступ — как у заголовков блоков
+                    padding-left: root.narrow ? 16px : 0px;
+                    // в узком окне четырём галочкам подпись не по ширине
+                    if !root.narrow: Text {
                         text: "Держим свежим:";
                         font-size: 13px;
                         color: Theme.text-secondary;
@@ -610,6 +614,13 @@ export component CentreWindow inherits Window {
                         text: "В GitHub — сами";
                         enabled: root.can-switch;
                         checked <=> root.push-itself;
+                        toggled => { root.switched(); }
+                    }
+
+                    CheckBox {
+                        text: "Текст снимков";
+                        enabled: root.can-switch;
+                        checked <=> root.read-images;
                         toggled => { root.switched(); }
                     }
                 }

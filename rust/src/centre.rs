@@ -7,6 +7,7 @@ use crate::export::ask::Place;
 use crate::export::closed::ExportReach;
 use crate::export::files::{Volume, size};
 use crate::export::one_line;
+use crate::export::texts_queue::Outcome;
 use crate::git::{GitOutcome, GitState};
 use crate::intraservice::Date;
 use crate::knowledge::OpenCard;
@@ -60,6 +61,11 @@ pub fn lines(report: &Report) -> Vec<Line> {
     if let Some(outcome @ (GitOutcome::Pushed { .. } | GitOutcome::Failed(_))) = &report.git {
         out.push(told_of_git(outcome));
     }
+    if let Some(o) = report.texts.as_ref().filter(|o| o.read > 0) {
+        let left = o.total.saturating_sub(o.done);
+        let rest = if left == 0 { " — это все".to_string() } else { format!(", осталось {}", count(left)) };
+        out.push(line(Tone::Quiet, format!("Снимки: прочитано {}{rest}", count(o.read))));
+    }
     // «всё свежее» — только когда заявки и правда смотрели, и до конца
     if out.is_empty() && !report.cut {
         let looked = report.closed.is_some() || report.open.is_some();
@@ -71,6 +77,10 @@ pub fn lines(report: &Report) -> Vec<Line> {
         }
     }
     out
+}
+
+fn count(n: usize) -> String {
+    thousands(n as i32)
 }
 
 fn tell_part(out: &mut Vec<Line>, part: &Part, whose: &str, closed: &str, skipped: &str) {
@@ -125,6 +135,8 @@ pub struct Journal {
     closed_written: usize,
     open: Option<Last>,
     git: Option<Last>,
+    /// Снимки по последнему заходу, что их читал.
+    texts: Option<Outcome>,
 }
 
 impl Journal {
@@ -133,12 +145,15 @@ impl Journal {
         let of = |part: &Part| Last { at, failed: !part.error.is_empty() };
         self.closed = report.closed.as_ref().map(of).or(self.closed);
         self.open = report.open.as_ref().map(of).or(self.open);
+        self.texts = report.texts.clone().or(self.texts.take());
         self.closed_written += report.closed.as_ref().map_or(0, |p| p.written.len());
         if let Some(outcome) = &report.git {
             self.keep_git(outcome, at);
         }
         let lines = lines(report);
+        // прочитанные снимки — тоже новость: два равных захода — две строки
         let wrote = [&report.closed, &report.open].into_iter().flatten().any(|p| !p.written.is_empty())
+            || report.texts.as_ref().is_some_and(|o| o.read > 0)
             || matches!(report.git, Some(GitOutcome::Pushed { .. }));
         let same = self.repeats == lines.len() && self.entries.iter().zip(lines.iter().rev()).all(|(e, l)| e.line == *l);
         if same && !wrote {
@@ -171,6 +186,11 @@ impl Journal {
         if *outcome != GitOutcome::NotRepo {
             self.git = Some(Last { at, failed: matches!(outcome, GitOutcome::Failed(_)) });
         }
+    }
+
+    /// Что с чтением снимков; выключено или ни одного захода ещё не читал — None.
+    fn pictures(&self, settings: &Settings) -> Option<&Outcome> {
+        self.texts.as_ref().filter(|_| settings.knowledge_image_text)
     }
 
     fn add(&mut self, line: Line, at: Date) {
@@ -208,15 +228,23 @@ pub fn tiles(journal: &Journal, look: Option<&Look>, open: &[OpenCard], settings
         Some(Last { at, failed: false }) => line(Tone::Quiet, format!("{done}: {}", moment(at, now))),
     };
 
+    // мелкая строка «В базе»: снимки
+    let pictures = || match journal.pictures(settings) {
+        Some(o) if !o.problem.is_empty() => line(Tone::Trouble, "снимки не читаются"),
+        Some(Outcome { total: 0, .. }) | None => nothing(),
+        Some(o) if o.done >= o.total => line(Tone::Quiet, format!("снимки прочитаны: {}", count(o.total))),
+        Some(o) => line(Tone::Quiet, format!("снимки: прочитано {} из {}", count(o.done), count(o.total))),
+    };
+
     let (value, note, detail) = match look.map(|l| &l.volume) {
         None => ("…".into(), line(Tone::Quiet, "читаю папку…"), nothing()),
         Some(Volume::Missing) => ("0".into(), line(Tone::Quiet, "папки ещё нет"), nothing()),
         Some(Volume::Unreadable(why)) => ("—".into(), line(Tone::Trouble, "папка не читается"), line(Tone::Trouble, why)),
-        Some(Volume::Read { tickets: 0, .. }) => ("0".into(), line(Tone::Quiet, "заявок пока нет"), nothing()),
+        Some(Volume::Read { tickets: 0, .. }) => ("0".into(), line(Tone::Quiet, "заявок пока нет"), pictures()),
         Some(Volume::Read { tickets, bytes }) => {
             let n = *tickets as i64;
             let note = format!("{} · {} с вложениями", plural(n, "заявка", "заявки", "заявок"), size(*bytes));
-            (thousands(*tickets as i32), line(Tone::Plain, note), nothing())
+            (thousands(*tickets as i32), line(Tone::Plain, note), pictures())
         }
     };
     let base = tile("В базе", value, note, detail);
@@ -340,13 +368,14 @@ pub fn why_not(writable: bool, client: Result<(), &str>, settings: &Settings) ->
 }
 
 /// Что не так, по строке на беду: настройка не записалась (`refused`), база не обновляется (`why_not`), git не отправит — если
-/// отправлять просили.
-pub fn troubles(refused: &str, why_not: &str, git: Option<&GitState>, settings: &Settings, _journal: &Journal) -> String {
+/// отправлять просили; последней — почему не читаются снимки.
+pub fn troubles(refused: &str, why_not: &str, git: Option<&GitState>, settings: &Settings, journal: &Journal) -> String {
     let git = match git {
         Some(GitState::Refused(why)) if settings.knowledge_git_push => format!("GitHub: {why}"),
         _ => String::new(),
     };
-    [refused, why_not, &git].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n")
+    let pictures = journal.pictures(settings).map_or("", |o| o.problem.as_str());
+    [refused, why_not, &git, pictures].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
 /// Время по часам этого компьютера (пояс — у `now`): сегодня — «12:05», в этом году — «22.12 18:40», раньше — «22.12.2025».

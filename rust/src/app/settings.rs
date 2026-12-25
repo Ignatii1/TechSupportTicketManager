@@ -108,7 +108,7 @@ fn read_form(w: &SettingsWindow) -> Form {
         knowledge_attachments: attachments_of(w.get_attachments_index()),
         knowledge_open_tickets: w.get_knowledge_open_tickets(),
         knowledge_git_push: w.get_knowledge_git_push(),
-        knowledge_image_text: false,
+        knowledge_image_text: w.get_knowledge_image_text(),
         use_intraservice: w.get_use_intraservice(),
         check_updates: w.get_check_updates(),
         column_titles: [w.get_title_inbox(), w.get_title_work(), w.get_title_waiting(), w.get_title_done()].map(String::from),
@@ -176,6 +176,7 @@ fn fill(w: &SettingsWindow, st: &State) {
     w.set_attachments_index(attachments_index(f.knowledge_attachments));
     w.set_knowledge_open_tickets(f.knowledge_open_tickets);
     w.set_knowledge_git_push(f.knowledge_git_push);
+    w.set_knowledge_image_text(f.knowledge_image_text);
     w.set_use_intraservice(f.use_intraservice);
     w.set_check_updates(f.check_updates);
     let [inbox, work, waiting, done] = f.column_titles;
@@ -324,6 +325,7 @@ impl App {
         self.settings.set_knowledge_open_tickets(s.knowledge_open_tickets);
         self.settings.set_auto_export_closed(s.auto_export_closed);
         self.settings.set_knowledge_git_push(s.knowledge_git_push);
+        self.settings.set_knowledge_image_text(s.knowledge_image_text);
     }
 
     /// Чем шифровать набранный пароль (проверки — вместо DPAPI: на Linux его нет); боевое — `dpapi::protect`.

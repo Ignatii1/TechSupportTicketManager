@@ -3618,6 +3618,17 @@ export component SettingsWindow inherits Window {
                     FieldNote {
                         text: "После захода — git commit и push папки базы, если она в git-репозитории. Пароль GitHub хранит git, не TicketBoard.";
                     }
+                    VerticalLayout {
+                        padding-top: 8px;
+                        CheckBox {
+                            text: "Читать текст на снимках";
+                            checked <=> root.knowledge-image-text;
+                            toggled => { root.edited(); }
+                        }
+                    }
+                    FieldNote {
+                        text: "Распознаёт Windows, на этом компьютере: по словам со скриншотов заявка находится в Ctrl+K. Понемногу, после захода.";
+                    }
 
                     SectionTitle { text: "Новые версии"; }
                     CheckBox {

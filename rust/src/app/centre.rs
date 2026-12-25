@@ -215,6 +215,7 @@ impl App {
         w.set_keep_open(st.settings.knowledge_open_tickets);
         w.set_keep_closed(st.settings.auto_export_closed);
         w.set_push_itself(st.settings.knowledge_git_push);
+        w.set_read_images(st.settings.knowledge_image_text);
     }
 
     /// «Отправить в GitHub сейчас»: только git, в потоке; занято — как у захода, чтобы они не встретились в одной папке.
@@ -263,6 +264,7 @@ impl App {
             new.knowledge_open_tickets = w.get_keep_open();
             new.auto_export_closed = w.get_keep_closed();
             new.knowledge_git_push = w.get_push_itself();
+            new.knowledge_image_text = w.get_read_images();
             match (st.settings.auto_export_closed, new.auto_export_closed) {
                 (true, false) => st.centre.mark = autoexport::SavedMark::of(&st.settings),
                 (false, true) => {
