@@ -135,9 +135,18 @@ impl Board {
     #[track_caller]
     fn asked_at(&self, at: Date, total: usize) {
         let since = posted();
-        self.k.app.ask_updates_at(at);
-        wait_for(&self.jobs, &format!("вопрос № {total} дошёл до GitHub"), WAIT, || self.gh.count() == total);
+        self.ask_until(at, total);
         self.answered(since);
+    }
+
+    /// Спрашивать, пока вопрос не уйдёт: прежний ответ может быть ещё в пути, и программа, как и в жизни, второй раз не спросит. Ушёл — тот же
+    /// момент уже «не пора».
+    #[track_caller]
+    fn ask_until(&self, at: Date, total: usize) {
+        wait_for(&self.jobs, &format!("вопрос № {total} дошёл до GitHub"), WAIT, || {
+            self.k.app.ask_updates_at(at);
+            self.gh.count() == total
+        });
     }
 
     #[track_caller]
@@ -254,8 +263,10 @@ fn never_two_questions_at_a_time(jobs: &Jobs) {
     let later = Gh::start(Latest::Version(NEW));
     b.k.app.use_update_api(&later.url);
     let since = posted();
-    b.k.app.ask_updates_at(b.at(50));
-    wait_for(jobs, "после ответа спрашивает снова", WAIT, || later.count() == 1);
+    wait_for(jobs, "после ответа спрашивает снова", WAIT, || {
+        b.k.app.ask_updates_at(b.at(50));
+        later.count() == 1
+    });
     b.answered(since);
     assert_eq!(b.gh.count(), 1, "пока ждали ответа, второго вопроса не было");
 }
@@ -453,9 +464,18 @@ fn an_answer_after_switching_off_is_dropped(jobs: &Jobs) {
         b.change(|s| switch(s, false));
         b.gh.hold.store(false, SeqCst);
         b.answered(since);
-        b.no_strip(&format!("ответ после выключения ({name})"));
         b.change(|s| switch(s, true));
-        b.asked_at(b.t + TimeDelta::minutes(1), 2);
+        // второй вопрос — другому серверу, и его ответ придержан: вопрос ушёл — значит, первый ответ уже разобран, и видно, что он сделал
+        let later = Gh::start(Latest::Version(NEW));
+        later.hold.store(true, SeqCst);
+        b.k.app.use_update_api(&later.url);
+        wait_for(jobs, "включили — спрашивает снова", WAIT, || {
+            b.k.app.ask_updates_at(b.t + TimeDelta::minutes(1));
+            later.count() == 1
+        });
+        b.no_strip(&format!("ответ после выключения ({name})"));
+        later.hold.store(false, SeqCst);
+        wait_for(jobs, "ответ на второй вопрос", WAIT, || b.version() == NEW);
         b.strip(NEW);
     }
 }
