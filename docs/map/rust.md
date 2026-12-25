@@ -456,6 +456,25 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 - **No ticket file is rewritten** for the robot: all its records are signed `IntraService`, `SCHEMA.md` says so. `tickets.csv` has `exported`; checks drop it, like `solution`,
   before comparing with C#.
 
+## 1.11.0: silent tickets on the board, a notice about a new version (`src/app/silence.rs`, `src/update.rs`, `src/app/update.rs`)
+
+- **Silent** (`InBase::silent_days`): a live, not outdated ticket whose last public word is `Me` or `Executor`; calendar days since it; `Settings.silent_days` (`SilentDays`,
+  5) is the threshold. `OPEN.md` names them without day counts, so its text changes only when a ticket crosses the threshold.
+- **From the pass to the board.** `open_part` reads each file once into a map — for `OPEN.md` and for `Report.known`. The window keeps it in `Silence { known, heard,
+  generation }`; `CardData.silent` is computed when a card is drawn, so midnight and the threshold need no pass. A ticket the pass did not read keeps what was known;
+  another folder, account, the personal mode or a pass that can't run any more (`open_can_run`) → `forget`, and the generation keeps out the answer of a pass begun before.
+- **`heard`**: the newest public word of a person in any conversation the window took (`App::hear` stands next to every `conversations.take`). Newer than the file's last word by
+  a minute or more → no mark until a pass reads a newer file. Compared by the record's own clock: the file keeps minutes and no zone. Its maximum, never less: an older
+  page may answer later. ⟳ and F5 carry the account they asked under.
+- **Redrawing**: `App::change_silence` redraws only the cards whose words changed (a card may be under the cursor); the columns are rebuilt only when the pressed toggle's set
+  changed (`sync_silent`: the count, `Filter.silent`, self-release).
+- **Room on a card**: `tight` → «12 д», `brief` next to an unread bubble → the same, `cramped` with a bubble → no mark: a clipped «1» of «12» would lie. The hints come from the
+  column: a text that depends on the card's own width is a layout loop. The toolbar under 1120 px: the toggle is a clock and a number, «Найти везде» without words (`squeeze`).
+- **The notice.** `update::check` — one `GET` to `api.github.com`, our two headers, 10 s, 256 KB, no redirect, no proxy; the page is accepted only if equal to the address composed from
+  the tag. `app/update.rs`: once a day from the minute timer of `main.rs`, in a thread; `updates_applied` (from `apply_settings`) drops the strip and the answer on its way. The
+  strip is at the bottom, so cards under the cursor don't move; `update-focused` gives the keyboard back to the board when it goes.
+- Tests that open a card: a reading pause of zero makes the panel read twice (the choice and the panel's opening) — use `READING` as `silent_board.rs` does.
+
 ## Notes and gotchas
 
 - **A read-only text can go away with the focus** (1.8.1, `Reading` in `ui/board.slint`): Slint destroys the element and tells nobody, and then no one hears the keys.

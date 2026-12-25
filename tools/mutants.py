@@ -40,6 +40,8 @@ CHECKS = {
     "src/shell.rs": ["panel_files", "panel_files_save"],
     "src/app/refresh.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "own_board", "own_columns"],
     "src/app/dialog.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "tray"],
+    "src/app/silence.rs": ["silent_board", "silent_look"],
+    "src/app/update.rs": ["update_window"],
     "src/app/conversations.rs": ["ui", "autosync_app", "sync_message", "panel_conversation", "own_switch"],
     "src/app/autosync.rs": ["autosync_app", "autoexport_app", "settings_apply", "open_app", "centre_pass"],
     "src/autosync.rs": ["autosync_read", "autosync_apply", "autosync_app"],
