@@ -142,7 +142,6 @@ API-IDEAS.md               what the Intraservice API offers, ranked; what's done
 docs/map/                  the rules of each area (index below)
 docs/HISTORY.md            past rounds and their reasons (grep it when you need the why)
 docs/ROADMAP.md            the agreed plan: stages in order, acceptance criteria, the process every stage goes through
-docs/PLAN.md               the task cards of the next two releases, who does each and how it is reviewed
 .claude/agents/            the roles of a round: tester, builder, reviewer
 .claude/skills/round/      the lead's playbook (`/round`) and the task card template
 tools/                     gate.py (every mechanical check), mutants.py (Rust mutants for the changed lines)

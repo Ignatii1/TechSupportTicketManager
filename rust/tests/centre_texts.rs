@@ -116,18 +116,18 @@ fn passes_are_told_in_the_tile_and_the_journal(jobs: &Jobs) {
     let (e, f) = started("tx-read", jobs, Setup::default(), 2);
     assert_eq!(below(&e).0, "", "с запуска никто не читал — пусто");
     refresh(&e);
-    shows(&e, "снимки: прочитано 2 из 3", QUIET);
-    assert!(!look::texts_with(&e.app.centre, "снимки: прочитано 2 из 3").is_empty(), "строка на экране");
+    shows(&e, "снимки: 2 из 3", QUIET);
+    assert!(!look::texts_with(&e.app.centre, "снимки: 2 из 3").is_empty(), "строка на экране");
     assert!(journal(&e).contains(&("Снимки: прочитано 2, осталось 1".to_string(), QUIET)), "журнал: {:?}", journal(&e));
     refresh(&e);
-    shows(&e, "снимки прочитаны: 3", QUIET);
+    shows(&e, "снимки: все 3", QUIET);
     let said_now = said(&e);
     assert_eq!(said_now[0], "Снимки: прочитано 1 — это все", "{said_now:?}");
     assert!(!said_now.iter().any(|l| l.starts_with("Всё свежее")), "новости снимков — не «всё свежее»: {said_now:?}");
     refresh(&e);
     e.wait("тихий заход сказал своё", || said(&e)[0] == "Всё свежее");
     assert_eq!(said(&e).iter().filter(|l| l.starts_with("Снимки:")).count(), 2, "нечего читать — строки нет: {:?}", said(&e));
-    assert_eq!(below(&e), ("снимки прочитаны: 3".to_string(), QUIET));
+    assert_eq!(below(&e), ("снимки: все 3".to_string(), QUIET));
     assert_eq!(f.reads(), 3, "проверка сама: каждый снимок прочитан раз");
 }
 
@@ -141,7 +141,7 @@ fn what_cannot_be_read_is_said_until_it_can(jobs: &Jobs) {
     assert!(!said(&e).iter().any(|l| l.contains("Снимки") || l.contains("Распознавалка")), "в журнале ни слова: {:?}", said(&e));
     f.break_with("");
     refresh(&e);
-    shows(&e, "снимки прочитаны: 3", QUIET);
+    shows(&e, "снимки: все 3", QUIET);
     assert_eq!(trouble(&e), "", "следующий заход без беды её снимает");
 }
 
@@ -163,7 +163,7 @@ fn the_tick_off_stops_reading_and_takes_the_line_away(jobs: &Jobs) {
     // файл в том виде, в каком его пишет программа: дальше сравниваются все поля
     apply(&e, |_| {});
     refresh(&e);
-    shows(&e, "снимки: прочитано 1 из 3", QUIET);
+    shows(&e, "снимки: 1 из 3", QUIET);
     let before = e.settings();
     tick_box(&e, BOX);
     assert!(!ticked(&e, BOX));
@@ -185,7 +185,7 @@ fn the_tick_off_stops_reading_and_takes_the_line_away(jobs: &Jobs) {
     assert_eq!(e.settings()["KnowledgeImageText"], json!(true), "и обратно");
     refresh(&e);
     e.wait("включили — читает дальше", || f.reads() == 2);
-    shows(&e, "снимки: прочитано 2 из 3", QUIET);
+    shows(&e, "снимки: 2 из 3", QUIET);
 }
 
 fn the_tick_off_takes_the_trouble_away(jobs: &Jobs) {
@@ -201,14 +201,14 @@ fn the_tick_off_takes_the_trouble_away(jobs: &Jobs) {
 fn a_tick_that_cannot_be_written_goes_back(jobs: &Jobs) {
     let (e, _f) = started("tx-denied", jobs, Setup::default(), 1);
     refresh(&e);
-    shows(&e, "снимки: прочитано 1 из 3", QUIET);
+    shows(&e, "снимки: 1 из 3", QUIET);
     let file = e.dir.join("settings.json");
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
     tick_box(&e, BOX);
     assert!(ticked(&e, BOX) && e.app.centre.get_read_images(), "не записалось — галочка назад");
     assert!(trouble(&e).starts_with("Не удалось сохранить: "), "причина словами: «{}»", trouble(&e));
-    assert_eq!(below(&e).0, "снимки: прочитано 1 из 3", "в работе — прежнее");
+    assert_eq!(below(&e).0, "снимки: 1 из 3", "в работе — прежнее");
     fs::remove_dir(&file).unwrap();
     tick_box(&e, BOX);
     assert!(!ticked(&e, BOX), "записалось — галочка снята");

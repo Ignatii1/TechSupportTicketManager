@@ -173,8 +173,11 @@ impl Ticket {
 fn tickets_of(dir: &Path) -> io::Result<impl Iterator<Item = Ticket>> {
     let there = owners(&dir.join(FILES_FOLDER), FileType::is_dir, "")?;
     let left = owners(&dir.join(TEXTS_FOLDER), FileType::is_file, ".md").unwrap_or_default();
-    // ссылка на месте папки или месяц, что не читается, — не «папки нет»
-    let gone = |owner: &Owner| fs::symlink_metadata(folder_of(dir, owner)).is_err_and(|e| e.kind() == ErrorKind::NotFound);
+    // ссылка на месте папки или месяц, что не читается, — не «папки нет»; нет всего месяца — освободили место, а не сняли вложения с заявок
+    let gone = |owner: &Owner| {
+        let folder = folder_of(dir, owner);
+        folder.parent().is_some_and(Path::is_dir) && fs::symlink_metadata(folder).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+    };
     let there = there.into_iter().filter_map(|owner| Some((pictures(&folder_of(dir, &owner)).ok()?, owner)));
     let left = left.into_iter().filter(gone).map(|owner| (Vec::new(), owner));
     Ok(there.chain(left).filter_map(|(pictures, owner)| Ticket::of(dir, owner, pictures)))

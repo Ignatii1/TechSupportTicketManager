@@ -441,6 +441,21 @@ fn when_the_folder_of_the_ticket_is_gone_its_file_stays_without_pictures() {
     assert_eq!(base.texts(DEC, 6), file(DEC, 6, &[shot("2 — b.png", "вторая")]), "соседняя заявка — как была");
 }
 
+/// Месяц убрали из `files` целиком — освободили место. Это не «вложения сняли с заявок»: прочитанное с них ещё пригодится.
+#[test]
+fn when_a_whole_month_is_gone_what_was_read_stays() {
+    let base = Base::new();
+    base.picture(NOV, 5, "1 — a.png", "первая");
+    base.picture(DEC, 6, "2 — b.png", "вторая");
+    let eyes = Eyes::new(&base);
+    assert_eq!(base.read_all(&eyes), went(2, 2, 2));
+    fs::remove_dir_all(base.at("files/2026-11")).unwrap();
+    let before = base.files();
+    assert_eq!(base.read_all(&eyes), went(1, 1, 0));
+    assert_eq!(base.files(), before, "ни один файл не тронут");
+    assert_eq!(base.texts(NOV, 5), file(NOV, 5, &[shot("1 — a.png", "первая")]));
+}
+
 /// Проводник делает «5 — a — копия.png»: номер у двух файлов один. Очередь не должна из-за этого читать и писать каждым заходом.
 #[test]
 fn two_files_with_one_number_do_not_keep_the_queue_busy_forever() {

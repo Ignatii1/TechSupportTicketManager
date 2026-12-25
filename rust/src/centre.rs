@@ -232,8 +232,8 @@ pub fn tiles(journal: &Journal, look: Option<&Look>, open: &[OpenCard], settings
     let pictures = || match journal.pictures(settings) {
         Some(o) if !o.problem.is_empty() => line(Tone::Trouble, "снимки не читаются"),
         Some(Outcome { total: 0, .. }) | None => nothing(),
-        Some(o) if o.done >= o.total => line(Tone::Quiet, format!("снимки прочитаны: {}", count(o.total))),
-        Some(o) => line(Tone::Quiet, format!("снимки: прочитано {} из {}", count(o.done), count(o.total))),
+        Some(o) if o.done >= o.total => line(Tone::Quiet, format!("снимки: все {}", count(o.total))),
+        Some(o) => line(Tone::Quiet, format!("снимки: {} из {}", count(o.done), count(o.total))),
     };
 
     let (value, note, detail) = match look.map(|l| &l.volume) {

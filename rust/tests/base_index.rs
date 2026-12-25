@@ -1168,6 +1168,27 @@ fn a_texts_file_that_is_not_ours_or_broken_changes_nothing() {
     assert_eq!(w.refresh(), Refreshed::Same, "и не перечитываются каждый раз");
 }
 
+/// Файл текстов был при обходе, а к чтению пропал (или его держит антивирус): заявка находится своим текстом, а отметка — без него, чтобы
+/// в следующий раз решать заново. Пачка — 200 файлов, поэтому пропажу устраивает ход после первой.
+#[test]
+fn a_texts_file_that_was_not_read_is_not_marked_as_read() {
+    let w = World::new();
+    for id in 1..=201 {
+        w.put(&ticket(id, "заявка", ""), &[]);
+    }
+    // последняя по порядку путей — во второй пачке
+    let id = (1..=201).max_by_key(|&id| rel(id)).unwrap();
+    pictures(&w, id, &["квитанция"]);
+    let gone = w.base.path(&texts_rel("2026-10", id));
+    let mut told = |_: Progress| {
+        let _ = std::fs::remove_file(&gone);
+    };
+    assert_eq!(index::refresh(&w.base.0, &w.index(), &mut told, &|| false), Refreshed::Changed);
+    assert!(!gone.exists(), "проверка сама: файл пропал посреди чтения");
+    assert_eq!(w.find("заявка").map(|f| f.total), Some(201), "заявка на месте");
+    assert_eq!(w.refresh(), Refreshed::Same, "файла нет — и в отметке его нет");
+}
+
 #[test]
 fn a_texts_file_without_a_ticket_file_changes_nothing() {
     let w = three_for_pictures();

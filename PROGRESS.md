@@ -5,10 +5,13 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-25)
 
-- **1.11.0 — silent tickets on the board, a notice about a new version: `v1.11.0`** (full release, exe SIZE). A card says «молчат 12 д» when nobody has answered after us for five
+- **1.12.0 — words on screenshots: `v1.12.0`** (full release, exe SIZE12). Windows reads the pictures of the base on this PC, 300 a pass, into `texts/<month>/<ticket>.md`; `Ctrl+K` and the agent find a
+  ticket by them. «База знаний» shows how many are read; `KnowledgeImageText` switches it off. `src/ocr.rs`, `src/export/{texts,texts_queue}.rs` (`docs/map/rust.md` § 1.12.0).
+  The engine is checked on Windows in CI, in English only. **Not known: how well it reads real screenshots in Russian** — «the measure», 1в below.
+- **1.11.0 — silent tickets on the board, a notice about a new version: `v1.11.0`** (full release, exe 18 764 800 bytes, +247 296 to 1.10.0). A card says «молчат 12 д» when nobody has answered after us for five
   days and longer (`SilentDays`), «Молчат · N» in the toolbar leaves only them, `OPEN.md` names them. Once a day one question to GitHub: «Вышла версия…» at the bottom of the board; never
-  in the personal mode. `src/app/silence.rs`, `src/update.rs`, `src/app/update.rs` (`docs/map/rust.md` § 1.11.0). Built by the plan `docs/PLAN.md`: checks and code by different
-  agents, reviewed by the lead. Not verified on Windows: the real request to GitHub (TLS, the work network), rendering, focus. **Next:** 1.12.0, words on screenshots (`docs/PLAN.md`).
+  in the personal mode. `src/app/silence.rs`, `src/update.rs`, `src/app/update.rs` (`docs/map/rust.md` § 1.11.0). Checks and code by different
+  agents, reviewed by the lead. Not verified on Windows: the real request to GitHub (TLS, the work network), rendering, focus. **Next:** 1.12.0.
 - **1.10.0 — whose turn it is, in `OPEN.md`: `v1.10.0`** (full release, exe 18 517 504 bytes, +46 080 to 1.9.0). Under every open ticket — who had the last public word and how it begins; above — the tickets that wait
   for us, the oldest first, and those where someone else spoke last; the server status, a link to the agent's answer. `SCHEMA.md` names the robot, so no ticket file was
   rewritten; `tickets.csv` has `exported`. `src/knowledge.rs` (`docs/map/rust.md` § 1.10.0). **Next:** by need (`docs/ROADMAP.md` → «Агент над базой знаний»): a question to the agent from
@@ -539,6 +542,12 @@ add a short entry there when you finish; don't read it unless you need the why.
   что ждали и что показано — по ним подбираются числа в `rust/src/similar.rs` (сейчас они подобраны по выдуманному образцу
   `rust/tests/similar/`). (2) Сколько ждать после щелчка по карточке, если база на сетевом диске. (3) Раскрыть строку: ответ, комментарии,
   «В окне поиска», «В браузере». **Прислать:** номера неудачных и снимок раздела.
+- [ ] **Мера 1.12.0: читаются ли настоящие снимки** — 1в, ведущий, без пользователя: когда в базе на GitHub появится `texts/` (программа 1.12.0 поработала на его ПК, 1 859 снимков —
+  за шесть-семь заходов). Взять 30 снимков с сообщением об ошибке из `files/`, выписать главную строку каждого, найти два её слова в `texts/`. **24 из 30 — оставить как есть.** Меньше —
+  смотреть снимки: сперва масштаб и контраст; не поможет — картинки читает агент и пишет те же файлы (формат и поиск не меняются). Список и строки — не в этот открытый репозиторий.
+- [ ] **1.12.0 на рабочем ПК** — 1б, пять минут. (1) Окно «База знаний», плитка «В базе»: «снимки: N из M», растёт с каждым заходом. «Снимки не читаются» — там же написано, что поставить. (2)
+  `Ctrl+K`, слово, которое было только на скриншоте: заявка находится, «слова на снимке», текст внизу просмотра. (3) Не тормозит ли компьютер, пока идёт заход (первые час-два). (4) Сказать агенту базы о
+  папке `texts/` — текст в `docs/HISTORY.md` § 1.12.0.
 - [ ] **1.11.0 на рабочем ПК** — 1а, минут десять. (1) Через минуту-другую после запуска на карточках «молчат N д»: сверить две-три с перепиской — после вас правда никто не писал?
   Пропущенные и лишние — номерами. (2) «Молчат · N» в верхней панели: нажать, поискать, перетащить карточку, `Esc`. (3) Открыть молчащую, где только что ответили: отметка уходит сразу. (4)
   Полосы «Вышла версия…» сейчас быть не должно; когда выйдет 1.12.0 — появится сама через минуту после запуска. Не появилась — строка о GitHub в `errors.log`.

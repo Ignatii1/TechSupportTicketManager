@@ -453,7 +453,7 @@ fn centre_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path) {
     };
     let tiles = |git: TileData| {
         ModelRc::new(VecModel::from(vec![
-            tile("В базе", "4\u{a0}312", "заявок · 1,8 ГБ с вложениями", 1, "", 0),
+            tile("В базе", "4\u{a0}312", "заявок · 1,8 ГБ с вложениями", 1, "снимки: 1\u{a0}200 из 1\u{a0}859", 0),
             tile("Открытые с доски", "8", "устарело 1 · нет в базе 1", 3, "проверены: 12:04", 0),
             git,
             tile("Мои закрытые", "+2", "с запуска", 1, "заход: 11:59", 0),
@@ -499,6 +499,7 @@ fn centre_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path) {
     w.set_keep_open(true);
     w.set_keep_closed(true);
     w.set_push_itself(true);
+    w.set_read_images(true);
     w.set_closed_label("Мои закрытые".into());
     w.set_trouble("".into());
     settle();

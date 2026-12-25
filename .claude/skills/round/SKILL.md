@@ -85,6 +85,9 @@ whatever a script can decide is decided by a script before any model spends toke
 - A finding is a line, a scenario and a quote. A reviewer's confidence is not evidence; a reproduced failure is.
 - A check that was never red proves nothing. A mutant that survives is a missing check or an equivalent mutant — say
   which, and why.
+- Commit on the gate's exit code, never behind a pipe: `gate.py | grep … && git commit` commits a red tree (1.11.0, twice).
+- A flaky check has a cause: reproduce it (load, foreign answers posted from another thread), name it, prove the fix the same way. A wait for «an answer» must be a wait for one's own.
+- Look hardest where two cards meet: each was checked against its own card (1.12.0: the reader and the queue understood «locked file» differently).
 - For a port, an expected value is what the C# code answered, not what someone read out of it: the parity table's last
   cell is written by `dotnet run --project TicketBoard.SelfCheck -- parity --write` and by nothing else.
 
@@ -112,3 +115,6 @@ whatever a script can decide is decided by a script before any model spends toke
 nothing else can be done meanwhile; reviewers go together, in the background. If a session doesn't list those types,
 spawn `general-purpose` with `model: "sonnet"` (tester, builder) or `"opus"` (reviewer) and start the prompt with «Read
 `.claude/agents/<role>.md` and act as that role».
+
+A card whose state, threads, format or outside world are the hard part gets `model: "opus"` for the checks, often for the code too; ask that tester to prove the checks with a throwaway
+implementation and planted mistakes. When the user wants the lead to review alone, reviewers are not spawned: the lead reads every diff, plants mistakes, runs the mutants.

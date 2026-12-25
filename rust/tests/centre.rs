@@ -545,27 +545,27 @@ const BROKEN: &str = "Распознавалка заснула: разбуди�
 #[test]
 fn the_base_tile_says_how_many_pictures_are_read() {
     let j = after(&[pictures(1859, 1200, 300, "")]);
-    assert_eq!(under_base(&j, &settings()), (Tone::Quiet, "снимки: прочитано 1\u{A0}200 из 1\u{A0}859".into()));
+    assert_eq!(under_base(&j, &settings()), (Tone::Quiet, "снимки: 1\u{A0}200 из 1\u{A0}859".into()));
     let t = at(0, &j, Some(&look(&[], GitState::NotRepo)), &[], &settings());
     assert_eq!((t.0.as_str(), t.2.as_str()), ("4\u{A0}312", "заявок · 1,8 ГБ с вложениями"), "остальное в плитке — прежнее");
     let j = after(&[pictures(1859, 1200, 300, ""), pictures(1859, 1859, 659, "")]);
-    assert_eq!(under_base(&j, &settings()), (Tone::Quiet, "снимки прочитаны: 1\u{A0}859".into()), "все прочитаны");
+    assert_eq!(under_base(&j, &settings()), (Tone::Quiet, "снимки: все 1\u{A0}859".into()), "все прочитаны");
     let j = after(&[pictures(3, 0, 0, "")]);
-    assert_eq!(under_base(&j, &settings()), (Tone::Quiet, "снимки: прочитано 0 из 3".into()), "ещё ни одного");
+    assert_eq!(under_base(&j, &settings()), (Tone::Quiet, "снимки: 0 из 3".into()), "ещё ни одного");
 }
 
 #[test]
 fn the_picture_line_is_of_the_last_pass_that_read() {
     let j = after(&[pictures(10, 4, 4, ""), quiet(), Report { git: Some(GitOutcome::Nothing), ..Report::default() }]);
-    assert_eq!(under_base(&j, &settings()).1, "снимки: прочитано 4 из 10", "заходы, что не читали, числа не стирают");
+    assert_eq!(under_base(&j, &settings()).1, "снимки: 4 из 10", "заходы, что не читали, числа не стирают");
     let j = after(&[pictures(10, 4, 4, ""), pictures(12, 8, 4, "")]);
-    assert_eq!(under_base(&j, &settings()).1, "снимки: прочитано 8 из 12", "новый читавший заход — новые числа");
+    assert_eq!(under_base(&j, &settings()).1, "снимки: 8 из 12", "новый читавший заход — новые числа");
 }
 
 #[test]
 fn the_base_tile_says_nothing_of_pictures_without_them() {
     let shown = after(&[pictures(10, 4, 4, "")]);
-    assert_eq!(under_base(&shown, &settings()).1, "снимки: прочитано 4 из 10", "проверка сама: читали — строка есть");
+    assert_eq!(under_base(&shown, &settings()).1, "снимки: 4 из 10", "проверка сама: читали — строка есть");
     let off = Settings { knowledge_image_text: false, ..settings() };
     assert_eq!(under_base(&shown, &off), nothing(), "чтение выключено");
     assert_eq!(under_base(&Journal::default(), &settings()), nothing(), "с запуска заходов не было");
@@ -583,7 +583,7 @@ fn a_folder_that_is_not_read_keeps_its_own_line() {
         let t = at(0, &j, Some(&l), &[], &settings());
         (t.3, t.4)
     };
-    assert_eq!(of(Volume::Read { tickets: 1, bytes: 1 }).1, "снимки: прочитано 4 из 10", "проверка сама: папка читается");
+    assert_eq!(of(Volume::Read { tickets: 1, bytes: 1 }).1, "снимки: 4 из 10", "проверка сама: папка читается");
     assert_eq!(of(Volume::Missing), nothing(), "папки ещё нет");
     assert_eq!(of(Volume::Unreadable("нет доступа".into())), (Tone::Trouble, "нет доступа".into()), "почему не читается — не заслонено");
 }
@@ -613,7 +613,7 @@ fn the_picture_trouble_goes_with_the_next_good_pass_or_the_switch() {
     let off = Settings { knowledge_image_text: false, ..settings() };
     assert_eq!((under_base(&broken, &off), troubled(&broken, &off)), (nothing(), String::new()), "выключили — нет ни там, ни там");
     let fine = after(&[pictures(10, 4, 0, BROKEN), pictures(10, 7, 3, "")]);
-    assert_eq!(under_base(&fine, &settings()), (Tone::Quiet, "снимки: прочитано 7 из 10".into()));
+    assert_eq!(under_base(&fine, &settings()), (Tone::Quiet, "снимки: 7 из 10".into()));
     assert_eq!(troubled(&fine, &settings()), "");
 }
 
