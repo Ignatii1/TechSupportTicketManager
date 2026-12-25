@@ -108,6 +108,7 @@ fn read_form(w: &SettingsWindow) -> Form {
         knowledge_attachments: attachments_of(w.get_attachments_index()),
         knowledge_open_tickets: w.get_knowledge_open_tickets(),
         knowledge_git_push: w.get_knowledge_git_push(),
+        knowledge_image_text: false,
         use_intraservice: w.get_use_intraservice(),
         check_updates: w.get_check_updates(),
         column_titles: [w.get_title_inbox(), w.get_title_work(), w.get_title_waiting(), w.get_title_done()].map(String::from),

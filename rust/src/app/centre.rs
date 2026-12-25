@@ -210,7 +210,7 @@ impl App {
         // Интрасервис выключен по воле — это не беда: обычной строкой
         let (idle, why) = if st.alone() && writable(st) { (why.as_str(), "") } else { ("", why.as_str()) };
         w.set_idle(idle.into());
-        w.set_trouble(centre::troubles(&c.refused, why, look.map(|l| &l.git), &st.settings).into());
+        w.set_trouble(centre::troubles(&c.refused, why, look.map(|l| &l.git), &st.settings, &c.journal).into());
         w.set_can_switch(writable(st));
         w.set_keep_open(st.settings.knowledge_open_tickets);
         w.set_keep_closed(st.settings.auto_export_closed);

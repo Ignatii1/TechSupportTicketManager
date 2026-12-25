@@ -86,6 +86,8 @@ struct Opts {
     silent: Option<i64>,
     /// `CheckUpdates`; None — поля в файле нет.
     check_updates: Option<bool>,
+    /// `KnowledgeImageText` в файле; None — поля нет.
+    image_text: Option<bool>,
 }
 
 impl Default for Opts {
@@ -98,6 +100,7 @@ impl Default for Opts {
             attachments: "All",
             silent: Some(12),
             check_updates: None,
+            image_text: None,
         }
     }
 }
@@ -159,6 +162,9 @@ impl Env {
         }
         if let Some(on) = o.check_updates {
             settings["CheckUpdates"] = on.into();
+        }
+        if let Some(on) = o.image_text {
+            settings["KnowledgeImageText"] = on.into();
         }
         fs::write(dir.join("settings.json"), serde_json::to_string(&settings).unwrap()).unwrap();
         let app = App::open(&dir, o.writable).unwrap();
@@ -891,6 +897,58 @@ fn the_update_switch_is_saved_and_applied(jobs: &Jobs) {
     }
 }
 
+// ---------- «Читать текст на снимках» (1.12.0) ----------
+
+const PICTURES: &str = "Читать текст на снимках";
+const PUSH_ITSELF: &str = "Отправлять базу в GitHub сами";
+
+/// Окно открыто и так высоко, что видны все галочки.
+fn tall(e: &Env) -> &ticketboard::SettingsWindow {
+    e.gear();
+    let w = &e.app.settings;
+    w.window().set_size(slint::PhysicalSize::new(560, 3000));
+    slint::platform::update_timers_and_animations();
+    w
+}
+
+fn ticked(w: &ticketboard::SettingsWindow, name: &str) -> bool {
+    look::one(w, name, look::Role::Checkbox).accessible_checked().unwrap_or(false)
+}
+
+/// Галочка показывает сохранённое; поля в файле нет — читать.
+fn the_picture_switch_is_shown_as_saved(jobs: &Jobs) {
+    for (tag, saved, shown) in [("pictures-default", None, true), ("pictures-on", Some(true), true), ("pictures-off", Some(false), false)] {
+        let e = Env::open(tag, jobs, Opts { image_text: saved, ..Opts::default() });
+        let w = tall(&e);
+        assert_eq!(w.get_knowledge_image_text(), shown, "сохранено {saved:?}");
+        assert_eq!(ticked(w, PICTURES), shown, "сохранено {saved:?}: галочка «{PICTURES}»");
+    }
+}
+
+fn the_picture_switch_is_in_the_knowledge_section(jobs: &Jobs) {
+    let e = Env::open("pictures-place", jobs, Opts::default());
+    let w = tall(&e);
+    let y = |name: &str| look::place(w, name, look::Role::Checkbox).y;
+    assert!(y(PUSH_ITSELF) < y(PICTURES) && y(PICTURES) < y(UPDATES), "после «{PUSH_ITSELF}», до «{UPDATES}»");
+}
+
+/// Щелчок, «Сохранить» — записано, применено, при следующем открытии показано.
+fn the_picture_switch_is_saved_and_applied(jobs: &Jobs) {
+    for (tag, saved) in [("pictures-save-off", true), ("pictures-save-on", false)] {
+        let e = Env::open(tag, jobs, Opts { image_text: Some(saved), ..Opts::default() });
+        let w = tall(&e);
+        look::click(w.window(), w, PICTURES, look::Role::Checkbox);
+        assert_eq!(w.get_knowledge_image_text(), !saved, "щелчок переключает");
+        w.invoke_save();
+        assert!(!e.visible(), "сохранили — окно закрыто");
+        assert_eq!(e.settings_file()["KnowledgeImageText"], !saved, "записано в settings.json");
+        assert_eq!(read_settings(&e.dir).0.knowledge_image_text, !saved);
+        assert_eq!(e.applied.get(), 1, "применено");
+        e.gear();
+        assert_eq!(e.app.settings.get_knowledge_image_text(), !saved, "открыли снова");
+    }
+}
+
 #[test]
 fn the_settings_window() {
     let (windows, jobs) = install();
@@ -930,5 +988,8 @@ fn the_settings_window() {
     section("«Новые версии»: сохранённое", &|| the_update_switch_is_shown_as_saved(&jobs));
     section("«Новые версии»: галочка", &|| the_update_switch_is_a_checkbox_of_the_window(&jobs));
     section("«Новые версии»: сохранение", &|| the_update_switch_is_saved_and_applied(&jobs));
+    section("«Текст на снимках»: сохранённое", &|| the_picture_switch_is_shown_as_saved(&jobs));
+    section("«Текст на снимках»: место", &|| the_picture_switch_is_in_the_knowledge_section(&jobs));
+    section("«Текст на снимках»: сохранение", &|| the_picture_switch_is_saved_and_applied(&jobs));
     assert!(failed.is_empty(), "не прошли разделы:\n{}", failed.join("\n"));
 }

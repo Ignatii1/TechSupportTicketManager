@@ -9,6 +9,7 @@ use ticketboard::centre::{self, Journal, KEPT, Look, Sent, Tile, Tone};
 use ticketboard::export::ask::Place;
 use ticketboard::export::closed::ExportReach;
 use ticketboard::export::files::Volume;
+use ticketboard::export::texts_queue::Outcome;
 use ticketboard::git::{GitOutcome, GitState};
 use ticketboard::intraservice::Date;
 use ticketboard::knowledge::OpenCard;
@@ -489,12 +490,15 @@ fn the_first_reason_that_stops_the_base_is_named() {
 fn every_trouble_has_its_own_line() {
     let refused = GitState::Refused("нет ветки".into());
     let off = Settings { knowledge_git_push: false, ..settings() };
-    assert_eq!(centre::troubles("", "", None, &settings()), "");
-    assert_eq!(centre::troubles("", "", Some(&repo(&[], None)), &settings()), "");
-    assert_eq!(centre::troubles("", "", Some(&refused), &settings()), "GitHub: нет ветки");
-    assert_eq!(centre::troubles("", "", Some(&refused), &off), "", "сама не отправляется — и просить чинить нечего");
-    assert_eq!(centre::troubles("не записалось", "не идёт", Some(&refused), &settings()), "не записалось\nне идёт\nGitHub: нет ветки");
-    assert_eq!(centre::troubles("не записалось", "", None, &settings()), "не записалось");
+    assert_eq!(centre::troubles("", "", None, &settings(), &Journal::default()), "");
+    assert_eq!(centre::troubles("", "", Some(&repo(&[], None)), &settings(), &Journal::default()), "");
+    assert_eq!(centre::troubles("", "", Some(&refused), &settings(), &Journal::default()), "GitHub: нет ветки");
+    assert_eq!(centre::troubles("", "", Some(&refused), &off, &Journal::default()), "", "сама не отправляется — и просить чинить нечего");
+    assert_eq!(
+        centre::troubles("не записалось", "не идёт", Some(&refused), &settings(), &Journal::default()),
+        "не записалось\nне идёт\nGitHub: нет ветки"
+    );
+    assert_eq!(centre::troubles("не записалось", "", None, &settings(), &Journal::default()), "не записалось");
 }
 
 #[test]
@@ -505,4 +509,167 @@ fn the_time_is_short_today_and_has_a_date_otherwise() {
     assert_eq!(of(date("2025-12-23T12:10")), "23.12.2025");
     let utc = Utc.with_ymd_and_hms(2026, 12, 22, 22, 30, 0).unwrap().fixed_offset();
     assert_eq!(of(utc), "01:30", "время коммита — по часам этого компьютера");
+}
+
+// ---------- 1.12.0: снимки (карточка O5) ----------
+
+/// Заход, что читал снимки: всего в базе, разобрано, прочитано этим заходом, что сломалось.
+fn pictures(total: usize, done: usize, read: usize, problem: &str) -> Report {
+    Report { texts: Some(Outcome { total, done, read, problem: problem.into() }), ..Report::default() }
+}
+
+fn after(reports: &[Report]) -> Journal {
+    let mut j = Journal::default();
+    for (i, r) in reports.iter().enumerate() {
+        j.pass(r, date(&format!("2026-12-23T11:{i:02}")));
+    }
+    j
+}
+
+/// Мелкая строка плитки «В базе»: тон и слова.
+fn under_base(j: &Journal, s: &Settings) -> (Tone, String) {
+    let t = at(0, j, Some(&look(&[], GitState::NotRepo)), &[], s);
+    (t.3, t.4)
+}
+
+fn troubled(j: &Journal, s: &Settings) -> String {
+    centre::troubles("", "", None, s, j)
+}
+
+fn nothing() -> (Tone, String) {
+    (Tone::Quiet, String::new())
+}
+
+const BROKEN: &str = "Распознавалка заснула: разбудите её в параметрах";
+
+#[test]
+fn the_base_tile_says_how_many_pictures_are_read() {
+    let j = after(&[pictures(1859, 1200, 300, "")]);
+    assert_eq!(under_base(&j, &settings()), (Tone::Quiet, "снимки: прочитано 1\u{A0}200 из 1\u{A0}859".into()));
+    let t = at(0, &j, Some(&look(&[], GitState::NotRepo)), &[], &settings());
+    assert_eq!((t.0.as_str(), t.2.as_str()), ("4\u{A0}312", "заявок · 1,8 ГБ с вложениями"), "остальное в плитке — прежнее");
+    let j = after(&[pictures(1859, 1200, 300, ""), pictures(1859, 1859, 659, "")]);
+    assert_eq!(under_base(&j, &settings()), (Tone::Quiet, "снимки прочитаны: 1\u{A0}859".into()), "все прочитаны");
+    let j = after(&[pictures(3, 0, 0, "")]);
+    assert_eq!(under_base(&j, &settings()), (Tone::Quiet, "снимки: прочитано 0 из 3".into()), "ещё ни одного");
+}
+
+#[test]
+fn the_picture_line_is_of_the_last_pass_that_read() {
+    let j = after(&[pictures(10, 4, 4, ""), quiet(), Report { git: Some(GitOutcome::Nothing), ..Report::default() }]);
+    assert_eq!(under_base(&j, &settings()).1, "снимки: прочитано 4 из 10", "заходы, что не читали, числа не стирают");
+    let j = after(&[pictures(10, 4, 4, ""), pictures(12, 8, 4, "")]);
+    assert_eq!(under_base(&j, &settings()).1, "снимки: прочитано 8 из 12", "новый читавший заход — новые числа");
+}
+
+#[test]
+fn the_base_tile_says_nothing_of_pictures_without_them() {
+    let shown = after(&[pictures(10, 4, 4, "")]);
+    assert_eq!(under_base(&shown, &settings()).1, "снимки: прочитано 4 из 10", "проверка сама: читали — строка есть");
+    let off = Settings { knowledge_image_text: false, ..settings() };
+    assert_eq!(under_base(&shown, &off), nothing(), "чтение выключено");
+    assert_eq!(under_base(&Journal::default(), &settings()), nothing(), "с запуска заходов не было");
+    assert_eq!(under_base(&after(&[quiet()]), &settings()), nothing(), "заход не читал");
+    assert_eq!(under_base(&after(&[pictures(0, 0, 0, "")]), &settings()), nothing(), "снимков в базе нет");
+    let gone = after(&[pictures(10, 4, 4, ""), pictures(0, 0, 0, "")]);
+    assert_eq!(under_base(&gone, &settings()), nothing(), "снимки из базы убрали");
+}
+
+#[test]
+fn a_folder_that_is_not_read_keeps_its_own_line() {
+    let j = after(&[pictures(10, 4, 4, "")]);
+    let of = |volume| {
+        let l = Look { volume, ..look(&[], GitState::NotRepo) };
+        let t = at(0, &j, Some(&l), &[], &settings());
+        (t.3, t.4)
+    };
+    assert_eq!(of(Volume::Read { tickets: 1, bytes: 1 }).1, "снимки: прочитано 4 из 10", "проверка сама: папка читается");
+    assert_eq!(of(Volume::Missing), nothing(), "папки ещё нет");
+    assert_eq!(of(Volume::Unreadable("нет доступа".into())), (Tone::Trouble, "нет доступа".into()), "почему не читается — не заслонено");
+}
+
+#[test]
+fn pictures_that_cannot_be_read_are_said_in_the_tile_and_whole_below() {
+    let j = after(&[pictures(10, 4, 0, BROKEN)]);
+    assert_eq!(under_base(&j, &settings()), (Tone::Trouble, "снимки не читаются".into()));
+    assert_eq!(troubled(&j, &settings()), BROKEN, "вся причина — в строке бед");
+    let refused = GitState::Refused("нет ветки".into());
+    assert_eq!(
+        centre::troubles("не записалось", "не идёт", Some(&refused), &settings(), &j),
+        format!("не записалось\nне идёт\nGitHub: нет ветки\n{BROKEN}"),
+        "после прежних бед, своей строкой"
+    );
+    // прочли часть и сломались — тоже беда
+    let j = after(&[pictures(10, 6, 2, BROKEN)]);
+    assert_eq!(under_base(&j, &settings()).1, "снимки не читаются");
+    assert_eq!(troubled(&j, &settings()), BROKEN);
+}
+
+#[test]
+fn the_picture_trouble_goes_with_the_next_good_pass_or_the_switch() {
+    let broken = after(&[pictures(10, 4, 0, BROKEN), quiet()]);
+    assert_eq!(troubled(&broken, &settings()), BROKEN, "заход, что не читал, беду не снимает");
+    assert_eq!(under_base(&broken, &settings()).1, "снимки не читаются");
+    let off = Settings { knowledge_image_text: false, ..settings() };
+    assert_eq!((under_base(&broken, &off), troubled(&broken, &off)), (nothing(), String::new()), "выключили — нет ни там, ни там");
+    let fine = after(&[pictures(10, 4, 0, BROKEN), pictures(10, 7, 3, "")]);
+    assert_eq!(under_base(&fine, &settings()), (Tone::Quiet, "снимки: прочитано 7 из 10".into()));
+    assert_eq!(troubled(&fine, &settings()), "");
+}
+
+fn picture_lines(report: &Report) -> Vec<(Tone, String)> {
+    said(report).into_iter().filter(|(_, t)| t.starts_with("Снимки:")).collect()
+}
+
+#[test]
+fn a_pass_that_read_pictures_says_how_many_and_how_many_are_left() {
+    assert_eq!(said(&pictures(1859, 600, 300, "")), one(Tone::Quiet, "Снимки: прочитано 300, осталось 1\u{A0}259"));
+    assert_eq!(said(&pictures(1859, 1859, 59, "")), one(Tone::Quiet, "Снимки: прочитано 59 — это все"));
+    assert_eq!(said(&pictures(2000, 1200, 1200, "")), one(Tone::Quiet, "Снимки: прочитано 1\u{A0}200, осталось 800"));
+    assert_eq!(said(&pictures(10, 6, 2, BROKEN)), one(Tone::Quiet, "Снимки: прочитано 2, осталось 4"), "сломалось после двух");
+}
+
+#[test]
+fn a_pass_that_read_no_picture_says_nothing_of_them() {
+    assert_eq!(picture_lines(&pictures(10, 6, 2, "")).len(), 1, "проверка сама: прочитал — строка есть");
+    assert_eq!(said(&pictures(10, 10, 0, "")), Vec::new(), "всё прочитано раньше");
+    assert_eq!(said(&pictures(10, 4, 0, BROKEN)), Vec::new(), "беда — в строке бед, не в журнале каждым заходом");
+}
+
+#[test]
+fn news_of_pictures_alone_is_not_everything_is_fresh() {
+    let base = [
+        (Report { open: part(Vec::new()), git: Some(GitOutcome::Nothing), ..Report::default() }, "Всё свежее, отправлять нечего"),
+        (quiet(), "Всё свежее"),
+        (Report { git: Some(GitOutcome::Nothing), ..Report::default() }, "Отправлять нечего"),
+    ];
+    for (report, phrase) in base {
+        let with = |read| Report { texts: pictures(10, 6, read, "").texts, ..report.clone() };
+        assert_eq!(said(&with(0)), one(Tone::Quiet, phrase), "проверка сама: снимков не читали — фраза прежняя");
+        assert_eq!(said(&with(2)), one(Tone::Quiet, "Снимки: прочитано 2, осталось 4"), "рядом со снимками «{phrase}» не говорится");
+    }
+}
+
+#[test]
+fn the_picture_line_is_added_to_the_other_lines() {
+    let plain = Report {
+        open: Some(Part { written: vec![wrote(5, "А", true)], skipped: 1, ..Part::default() }),
+        git: Some(GitOutcome::Pushed { commits: 1 }),
+        ..Report::default()
+    };
+    let with = Report { texts: pictures(10, 6, 2, "").texts, ..plain.clone() };
+    assert_eq!(picture_lines(&with), one(Tone::Quiet, "Снимки: прочитано 2, осталось 4"), "одна строка о снимках");
+    let rest: Vec<_> = said(&with).into_iter().filter(|(_, t)| !t.starts_with("Снимки:")).collect();
+    assert_eq!(rest, said(&plain), "остальные строки — прежние");
+}
+
+#[test]
+fn every_pass_that_read_is_in_the_journal() {
+    let same = pictures(1000, 500, 300, "");
+    let j = after(&[same.clone(), same]);
+    assert_eq!(
+        texts(&j),
+        ["11:01 Снимки: прочитано 300, осталось 500", "11:00 Снимки: прочитано 300, осталось 500"],
+        "прочитали дважды — две строки, а не сдвиг времени"
+    );
 }

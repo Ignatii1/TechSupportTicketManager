@@ -647,3 +647,23 @@ fn apply_writes_the_new_versions_switch_both_ways() {
     assert!(s.check_updates, "включили — записано включённым");
     assert_eq!(s.skipped_version, "1.12.0", "пропущенную версию форма не трогает");
 }
+
+// ---------- 1.12.0: «Читать текст на снимках» (карточка O5) ----------
+
+#[test]
+fn form_of_shows_the_picture_switch_as_saved() {
+    for on in [true, false] {
+        let s = Settings { knowledge_image_text: on, ..Settings::default() };
+        assert_eq!(Form::of(&s).knowledge_image_text, on, "галочка «Читать текст на снимках» — как сохранено ({on})");
+    }
+    assert!(default_form().knowledge_image_text, "по умолчанию — читать");
+}
+
+#[test]
+fn apply_writes_the_picture_switch_of_the_form() {
+    for on in [true, false] {
+        let old = Settings { knowledge_image_text: !on, ..Settings::default() };
+        let s = apply(&old, &Form { knowledge_image_text: on, ..Form::of(&old) }, &no_protect).unwrap();
+        assert_eq!(s.knowledge_image_text, on, "записано то, что в форме ({on})");
+    }
+}

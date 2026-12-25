@@ -341,7 +341,7 @@ pub fn why_not(writable: bool, client: Result<(), &str>, settings: &Settings) ->
 
 /// Что не так, по строке на беду: настройка не записалась (`refused`), база не обновляется (`why_not`), git не отправит — если
 /// отправлять просили.
-pub fn troubles(refused: &str, why_not: &str, git: Option<&GitState>, settings: &Settings) -> String {
+pub fn troubles(refused: &str, why_not: &str, git: Option<&GitState>, settings: &Settings, _journal: &Journal) -> String {
     let git = match git {
         Some(GitState::Refused(why)) if settings.knowledge_git_push => format!("GitHub: {why}"),
         _ => String::new(),
