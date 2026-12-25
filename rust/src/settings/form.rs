@@ -28,6 +28,7 @@ pub struct Form {
     pub knowledge_open_tickets: bool,
     pub knowledge_git_push: bool,
     pub use_intraservice: bool,
+    pub check_updates: bool,
     pub column_titles: [String; 4],
 }
 
@@ -57,6 +58,7 @@ impl Form {
             knowledge_open_tickets: s.knowledge_open_tickets,
             knowledge_git_push: s.knowledge_git_push,
             use_intraservice: s.use_intraservice,
+            check_updates: s.check_updates,
             column_titles: s.column_titles.clone(),
         }
     }
@@ -203,6 +205,7 @@ pub fn apply(s: &Settings, form: &Form, protect: &dyn Fn(&str) -> Result<String,
     n.knowledge_open_tickets = form.knowledge_open_tickets;
     n.knowledge_git_push = form.knowledge_git_push;
     n.use_intraservice = form.use_intraservice;
+    n.check_updates = form.check_updates;
     n.column_titles = form.column_titles.each_ref().map(|name| name.trim().to_string());
     if !form.password.is_empty() {
         n.password_protected = protect(&form.password)?;

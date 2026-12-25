@@ -131,7 +131,10 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     memory.start(TimerMode::Repeated, Duration::from_secs(2), move || watched.update_metrics());
     let day = Timer::default();
     let aged = app.clone();
-    day.start(TimerMode::Repeated, Duration::from_secs(60), move || aged.tick());
+    day.start(TimerMode::Repeated, Duration::from_secs(60), move || {
+        aged.tick();
+        aged.ask_updates(); // не пора — ничего: раз в сутки, первый вопрос — через минуту после запуска
+    });
 
     let tray = Tray::new()?;
     // 1.0 положили рядом с прежним exe (пре-релиз или C#-версия под другим именем): запись автозапуска, что вела на него,

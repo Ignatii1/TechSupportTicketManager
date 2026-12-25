@@ -13,6 +13,8 @@
 //! `Jobs`): проверка ждёт его в очереди, выполняет и только потом смотрит на окно.
 
 mod common;
+#[path = "common/look.rs"]
+mod look;
 
 use common::window::{Jobs, install, wait_for};
 use common::{Reply, base64_of, route_parallel};
@@ -82,11 +84,21 @@ struct Opts {
     attachments: &'static str,
     /// `SilentDays`; None — поля в файле нет.
     silent: Option<i64>,
+    /// `CheckUpdates`; None — поля в файле нет.
+    check_updates: Option<bool>,
 }
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { stored_password: true, writable: true, nameless_reach: false, reach: "Mine", attachments: "All", silent: Some(12) }
+        Opts {
+            stored_password: true,
+            writable: true,
+            nameless_reach: false,
+            reach: "Mine",
+            attachments: "All",
+            silent: Some(12),
+            check_updates: None,
+        }
     }
 }
 
@@ -144,6 +156,9 @@ impl Env {
         });
         if let Some(days) = o.silent {
             settings["SilentDays"] = days.into();
+        }
+        if let Some(on) = o.check_updates {
+            settings["CheckUpdates"] = on.into();
         }
         fs::write(dir.join("settings.json"), serde_json::to_string(&settings).unwrap()).unwrap();
         let app = App::open(&dir, o.writable).unwrap();
@@ -835,6 +850,47 @@ fn the_silence_threshold_is_saved_and_applied(jobs: &Jobs) {
     assert_eq!(e.app.settings.get_silent_days(), "21", "открыли снова");
 }
 
+// ---------- «Сообщать о новых версиях» ----------
+
+const UPDATES: &str = "Сообщать о новых версиях";
+
+/// Открытое окно показывает сохранённое; поля в файле нет — включено.
+fn the_update_switch_is_shown_as_saved(jobs: &Jobs) {
+    for (tag, saved, shown) in [("updates-default", None, true), ("updates-on", Some(true), true), ("updates-off", Some(false), false)] {
+        let e = Env::open(tag, jobs, Opts { check_updates: saved, ..Opts::default() });
+        e.gear();
+        assert_eq!(e.app.settings.get_check_updates(), shown, "сохранено {saved:?}: галочка «{UPDATES}»");
+    }
+}
+
+/// Галочка в окне есть, щелчок по ней меняет значение.
+fn the_update_switch_is_a_checkbox_of_the_window(jobs: &Jobs) {
+    let e = Env::open("updates-box", jobs, Opts { check_updates: Some(false), ..Opts::default() });
+    e.gear();
+    let w = &e.app.settings;
+    w.window().set_size(slint::PhysicalSize::new(560, 3000));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(look::find(w, UPDATES, look::Role::Checkbox).len(), 1, "в окне «Настройки» есть галочка «{UPDATES}»");
+    look::click(w.window(), w, UPDATES, look::Role::Checkbox);
+    assert!(w.get_check_updates(), "щелчок по галочке включает «{UPDATES}»");
+}
+
+/// «Сохранить» пишет выбранное в settings.json и применяет; следующее открытие показывает его.
+fn the_update_switch_is_saved_and_applied(jobs: &Jobs) {
+    for (tag, saved, chosen) in [("updates-save-off", true, false), ("updates-save-on", false, true)] {
+        let e = Env::open(tag, jobs, Opts { check_updates: Some(saved), ..Opts::default() });
+        e.gear();
+        e.typed(|w| w.set_check_updates(chosen));
+        e.app.settings.invoke_save();
+        assert!(!e.visible(), "сохранили — окно закрыто");
+        assert_eq!(e.settings_file()["CheckUpdates"], chosen, "записано в settings.json");
+        assert_eq!(read_settings(&e.dir).0.check_updates, chosen);
+        assert_eq!(e.applied.get(), 1, "применено");
+        e.gear();
+        assert_eq!(e.app.settings.get_check_updates(), chosen, "открыли снова");
+    }
+}
+
 #[test]
 fn the_settings_window() {
     let (windows, jobs) = install();
@@ -871,5 +927,8 @@ fn the_settings_window() {
     section("«Молчат, дней»: место поля", &|| the_silence_field_is_right_after_the_overdue_one(&jobs));
     section("«Молчат, дней»: ошибки", &|| a_wrong_silence_threshold_is_refused(&jobs));
     section("«Молчат, дней»: сохранение", &|| the_silence_threshold_is_saved_and_applied(&jobs));
+    section("«Новые версии»: сохранённое", &|| the_update_switch_is_shown_as_saved(&jobs));
+    section("«Новые версии»: галочка", &|| the_update_switch_is_a_checkbox_of_the_window(&jobs));
+    section("«Новые версии»: сохранение", &|| the_update_switch_is_saved_and_applied(&jobs));
     assert!(failed.is_empty(), "не прошли разделы:\n{}", failed.join("\n"));
 }

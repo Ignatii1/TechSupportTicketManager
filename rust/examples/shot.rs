@@ -249,6 +249,8 @@ fn main() {
         ]))
         .into(),
     );
+    app.window.set_update_version("1.12.0".into()); // полоса «Вышла версия» внизу доски
+    settle();
     save(&window, size, &out.join("board-light.png"));
     app.window.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);
     settle();

@@ -628,3 +628,22 @@ fn apply_refuses_a_silence_threshold_that_is_not_a_number() {
     let r = apply(&Settings::default(), &silent_form("x"), &no_protect);
     assert!(matches!(&r, Err(e) if !e.is_empty()), "{r:?}");
 }
+
+// ---------- «Сообщать о новых версиях» (1.11.0, своё поле) ----------
+
+#[test]
+fn form_of_shows_whether_new_versions_are_reported() {
+    assert!(default_form().check_updates, "по умолчанию — сообщать");
+    assert!(!Form::of(&Settings { check_updates: false, ..Settings::default() }).check_updates, "выключено — выключено");
+}
+
+#[test]
+fn apply_writes_the_new_versions_switch_both_ways() {
+    let f = Form { check_updates: false, ..default_form() };
+    let s = apply(&Settings::default(), &f, &no_protect).unwrap();
+    assert!(!s.check_updates, "выключили — записано выключенным");
+    let off = Settings { check_updates: false, skipped_version: "1.12.0".into(), ..Settings::default() };
+    let s = apply(&off, &Form { check_updates: true, ..Form::of(&off) }, &no_protect).unwrap();
+    assert!(s.check_updates, "включили — записано включённым");
+    assert_eq!(s.skipped_version, "1.12.0", "пропущенную версию форма не трогает");
+}

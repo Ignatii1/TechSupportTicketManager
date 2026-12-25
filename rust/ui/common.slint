@@ -193,6 +193,7 @@ component HintText inherits Rectangle {
 // `Button`: Tab, потом пробел или Enter; щелчок фокуса не берёт
 export component IconButton inherits Rectangle {
     in property <image> icon;
+    out property <bool> focused: keys.has-focus;
     in property <string> label;
     in property <length> icon-size: 16px;
     in property <color> tint: Theme.text-primary;

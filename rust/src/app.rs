@@ -31,6 +31,7 @@ mod refresh;
 pub mod repaint;
 mod settings;
 mod similar;
+mod update;
 use chrono::Local;
 use dialog::{Ask, Dialog};
 use panel::open_url;
@@ -98,6 +99,11 @@ enum Message {
     Base(ask::Done),
     /// Похожие решённые или комментарии раскрытой (`app/similar.rs`).
     Similar(similar::Answer),
+    /// Вышла ли новая версия (`app/update.rs`).
+    Update {
+        answer: Result<Option<crate::update::Release>, String>,
+        generation: u64,
+    },
     Imported {
         mine: Box<intraservice::MyOpen>,
         client: Arc<intraservice::Client>,
@@ -272,6 +278,8 @@ struct State {
     show_all_events: bool,
     /// «Похожие решённые» в панели; панель рисуется по неизменяемому состоянию, а вопрос к базе ставится там же.
     similar: RefCell<similar::Similar>,
+    /// Уведомление о новой версии (`app/update.rs`).
+    updates: update::Updates,
     /// Вложения панели: строки за запуск, пробы размеров, оболочка Windows (`app/attachments.rs`).
     attachments: attachments::Attachments,
     capture: Capture,
@@ -637,6 +645,7 @@ impl App {
             answer_watch: None,
             panel_of: Default::default(),
             similar: Default::default(),
+            updates: Default::default(),
             asking: Ask::Nothing,
             waiting: VecDeque::new(),
             importing: false,
@@ -1027,6 +1036,7 @@ impl App {
     }
 
     fn wire(&self) {
+        self.wire_updates();
         // Ctrl+V, C, X, A, Z, Y на русской раскладке — в каждом окне (keys.rs)
         let weak = self.window.as_weak();
         self.window.on_latin_key(move |text| weak.upgrade().is_some_and(|w| keys::press_latin(w.window(), &text)));
@@ -1461,6 +1471,7 @@ impl App {
             }
             Message::Pushed { outcome, started } => App::push_done(state, &outcome, &started),
             Message::Similar(answer) => App::similar_answered(w, state, inbox, answer),
+            Message::Update { answer, generation } => App::update_answered(w, state, answer, generation),
             Message::ExportEnded => App::show_centre_in(&state.borrow()),
             Message::Imported { mine, .. } => {
                 let report = {
