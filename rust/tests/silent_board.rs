@@ -245,10 +245,13 @@ fn heard(e: &Env, n: i32, words: &str) {
     });
 }
 
+/// Пауза панели перед чтением — не ноль: выбор карточки и открытие панели, как в программе, сливаются в одно чтение.
+const READING: Duration = Duration::from_millis(20);
+
 /// Открыть заявку: панель читает её сразу, и её переписка пришла.
 #[track_caller]
 fn read(e: &Env, n: i32, words: &str) {
-    e.app.use_panel_pause(Duration::ZERO);
+    e.app.use_panel_pause(READING);
     select(e, n);
     heard(e, n, words);
 }
@@ -918,7 +921,7 @@ fn a_late_conversation_of_the_former_server_is_not_heard(jobs: &Jobs) {
     let e = board("sb-late-words", jobs, &[(901, Some(12))]);
     answered(&e, 901);
     e.world.holds.lock().unwrap().push("/api/tasklifetime".into());
-    e.app.use_panel_pause(Duration::ZERO);
+    e.app.use_panel_pause(READING);
     select(&e, 901);
     e.wait("панель спросила переписку", || e.count("/api/tasklifetime") == 1);
     e.app.window.invoke_select("".into());
@@ -942,20 +945,25 @@ fn an_answer_that_outlived_the_settings_is_heard_only_from_the_same_account(jobs
             pass(&e);
             read(&e, 901, "");
             check(&e, "проверка сама: заход, переписка открыта", &[(901, Some(12))]);
-            e.app.use_panel_pause(Duration::from_secs(3600)); // под новой учётной записью панель сама переписку не перечитает
             answered(&e, 901);
             let before = e.count("/api/tasklifetime");
             e.world.holds.lock().unwrap().push("/api/tasklifetime".into());
             ask(&e);
             e.wait("переписку спросили", || e.count("/api/tasklifetime") > before);
-            apply(&e, |s| if other { s.login = "other".into() } else { s.wip_limit = 7 });
-            release(&e);
-            heard(&e, 901, NEWS);
             if other {
+                e.app.window.invoke_select("".into()); // открытую новая учётная запись перечитала бы сама — и услышала бы по праву
+            }
+            apply(&e, |s| if other { s.login = "other".into() } else { s.wip_limit = 7 });
+            let before = posted();
+            release(&e);
+            if other {
+                wait_posted("ответ на прежний запрос", before, 1, Duration::from_secs(6));
+                hear(&e);
                 talk(&e, 901, &[mine(901, 12)]);
                 pass(&e);
                 note(&mut out, &e, &format!("{what}: другая учётная запись, её заход"), &[(901, Some(12))]);
             } else {
+                heard(&e, 901, NEWS);
                 note(&mut out, &e, &format!("{what}: сменили лимит"), &[(901, None)]);
             }
         }
