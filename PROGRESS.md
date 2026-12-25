@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-25)
 
-- **1.12.0 — words on screenshots: `v1.12.0`** (full release, exe SIZE12). Windows reads the pictures of the base on this PC, 300 a pass, into `texts/<month>/<ticket>.md`; `Ctrl+K` and the agent find a
+- **1.12.0 — words on screenshots: `v1.12.0`** (full release, exe 18 927 104 bytes, +162 304 to 1.11.0). Windows reads the pictures of the base on this PC, 300 a pass, into `texts/<month>/<ticket>.md`; `Ctrl+K` and the agent find a
   ticket by them. «База знаний» shows how many are read; `KnowledgeImageText` switches it off. `src/ocr.rs`, `src/export/{texts,texts_queue}.rs` (`docs/map/rust.md` § 1.12.0).
   The engine is checked on Windows in CI, in English only. **Not known: how well it reads real screenshots in Russian** — «the measure», 1в below.
 - **1.11.0 — silent tickets on the board, a notice about a new version: `v1.11.0`** (full release, exe 18 764 800 bytes, +247 296 to 1.10.0). A card says «молчат 12 д» when nobody has answered after us for five
