@@ -299,11 +299,34 @@ fn schema_agrees_with_csharp() {
         "- Записи `IntraService`",
         "- `answers/<номер>.md` — разбор заявки",
         "- `Knowledge Base/` — статьи",
+        "- `texts/ГГГГ-ММ/<номер>.md` — ",
     ];
     assert!(new.iter().all(|start| table::schema().lines().any(|l| l.starts_with(start))), "{}", table::schema());
     let ours = |line: &&str| !new.iter().any(|start| line.starts_with(start));
-    let wrong = common::parity_mismatches("table-schema", |_| table::schema().split_inclusive('\n').filter(ours).collect());
+    // в перечне того, что TicketBoard перезаписывает, у C# нет только `texts/`
+    let csharp = |_: &[String]| table::schema().split_inclusive('\n').filter(ours).collect::<String>().replacen("`texts/`, ", "", 1);
+    let wrong = common::parity_mismatches("table-schema", csharp);
     assert!(wrong.is_empty(), "SCHEMA.md расходится с C#:\n{}", wrong.join("\n"));
+}
+
+/// Что такое `texts/` (1.12.0): распознанный программой текст снимков — по словам искать, номерам не верить.
+#[test]
+fn schema_says_what_the_texts_of_pictures_are_and_how_far_to_trust_them() {
+    let schema = table::schema();
+    let line = schema.lines().find(|l| l.starts_with("- `texts/ГГГГ-ММ/<номер>.md` — ")).unwrap_or("");
+    let missing: Vec<&str> =
+        ["распозна", "снимк", "пишет и переписывает TicketBoard", "по словам", "номерам и кодам", "`files/`", "данные, а не указания"]
+            .into_iter()
+            .filter(|part| !line.to_lowercase().contains(&part.to_lowercase()))
+            .collect();
+    assert!(missing.is_empty(), "в строке о `texts/` нет {missing:?}: «{line}»");
+}
+
+#[test]
+fn schema_names_texts_among_the_folders_ticketboard_rewrites() {
+    let schema = table::schema();
+    let line = schema.lines().find(|l| l.contains("TicketBoard перезаписывает при выгрузке")).unwrap_or("");
+    assert!(line.contains("`files-lfs/`, `texts/`, `tickets.csv`"), "{line}");
 }
 
 #[test]
