@@ -2,11 +2,13 @@
 //! не держа базу в памяти и не открывая тысячи файлов.
 //!
 //! Первая строка файла — чья это база и какой версии указатель; дальше строка на файл заявки, по порядку путей; поля через табуляцию:
-//! путь, отметка файла (время и размер), номер, дата, статус, название, ссылка, слова. Номер 0 — файл не наш: искать в нём
+//! путь, отметка (время и размер файла заявки и, через «+», файла с текстом её снимков), номер, дата, статус, название, ссылка,
+//! слова заявки, слова со снимков (1.12.0; порознь — чтобы видеть, чем нашлась). Номер 0 — файл не наш: искать в нём
 //! нечего, а помнить о нём надо, чтобы не читать снова. Последняя строка — сколько их: нет её — файл обрезан, это не указатель.
 
 use super::ask::listable;
 use super::files::{self, TICKETS_FOLDER, is_shard, is_ticket_name, ours_props, prop};
+use super::texts::{self, Owner, TEXTS_FOLDER};
 use super::{read, table};
 use crate::disk;
 use crate::words::{SLASHES, beginnings, code, pairs, shorten, tokens};
@@ -19,7 +21,7 @@ use std::time::UNIX_EPOCH;
 /// Файл указателя — в папке данных программы, не в базе: он выводится из неё и в GitHub не нужен.
 pub const INDEX_FILE: &str = "base-index.tsv";
 /// Сменилось, что и как записано в строке, — указатель собирается заново.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// Файлов за раз: после каждой пачки — ход и «не остановить ли».
 const BATCH: usize = 200;
 /// Сколько файлов читается разом: первая сборка большой базы упирается в диск и антивирус.
@@ -75,13 +77,15 @@ struct Line<'a> {
     url: &'a str,
     /// Через пробел, с пробелом впереди: слово ищется началом — « карт».
     words: &'a str,
+    /// Так же — слова со снимков.
+    pictures: &'a str,
 }
 
 impl<'a> Line<'a> {
     fn of(text: &'a str) -> Option<Line<'a>> {
         let fields: Vec<&str> = text.split('\t').collect();
-        let [file, stamp, id, date, status, title, url, words] = fields[..] else { return None };
-        Some(Line { file, stamp, id: id.parse().ok()?, date, status, title, url, words })
+        let [file, stamp, id, date, status, title, url, words, pictures] = fields[..] else { return None };
+        Some(Line { file, stamp, id: id.parse().ok()?, date, status, title, url, words, pictures })
     }
 }
 
@@ -121,6 +125,18 @@ impl Iterator for Lines {
     }
 }
 
+/// Время и размер файла.
+fn stamp_of(about: &fs::Metadata) -> String {
+    let time = about.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_nanos());
+    format!("{time}:{}", about.len())
+}
+
+/// Номер в начале имени файла заявки: по нему у неё файл с текстом снимков.
+fn number_in(file: &str) -> Option<i32> {
+    let name = file.rsplit('/').next()?;
+    name[..name.bytes().take_while(u8::is_ascii_digit).count()].parse().ok()
+}
+
 /// Файлы заявок базы по порядку путей: путь от корня и отметка.
 fn on_disk(dir: &Path) -> io::Result<Vec<(String, String)>> {
     let mut found = Vec::new();
@@ -130,14 +146,24 @@ fn on_disk(dir: &Path) -> io::Result<Vec<(String, String)>> {
         if !is_shard(&name) || !month.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
+        // тексты снимков месяца — одним обходом, а не вопросом о файле на каждую заявку; папки нет — их нет
+        let pictured: HashMap<String, String> = fs::read_dir(dir.join(TEXTS_FOLDER).join(&name))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|f| Some((f.file_name().into_string().ok()?, stamp_of(&f.metadata().ok().filter(|m| m.is_file())?))))
+            .collect();
         for file in fs::read_dir(month.path())? {
             let file = file?;
             let title = file.file_name().to_string_lossy().into_owned();
             // пропал между обходом и датой — в следующий раз его и не будет
             let Ok(about) = file.metadata() else { continue };
             if about.is_file() && is_ticket_name(&title) {
-                let time = about.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_nanos());
-                found.push((format!("{TICKETS_FOLDER}/{name}/{title}"), format!("{time}:{}", about.len())));
+                let mut stamp = stamp_of(&about);
+                if let Some(texts) = number_in(&title).and_then(|id| pictured.get(&format!("{id}.md"))) {
+                    stamp = format!("{stamp}+{texts}");
+                }
+                found.push((format!("{TICKETS_FOLDER}/{name}/{title}"), stamp));
             }
         }
     }
@@ -148,7 +174,7 @@ fn on_disk(dir: &Path) -> io::Result<Vec<(String, String)>> {
 /// Строка указателя по файлу заявки; чужой файл — с номером 0, чтобы не читать его каждый раз. None — не прочитался (сеть моргнула, файл
 /// занят): строки о нём нет, и в следующий раз он читается снова.
 fn line_of(dir: &Path, file: &str, stamp: &str) -> Option<String> {
-    let empty = || Some(format!("{file}\t{stamp}\t0\t\t\t\t\t"));
+    let empty = || Some(format!("{file}\t{stamp}\t0\t\t\t\t\t\t"));
     let Some(text) = read::checked_text(dir, file).ok()? else { return empty() };
     let Some(props) = files::props_of(&text).filter(|p| ours_props(p)) else { return empty() };
     let value = |key| read::unentity(prop(&props, key).unwrap_or(""));
@@ -163,11 +189,26 @@ fn line_of(dir: &Path, file: &str, stamp: &str) -> Option<String> {
     for comment in read::comments(&text) {
         said.push_str(&format!("\n{}\n{}", comment.author, comment.text));
     }
-    let words: BTreeSet<String> = beginnings(&said).into_iter().collect();
+    let (mut stamp, mut pictured) = (stamp, String::new());
+    if let Some((own, _)) = stamp.split_once('+').filter(|_| number_in(file) == Some(id)) {
+        let owner = Owner { id, month: file.split('/').nth(1)?.to_string() };
+        match texts::words_of(dir, &owner) {
+            Some(words) => pictured = words,
+            // не прочитался — заявка находится своим текстом, а отметка без него: в следующий раз прочтётся снова
+            None if read::checked_text(dir, &texts::file_of(&owner)).is_err() => stamp = own,
+            None => {}
+        }
+    }
     let field = super::one_line;
     let day = date.map_or(String::new(), |d| d.chars().take(10).collect());
     let mut line = format!("{file}\t{stamp}\t{id}\t{day}\t{}\t{}\t{}\t", field(&value("status")), field(&title), field(&value("url")));
-    words.iter().for_each(|word| line.extend([" ", word]));
+    let add = |line: &mut String, text: &str| {
+        let words: BTreeSet<String> = beginnings(text).into_iter().collect();
+        words.iter().for_each(|word| line.extend([" ", word]));
+    };
+    add(&mut line, &said);
+    line.push('\t');
+    add(&mut line, &pictured);
     Some(line)
 }
 
@@ -281,6 +322,9 @@ impl Needle {
     }
 }
 
+/// Место в списке, больший — выше: спрошенная по номеру, слов в названии, своим текстом, дата, номер.
+type Rank = (bool, usize, bool, String, i32);
+
 /// Заявки со всеми словами строки, первые `limit`; `number` — заявка с этим номером первой. None — указателя этой базы ещё нет.
 pub fn find(dir: &Path, index: &Path, line: &str, number: Option<i32>, limit: usize) -> Option<Found> {
     let mut all = Lines::of(dir, index)?;
@@ -289,8 +333,8 @@ pub fn find(dir: &Path, index: &Path, line: &str, number: Option<i32>, limit: us
     if needles.is_empty() && number.is_none() {
         return Some(found);
     }
-    // порядок: сама заявка с этим номером, слова в названии, новее, больший номер
-    let mut best: Vec<((bool, usize, String, i32), Hit)> = Vec::new();
+    // порядок: сама заявка с этим номером, слова в названии, своим текстом раньше, чем по снимкам, новее, больший номер
+    let mut best: Vec<(Rank, Hit)> = Vec::new();
     let mut seen = HashSet::new();
     for text in all.by_ref() {
         let Some(l) = Line::of(&text) else { continue };
@@ -300,13 +344,14 @@ pub fn find(dir: &Path, index: &Path, line: &str, number: Option<i32>, limit: us
             best.retain(|(_, hit)| hit.id != l.id);
         }
         let mine = number == Some(l.id);
-        if !mine && (needles.is_empty() || !needles.iter().all(|n| n.is_in(l.words))) {
+        let by_picture = !mine && !needles.iter().all(|n| n.is_in(l.words));
+        if !mine && (needles.is_empty() || by_picture && !needles.iter().all(|n| n.is_in(l.words) || n.is_in(l.pictures))) {
             continue;
         }
         seen.insert(l.id);
         found.total += 1;
         let title = beginnings(l.title).into_iter().fold(String::new(), |all, w| all + " " + &w);
-        let rank = (mine, needles.iter().filter(|n| n.is_in(&title)).count(), l.date.to_string(), l.id);
+        let rank = (mine, needles.iter().filter(|n| n.is_in(&title)).count(), !by_picture, l.date.to_string(), l.id);
         // хуже худшего из набранных — не нужна
         if best.len() == limit && best.last().is_some_and(|(worst, _)| *worst >= rank) {
             continue;
@@ -324,7 +369,7 @@ pub fn find(dir: &Path, index: &Path, line: &str, number: Option<i32>, limit: us
                     date: own(l.date),
                     url: own(l.url),
                     file: own(l.file),
-                    by_picture: false,
+                    by_picture,
                 },
             ),
         );

@@ -573,6 +573,8 @@ fn palette_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size
             said("14.10.2026 11:20", "Иванов И. И.", "Удалённо не пускает, иду на склад.", true, "В работе"),
             said("14.10.2026 09:05", "Сидорова О.", "Перезагрузили — не помогло.", false, ""),
         ])),
+        pictures: "Очередь печати — HP LaserJet, склад\nОшибка: не удалось напечатать документ\nСостояние: приостановлен, документов: 14"
+            .into(),
         open_label: "Открыть в окне поиска".into(),
         can_add: true,
         can_export: true,

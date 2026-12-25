@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::export::index::{self, Found, Hit, INDEX_FILE, Progress, Refreshed};
+use crate::export::texts::{self, Owner};
 use crate::export::{ask::listable, read};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -12,6 +13,8 @@ const INDEX_PAUSE: Duration = Duration::from_millis(120);
 const BESIDE_SERVER: usize = 3;
 /// …и столько без него или раскрытыми.
 const MOST: usize = 30;
+/// Столько знаков текста снимков в просмотре: сотня снимков окна программы не нужна целиком.
+const PICTURES_SHOWN: usize = 20_000;
 
 /// Что известно о базе.
 #[derive(Default)]
@@ -47,6 +50,8 @@ pub(in crate::app) struct FilePage {
     pub description: String,
     /// Новые сверху, как в панели.
     pub talk: Vec<read::Comment>,
+    /// Текст со снимков; пусто — раздела нет.
+    pub pictures: String,
 }
 
 /// Ответ потока о базе.
@@ -140,16 +145,23 @@ impl Base {
     }
 }
 
-/// «Закрыта · 14.10.2026».
+/// «Закрыта · 14.10.2026», у найденной только по снимку — с припиской.
 fn about(hit: &Hit) -> String {
-    meta(hit, "")
+    let on_picture = if hit.by_picture { "слова на снимке" } else { "" };
+    [meta(hit, "").as_str(), on_picture].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
-fn page_of(dir: &Path, file: &str) -> Result<FilePage, &'static str> {
+fn page_of(dir: &Path, id: i32, file: &str) -> Result<FilePage, &'static str> {
     let text = read::text(dir, file).ok_or_else(|| if listable(dir) { GONE } else { AWAY })?;
     let mut talk = read::comments(&text);
     talk.reverse();
-    Ok(FilePage { service: read::prop(&text, "service"), description: read::description(&text), talk })
+    let owner = Owner { id, month: file.split('/').nth(1).unwrap_or_default().to_string() };
+    let mut pictures = texts::words_of(dir, &owner).unwrap_or_default();
+    if let Some((at, _)) = pictures.char_indices().nth(PICTURES_SHOWN) {
+        pictures.truncate(at);
+        pictures.push('…');
+    }
+    Ok(FilePage { service: read::prop(&text, "service"), description: read::description(&text), talk, pictures })
 }
 
 impl Desk {
@@ -222,7 +234,7 @@ impl Desk {
             let Some(hit) = st.palette.base.hit(id) else { return };
             (st.palette.base.dir.clone(), hit.file.clone())
         };
-        self.spawn(move || Answer::OfBase(BaseAnswer::File { generation, page: page_of(&dir, &file) }));
+        self.spawn(move || Answer::OfBase(BaseAnswer::File { generation, page: page_of(&dir, id, &file) }));
     }
 
     pub(super) fn base_answered(&self, answer: BaseAnswer) {

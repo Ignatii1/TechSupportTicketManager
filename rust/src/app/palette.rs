@@ -1032,6 +1032,7 @@ impl Desk {
                     Some(Ok(file)) => {
                         data.description = file.description.trim().into();
                         data.talk = ModelRc::new(VecModel::from(file.talk.iter().map(base::talk).collect::<Vec<_>>()));
+                        data.pictures = file.pictures.as_str().into();
                     }
                     Some(Err(why)) => data.failed = (*why).into(),
                     None => {}

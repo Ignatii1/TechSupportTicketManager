@@ -204,6 +204,21 @@ export component QuickSearch inherits Rectangle {
     property <int> about: root.data.about;
     changed about => {
         view.content-y = 0px;
+        root.back-to-line();
+    }
+    // фокус брал текст снимков: он уходит с экрана вместе с разделом, и о том Slint не скажет — клавиш не услышал бы никто
+    property <bool> reading;
+    property <bool> pictured: root.data.pictures != "";
+    changed pictured => {
+        if !self.pictured {
+            root.back-to-line();
+        }
+    }
+    function back-to-line() {
+        if root.reading {
+            root.reading = false;
+            input.focus();
+        }
     }
     callback edited(string);
     callback key(string);
@@ -523,6 +538,41 @@ export component QuickSearch inherits Rectangle {
                                             font-size: 13px;
                                             color: Theme.text-primary;
                                             wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                                if root.data.pictures != "": Rectangle {
+                                    border-radius: 4px;
+                                    background: Theme.subtle-fill;
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        spacing: 4px;
+                                        Text {
+                                            text: "Текст на снимках";
+                                            font-size: 12px;
+                                            color: Theme.text-secondary;
+                                        }
+
+                                        Text {
+                                            text: "Распознано программой: номера сверяйте со снимком";
+                                            font-size: 12px;
+                                            color: Theme.text-tertiary;
+                                            wrap: word-wrap;
+                                        }
+
+                                        // выделить и скопировать номер или текст ошибки
+                                        TextInput {
+                                            text: root.data.pictures;
+                                            read-only: true;
+                                            single-line: false;
+                                            wrap: word-wrap;
+                                            font-size: 13px;
+                                            color: Theme.text-primary;
+                                            changed has-focus => {
+                                                if self.has-focus {
+                                                    root.reading = true;
+                                                }
+                                            }
                                         }
                                     }
                                 }
