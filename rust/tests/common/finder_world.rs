@@ -46,6 +46,8 @@ pub struct World {
     /// Карточка отвечает этим кодом.
     pub errors: Mutex<HashMap<i32, u16>>,
     pub lives: Mutex<HashMap<i32, String>>,
+    /// Поля заявки поверх обычных (`Executors`…): и в строке списка, и в карточке.
+    pub fields: Mutex<HashMap<i32, Value>>,
     /// Вложения заявки: номер файла, имя, байты.
     pub files: Mutex<HashMap<i32, Vec<ServerFile>>>,
     pub statuses: Mutex<String>,
@@ -69,6 +71,14 @@ fn row_json(r: &Row) -> Value {
 }
 
 impl World {
+    fn task(&self, r: &Row) -> Value {
+        let mut task = row_json(r);
+        for (name, value) in self.fields.lock().unwrap().get(&r.id).and_then(Value::as_object).into_iter().flatten() {
+            task[name] = value.clone();
+        }
+        task
+    }
+
     fn all(&self) -> Vec<Row> {
         let mut all = self.rows.lock().unwrap().clone();
         all.extend(self.page2.lock().unwrap().clone());
@@ -85,7 +95,7 @@ impl World {
             _ => Vec::new(),
         };
         let pages = if self.page2.lock().unwrap().is_empty() { 1 } else { 2 };
-        json!({"Tasks": rows.iter().map(row_json).collect::<Vec<_>>(),
+        json!({"Tasks": rows.iter().map(|r| self.task(r)).collect::<Vec<_>>(),
             "Statuses": serde_json::from_str::<Value>(&self.statuses.lock().unwrap()).unwrap(),
             "Services": [{"Id": 900, "Name": "Печать"}],
             "Paginator": {"Count": total, "Page": page, "PageCount": pages}})
@@ -94,7 +104,7 @@ impl World {
 
     fn card(&self, id: i32) -> Option<String> {
         let row = self.all().into_iter().find(|r| r.id == id)?;
-        let mut t = row_json(&row);
+        let mut t = self.task(&row);
         t["StatusName"] = status_name(row.status).into();
         t["ServiceName"] = "Печать".into();
         if let Some(files) = self.files.lock().unwrap().get(&id) {

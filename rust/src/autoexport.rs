@@ -15,7 +15,7 @@ use crate::knowledge::{self, InBase, OPEN_FILE, Silent};
 use crate::settings::Settings;
 pub use crate::settings::account_key; // одна функция на всех (`settings/mod.rs`); путь `autoexport::` остаётся для вызывающих
 use chrono::DateTime;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -411,6 +411,8 @@ pub struct Report {
     pub cut: bool,
     /// Строки сервера открытых заявок этого захода: по ним окно смотрит, свежи ли файлы.
     pub rows: Vec<Found>,
+    /// Номер заявки → что о ней знает база: только те, чей файл этот заход прочёл (по нему и `OPEN.md`).
+    pub known: HashMap<i32, InBase>, // заготовка: пуст; карточка S2 (docs/PLAN.md)
 }
 
 impl Part {

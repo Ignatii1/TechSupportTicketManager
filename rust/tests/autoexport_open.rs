@@ -5,6 +5,7 @@
 //! «GitHub», рабочая копия), запросы считаются по путям.
 
 use chrono::TimeZone;
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -1230,6 +1231,116 @@ fn the_report_tells_why_the_open_part_failed_and_how_many_were_not_read() {
     assert!(first.contains("503"), "{first}");
     env.tail(&mut ax, &env.work(&[card(2, Status::Inbox)], &[]));
     assert_eq!(open_of(&mut ax).error, first, "та же беда вторым заходом — в отчёте тоже, хоть в лог она и не идёт");
+}
+
+// ---------- Отчёт захода: что база знает об открытых заявках — доске (1.11.0, карточка S2) ----------
+
+/// Что файлы этих заявок говорят сейчас — то, по чему заход писал `OPEN.md`.
+fn in_files(env: &Env, ids: &[i32]) -> HashMap<i32, InBase> {
+    let read = |id| InBase::read(&env.kb, id, env.rel(id).expect("файл заявки в базе"), "Я Сам", &env.settings.closed_names());
+    ids.iter().map(|&id| (id, read(id))).collect()
+}
+
+fn known_ids(known: &HashMap<i32, InBase>) -> Vec<i32> {
+    let mut ids: Vec<i32> = known.keys().copied().collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn the_report_carries_what_the_files_of_the_open_tickets_say_without_another_request() {
+    let env = Env::new("k-all", vec![T::new(1), T::new(2), T::new(3)]);
+    let hour = |h: i64| t0() + chrono::Duration::hours(h);
+    env.fake.edit(1, |t| t.talk = vec![(at(2026, 11, 18, 10, 0), "Я Сам", "Проверьте, пожалуйста")]);
+    env.fake.edit(2, |t| t.talk = vec![(hour(1), "Я Сам", "Смотрю"), (hour(2), "Петрова А.", "Не помогло")]);
+    let cards = [card(1, Status::Waiting), card(2, Status::Inbox), card(3, Status::InProgress)];
+    let mut ax = env.export();
+    env.tail(&mut ax, &env.work(&cards, &[1, 2]));
+    let known = ax.take_report().known;
+    assert_eq!(known, in_files(&env, &[1, 2, 3]), "и у той, чью строку заход прочёл сам");
+    let today = now().date_naive();
+    assert_eq!([1, 2, 3].map(|id| known[&id].silent_days(today)), [Some(8), None, None], "и по этому видно, кто молчит");
+    assert_eq!(env.fake.spent(), (4, 3), "карточка и история — для выгрузки, ещё карточка — строка третьей; больше ничего");
+    let spent = env.fake.spent();
+    env.tail(&mut ax, &env.work(&cards, &[1, 2, 3]));
+    assert_eq!(ax.take_report().known, in_files(&env, &[1, 2, 3]), "свежие файлы прочитаны и вторым заходом");
+    assert_eq!(env.fake.spent(), spent, "ни карточки, ни истории");
+}
+
+#[test]
+fn the_report_knows_only_the_tickets_of_its_own_pass() {
+    let env = Env::new("k-own", vec![T::new(1), T::new(2)]);
+    let mut ax = env.export();
+    env.tail(&mut ax, &env.work(&[card(1, Status::Inbox), card(2, Status::Inbox)], &[1, 2]));
+    assert_eq!(known_ids(&ax.take_report().known), [1, 2]);
+    assert_eq!(known_ids(&ax.take_report().known), [] as [i32; 0], "отданный отчёт забыт");
+    env.tail(&mut ax, &env.work(&[card(2, Status::Inbox)], &[2]));
+    assert_eq!(known_ids(&ax.take_report().known), [2], "первой на доске уже нет");
+}
+
+#[test]
+fn a_ticket_the_pass_did_not_read_is_not_in_the_report_though_its_file_is_there() {
+    let env = Env::new("k-unread", vec![T::new(1), T::new(2), T::new(3)]);
+    let cards = [card(1, Status::Inbox), card(2, Status::Inbox), card(3, Status::Inbox)];
+    let mut ax = env.export();
+    env.tail(&mut ax, &env.work(&cards, &[1, 2, 3]));
+    assert_eq!(known_ids(&ax.take_report().known), [1, 2, 3], "для сравнения: прочитаны все");
+    let mut wrong = Vec::new();
+    for code in [404, 403, 500, 503] {
+        env.fake.edit(1, |t| t.card_fails = code);
+        env.tail(&mut ax, &env.work(&cards, &[2, 3]));
+        let known = known_ids(&ax.take_report().known);
+        if known != [2, 3] {
+            wrong.push(format!("{code}: {known:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "без первой, остальные — с их строками: {wrong:?}");
+}
+
+#[test]
+fn a_ticket_without_a_file_is_not_in_the_report_and_one_with_an_old_file_is_told_outdated() {
+    // файл старше заявки прочитан, как и для `OPEN.md`: по нему не сказать, кто писал последним, и «молчат» — тоже
+    let env = Env::new("k-old", vec![T::new(1), T::new(2)]);
+    env.fake.edit(1, |t| t.talk = vec![(at(2026, 11, 18, 10, 0), "Я Сам", "Проверьте, пожалуйста")]);
+    let mut ax = env.export();
+    env.tail(&mut ax, &env.work(&[card(1, Status::Inbox)], &[1]));
+    assert_eq!(ax.take_report().known, in_files(&env, &[1]), "для сравнения: файл свежий");
+    for id in [1, 2] {
+        env.fake.edit(id, |t| (t.changed, t.card_fails) = (t0() + chrono::Duration::hours(3), 503));
+    }
+    env.tail(&mut ax, &env.work(&[card(1, Status::Inbox), card(2, Status::Inbox)], &[1, 2]));
+    let known = ax.take_report().known;
+    let old = InBase { outdated: true, ..in_files(&env, &[1]).remove(&1).unwrap() };
+    assert_eq!(known, HashMap::from([(1, old)]), "первая — со старым файлом, у второй файла ещё нет");
+}
+
+#[test]
+fn a_stopped_pass_knows_nothing() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let env = Env::with("k-stop", Fake::raising(vec![T::new(1), T::new(2)], Some((2, stop.clone()))));
+    let work = env.work(&[card(1, Status::Inbox), card(2, Status::Inbox)], &[1]);
+    let mut ax = env.export();
+    // флаг, что поднимает сервер, этот заход не слушает: он доходит до конца
+    env.tail(&mut ax, &work);
+    assert_eq!(known_ids(&ax.take_report().known), [1, 2], "для сравнения: тот же заход, если не останавливать");
+    stop.store(false, SeqCst);
+    assert_eq!(ax.open_pass(&env.fake.client(), &work, now(), &stop, &fast()), None, "сервер остановил заход на второй");
+    assert_eq!(known_ids(&ax.take_report().known), [] as [i32; 0]);
+}
+
+#[test]
+fn a_pass_without_the_open_part_knows_nothing() {
+    let rig = Rig::new("k-off");
+    let mut env = Env::new("k-off", vec![T::new(1)]).in_folder(&rig.kb);
+    let work = env.work(&[card(1, Status::Inbox)], &[1]);
+    env.settings.knowledge_git_push = true;
+    let mut ax = env.export();
+    env.tail(&mut ax, &work);
+    assert_eq!(known_ids(&ax.take_report().known), [1], "для сравнения: открытые включены");
+    env.settings.knowledge_open_tickets = false;
+    let mut ax = env.export();
+    assert_eq!(env.tail(&mut ax, &work), PUSHED, "идёт одна отправка");
+    assert_eq!(known_ids(&ax.take_report().known), [] as [i32; 0]);
 }
 
 #[test]
