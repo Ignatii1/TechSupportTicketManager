@@ -852,6 +852,29 @@ fn a_picture_that_vanished_on_the_way_does_not_stop_the_others() {
     assert_eq!(base.read(&[], &Eyes::new(&base), 1000), went(5, 5, 2), "вернулись — прочитаны следующим заходом");
 }
 
+/// Настоящее чтение (`ocr::read`) о файле, что не открылся, говорит «чтение не работает»: одна запертая картинка иначе останавливала бы
+/// очередь каждым заходом.
+#[test]
+fn a_picture_the_reader_could_not_open_does_not_stop_the_others() {
+    let base = Base::new();
+    for (ticket, name) in [(9, "1 — a.png"), (9, "2 — b.png"), (8, "4 — d.png")] {
+        base.picture(DEC, ticket, name, "слова");
+    }
+    let locked = base.at(&picture(DEC, 9, "1 — a.png"));
+    let read = move |path: &Path| {
+        if path == locked {
+            let _ = fs::remove_file(path);
+            return Err(Failure::Reader("файл занят".into()));
+        }
+        Ok(vec!["слова".to_string()])
+    };
+    let reader = Reader { ready: Arc::new(|| Ok(())), read: Arc::new(read) };
+    let got = run(&base.0, &[], &reader, Budget::default(), &|| false);
+    assert_eq!((got.read, got.problem.as_str()), (2, ""), "остальные прочитаны");
+    assert_eq!(base.texts(DEC, 9), file(DEC, 9, &[shot("2 — b.png", "слова")]));
+    assert_eq!(base.texts(DEC, 8), file(DEC, 8, &[shot("4 — d.png", "слова")]));
+}
+
 /// Картинка, которую держит другая программа: на месте, а не открывается. На Linux от root занятый файл не устроить — вместо
 /// него на то же имя ставится сокет: он есть, но открыть его нельзя. На Windows файл занят по-настоящему.
 #[cfg(unix)]

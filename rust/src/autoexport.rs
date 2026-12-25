@@ -8,6 +8,7 @@ use crate::export::files::ignore_temps_in_git;
 use crate::export::pass::run_pass;
 pub use crate::export::run::Written;
 use crate::export::run::{Options, export_rows};
+use crate::export::texts_queue;
 use crate::git::{Git, GitOutcome, GitState};
 use crate::intraservice::{Client, Date, Found, User};
 use crate::journal;
@@ -414,7 +415,7 @@ pub struct Report {
     /// Номер заявки → что о ней знает база: только те, чей файл этот заход прочёл (по нему и `OPEN.md`).
     pub known: HashMap<i32, InBase>,
     /// Снимки базы: сколько прочитано; None — этот заход их не читал.
-    pub texts: Option<crate::export::texts_queue::Outcome>,
+    pub texts: Option<texts_queue::Outcome>,
 }
 
 impl Part {
@@ -449,9 +450,27 @@ impl AutoExport {
         self.can_run(has_client) || self.open_can_run(has_client)
     }
 
-    /// Вторая часть захода, после закрытых: открытые с доски — в базу, OPEN.md, затем git. Хвост строки трея (части через «, »)
-    /// или None (ничего не включено, нельзя, остановили).
+    /// Вторая часть захода, после закрытых: открытые с доски — в базу, OPEN.md, git, затем снимки базы. Хвост строки трея (части
+    /// через «, », о снимках — ничего) или None (ничего не включено, нельзя, остановили).
     pub fn open_pass(&mut self, client: &Client, work: &OpenWork, now: Date, stop: &AtomicBool, options: &Options) -> Option<String> {
+        let line = self.open_and_push(client, work, now, stop, options);
+        self.read_pictures(work, stop, options);
+        line
+    }
+
+    /// Снимки базы — в тексты (`texts_queue`): последними, чтобы их минута не держала ни OPEN.md, ни отправку, и каждым заходом, даже
+    /// если открытые не удались или идут одни закрытые, — картинки уже на диске.
+    fn read_pictures(&mut self, work: &OpenWork, stop: &AtomicBool, options: &Options) {
+        let stopped = || stop.load(Ordering::SeqCst);
+        if !self.settings.knowledge_image_text || !self.any_can_run(true) || stopped() {
+            return;
+        }
+        let dir = self.settings.knowledge_path(&self.data_dir);
+        let board: Vec<i32> = work.cards.iter().map(|c| c.id).collect();
+        self.report.texts = Some(texts_queue::run(&dir, &board, &options.reader, options.texts, &stopped));
+    }
+
+    fn open_and_push(&mut self, client: &Client, work: &OpenWork, now: Date, stop: &AtomicBool, options: &Options) -> Option<String> {
         if stop.load(Ordering::SeqCst) || !self.open_can_run(true) {
             return None;
         }

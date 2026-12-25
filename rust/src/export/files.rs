@@ -137,7 +137,7 @@ fn id_in_name(name: &str) -> Option<i32> {
 }
 
 /// Номер файла вложения по его имени на диске; временный файл закачки и чужие — нет (`Attachments.TryIdOf`).
-fn attachment_id(name: &str) -> Option<i32> {
+pub(super) fn attachment_id(name: &str) -> Option<i32> {
     (!ends_with_ci(name, ".tmp")).then(|| leading_id(name)).flatten()
 }
 
