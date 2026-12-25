@@ -683,9 +683,6 @@ mod on_windows {
             ("только подпись png", part(8)),
             ("обрезан в заголовке", part(20)),
             ("обрезан сразу за заголовком", part(33)),
-            ("осталась четверть", part(good.len() / 4)),
-            ("осталась половина", part(good.len() / 2)),
-            ("осталось три четверти", part(good.len() * 3 / 4)),
         ];
         let wrong = rows.iter().filter_map(|(name, bytes)| {
             let path = file(&dir, &format!("{name}.png"), bytes);
@@ -694,6 +691,26 @@ mod on_windows {
             not_blamed(&got, &path).map(|why| format!("{name}: {why}"))
         });
         all_good("битый файл — негодный снимок", wrong.collect());
+    }
+
+    /// Недокачанный снимок Windows показывает до места обрыва — и читается то, что показано. Лишнего в прочитанном нет, и «чтение не
+    /// работает» — тоже: очередь на нём не встанет.
+    #[test]
+    fn what_is_left_of_a_cut_picture_is_read() {
+        let dir = folder("cut");
+        let good = png(&message());
+        let mut wrong = Vec::new();
+        for (name, n) in [("четверть", good.len() / 4), ("половина", good.len() / 2), ("три четверти", good.len() * 3 / 4)]
+        {
+            let got = english(&file(&dir, &format!("{name}.png"), &good[..n]));
+            say(&format!("осталась {name}: {got:?}"));
+            match &got {
+                Ok(Ok(lines)) if lines.len() < MESSAGE.len() && lines.iter().zip(MESSAGE).all(|(got, whole)| got == whole) => {}
+                Ok(Err(Failure::Picture(_))) => {}
+                other => wrong.push(format!("{name}: {other:?}")),
+            }
+        }
+        all_good("обрезанный снимок", wrong);
     }
 
     /// Граница — сто миллионов точек: ровно столько ещё читается (текста там нет), больше — отказ со словами о размере.
