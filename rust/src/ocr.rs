@@ -43,6 +43,11 @@ pub fn read(_path: &Path) -> Lines {
     Err(Failure::Reader(String::new()))
 }
 
+/// То же на другом языке («en-US»); `read` — это `read_in("ru", …)`.
+pub fn read_in(_language: &str, _path: &Path) -> Lines {
+    Err(Failure::Reader(String::new()))
+}
+
 /// Во сколько раз увеличить снимок перед чтением: мелкий шрифт читается заметно лучше. `limit` — наибольшая сторона, что берёт Windows.
 pub fn scale(_width: u32, _height: u32, _limit: u32) -> f64 {
     0.0
