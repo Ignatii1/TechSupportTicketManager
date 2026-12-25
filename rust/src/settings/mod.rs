@@ -42,7 +42,7 @@ const CS_ORDER: [&str; 25] = [
 
 /// Свои поля (с 1.1.0), которых у C# нет: пишутся после его полей; C# читает мимо них, а записав файл, теряет — тогда снова
 /// «включено» (нет поля = включено), а названия колонок и запомненные поиски пропадают.
-const OURS: [&str; 8] = [
+const OURS: [&str; 9] = [
     "KnowledgeOpenTickets",
     "KnowledgeGitPush",
     "UseIntraservice",
@@ -51,6 +51,7 @@ const OURS: [&str; 8] = [
     "SilentDays",
     "CheckUpdates",
     "SkippedVersion",
+    "KnowledgeImageText",
 ];
 
 /// Первые 20 полей CS_ORDER и `LastSearch` — их прототип понимает; остальное лежит в `Settings::kept`.
@@ -118,6 +119,8 @@ pub struct Settings {
     pub silent_days: i64,
     /// Спрашивать GitHub о новой версии (`CheckUpdates`, своё); по умолчанию — да.
     pub check_updates: bool,
+    /// Читать текст на снимках из базы (`KnowledgeImageText`, своё); по умолчанию — да.
+    pub knowledge_image_text: bool,
     /// Версия, о которой просили не напоминать (`SkippedVersion`, своё); пусто — такой нет.
     pub skipped_version: String,
     /// Свои названия колонок (`ColumnTitles`, своё); пустая строка — обычное.
@@ -162,6 +165,7 @@ impl Default for Settings {
             silent_days: 5,
             check_updates: true,
             skipped_version: String::new(),
+            knowledge_image_text: true,
             column_titles: Default::default(),
             search_presets: Vec::new(),
             kept: BTreeMap::new(),
@@ -336,6 +340,7 @@ pub fn settings_json(s: &Settings) -> String {
     }
     fields.push((OURS[5], Field::Plain(Value::from(s.silent_days))));
     fields.push((OURS[6], Field::Plain(Value::from(s.check_updates))));
+    fields.push((OURS[8], Field::Plain(Value::from(s.knowledge_image_text))));
     if !s.skipped_version.is_empty() {
         fields.push((OURS[7], Field::Plain(Value::from(s.skipped_version.clone()))));
     }
@@ -438,6 +443,7 @@ struct File {
     silent_days: Option<Value>,
     check_updates: Option<Value>,
     skipped_version: Option<Value>,
+    knowledge_image_text: Option<Value>,
     /// Своё же: не массив — своих названий нет, короче — остальные обычные, не строка — обычное
     column_titles: Option<Value>,
     /// Своё же: не массив — поисков нет, негодный элемент пропускается
@@ -475,6 +481,7 @@ impl Default for File {
             silent_days: None,
             check_updates: None,
             skipped_version: None,
+            knowledge_image_text: None,
             column_titles: None,
             search_presets: None,
         }
@@ -576,6 +583,7 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         use_intraservice: f.use_intraservice.as_ref().and_then(Value::as_bool).unwrap_or(true),
         silent_days: f.silent_days.as_ref().and_then(Value::as_i64).filter(|days| *days > 0).unwrap_or(Settings::default().silent_days),
         check_updates: f.check_updates.as_ref().and_then(Value::as_bool).unwrap_or(true),
+        knowledge_image_text: f.knowledge_image_text.as_ref().and_then(Value::as_bool).unwrap_or(true),
         skipped_version: f.skipped_version.as_ref().and_then(Value::as_str).unwrap_or_default().to_string(),
         column_titles: std::array::from_fn(|i| f.column_titles.as_ref().and_then(|v| v.get(i)?.as_str()).unwrap_or_default().to_string()),
         search_presets: match f.search_presets {

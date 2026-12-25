@@ -76,17 +76,17 @@ fn try_fields(text: &str) -> Result<Vec<(String, Value)>, String> {
     serde_json::from_str::<Ordered>(text).map(|o| o.0).map_err(|e| format!("не JSON-объект ({e}): {text:?}"))
 }
 
-/// Свои поля 1.1.0 (`KnowledgeOpenTickets`, `KnowledgeGitPush`), 1.7.0 (`UseIntraservice`) и 1.11.0 (`SilentDays`, `CheckUpdates`): C# их не знает,
+/// Свои поля 1.1.0 (`KnowledgeOpenTickets`, `KnowledgeGitPush`), 1.7.0 (`UseIntraservice`) , 1.11.0 (`SilentDays`, `CheckUpdates`) и 1.12.0 (`KnowledgeImageText`): C# их не знает,
 /// Rust пишет сразу после 25 полей C#. Сверка с C# — по остальному: эта функция требует их ровно там и убирает.
 fn csharp_part(mut fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
-    let ours: Vec<&str> = fields.iter().skip(25).take(5).map(|(k, _)| k.as_str()).collect();
+    let ours: Vec<&str> = fields.iter().skip(25).take(6).map(|(k, _)| k.as_str()).collect();
     assert_eq!(
         ours,
-        ["KnowledgeOpenTickets", "KnowledgeGitPush", "UseIntraservice", "SilentDays", "CheckUpdates"],
+        ["KnowledgeOpenTickets", "KnowledgeGitPush", "UseIntraservice", "SilentDays", "CheckUpdates", "KnowledgeImageText"],
         "свои поля — сразу после полей C#: {:?}",
         names(&fields)
     );
-    fields.drain(25..30);
+    fields.drain(25..31);
     fields
 }
 
@@ -177,7 +177,8 @@ fn the_written_file_looks_like_csharp_pretty_json() {
         "  \"KnowledgeGitPush\": true,",
         "  \"UseIntraservice\": true,",
         "  \"SilentDays\": 5,",
-        "  \"CheckUpdates\": true",
+        "  \"CheckUpdates\": true,",
+        "  \"KnowledgeImageText\": true",
         "    \"Закрыта\",",
     ] {
         assert!(text.lines().any(|l| l == line), "нет строки «{line}»:\n{text}");
@@ -210,6 +211,18 @@ fn silence_and_updates_are_read_leniently_and_written_after_the_others() {
     );
     assert_eq!(read(&json), (14, false, "1.12.0".into()), "записанное читается тем же");
     assert!(!settings_json(&Settings::default()).contains("SkippedVersion"));
+}
+
+/// Своё поле 1.12.0: нет его или не «да/нет» — включено; выключенное записано и читается выключенным.
+#[test]
+fn image_text_is_on_unless_switched_off() {
+    let read = |text: &str| parse_settings(text).unwrap().knowledge_image_text;
+    for usual in ["{}", r#"{"KnowledgeImageText": null}"#, r#"{"KnowledgeImageText": "нет"}"#, r#"{"KnowledgeImageText": true}"#] {
+        assert!(read(usual), "{usual}");
+    }
+    assert!(!read(r#"{"KnowledgeImageText": false}"#));
+    let off = settings_json(&Settings { knowledge_image_text: false, ..Settings::default() });
+    assert!(off.contains("\"KnowledgeImageText\": false") && !read(&off), "{off}");
 }
 
 #[test]

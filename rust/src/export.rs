@@ -15,6 +15,8 @@ pub mod read;
 pub mod run;
 pub mod solution;
 pub mod table;
+pub mod texts;
+pub mod texts_queue;
 
 /// Чьи вложения выгрузка кладёт в базу (`AttachmentScope`, настройка «Вложения в базу знаний»); Other — число, которое .NET
 /// читает, а имени у него нет.
