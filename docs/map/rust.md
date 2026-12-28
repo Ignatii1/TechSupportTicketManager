@@ -487,8 +487,26 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   board tickets, then new months. «Couldn't read» is never «gone»: a folder that can't be listed keeps its texts; a file that doesn't open is skipped whatever the reader said
   about it — one locked picture must not stop the queue for ever. News is told by comparing `Shot`s, not texts (ten times cheaper).
 - **The search**: a field of its own in `base-index.tsv` (`VERSION` 2), the mark of a ticket covers both files. Words on pictures find a ticket but rank below its own text: screenshots are
-  full of «Файл», «Сервис». `Hit::by_picture` → «слова на снимке».
-- What is known of the quality: made-up 1C-like lines on Windows Server 2025. Real screenshots — `PROGRESS.md`, the measure.
+  full of «Файл», «Сервис». `Hit::by_picture` → «слова на скриншоте».
+- The quality on 36 real pictures of the user (2026-12-28): both words of the main line found in 32; codes and numbers exact in 22 only — never build on a number read from a picture.
+- In the windows the word is «скриншоты» (the user did not understand «снимки»); the files of the base keep «снимки».
+
+## 1.13.0: whose turn it is on the board, notes in the ticket's file (`src/pages.rs`, `src/knowledge.rs`, `src/export/notes.rs`, `src/app/silence.rs`)
+
+- **The named turn** (`pages::turn`): the last `**Ход:** …` of `answers/<n>.md` — not in a ``` fence, not in the properties, not between «`»; empty or «никто»/«нет» → cleared. `who` is for the card,
+  `words` (one line, no markup) for the panel and `OPEN.md`, `ours` — «мы», «я», «владелец» or the user's surname. The agent invented the line; `SCHEMA.md` now asks for it.
+- **How long it holds** (`Named::of`, `InBase::with_named`): from the answer file's time, but not after the end of the day named in the line. Any newer public word of **somebody else** cancels it —
+  `InBase::others`, also when the user has already replied to it («thanks» after the answer: nobody is awaited); the user's own word moves the days, or ends the turn that was his.
+  It counts for a ticket the user does not execute; never for a closed or an outdated one (`turned()` is the one place that decides).
+- **One mark, three kinds** (`InBase::mark`): `Ours`, `Waits { who, days }`, `Silent { days }`; `marked_since` is what a word heard by the window is compared with. `Mark::silent()` — what «Молчат · N» counts.
+- **Notes** (`export/notes.rs`): the section «Мои заметки» right before «## Переписка», only when there is a note. `put`/`read` work on the text as it lies in the file (`md` is already escaped and masked), so
+  `put(put(x)) == put(x)` and a file without notes is byte for byte what it was; CRLF files get a CRLF section. `FORMAT_VERSION` is untouched: 3 500 files are not rewritten.
+- **No export loses them**: `Job::former_notes` reads every former file of the ticket and `export_core` puts the notes into the new text; a former file that can't be read → `write_failed`, nothing is written over it.
+  A new writer of ticket files must do the same.
+- **`notes::sync`** (called by `open_part` after the export, before `OPEN.md`): all cards with a number, «Готово» too; `AutoExport::noted` remembers what this run has checked, and forgets a ticket whose
+  file was written. `merged`: notes in the file older than the card belong to a former card and stay; everything else comes from the card — text typed into the section in Obsidian does not (the section says so).
+- **A note starts a pass** 5 s after the last edit (`pass_after_notes`), again every 5 s while another pass or auto-sync runs. Tests that count requests and add notes need `KnowledgeOpenTickets: false`.
+- **A worktree needs its own target folder**: two copies sharing one `CARGO_TARGET_DIR` can get the same crate hash, and one silently runs the other's library.
 
 ## Notes and gotchas
 
