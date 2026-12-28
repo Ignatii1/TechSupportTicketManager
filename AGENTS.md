@@ -17,13 +17,12 @@ in the exe's own folder (`App.DataDir` = `AppContext.BaseDirectory`), so the app
 
 **Since 1.0 (2026-12-09) the product is the Rust app in `rust/`** (built as `TicketBoard.exe`, a drop-in replacement of the
 C# exe in the same folder; full releases `v1.*` from `rust.yml`; the user's reason: size, memory, speed). It does what
-C# 0.26.1 does **without the writes to Intraservice and the Claude relay**; their settings stay in `settings.json`
-untouched. **The C# app (`TicketBoard/`) is frozen at v0.26.1 and stays the oracle**: no new features there; a change to a
+C# 0.26.1 does **without the Claude relay** (its settings stay in `settings.json` untouched). **The C# app (`TicketBoard/`) is frozen at v0.26.1 and stays the oracle**: no new features there; a change to a
 rule the two share keeps the C# behaviour rule by rule, and its answers come from the parity tables and SelfCheck. The
 Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every field kept, plus its own fields after them)
 `base-index.tsv` (1.8.0: an index of the base for Ctrl+K; deleted — built again) and the knowledge base's files (the C# export's layout; since 1.1.0 also the board's open tickets and `OPEN.md`, and a
 `git commit` + `git push` of that folder by the user's own git — `docs/map/rust.md` § 1.1.0) only while it holds the single-instance mutex (held → it exits quietly; a broken
-`tickets.json` is set aside, an unreadable one is a message and an exit — as C#), and never writes Intraservice
+`tickets.json` is set aside, an unreadable one is a message and an exit — as C#); Intraservice — only from the form «Ответить…» (1.14.0, below)
 (`docs/map/rust.md`, `rust/README.md`). **One app at a time**: both apps share the files in turn, never at once.
 
 - WPF, .NET 10 (`net10.0-windows`), MVVM via CommunityToolkit.Mvvm (`[ObservableProperty]`, `[RelayCommand]`).
@@ -42,8 +41,10 @@ Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every fi
 ## Lines nobody crosses
 
 - **No API key, ever**: the user has claude.ai Pro only. Nothing here may call a model API or need a key.
-- Intraservice is written only by the two switches above. The Rust app doesn't write it at all, and writes
-  nothing anywhere while read-only. Its one outward write is the knowledge-base folder's `git push` (`KnowledgeGitPush`, or the button
+- Intraservice is written by the Rust app in one place (the user's decision, 2026-12-28): the button of the form «Ответить…» — one `PUT` with the words and the status the
+  button names, off by default (`AllowIntraserviceWrite`; `AllowStatusWrite` only opens the form on a hand move). Never by itself, never repeated, after a fresh look at the ticket;
+  an unknown outcome is said, not retried. `tests/write.rs` pins the one caller and the one file; the fakes of the checks fail on any other non-`GET`. A new write is the user's decision first.
+- Nothing is written anywhere while read-only. The other outward write is the knowledge-base folder's `git push` (`KnowledgeGitPush`, or the button
   «Отправить в GitHub сейчас» of the window «База знаний»):
   only that folder's files, never `--force`, the password stays with git.
 - One more request leaves the PC (1.11.0): `GET api.github.com/…/releases/latest`, once a day, nothing about the user in it, `CheckUpdates`; never in the personal mode.
