@@ -30,6 +30,7 @@ mod palette;
 mod panel;
 mod refresh;
 pub mod repaint;
+mod reply;
 mod settings;
 mod silence;
 mod similar;

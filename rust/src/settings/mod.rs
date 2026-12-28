@@ -175,6 +175,16 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Отвечать в заявки из программы (`AllowIntraserviceWrite` C#): нет поля или не «да» — нельзя.
+    pub fn allow_reply(&self) -> bool {
+        self.kept.get("AllowIntraserviceWrite") == Some(&Value::Bool(true))
+    }
+
+    /// Предлагать смену статуса, когда карточку переносят рукой (`AllowStatusWrite`).
+    pub fn allow_status_offer(&self) -> bool {
+        self.allow_reply() && self.kept.get("AllowStatusWrite") == Some(&Value::Bool(true))
+    }
+
     pub fn rules(&self) -> Rules {
         Rules { overdue_days: self.overdue_days, hide_done_days: self.hide_done_days, wip_limit: self.wip_limit }
     }

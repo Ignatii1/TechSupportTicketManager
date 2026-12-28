@@ -8,10 +8,11 @@ import { AttachmentData, Badge, CommentData, Counter, IconButton, Kbd, Mode, Sea
 
 import { CentreWindow, JournalData, OpenRowData, TileData } from "centre.slint";
 import { PaletteData, PaletteRow, QuickSearch } from "palette.slint";
+import { ReplyData, ReplyForm, ReplyRecord } from "reply.slint";
 
 // окно «Поиск заявок» — в своём файле
 export * from "search.slint";
-export { AttachmentData, CentreWindow, CommentData, JournalData, Mode, OpenRowData, PaletteData, PaletteRow, TileData }
+export { AttachmentData, CentreWindow, CommentData, JournalData, Mode, OpenRowData, PaletteData, PaletteRow, ReplyData, ReplyRecord, TileData }
 
 // тема — для снимков без Windows (examples/shot.rs); окно само следует теме Windows
 export { Palette }
@@ -2201,6 +2202,24 @@ export component MainWindow inherits Window {
     in property <int> mine-count;
     in property <bool> mine-only;
     callback filter-mine(bool);
+    // форма «Ответить…» (1.14.0): можно ли отвечать в выбранную заявку, ждёт ли черновик
+    in property <bool> can-reply;
+    in property <bool> reply-draft;
+    in-out property <bool> reply-open;
+    in-out property <string> reply-text;
+    in property <ReplyData> reply;
+    // свежие — первыми
+    in property <[ReplyRecord]> reply-records;
+    // куда перевести: частые — первыми
+    in property <[string]> reply-statuses;
+    callback open-reply();
+    callback reply-edited(string);
+    callback reply-internal(bool);
+    // место в reply-statuses, -1 — не менять
+    callback reply-status(int);
+    callback reply-send();
+    callback reply-close();
+    callback reply-retry();
     // заметки уходят в базу знаний: сказать это у их заголовка
     in property <bool> notes-in-base;
     // окно узкое, а переключатель показан: он — значок с числом, «Найти везде» — без слов

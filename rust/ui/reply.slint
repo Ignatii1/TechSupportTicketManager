@@ -1,0 +1,41 @@
+// Форма «Ответить…» поверх доски (1.14.0): последние записи, текст, статус, кто увидит — и кнопка, которая сама говорит, что будет. Правила —
+// src/reply.rs, отправка — src/app/reply.rs; здесь только вид и клавиши.
+
+import { CommentData } from "common.slint";
+
+export struct ReplyData {
+    // «Ответ в заявку #702180»
+    heading: string,
+    // название с сервера одной строкой; пока не прочитано — с карточки
+    title: string,
+    // нынешний статус в Интрасервисе
+    status: string,
+    // «Что сказать заявителю» из разбора агента; пусто — раздела нет
+    hint: string,
+    // выбранный статус: место в reply-statuses, -1 — не менять
+    chosen: int,
+    // увидят только сотрудники
+    internal: bool,
+    // выбранному статусу нужен комментарий, а его нет
+    required: bool,
+    button: string,
+    enabled: bool,
+    // читается заявка; идёт отправка — поля заперты
+    loading: bool,
+    busy: bool,
+    // заявка не прочиталась — «Повторить»
+    failed: bool,
+    note: string,
+    note-problem: bool,
+    // «Закрыть» или «Только на доске»
+    close-text: string,
+}
+
+export struct ReplyRecord {
+    data: CommentData,
+    // появилась, пока писали
+    fresh: bool,
+}
+
+export component ReplyForm inherits Rectangle {
+}
