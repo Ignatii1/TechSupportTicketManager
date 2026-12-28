@@ -20,7 +20,9 @@ use ticketboard::knowledge::last_word;
 
 /// Раздел — слово в слово, как решено в карточке; заметки — (минута, текст, как он лежит в файле).
 fn section(notes: &[(&str, &str)]) -> String {
-    let mut out = String::from("## Мои заметки\n\n_Пишет владелец базы в TicketBoard; в Интрасервис они не уходят._\n\n");
+    let mut out = String::from(
+        "## Мои заметки\n\n_Заметки с карточки TicketBoard: пишутся там, правки здесь пропадут. В Интрасервис не уходят._\n\n",
+    );
     for (when, md) in notes {
         out.push_str(&format!("### {when}\n\n{md}\n\n"));
     }
@@ -121,7 +123,7 @@ fn nasty() -> Vec<String> {
         "> ```\n> цитата",
         "#срочно #1с",
         "\\## Переписка\n\\---",
-        "_Пишет владелец базы в TicketBoard; в Интрасервис они не уходят._",
+        "_Заметки с карточки TicketBoard: пишутся там, правки здесь пропадут. В Интрасервис не уходят._",
         "_Переписки нет._",
         "- [ ] дело\n- [x] сделано",
         "",
@@ -591,6 +593,20 @@ fn a_deleted_note_leaves_the_file_and_the_last_one_takes_the_section_with_it() {
     let later = card_notes(911, "30.12.2026 10:00", &[("30.12.2026 11:00", "заново")]);
     assert_eq!(base.sync(&[later], &mut known), (1, None));
     assert_eq!(base.text(rel), with(911, &[A, ("30.12.2026 11:00", "заново")]), "заметка прежней карточки на месте");
+}
+
+/// Прежний файл заявки не удалился (был открыт) — их два, и какой откроет агент, неизвестно: заметки — в обоих.
+#[test]
+fn notes_go_into_every_file_of_the_ticket() {
+    let base = Base::new();
+    let both = ["2026-10/911 — Не печатает.md", "2026-10/911 — Прежнее название.md"];
+    base.lay(both[0], plain(911));
+    base.lay(both[1], with(911, &[OLD]));
+    let mut known = HashMap::new();
+    assert_eq!(base.sync(&[card_notes(911, SINCE, &[A])], &mut known), (2, None));
+    assert_eq!(both.map(|rel| base.text(rel)), [with(911, &[A]), with(911, &[OLD, A])]);
+    assert_eq!(base.sync(&[card_notes(911, SINCE, &[])], &mut known), (2, None), "удалённая уходит из обоих");
+    assert_eq!(both.map(|rel| base.text(rel)), [plain(911), with(911, &[OLD])]);
 }
 
 #[test]

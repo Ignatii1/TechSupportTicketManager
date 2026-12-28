@@ -21,7 +21,7 @@ struct TurnState {
 }
 
 /// Очередь у выгрузки в руках; отдаётся, чем бы выгрузка ни кончилась (и паникой тоже).
-pub(super) struct Held<'a>(&'a TurnState);
+pub(crate) struct Held<'a>(&'a TurnState);
 
 impl Drop for Held<'_> {
     fn drop(&mut self) {
@@ -58,7 +58,7 @@ impl Turn {
     }
 
     /// Дождаться очереди; None — остановили, пока ждали. «Остановить» слышно не позже чем через `TURN_POLL`.
-    pub(super) fn wait(&self, stop: &AtomicBool) -> Option<Held<'_>> {
+    pub(crate) fn wait(&self, stop: &AtomicBool) -> Option<Held<'_>> {
         let mut busy = locked(&self.0.busy);
         loop {
             if stop.load(SeqCst) {

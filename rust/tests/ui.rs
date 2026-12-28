@@ -160,7 +160,7 @@ fn the_board_window() {
     });
     std::fs::write(
         dir.join("settings.json"),
-        format!(r#"{{"WipLimit": 0, "IntraserviceBaseUrl": "{url}", "IntraserviceLogin": "me", "IntraservicePasswordProtected": "AQAA"}}"#),
+        format!(r#"{{"WipLimit": 0, "IntraserviceBaseUrl": "{url}", "IntraserviceLogin": "me", "IntraservicePasswordProtected": "AQAA", "KnowledgeOpenTickets": false}}"#), // заметка начала бы заход базы, а запросы здесь считают
     )
     .unwrap();
 

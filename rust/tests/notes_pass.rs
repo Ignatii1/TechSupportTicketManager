@@ -331,7 +331,9 @@ fn timeless(text: &str) -> String {
 
 /// Раздел, как он решён; заметки — (минута, текст в файле).
 fn section(notes: &[(&str, &str)]) -> String {
-    let mut out = String::from("## Мои заметки\n\n_Пишет владелец базы в TicketBoard; в Интрасервис они не уходят._\n\n");
+    let mut out = String::from(
+        "## Мои заметки\n\n_Заметки с карточки TicketBoard: пишутся там, правки здесь пропадут. В Интрасервис не уходят._\n\n",
+    );
     notes.iter().for_each(|(when, md)| out.push_str(&format!("### {when}\n\n{md}\n\n")));
     out
 }

@@ -44,7 +44,7 @@ use slint::{
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
@@ -55,6 +55,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 pub const SAVE_DELAY: Duration = Duration::from_millis(600);
 /// Пауза после выбора карточки перед тихим чтением: стрелками пролистывают — читать каждую незачем (`LookupPanel`).
 pub const PANEL_PAUSE: Duration = Duration::from_millis(400);
+/// Через столько после последней правки заметок начинается заход базы; занят — ещё через столько же.
+const NOTES_PAUSE: Duration = Duration::from_secs(5);
 /// Сколько карточка считается свежей после чтения (⟳, F5, тихое чтение) — `CardFresh`.
 pub const CARD_FRESH: Duration = Duration::from_secs(120);
 
@@ -339,6 +341,8 @@ struct State {
     export_stop: Arc<AtomicBool>,
     /// Заход автовыгрузки идёт: заходы не накладываются и когда состояние выгрузки пересобрали (`_autoExporting`).
     export_busy: Arc<AtomicBool>,
+    /// Заход после правки заметок: каждая правка начинает паузу заново.
+    notes_timer: Timer,
     /// Настройки выгрузки окна и автовыгрузки: по умолчанию — боевые; проверки подменяют (`use_export_options`).
     export_options: crate::export::run::Options,
     /// Итог последнего захода — вторая строка подсказки трея.
@@ -619,6 +623,7 @@ impl App {
             export: export_of(&settings, journal.clone()),
             export_stop: Arc::default(),
             export_busy: Arc::default(),
+            notes_timer: Timer::default(),
             export_options: crate::export::run::Options::default(),
             export_line: String::new(),
             known_rows: HashMap::new(),
@@ -753,7 +758,7 @@ impl App {
                 st.export_stop.clone(),
                 st.export_options.clone(),
                 st.export_busy.clone(),
-                OpenWork { cards, rows, notes: Vec::new() },
+                OpenWork { cards, rows, notes: crate::export::notes::of_board(&st.board) },
             )
         };
         let began = ExportStart::of(&state.borrow());
@@ -1168,12 +1173,8 @@ impl App {
         self.window.on_edit_description(App::edit(self, Scope::Nothing, |st, key, text: SharedString| {
             st.board.find_mut(key).map(|t| t.description = text.into()).is_some()
         }));
-        self.window.on_add_note(App::edit(self, Scope::Card, |st, key, text: SharedString| {
-            st.board.find_mut(key).is_some_and(|t| t.add_note(&text, now()))
-        }));
-        self.window.on_delete_note(App::edit(self, Scope::Card, |st, key, id: SharedString| {
-            st.board.find_mut(key).is_some_and(|t| t.delete_note(&id))
-        }));
+        self.window.on_add_note(self.edit_notes(|t, text| t.add_note(text, now())));
+        self.window.on_delete_note(self.edit_notes(|t, id| t.delete_note(id)));
         let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
         self.window.on_move_to(move |index| {
             let Some(w) = weak.upgrade() else { return };
@@ -1559,6 +1560,33 @@ impl App {
                 App::changed(&w, &state, &timer, scope, &key);
             }
         }
+    }
+
+    /// Правка заметок выбранной карточки. Заметка заявки — часть её файла в базе: если открытые туда идут, заход начнётся сам.
+    fn edit_notes(&self, f: impl Fn(&mut Ticket, &str) -> bool + 'static) -> impl Fn(SharedString) + 'static {
+        let (state, inbox) = (Rc::downgrade(&self.state), self.inbox.clone());
+        App::edit(self, Scope::Card, move |st, key, arg: SharedString| {
+            let Some(t) = st.board.find_mut(key) else { return false };
+            let changed = f(t, &arg);
+            if changed && t.intraservice_id.is_some() && open_can_run(st) {
+                App::pass_after_notes(st, state.clone(), inbox.clone());
+            }
+            changed
+        })
+    }
+
+    /// Заход — через `NOTES_PAUSE` после последней правки; не начался, потому что идёт другой, — пробуем снова, пока не начнётся.
+    fn pass_after_notes(st: &State, state: Weak<RefCell<State>>, inbox: Arc<Mutex<Vec<Message>>>) {
+        let weak = st.main.clone();
+        st.notes_timer.start(TimerMode::Repeated, NOTES_PAUSE, move || {
+            let (Some(w), Some(state)) = (weak.upgrade(), state.upgrade()) else { return };
+            // за автообновлением идёт свой заход, со свежими строками: этот занял бы его место
+            let (can, syncing) = (open_can_run(&state.borrow()), state.borrow().sync.memory.is_none());
+            // не может — выключили, пока ждали
+            if !can || (!syncing && App::start_auto_export(&w, &state, &inbox)) {
+                state.borrow().notes_timer.stop();
+            }
+        });
     }
 
     /// Выбрать заявку ("" — никакую) — один путь на все: щелчок по карточке, уведомление, новая из быстрого ввода или

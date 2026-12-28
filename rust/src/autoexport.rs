@@ -5,6 +5,7 @@
 use crate::export::ask::{Place, file_in_base};
 use crate::export::closed::{BUDGET, ExportFailures, ExportMark, ExportReach, ExportScope, due, mark_serves, took};
 use crate::export::files::ignore_temps_in_git;
+use crate::export::notes::{self, CardNotes};
 use crate::export::pass::run_pass;
 pub use crate::export::run::Written;
 use crate::export::run::{Options, export_rows};
@@ -162,6 +163,8 @@ pub struct AutoExport {
     report: Report,
     /// Открытые заявки, что сервер не отдаёт по своей причине (удалена, нет доступа): в лог — по разу на заявку.
     unreadable_logged: HashSet<i32>,
+    /// Заметки карточек, что уже сверены с файлами заявок (`notes::sync`).
+    noted: HashMap<i32, CardNotes>,
 }
 
 impl AutoExport {
@@ -187,6 +190,7 @@ impl AutoExport {
             last_open_error: String::new(),
             report: Report::default(),
             unreadable_logged: HashSet::new(),
+            noted: HashMap::new(),
         }
     }
 
@@ -303,6 +307,10 @@ impl AutoExport {
         let clock = Instant::now();
         let url = |id: i32| settings.ticket_url(id);
         let pass = run_pass(client, &scope, &mark, &self.not_mine, &self.failures, &dir, &url, BUDGET, now, stop, options);
+        // файл записан (бывает, что и с ошибкой — без вложения): заметки в нём сверяются заново
+        for id in pass.written.iter().map(|w| &w.id).chain(pass.failures.items.keys()) {
+            self.noted.remove(id);
+        }
         // остановили (выход) — итог не пишется и в лог на свою остановку не жалуемся; записанное — в отчёте
         if stop.load(Ordering::SeqCst) {
             self.report.closed = Part::cut(pass.written);
@@ -432,7 +440,7 @@ pub struct OpenWork {
     pub cards: Vec<crate::knowledge::OpenCard>,
     pub rows: Vec<Found>,
     /// Заметки всех карточек с номером (1.13.0) — в файлы их заявок.
-    pub notes: Vec<crate::export::notes::CardNotes>,
+    pub notes: Vec<CardNotes>,
 }
 
 const OPEN_FAILED: &str = "открытые: не удалось — подробности в errors.log";
@@ -561,9 +569,8 @@ impl AutoExport {
             let options = Options { listens: false, ..options.clone() };
             let result = export_rows(client, &rows, dir, &url, &context, &|_| {}, stop, &options);
             written = result.written_of(&rows);
-            if stop.load(Ordering::SeqCst) {
-                self.report.open = Part::cut(written);
-                return None;
+            for id in result.written.keys().chain(result.errors.keys()) {
+                self.noted.remove(id); // как у закрытых
             }
             exported = result.created + result.updated;
             // сбой — как у `run_pass`: заявка, чей файл не стал актуальным; `result.error` несёт и справки («Вложения: уже были 2»)
@@ -573,6 +580,15 @@ impl AutoExport {
                 let why = result.errors.get(&row.id).map_or("файл не записан", String::as_str);
                 first_error = format!("не выгружена #{}: {why}", row.id);
             }
+        }
+        // заметки — в файлы, что уже лежат, и до OPEN.md: он читает их оттуда
+        let (_, unnoted) = notes::sync(dir, &work.notes, &mut self.noted, &options.turn, stop);
+        if stop.load(Ordering::SeqCst) {
+            self.report.open = Part::cut(written);
+            return None;
+        }
+        if first_error.is_empty() {
+            first_error = unnoted.unwrap_or_default();
         }
         // OPEN.md — после выгрузки: ссылка только там, где файл заявки лежит. Файлы читаются один раз — и для него, и для доски
         let silent = Silent { after: settings.silent_days, today: now.date_naive() };

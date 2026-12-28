@@ -7,6 +7,7 @@ mod found;
 mod turn;
 
 use super::files::{self, FilesSeen, Known};
+use super::notes::{self, Noted};
 use super::{
     Attachment, AttachmentScope, AttachmentState, Context, MAX_LIFETIME_PAGES, downloads, format_with, is_html, role_of, with_details,
 };
@@ -622,7 +623,16 @@ impl Job<'_> {
         if self.cancelled() {
             return false;
         }
+        let rel = format!("{shard}/{name}");
+        let noted = match self.former_notes(existing.get(&f.id), &rel) {
+            Ok(noted) => noted,
+            Err(why) => {
+                self.write_failed(f.id, &why, true); // беда этой заявки, а не папки
+                return true;
+            }
+        };
         let text = format_with(&row, &events, &(self.ticket_url)(f.id), &crate::board::now(), truncated, self.context, Some(&attachments));
+        let text = notes::put(&text, &noted);
         let path = self.tickets.join(&shard).join(&name);
         let wrote = match path.parent() {
             Some(folder) => fs::create_dir_all(folder).and_then(|()| disk::write_atomic(&path, &text)),
@@ -635,7 +645,6 @@ impl Job<'_> {
         locked(&self.written).push((f.id, path, self.now()));
         self.touch(&shard);
         // переименовали заявку (или остался дубль) — прежние наши файлы с этим номером больше не нужны
-        let rel = format!("{shard}/{name}");
         for stale in ours.iter().filter(|s| !files::same_path(s, &rel)) {
             let _ = fs::remove_file(self.tickets.join(stale));
             if let Some(folder) = Path::new(stale).parent().and_then(Path::file_name) {
@@ -667,6 +676,28 @@ impl Job<'_> {
             None => self.ready(f.id),
         }
         true
+    }
+
+    /// Заметки карточки из прежних файлов заявки, и под другими именами, — новый их перенесёт (1.13.0). Прежний не прочёлся — ошибка:
+    /// запись поверх потеряла бы их. `rel` — место нового: там ищем, даже если просмотр папки файла не показал.
+    fn former_notes(&self, former: Option<&Known>, rel: &str) -> Result<Vec<Noted>, String> {
+        let listed: Vec<&str> = former.iter().flat_map(|k| k.rel.iter().chain(&k.others)).map(String::as_str).collect();
+        let own = Some(rel).filter(|rel| !listed.iter().any(|p| files::same_path(p, rel)));
+        let mut all: Vec<Noted> = Vec::new();
+        for path in listed.into_iter().chain(own).map(|p| self.tickets.join(p)) {
+            match fs::read(&path) {
+                Ok(bytes) => {
+                    let mut more = notes::read(&String::from_utf8_lossy(&bytes));
+                    more.retain(|n| !all.contains(n)); // одна заметка в двух файлах — одна
+                    all.extend(more);
+                }
+                // файла нет или на его месте папка: что мешает, скажет сама запись
+                Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) || path.is_dir() => {}
+                Err(e) => return Err(format!("прежний не читается: {e}: '{}'", path.display())),
+            }
+        }
+        all.sort_by_key(|n| n.when);
+        Ok(all)
     }
 
     /// Пришло байт вложения (для хода) (`Received`).
@@ -1035,14 +1066,7 @@ impl<'a> Job<'a> {
     /// десятки миллисекунд против минуты на сами карточки; одним проходом по всем именам мешает другое: карту имён пришлось бы держать верной, пока файлы пишутся.
     fn export_listed(&self, rows: &[Found]) -> bool {
         let wanted: HashSet<i32> = rows.iter().map(|f| f.id).collect();
-        let shards: Vec<String> = fs::read_dir(&self.tickets)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        self.export_batch(rows, &files::scan_names(&self.tickets, &wanted, &shards))
+        self.export_batch(rows, &files::scan_names(&self.tickets, &wanted, &folders(&self.tickets)))
     }
 
     /// Найденное вторым проходом — выгрузить и прибавить к ходу (его цель — сколько всего, если известно) (`ExportFoundAsync`).
@@ -1057,6 +1081,17 @@ impl<'a> Job<'a> {
         self.report(true);
         true
     }
+}
+
+/// Папки месяцев в tickets — по именам.
+pub(super) fn folders(tickets: &Path) -> Vec<String> {
+    fs::read_dir(tickets)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
 }
 
 /// Выгрузка `run` в свою очередь писать, с уборкой оборванных записей (`Job.Begin`): ждёт — так и говорит, а не молчит на
