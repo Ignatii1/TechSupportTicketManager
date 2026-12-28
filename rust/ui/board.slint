@@ -3771,6 +3771,24 @@ export component SettingsWindow inherits Window {
                         text: "Распознаёт Windows, на этом компьютере: по словам со скриншотов заявка находится в Ctrl+K. Понемногу, после захода.";
                     }
 
+                    // по галочке формы, не по Mode.alone: раздел уходит и появляется ещё до «Сохранить»
+                    if root.use-intraservice: VerticalLayout {
+                        spacing: 4px;
+                        SectionTitle { text: "Запись в Интрасервис"; }
+                        CheckBox {
+                            text: "Отвечать в заявки из программы";
+                            checked <=> root.allow-reply;
+                            toggled => { root.edited(); }
+                        }
+                        CheckBox {
+                            text: "Предлагать смену статуса, когда карточку переносят рукой";
+                            enabled: root.allow-reply;
+                            checked <=> root.allow-status-offer;
+                            toggled => { root.edited(); }
+                        }
+                        FieldNote { text: "Ответ уходит в Интрасервис только по кнопке в окне «Ответить…»: там видно, кто его увидит и какой станет статус. Сама программа ничего не пишет."; }
+                    }
+
                     SectionTitle { text: "Новые версии"; }
                     CheckBox {
                         text: "Сообщать о новых версиях";

@@ -182,14 +182,23 @@ impl Settings {
 
     /// Предлагать смену статуса, когда карточку переносят рукой (`AllowStatusWrite`).
     pub fn allow_status_offer(&self) -> bool {
-        self.allow_reply() && self.kept.get("AllowStatusWrite") == Some(&Value::Bool(true))
+        self.allow_reply() && self.stored_status_offer()
+    }
+
+    /// Сама `AllowStatusWrite`, и при выключенных ответах: форма показывает записанное.
+    pub fn stored_status_offer(&self) -> bool {
+        self.kept.get("AllowStatusWrite") == Some(&Value::Bool(true))
     }
 
     /// Записать `AllowIntraserviceWrite` (то же поле C#).
-    pub fn set_allow_reply(&mut self, _on: bool) {}
+    pub fn set_allow_reply(&mut self, on: bool) {
+        self.kept.insert("AllowIntraserviceWrite".into(), on.into());
+    }
 
     /// Записать `AllowStatusWrite`.
-    pub fn set_allow_status_offer(&mut self, _on: bool) {}
+    pub fn set_allow_status_offer(&mut self, on: bool) {
+        self.kept.insert("AllowStatusWrite".into(), on.into());
+    }
 
     pub fn rules(&self) -> Rules {
         Rules { overdue_days: self.overdue_days, hide_done_days: self.hide_done_days, wip_limit: self.wip_limit }

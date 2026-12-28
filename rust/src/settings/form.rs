@@ -66,8 +66,8 @@ impl Form {
             use_intraservice: s.use_intraservice,
             check_updates: s.check_updates,
             column_titles: s.column_titles.clone(),
-            allow_reply: false,
-            allow_status_offer: false,
+            allow_reply: s.allow_reply(),
+            allow_status_offer: s.stored_status_offer(),
         }
     }
 }
@@ -216,6 +216,13 @@ pub fn apply(s: &Settings, form: &Form, protect: &dyn Fn(&str) -> Result<String,
     n.use_intraservice = form.use_intraservice;
     n.check_updates = form.check_updates;
     n.column_titles = form.column_titles.each_ref().map(|name| name.trim().to_string());
+    // пишется только переключённая: чужое значение в файле («"true"», null) переживает сохранение другого
+    if form.allow_reply != s.allow_reply() {
+        n.set_allow_reply(form.allow_reply);
+    }
+    if form.allow_status_offer != s.stored_status_offer() {
+        n.set_allow_status_offer(form.allow_status_offer);
+    }
     if !form.password.is_empty() {
         n.password_protected = protect(&form.password)?;
     }

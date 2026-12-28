@@ -112,8 +112,8 @@ fn read_form(w: &SettingsWindow) -> Form {
         use_intraservice: w.get_use_intraservice(),
         check_updates: w.get_check_updates(),
         column_titles: [w.get_title_inbox(), w.get_title_work(), w.get_title_waiting(), w.get_title_done()].map(String::from),
-        allow_reply: false,
-        allow_status_offer: false,
+        allow_reply: w.get_allow_reply(),
+        allow_status_offer: w.get_allow_status_offer(),
     }
 }
 
@@ -181,6 +181,8 @@ fn fill(w: &SettingsWindow, st: &State) {
     w.set_knowledge_image_text(f.knowledge_image_text);
     w.set_use_intraservice(f.use_intraservice);
     w.set_check_updates(f.check_updates);
+    w.set_allow_reply(f.allow_reply);
+    w.set_allow_status_offer(f.allow_status_offer);
     let [inbox, work, waiting, done] = f.column_titles;
     w.set_title_inbox(inbox.into());
     w.set_title_work(work.into());
