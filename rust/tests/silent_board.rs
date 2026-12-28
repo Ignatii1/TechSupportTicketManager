@@ -125,7 +125,7 @@ fn mark(e: &Env, n: i32) -> String {
     let number = format!("#{n}");
     let columns = e.app.window.get_columns();
     let cards = columns.iter().flat_map(|c| c.cards.iter().collect::<Vec<_>>());
-    cards.into_iter().find(|c| c.number == number.as_str()).map_or("карточки нет".into(), |c| c.silent.into())
+    cards.into_iter().find(|c| c.number == number.as_str()).map_or("карточки нет".into(), |c| c.mark.into())
 }
 
 /// Чем отметки не такие. Ждём: заявка → сколько дней к `t0` молчат после нас (None — отметке не с чего быть); отметка — от порога
@@ -349,7 +349,7 @@ fn a_done_card_and_a_card_without_a_number_have_no_mark(jobs: &Jobs) {
     check(&e, "после захода", &[(901, Some(12)), (902, None)]);
     let columns = e.app.window.get_columns();
     let own = columns.iter().flat_map(|c| c.cards.iter().collect::<Vec<_>>()).find(|c| c.title == "Своя").expect("своя карточка на доске");
-    assert_eq!(own.silent, "", "карточка без номера");
+    assert_eq!(own.mark, "", "карточка без номера");
     let before = e.paths().len();
     move_to(&e, 901, 3);
     assert_eq!(e.column(3).len(), 2, "проверка сама: карточка в «Готово»");

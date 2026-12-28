@@ -6,6 +6,7 @@ use crate::export::table::Row;
 use crate::rules::fold;
 use crate::similar::{Question, distinct};
 use crate::words::words;
+use chrono::NaiveDate;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::time::SystemTime;
@@ -335,6 +336,24 @@ pub fn answer_file(id: i32) -> String {
 pub fn stamp(dir: &Path, id: Option<i32>) -> Option<(SystemTime, u64)> {
     let meta = fs::metadata(dir.join(answer_file(id?))).ok()?;
     Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Чей ход, как его назвал разбор: последняя строка «**Ход:** …» (1.13.0).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Turn {
+    /// Имя для карточки: «Иванов И.И.».
+    pub who: String,
+    /// Вся строка без разметки, с датой.
+    pub words: String,
+    /// Ход наш: «мы», «я», «владелец» или своя фамилия.
+    pub ours: bool,
+    /// Дата в скобках; нет — None.
+    pub date: Option<NaiveDate>,
+}
+
+/// Чей ход по тексту разбора; `me` — имя пользователя, не известно — пусто. Строки нет или в последней пусто — None.
+pub fn turn(_text: &str, _me: &str) -> Option<Turn> {
+    None // заготовка К1
 }
 
 /// Разбор заявки; None — его нет или он пуст. Ошибка — есть, да не прочёлся: в другой раз прочтётся.

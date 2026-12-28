@@ -176,7 +176,11 @@ fn only(e: &Env, n: i32, name: &str) -> Rect {
 fn model_days(e: &Env, n: i32) -> Option<i32> {
     let number = format!("#{n}");
     let columns = e.app.window.get_columns();
-    columns.iter().flat_map(|c| c.cards.iter().collect::<Vec<_>>()).find(|c| c.number == number.as_str()).map(|c| c.silent_days)
+    columns
+        .iter()
+        .flat_map(|c| c.cards.iter().collect::<Vec<_>>())
+        .find(|c| c.number == number.as_str())
+        .map(|c| c.mark_short.trim_end_matches(" д").parse().unwrap_or(0))
 }
 
 /// Номера карточек на доске по колонкам (и на экране — `shown`).
@@ -667,8 +671,9 @@ fn set_mark(app: &App, key: &str, days: i32) {
         for i in 0..column.cards.row_count() {
             let mut card = column.cards.row_data(i).unwrap();
             if card.key == key {
-                card.silent = if days > 0 { format!("молчат {days} д").into() } else { "".into() };
-                card.silent_days = days;
+                card.mark = if days > 0 { format!("молчат {days} д").into() } else { "".into() };
+                card.mark_short = if days > 0 { format!("{days} д").into() } else { "".into() };
+                card.mark_kind = if days > 0 { 3 } else { 0 };
                 column.cards.set_row_data(i, card);
             }
         }

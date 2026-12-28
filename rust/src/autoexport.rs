@@ -431,6 +431,8 @@ impl Part {
 pub struct OpenWork {
     pub cards: Vec<crate::knowledge::OpenCard>,
     pub rows: Vec<Found>,
+    /// Заметки всех карточек с номером (1.13.0) — в файлы их заявок.
+    pub notes: Vec<crate::export::notes::CardNotes>,
 }
 
 const OPEN_FAILED: &str = "открытые: не удалось — подробности в errors.log";

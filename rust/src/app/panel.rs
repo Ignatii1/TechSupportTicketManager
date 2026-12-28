@@ -17,6 +17,7 @@ pub(super) fn panel_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settin
         created: t.created_at.with_timezone(&Local).format("%d.%m.%Y").to_string().into(),
         age: t.age_text(today, settings.rules()).into(),
         external_status: or_empty(&t.external_status).into(),
+        turn: "".into(),
         synced: t.last_sync_at.as_ref().map_or("ещё не обновлялась".to_string(), |d| format!("обновлено {}", shown(d))).into(),
         creator: or_empty(&t.creator).into(),
         creator_role: t.creator_role().into(),

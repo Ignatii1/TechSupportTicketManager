@@ -106,8 +106,9 @@ fn silent(app: &App) {
         for i in (0..column.cards.row_count()).filter(|i| i % 2 == 1 || column.cards.row_count() == 1) {
             let mut card = column.cards.row_data(i).unwrap();
             count += 1;
-            card.silent_days = 7 * count;
-            card.silent = format!("молчат {} д", 7 * count).into();
+            card.mark_short = format!("{} д", 7 * count).into();
+            card.mark_kind = 3;
+            card.mark = format!("молчат {} д", 7 * count).into();
             column.cards.set_row_data(i, card);
         }
     }

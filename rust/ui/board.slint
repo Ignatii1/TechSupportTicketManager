@@ -34,10 +34,12 @@ export struct CardData {
     notes: int,
     // у карточки есть ссылка — ↗ справа
     has-link: bool,
-    // «молчат 12 д» — после нас никто не ответил; пусто — не молчат
-    silent: string,
-    // сколько дней молчат — короткая форма «12 д» в тесной карточке; 0 — отметки нет
-    silent-days: int,
+    // чей ход: «ваш ход», «ждём: Иванов И.И.», «молчат 12 д»; пусто — отметки нет
+    mark: string,
+    // она же в тесной карточке: «ход», «ждём», «12 д»
+    mark-short: string,
+    // 0 — нет, 1 — наш ход, 2 — ждём названного, 3 — молчат
+    mark-kind: int,
 }
 
 export struct NoteData {
@@ -54,6 +56,8 @@ export struct PanelData {
     created: string,
     age: string,
     external-status: string,
+    // «Ждём: Иванов И.И., звонок (28.12.2026)» — ход, названный разбором; пусто — не назван
+    turn: string,
     synced: string,
     creator: string,
     creator-role: string,
@@ -372,10 +376,10 @@ component Card inherits Rectangle {
                     }
                     // чтец слышит полные слова и там, где на карточке только «12 д»; числу не поместиться — нет и отметки: обрезок «1» от
                     // «14 д» соврал бы
-                    if root.card.silent != "" && root.room: Rectangle {
+                    if root.card.mark != "" && root.room: Rectangle {
                         width: silent.preferred-width;
                         accessible-role: text;
-                        accessible-label: root.card.silent;
+                        accessible-label: root.card.mark;
                         silent := HorizontalLayout {
                             spacing: 3px;
                             Image {
@@ -388,7 +392,7 @@ component Card inherits Rectangle {
                             }
 
                             Text {
-                                text: root.tight || (root.brief && root.card.unread > 0) ? root.card.silent-days + " д" : root.card.silent;
+                                text: root.tight || (root.brief && root.card.unread > 0) ? root.card.mark-short : root.card.mark;
                                 font-size: 12px;
                                 color: Theme.text-secondary;
                                 vertical-alignment: center;
@@ -398,11 +402,11 @@ component Card inherits Rectangle {
                     }
                     // заметки — и 0 (как у C#), а в тесной карточке — только когда есть
                     // рядом с «молчат» ноль не нужен, а в тесной счётчикам места нет вовсе
-                    if root.room && (root.card.silent == "" ? (root.card.notes > 0 || !root.tight) : (root.card.notes > 0 && !root.tight)): Counter {
+                    if root.room && (root.card.mark == "" ? (root.card.notes > 0 || !root.tight) : (root.card.notes > 0 && !root.tight)): Counter {
                         icon: @image-url("icons/note.svg");
                         count: root.card.notes;
                     }
-                    if root.room && root.card.files > 0 && (root.card.silent == "" || !root.tight): Counter {
+                    if root.room && root.card.files > 0 && (root.card.mark == "" || !root.tight): Counter {
                         icon: @image-url("icons/attach.svg");
                         count: root.card.files;
                     }
@@ -2149,6 +2153,12 @@ export component MainWindow inherits Window {
     in property <int> silent-count;
     in property <bool> silent-only;
     callback filter-silent(bool);
+    // отбор «Мой ход · N» — так же; нажата одна из двух
+    in property <int> mine-count;
+    in property <bool> mine-only;
+    callback filter-mine(bool);
+    // заметки уходят в базу знаний: сказать это у их заголовка
+    in property <bool> notes-in-base;
     // окно узкое, а переключатель показан: он — значок с числом, «Найти везде» — без слов
     // не привязкой: от ширины окна зависели бы слова кнопок, а от них — ширина окна, и это кольцо
     property <bool> squeeze;

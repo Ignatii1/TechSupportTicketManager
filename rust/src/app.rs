@@ -491,8 +491,9 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings, silence:
         files: t.files.as_ref().map_or(0, Vec::len) as i32,
         notes: t.notes.len() as i32,
         has_link: !t.url.trim().is_empty(),
-        silent: silence.text(t, today, settings.silent_days).into(),
-        silent_days: silence.days_marked(t, today, settings.silent_days).unwrap_or(0) as i32,
+        mark: silence.text(t, today, settings.silent_days).into(),
+        mark_short: silence.days_marked(t, today, settings.silent_days).map_or_else(String::new, |days| format!("{days} д")).into(),
+        mark_kind: silence.days_marked(t, today, settings.silent_days).map_or(0, |_| 3),
     }
 }
 
@@ -746,7 +747,14 @@ impl App {
             }
             let cards = crate::knowledge::open_cards(&st.board);
             let rows = cards.iter().filter_map(|c| st.known_rows.get(&c.id).cloned()).collect();
-            (client, st.export.clone(), st.export_stop.clone(), st.export_options.clone(), st.export_busy.clone(), OpenWork { cards, rows })
+            (
+                client,
+                st.export.clone(),
+                st.export_stop.clone(),
+                st.export_options.clone(),
+                st.export_busy.clone(),
+                OpenWork { cards, rows, notes: Vec::new() },
+            )
         };
         let began = ExportStart::of(&state.borrow());
         // начало «неделя назад» — в settings.json до захода: пишет окно, заход ничего не пишет. Замок занят — заход идёт, а

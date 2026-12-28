@@ -80,6 +80,64 @@ pub struct Answer {
     pub stale: bool,
 }
 
+/// Ход, названный в разборе (`pages::turn`), и с какой минуты он верен (1.13.0).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    pub who: String,
+    pub words: String,
+    pub ours: bool,
+    pub since: NaiveDateTime,
+}
+
+impl Named {
+    /// `written` — время файла разбора: позже, чем строка написана, но не раньше; верна она не позже конца названного в ней дня.
+    pub fn of(turn: pages::Turn, written: NaiveDateTime) -> Named {
+        Named { who: turn.who, words: turn.words, ours: turn.ours, since: written } // заготовка К1
+    }
+}
+
+/// Последняя заметка карточки — из раздела «Мои заметки» файла заявки (`export::notes`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastNote {
+    /// Как в файле: «28.12.2026 17:40».
+    pub when: String,
+    /// Начало слов, одной строкой.
+    pub words: String,
+    /// Новее разбора, или разбора нет: агент её ещё не разбирал.
+    pub fresh: bool,
+}
+
+/// Отметка на карточке доски: чей ход.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Ours,
+    /// Ждём того, кого назвал разбор; дни — если их не меньше порога «молчат».
+    Waits {
+        who: String,
+        days: Option<i64>,
+    },
+    Silent {
+        days: i64,
+    },
+}
+
+impl Mark {
+    /// «ваш ход», «ждём: Иванов И.И.», «ждём 6 д: Иванов И.И.», «молчат 12 д».
+    pub fn text(&self) -> String {
+        String::new() // заготовка К1
+    }
+
+    /// Для тесной карточки: «ход», «ждём», «6 д», «12 д».
+    pub fn short(&self) -> String {
+        String::new() // заготовка К1
+    }
+
+    /// Молчат не меньше порога: и без имени, и с ним — их отбирает кнопка «Молчат · N».
+    pub fn silent(&self) -> bool {
+        matches!(self, Mark::Silent { .. } | Mark::Waits { days: Some(_), .. })
+    }
+}
+
 /// Что о заявке есть в базе.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InBase {
@@ -92,11 +150,31 @@ pub struct InBase {
     /// Не закрыта, и исполнитель — пользователь (или никто): ход может быть за ним. Закрытую и переданную другому карточку с доски могли
     /// ещё не убрать.
     pub live: bool,
+    /// Закрыта в Интрасервисе: ход не за кем.
+    pub over: bool,
     pub word: Word,
     pub answer: Option<Answer>,
+    /// Ход по разбору, если после него в заявке не написали нового (`with_named`).
+    pub named: Option<Named>,
+    pub note: Option<LastNote>,
 }
 
 impl InBase {
+    /// С ходом из разбора: новое слово в заявке его отменяет, своё — нет: ждём с него.
+    pub fn with_named(self, _named: Option<Named>) -> InBase {
+        self // заготовка К1
+    }
+
+    /// Отметка для доски; None — не наш ход, никого не ждём или не сказать.
+    pub fn mark(&self, _today: NaiveDate, _after: i64) -> Option<Mark> {
+        None // заготовка К1
+    }
+
+    /// С какой минуты верно то, что говорит отметка; None — без даты.
+    pub fn marked_since(&self) -> Option<NaiveDateTime> {
+        None // заготовка К1
+    }
+
     /// По файлу заявки, который выгрузка только что записала: сервер не спрашивается. `me` — имя пользователя; не известно — пусто.
     pub fn read(dir: &Path, id: i32, file: String, me: &str, closed: &ClosedNames) -> InBase {
         let base = in_text(&read::text(dir, &file).unwrap_or_default(), me, closed);

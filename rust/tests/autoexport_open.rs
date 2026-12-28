@@ -308,7 +308,7 @@ impl Env {
 
     /// Работа окна: карточки доски и строки сервера для тех, у кого они «уже известны».
     fn work(&self, cards: &[OpenCard], with_rows: &[i32]) -> OpenWork {
-        OpenWork { cards: cards.to_vec(), rows: with_rows.iter().map(|id| self.fake.found(*id)).collect() }
+        OpenWork { cards: cards.to_vec(), rows: with_rows.iter().map(|id| self.fake.found(*id)).collect(), ..OpenWork::default() }
     }
 
     /// Строки `errors.log` без метки времени.

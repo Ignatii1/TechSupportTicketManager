@@ -134,7 +134,7 @@ impl Env {
             |id: &i32| OpenCard {
                 id: *id, title: format!("Заявка {id}"), status: Status::InProgress, priority: Priority::Mid, unread: 0
             };
-        let work = OpenWork { cards: board.iter().map(card).collect(), rows: vec![] };
+        let work = OpenWork { cards: board.iter().map(card).collect(), rows: vec![], ..OpenWork::default() };
         let client = Client::new(&self.settings.base_url, "u", "p", Duration::from_secs(10));
         let options = Options {
             retry_delays: vec![Duration::ZERO; 3],

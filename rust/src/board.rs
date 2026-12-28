@@ -385,11 +385,13 @@ pub struct Filter {
     pub alone: bool,
     /// Только молчащие — их номера в Интрасервисе; None — не отбирать.
     pub silent: Option<std::collections::HashSet<i32>>,
+    /// Только эти номера: чей ход — наш («Мой ход · N»).
+    pub mine: Option<std::collections::HashSet<i32>>,
 }
 
 impl Default for Filter {
     fn default() -> Filter {
-        Filter { text: String::new(), priority: None, hide_old_done: true, alone: false, silent: None }
+        Filter { text: String::new(), priority: None, hide_old_done: true, alone: false, silent: None, mine: None }
     }
 }
 
