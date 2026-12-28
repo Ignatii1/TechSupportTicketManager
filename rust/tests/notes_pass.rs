@@ -922,9 +922,10 @@ fn open_md_shows_the_note_last_under_its_ticket_and_nowhere_else() {
 #[test]
 fn schema_says_that_the_notes_are_a_part_of_the_ticket() {
     let schema = table::schema();
-    let line = schema.lines().find(|l| l.starts_with("- `tickets/ГГГГ-ММ/<номер> — <название>.md` — ")).unwrap_or("");
-    let words = "«Мои заметки» (есть, только если они написаны) — слова владельца базы к этой заявке: читайте их вместе с перепиской";
-    assert!(line.contains(words), "в строке о файле заявки: «{line}»");
+    // своей строкой: ту, что о файле заявки, сверяют с C# (`export_table`)
+    let line = schema.lines().find(|l| l.starts_with("- Раздел «Мои заметки» в файле заявки ")).unwrap_or("");
+    let words = "(есть, только если они написаны) — слова владельца базы к этой заявке: читайте их вместе с перепиской";
+    assert!(line.contains(words), "строка о заметках: «{line}»");
 }
 
 #[test]
