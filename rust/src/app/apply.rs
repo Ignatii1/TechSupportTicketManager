@@ -109,6 +109,7 @@ impl App {
                 st.sync.last = Default::default(); // прежнее «обновлено» уже ни к чему
             }
             App::updates_applied(&self.window, st);
+            App::reply_settings_applied(&self.window, st, account_moved);
             App::refresh_in(st, now());
             App::show_panel_in(&self.window, st, false);
             App::show_sync_state(&self.window, st);

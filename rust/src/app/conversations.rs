@@ -40,6 +40,11 @@ impl Conversations {
         self.cache.clear();
     }
 
+    /// В заявку написали мы: прочитанное раньше уже не то; панель остаётся как была, пока не придёт новое.
+    pub fn forget(&mut self, key: &str) {
+        self.cache.remove(key);
+    }
+
     /// Ответ по переписке: прочиталась — в память; карточка выбрана — ещё и в панель.
     pub fn take(&mut self, key: &str, life: &Result<LifetimePage, String>, selected: bool) {
         if let Ok(page) = life {

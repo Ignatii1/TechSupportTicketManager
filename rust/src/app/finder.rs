@@ -2069,13 +2069,7 @@ impl App {
             let f = f.clone();
             App::put_on_board(st, &f)
         };
-        App::select_key(w, state, &key);
-        w.set_panel_open(true);
-        App::changed(w, state, timer, Scope::Board, &key);
-        App::show_panel_in(w, &state.borrow(), true);
-        if state.borrow().client.is_ok() {
-            App::sync_card(w, state, inbox, &key, true);
-        }
+        App::show_added(w, state, inbox, timer, &key);
         App::show_finder_in(s, &state.borrow());
     }
 

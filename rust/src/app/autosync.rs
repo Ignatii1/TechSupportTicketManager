@@ -299,6 +299,7 @@ impl App {
         if state.borrow().board.find(key).is_none() {
             return;
         }
+        App::reply_gives_way(w, state, key);
         App::select_key(w, state, key);
         w.set_panel_open(true);
         w.set_reveal(true); // она может быть за краем колонки

@@ -106,6 +106,8 @@ enum Message {
     Base(ask::Done),
     /// Похожие решённые или комментарии раскрытой (`app/similar.rs`).
     Similar(similar::Answer),
+    /// Форма «Ответить…»: прочитанное, сверка, исход (`app/reply.rs`).
+    Reply(Box<reply::Answer>),
     /// Вышла ли новая версия (`app/update.rs`).
     Update {
         answer: Result<Option<crate::update::Release>, String>,
@@ -361,6 +363,8 @@ struct State {
     conversations: conversations::Conversations,
     /// Чей ход: отметки карточек (`app/silence.rs`).
     silence: silence::Silence,
+    /// Ответы в заявки: форма на экране, те, что ещё в пути, и черновики (`app/reply.rs`).
+    replies: reply::Replies,
     /// Чем открывать ссылку: оболочка Windows (`open_url`); проверки подменяют.
     opener: Rc<dyn Fn(&str)>,
     /// Окно доски: `refresh_in` говорит ему, пуста ли доска.
@@ -693,6 +697,7 @@ impl App {
             sync: autosync::AutoSync::default(),
             conversations: Default::default(),
             silence: Default::default(),
+            replies: Default::default(),
             opener: Rc::new(open_url),
             main: window.as_weak(),
             client_maker: None,
@@ -736,6 +741,7 @@ impl App {
         app.wire_centre();
         app.wire_similar();
         app.wire_pages();
+        app.wire_reply();
         Ok(app)
     }
 
@@ -826,11 +832,13 @@ impl App {
 
     /// Выход (после цикла событий): заход бросает работу; что потоки уже прислали окну, разобрано — в том числе отметка
     /// кончившегося захода автовыгрузки (`settings.json` пишет только окно, а цикла событий, что разобрал бы её, уже нет);
-    /// правки последних 600 мс записаны.
+    /// ответ в заявку, что ещё в пути, дождались; правки последних 600 мс записаны.
     pub fn finish(&self) {
+        self.state.borrow_mut().replies.leaving = true;
         // сначала разбор пришедшего: остановленный заход итог бросает (`stop`), а выходу отметка кончившегося нужна
         self.window.invoke_deliver();
         self.stop_auto_export();
+        self.finish_replies();
         self.save_now();
     }
 
@@ -1099,6 +1107,7 @@ impl App {
         let timer = self.save_timer.clone();
         self.window.on_select(move |key| {
             let Some(w) = weak.upgrade() else { return };
+            App::reply_gives_way(&w, &state, &key);
             let changed = App::select_key(&w, &state, &key);
             // выбор «никакой» (Esc при закрытой панели) панель не открывает
             w.set_panel_open(!key.is_empty());
@@ -1431,15 +1440,31 @@ impl App {
                 App::allow_on_sync(&mut st, &id.into_iter().collect::<Vec<_>>()); // вернули руками удалённую — снова ведём
                 key
             };
-            App::select_key(&w, &state, &key);
-            w.set_panel_open(true);
-            App::changed(&w, &state, &timer, Scope::Board, &key);
-            App::show_panel_in(&w, &state.borrow(), true);
-            let numbered = state.borrow().board.find(&key).is_some_and(|t| t.intraservice_id.is_some());
-            if numbered && state.borrow().client.is_ok() {
-                App::sync_card(&w, &state, &inbox, &key, true);
-            }
+            App::show_added(&w, &state, &inbox, &timer, &key);
         });
+    }
+
+    /// Новая карточка (быстрое добавление, «+ На доску»): выбрана, панель открыта, читается из Интрасервиса. Поверх доски пишут ответ — только
+    /// встаёт на доску: выбор и панель остаются у заявки, в которую отвечают.
+    fn show_added(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, timer: &Rc<Timer>, key: &str) {
+        let readable = {
+            let st = state.borrow();
+            st.client.is_ok() && st.board.find(key).is_some_and(|t| t.intraservice_id.is_some())
+        };
+        if App::replying(&state.borrow()) {
+            App::changed(w, state, timer, Scope::Board, key);
+            if readable {
+                App::sync_new(w, state, inbox, &[key.to_string()]);
+            }
+            return;
+        }
+        App::select_key(w, state, key);
+        w.set_panel_open(true);
+        App::changed(w, state, timer, Scope::Board, key);
+        App::show_panel_in(w, &state.borrow(), true);
+        if readable {
+            App::sync_card(w, state, inbox, key, true);
+        }
     }
 
     /// Ответ потока — в доску и в окно.
@@ -1521,6 +1546,7 @@ impl App {
                 App::base_changed(state);
             }
             Message::Pushed { outcome, started } => App::push_done(state, &outcome, &started),
+            Message::Reply(answer) => App::reply_answered(w, state, inbox, timer, *answer),
             Message::Similar(answer) => App::similar_answered(w, state, inbox, answer),
             Message::Update { answer, generation } => App::update_answered(w, state, answer, generation),
             Message::ExportEnded => App::show_centre_in(&state.borrow()),

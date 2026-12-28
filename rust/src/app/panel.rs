@@ -72,6 +72,7 @@ impl App {
         let key = w.get_selected_key().to_string();
         // заметки уходят в базу тем же заходом, что читает открытые заявки
         w.set_notes_in_base(open_can_run(st));
+        App::show_reply_button(w, st);
         let Some(t) = st.board.find(&key) else {
             st.notes.set_vec(Vec::new());
             st.comments.set_vec(Vec::new());

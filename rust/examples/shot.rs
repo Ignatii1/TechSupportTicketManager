@@ -1,5 +1,5 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, board-pages.png, palette-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -315,6 +315,7 @@ fn main() {
     window.set_size(size);
 
     palette_shots(&app, &window, out, size);
+    reply_shots(&app, &window, out, size);
 
     // широкое окно (как у пользователя, ~1900 px): панель шире, длинное описание — целиком
     let wide = PhysicalSize::new(1900, 1000);
@@ -647,6 +648,125 @@ fn palette_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size
     w.set_panel_open(panel);
     window.set_size(size);
     settle();
+}
+
+/// Форма «Ответить…»: читается, готова (подсказка, статус), новые записи, «неизвестно», обязательный комментарий, список статусов, кнопка с
+/// черновиком — в самом узком окне и в обычном, светлая и тёмная. Данные — какими их собирает app/reply.rs; люди выдуманы.
+fn reply_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size: PhysicalSize) {
+    use slint::language::ColorScheme;
+    use ticketboard::{CommentData, ReplyData, ReplyRecord};
+    let w = &app.window;
+    let record = |when: &str, author: &str, text: &str, internal: bool, status: &str, fresh: bool| ReplyRecord {
+        data: CommentData { when: when.into(), author: author.into(), text: text.into(), internal, status: status.into() },
+        fresh,
+    };
+    let known = || {
+        vec![
+            record(
+                "28.12 10:42",
+                "Петрова А.",
+                "Перезагрузили и принтер, и компьютер — не помогло. Акты нужны до конца дня.",
+                false,
+                "",
+                false,
+            ),
+            record(
+                "28.12 10:15",
+                "Иванов И. И.",
+                "Перезагрузите, пожалуйста, принтер и проверьте, что он в сети.",
+                false,
+                "В работе",
+                false,
+            ),
+            record("28.12 10:12", "Сидорова О.", "Утром в приёмной было то же: сменился адрес после замены роутера.", true, "", false),
+            record("28.12 09:40", "Петрова А.", "Не печатает принтер в бухгалтерии, задания висят в очереди.", false, "Открыта", false),
+        ]
+    };
+    let words = "Здравствуйте!\nПричина — в настройках компьютера, принтер исправен: перенастроили порт и очистили очередь.\n\nПроверьте, пожалуйста, \
+                 печать актов и напишите, если что-то не так.";
+    let statuses = ["Ожидание ответа пользователя", "Выполнена", "Открыта", "Отложена", "Передана подрядчику", "Отменена"];
+    let ready = ReplyData {
+        heading: "Ответ в заявку #702180".into(),
+        title: "Не печатает принтер в бухгалтерии, 3 этаж".into(),
+        status: "В работе".into(),
+        hint: "Причина — в настройках компьютера, принтер исправен.\n\nДо конца дня успеваем: работы на десять минут.".into(),
+        chosen: 0,
+        button: format!("Отправить заявителю и сменить статус на «{}»", statuses[0]).into(),
+        enabled: true,
+        close_text: "Закрыть".into(),
+        ..ReplyData::default()
+    };
+    let reading =
+        ReplyData {
+            hint: "".into(), chosen: -1, button: "Отправить заявителю".into(), enabled: false, loading: true, ..ready.clone()
+        };
+    let news =
+        ReplyData {
+            note: "Не отправлено: пока вы писали, в заявке появились новые записи.".into(), note_problem: true, ..ready.clone()
+        };
+    let unknown = ReplyData {
+        note: "неизвестно, дошёл ли: ошибка сервера — записано ли, неизвестно (HTTP 500):\nСбой записи\nВ переписке его пока не видно — \
+               посмотрите в Интрасервисе, прежде чем отправлять снова"
+            .into(),
+        note_problem: true,
+        ..ready.clone()
+    };
+    let internal = ReplyData {
+        hint: "".into(),
+        chosen: 5,
+        internal: true,
+        required: true,
+        button: "Сменить статус на «Отменена»".into(),
+        enabled: false,
+        ..ready.clone()
+    };
+    let mut fresh = known();
+    fresh.insert(0, record("28.12 11:03", "Петрова А.", "Ой, распечаталось. Но медленно — так и должно быть?", false, "", true));
+    let states = [
+        ("reading", reading, known()[1..].to_vec(), "Здравствуйте!"),
+        ("ready", ready, known(), words),
+        ("news", news, fresh, words),
+        ("unknown", unknown, known(), words),
+        ("required", internal, known(), ""),
+    ];
+    w.set_can_reply(true);
+    w.set_reply_statuses(ModelRc::new(VecModel::from(statuses.map(SharedString::from).to_vec())));
+    // одна форма на все снимки: закрыть и открыть между кадрами — фокус остался бы у доски
+    w.set_reply_open(true);
+    for (width, height) in [(960, 600), (1280, 800)] {
+        let size = PhysicalSize::new(width * 2, height * 2);
+        window.set_size(size);
+        for (name, data, records, text) in &states {
+            w.set_reply_text((*text).into());
+            w.set_reply(data.clone());
+            w.set_reply_records(ModelRc::new(VecModel::from(records.clone())));
+            for (scheme, theme) in [(ColorScheme::Light, "light"), (ColorScheme::Dark, "dark")] {
+                w.global::<ticketboard::Palette>().set_color_scheme(scheme);
+                settle();
+                save(window, size, &out.join(format!("reply-{name}-{width}-{theme}.png")));
+            }
+            w.global::<ticketboard::Palette>().set_color_scheme(ColorScheme::Light);
+        }
+    }
+    // раскрытый список «другой…»
+    let wide = PhysicalSize::new(1280 * 2, 800 * 2);
+    w.set_reply(states[1].1.clone());
+    w.set_reply_text(words.into());
+    settle();
+    save(window, wide, &out.join("reply-list.png")); // раскладка готова — щёлкнуть есть по чему
+    mouse(w.window(), 676.0, 688.0, Some(true));
+    mouse(w.window(), 676.0, 688.0, Some(false));
+    settle();
+    save(window, wide, &out.join("reply-list.png"));
+    w.set_reply_open(false);
+    // кнопка у «Переписки» — внизу панели: окно, где панель видна вся
+    let tall = PhysicalSize::new(1280 * 2, 1560 * 2);
+    window.set_size(tall);
+    w.set_reply_draft(true);
+    settle();
+    save(window, tall, &out.join("reply-button.png"));
+    w.set_reply_draft(false);
+    window.set_size(size);
 }
 
 /// Окно поиска: найденное с галочками и просмотр (светлое и тёмное), панель «Условия», «Всё найденное», узкое окно и пустое до

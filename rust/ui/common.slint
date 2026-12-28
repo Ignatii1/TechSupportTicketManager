@@ -260,6 +260,7 @@ export component SmallButton inherits Rectangle {
     in property <color> fg: Theme.text-primary;
     in property <bool> enabled: true;
     callback clicked;
+    forward-focus: keys;
     height: 28px;
     width: label.preferred-width + 20px;
     border-radius: 4px;
@@ -473,6 +474,184 @@ export component SearchField inherits Rectangle {
             input.focus();
             root.text = "";
             root.edited("");
+        }
+    }
+}
+
+// последним фокус взял текст для чтения (его выделяли), а не поле, где пишут. Такой текст может уйти с экрана вместе с
+// фокусом, и о том Slint не скажет: клавиш не услышал бы никто. Помнится взятый фокус, а не нынешний: неактивное окно фокуса не держит,
+// а строки в нём меняются
+export global Reading {
+    in-out property <bool> last;
+    // он — в строке из базы знаний (похожая заявка, разбор, статья): такая может закрыться сама
+    in-out property <bool> from-base;
+}
+
+// значение, которое можно выделить и скопировать (SelectableBody / SelectableText у C#)
+export component Selectable inherits TextInput {
+    in property <bool> from-base;
+    changed has-focus => {
+        if self.has-focus {
+            Reading.last = true;
+            Reading.from-base = root.from-base;
+        }
+    }
+    read-only: true;
+    wrap: word-wrap;
+    single-line: false;
+    font-size: 14px;
+    color: Theme.text-primary;
+}
+
+// сегмент — выбор одного из ряда (PrioSegBase): выбранный — в свой цвет, у приоритета — как чип на карточке
+export component Segment inherits Rectangle {
+    in property <string> text;
+    // имя для чтеца экрана, если на кнопке другие слова
+    in property <string> name: root.text;
+    in property <bool> checked;
+    in property <color> fg;
+    in property <color> bg;
+    in property <bool> enabled: true;
+    // шире не бывает: слова обрезаются
+    in property <length> longest: 1000px;
+    // Tab сюда доходит; щелчок фокуса не берёт никогда
+    in property <bool> tab-stop;
+    out property <bool> focused: keys.has-focus;
+    callback clicked;
+    forward-focus: keys;
+    height: 26px;
+    width: min(root.longest, label.preferred-width + 18px);
+    border-radius: 4px;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? Theme.text-primary : root.checked ? root.fg : Theme.control-stroke;
+    background: root.checked ? root.bg : touch.has-hover ? Theme.subtle-fill : transparent;
+    opacity: root.enabled ? 1.0 : 0.5;
+    accessible-role: radio-button;
+    accessible-label: root.name;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+    label := Text {
+        width: parent.width - 18px;
+        text: root.text;
+        font-size: 12px;
+        color: root.checked ? root.fg : Theme.text-secondary;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    keys := FocusScope {
+        x: 0;
+        width: 0px;
+        enabled: root.enabled && root.tab-stop;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                if !event.repeat {
+                    root.clicked();
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// метка в строке переписки (Chip у C#): со своей заливкой — лежит поверх заливки строки
+export component RowChip inherits Rectangle {
+    in property <string> text;
+    in property <color> fg: Theme.text-secondary;
+    in property <length> longest: 140px;
+    height: 18px;
+    width: min(root.longest, label.preferred-width + 12px);
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.control-stroke;
+    background: Theme.layer;
+    label := Text {
+        x: 6px;
+        width: parent.width - 12px;
+        text: root.text;
+        font-size: 11px;
+        color: root.fg;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
+// запись переписки: рельс слева и заливка акцентом — чужие слова видны с одного взгляда; голая смена статуса — один рельс
+export component CommentRow inherits Rectangle {
+    in property <CommentData> data;
+    // запись — у похожей заявки из базы знаний, а не из переписки карточки
+    in property <bool> from-base;
+    // появилась, пока на неё отвечали: её ещё не читали
+    in property <bool> fresh;
+    border-radius: 4px;
+    background: root.data.text == "" ? transparent : root.fresh ? Theme.caution-bg : Theme.accent-tint;
+    clip: true;
+    Rectangle {
+        x: 0px;
+        width: 3px;
+        background: root.fresh ? Theme.caution-fg : Theme.accent;
+    }
+
+    VerticalLayout {
+        padding-left: 11px;
+        padding-right: 8px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 4px;
+        HorizontalLayout {
+            height: 18px;
+            spacing: 6px;
+            Text {
+                text: root.data.when;
+                font-family: "Consolas";
+                font-size: 12px;
+                color: Theme.text-tertiary;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: root.data.author;
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.text-secondary;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+
+            if root.fresh: RowChip {
+                text: "новая";
+                fg: Theme.caution-fg;
+            }
+            if root.data.internal: RowChip {
+                text: "внутр.";
+                fg: Theme.caution-fg;
+            }
+            if root.data.status != "": RowChip {
+                text: root.data.status;
+            }
+        }
+
+        if root.data.text != "": Selectable {
+            from-base: root.from-base;
+            text: root.data.text;
         }
     }
 }
