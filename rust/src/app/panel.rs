@@ -70,6 +70,8 @@ impl App {
     /// прыгал бы в начало, пока печатают.
     pub(super) fn show_panel_in(w: &MainWindow, st: &State, fields: bool) {
         let key = w.get_selected_key().to_string();
+        // заметки уходят в базу тем же заходом, что читает открытые заявки
+        w.set_notes_in_base(open_can_run(st));
         let Some(t) = st.board.find(&key) else {
             st.notes.set_vec(Vec::new());
             st.comments.set_vec(Vec::new());
@@ -82,7 +84,7 @@ impl App {
             st.comments.set_vec(Vec::new());
         }
         let today = now().date_naive();
-        w.set_panel(panel_data(t, today, &st.settings));
+        w.set_panel(PanelData { turn: st.silence.turn(t).into(), ..panel_data(t, today, &st.settings) });
         w.set_panel_status(t.status.index() as i32);
         if fields {
             w.set_title_text(t.title.as_str().into());

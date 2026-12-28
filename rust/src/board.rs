@@ -491,7 +491,10 @@ impl Ticket {
         if f.priority.is_some_and(|p| self.priority != p) {
             return false;
         }
-        if f.silent.as_ref().is_some_and(|numbers| !self.intraservice_id.is_some_and(|n| numbers.contains(&n))) {
+        let outside = |only: &Option<std::collections::HashSet<i32>>| {
+            only.as_ref().is_some_and(|numbers| !self.intraservice_id.is_some_and(|n| numbers.contains(&n)))
+        };
+        if outside(&f.silent) || outside(&f.mine) {
             return false;
         }
         let q = f.text.trim().to_lowercase();

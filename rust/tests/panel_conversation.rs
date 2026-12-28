@@ -317,7 +317,7 @@ fn typing_goes_on_where_it_was(jobs: &Jobs) {
         let r = look::input_with(w, "Проверил, бумага есть");
         look::double_click(w.window(), r.x + 10.0, r.y + r.h / 2.0);
         let (x, y) = match field {
-            "заметка" => look::input_asking(w, "Что сделано — Enter добавит запись").centre(),
+            "заметка" => look::input_asking(w, "Заметка себе и агенту — Enter добавит").centre(),
             "название" => look::input_with(w, &w.get_title_text()).centre(),
             _ => look::place(w, "Поиск по доске", look::Role::TextInput).centre(),
         };

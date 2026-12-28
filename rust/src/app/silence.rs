@@ -1,11 +1,12 @@
-//! «Молчат 12 д» на карточках (1.11.0): что заходы выгрузки прочли в файлах заявок и что окно с тех пор слышало в переписке. Чьё слово
-//! последнее и сколько дней — `knowledge::InBase`; здесь — верить ли этому ещё. Живёт запуск: на диск ничего не пишется.
+//! Чей ход на карточках (1.11.0 «молчат», 1.13.0 «ваш ход», «ждём»): что заходы выгрузки прочли в файлах заявок и что окно с тех пор
+//! слышало в переписке. Чей ход и сколько дней — `knowledge::InBase`; здесь — верить ли этому ещё. Живёт запуск: на диск ничего не пишется.
 
 use super::*;
 use crate::export::read::Comment;
 use crate::intraservice::{Event, LifetimePage};
-use crate::knowledge::InBase;
+use crate::knowledge::{InBase, Mark};
 use chrono::{NaiveDate, NaiveDateTime};
+use std::collections::HashSet;
 
 #[derive(Default)]
 pub(super) struct Silence {
@@ -41,24 +42,25 @@ impl Silence {
         *self = Silence { generation: self.generation + 1, ..Silence::default() };
     }
 
-    /// Отметка на карточке; пусто — молчат меньше `after` дней, не после нас или не сказать. Дни считаются здесь, при рисовании:
-    /// полночь наступает и без захода.
-    pub fn text(&self, t: &Ticket, today: NaiveDate, after: i64) -> String {
-        self.days_marked(t, today, after).map_or_else(String::new, |days| format!("молчат {days} д"))
+    /// Отметка на карточке; None — сказать нечего. Дни считаются здесь, при рисовании: полночь наступает и без захода.
+    pub fn mark(&self, t: &Ticket, today: NaiveDate, after: i64) -> Option<Mark> {
+        self.current(t)?.mark(today, after)
     }
 
-    /// Сколько дней молчат, если карточка помечена.
-    pub fn days_marked(&self, t: &Ticket, today: NaiveDate, after: i64) -> Option<i64> {
-        let id = t.intraservice_id.filter(|_| t.status != Status::Done);
-        id.and_then(|id| self.days(id, today)).filter(|days| *days >= after)
+    /// Ход, названный разбором, — строка «Ход» панели; пусто — не назван или уже не о том.
+    pub fn turn(&self, t: &Ticket) -> String {
+        let named = self.current(t).filter(|base| !base.over && !base.outdated).and_then(|base| base.named.as_ref());
+        named.map_or_else(String::new, |named| named.words.clone())
     }
 
-    fn days(&self, id: i32, today: NaiveDate) -> Option<i64> {
+    /// Что о карточке ещё можно сказать по файлу: есть номер, не «Готово», и окно не слышало слов новее.
+    fn current(&self, t: &Ticket) -> Option<&InBase> {
+        let id = t.intraservice_id.filter(|_| t.status != Status::Done)?;
         let base = self.known.get(&id)?;
-        let said = base.unanswered()?;
-        // после этих слов окно слышало и другие — файл отстал. Он хранит минуты: слово той же минуты — то же самое
-        let news = self.heard.get(&id).is_some_and(|heard| *heard - said >= chrono::Duration::minutes(1));
-        if news { None } else { base.silent_days(today) }
+        // файл хранит минуты: слово той же минуты — то же самое. Без даты у отметки — уступает любому услышанному
+        let outrun =
+            self.heard.get(&id).is_some_and(|heard| base.marked_since().is_none_or(|since| *heard - since >= chrono::Duration::minutes(1)));
+        (!outrun).then_some(base)
     }
 }
 
@@ -69,39 +71,57 @@ fn by_person(e: &Event) -> bool {
 }
 
 impl App {
-    /// Узнали или забыли что-то о молчащих: перерисовать только карточки, на которых слова стали другими, — под курсором может быть
+    /// Узнали или забыли что-то о чьём-то ходе: перерисовать только карточки, на которых отметка стала другой, — под курсором может быть
     /// перенос. Отметка — не правка: доска не пишется.
     pub(super) fn change_silence(st: &mut State, change: impl FnOnce(&mut Silence)) {
         let now = now();
-        let texts =
-            |st: &State| -> Vec<String> { st.board.all().map(|t| st.silence.text(t, now.date_naive(), st.settings.silent_days)).collect() };
-        let before = texts(st);
+        let marks = |st: &State| -> Vec<Option<Mark>> {
+            st.board.all().map(|t| st.silence.mark(t, now.date_naive(), st.settings.silent_days)).collect()
+        };
+        let before = marks(st);
         change(&mut st.silence);
-        for (t, (was, is)) in st.board.all().zip(before.iter().zip(texts(st))) {
+        for (t, (was, is)) in st.board.all().zip(before.iter().zip(marks(st))) {
             if *was != is {
                 App::refresh_card(st, &t.id, now);
             }
         }
-        if App::sync_silent(st, now.date_naive()) {
+        if App::sync_marked(st, now.date_naive()) {
             App::refresh_in(st, now);
+        }
+        // открытая панель: ход мог стать другим и при той же отметке
+        if let Some(w) = st.main.upgrade()
+            && let Some(t) = st.board.find(&w.get_selected_key())
+        {
+            let mut panel = w.get_panel();
+            panel.turn = st.silence.turn(t).into();
+            w.set_panel(panel);
         }
     }
 
-    /// Число на переключателе «Молчат · N» — по всей доске; нажатый отбирает тех, кто помечен сейчас, а без отметок отпускается.
-    /// true — набор отобранных стал другим: колонки пора строить заново.
-    pub(super) fn sync_silent(st: &mut State, today: NaiveDate) -> bool {
+    /// Числа на переключателях «Мой ход · N» и «Молчат · N» — по всей доске; нажатый отбирает тех, кто помечен сейчас, а без отметок
+    /// отпускается. true — набор отобранных стал другим: колонки пора строить заново.
+    pub(super) fn sync_marked(st: &mut State, today: NaiveDate) -> bool {
         let after = st.settings.silent_days;
-        let marked: Vec<&Ticket> = st.board.all().filter(|t| st.silence.days_marked(t, today, after).is_some()).collect();
-        let count = marked.len() as i32;
-        let pressed = st.filter.silent.is_some() && count > 0;
-        let numbers = pressed.then(|| marked.iter().filter_map(|t| t.intraservice_id).collect());
-        let changed = st.filter.silent != numbers;
-        st.filter.silent = numbers;
+        let marks: Vec<(i32, Mark)> =
+            st.board.all().filter_map(|t| Some((t.intraservice_id?, st.silence.mark(t, today, after)?))).collect();
+        // (число, нажат, набор стал другим)
+        let pick = |filter: &mut Option<HashSet<i32>>, wanted: fn(&Mark) -> bool| {
+            let numbers: HashSet<i32> = marks.iter().filter(|(_, mark)| wanted(mark)).map(|(id, _)| *id).collect();
+            let count = numbers.len() as i32;
+            let picked = (filter.is_some() && count > 0).then_some(numbers);
+            let changed = *filter != picked;
+            *filter = picked;
+            (count, filter.is_some(), changed)
+        };
+        let mine = pick(&mut st.filter.mine, |mark| *mark == Mark::Ours);
+        let silent = pick(&mut st.filter.silent, Mark::silent);
         if let Some(w) = st.main.upgrade() {
-            w.set_silent_count(count);
-            w.set_silent_only(pressed);
+            w.set_mine_count(mine.0);
+            w.set_mine_only(mine.1);
+            w.set_silent_count(silent.0);
+            w.set_silent_only(silent.1);
         }
-        changed
+        mine.2 || silent.2
     }
 
     /// Рядом с каждым `conversations.take`: взятая переписка — это и слова, которых в файле заявки ещё может не быть.

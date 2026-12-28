@@ -38,6 +38,9 @@ export struct CardData {
     mark: string,
     // она же в тесной карточке: «ход», «ждём», «12 д»
     mark-short: string,
+    // «ждём: » и имя порознь — обрезается только имя; имени нет — оба пустые
+    mark-head: string,
+    mark-who: string,
     // 0 — нет, 1 — наш ход, 2 — ждём названного, 3 — молчат
     mark-kind: int,
 }
@@ -56,7 +59,7 @@ export struct PanelData {
     created: string,
     age: string,
     external-status: string,
-    // «Ждём: Иванов И.И., звонок (28.12.2026)» — ход, названный разбором; пусто — не назван
+    // «Иванов И.И., звонок (28.12.2026)» — ход, названный разбором, его словами; пусто — не назван
     turn: string,
     synced: string,
     creator: string,
@@ -336,7 +339,6 @@ component Card inherits Rectangle {
                 horizontal-stretch: 1;
                 HorizontalLayout {
                     spacing: root.tight ? 6px : 8px;
-                    alignment: start;
                     Badge {
                         y: 1px;
                         height: 18px;
@@ -375,14 +377,20 @@ component Card inherits Rectangle {
                         }
                     }
                     // чтец слышит полные слова и там, где на карточке только «12 д»; числу не поместиться — нет и отметки: обрезок «1» от
-                    // «14 д» соврал бы
-                    if root.card.mark != "" && root.room: Rectangle {
-                        width: silent.preferred-width;
+                    // «14 д» соврал бы. Тесно — уступает имя, а не приоритет и непрочитанные
+                    if root.card.mark != "" && root.room: mk := Rectangle {
+                        property <bool> brief: root.tight || (root.brief && root.card.unread > 0);
+                        property <bool> named: !self.brief && root.card.mark-who != "";
+                        horizontal-stretch: 0;
+                        min-width: self.named ? 0px : said.preferred-width;
+                        preferred-width: said.preferred-width;
+                        max-width: said.preferred-width;
+                        clip: self.named;
                         accessible-role: text;
                         accessible-label: root.card.mark;
-                        silent := HorizontalLayout {
+                        said := HorizontalLayout {
                             spacing: 3px;
-                            Image {
+                            if root.card.mark-kind != 1: Image {
                                 source: @image-url("icons/clock.svg");
                                 colorize: Theme.text-secondary;
                                 width: 12px;
@@ -392,23 +400,39 @@ component Card inherits Rectangle {
                             }
 
                             Text {
-                                text: root.tight || (root.brief && root.card.unread > 0) ? root.card.mark-short : root.card.mark;
+                                text: mk.brief ? root.card.mark-short : mk.named ? root.card.mark-head : root.card.mark;
+                                font-size: 12px;
+                                color: root.card.mark-kind == 1 ? Theme.accent : Theme.text-secondary;
+                                vertical-alignment: center;
+                                accessible-role: none;
+                            }
+
+                            if mk.named: Text {
+                                max-width: 130px;
+                                text: root.card.mark-who;
                                 font-size: 12px;
                                 color: Theme.text-secondary;
                                 vertical-alignment: center;
+                                overflow: elide;
                                 accessible-role: none;
                             }
                         }
                     }
                     // заметки — и 0 (как у C#), а в тесной карточке — только когда есть
                     // рядом с «молчат» ноль не нужен, а в тесной счётчикам места нет вовсе
-                    if root.room && (root.card.mark == "" ? (root.card.notes > 0 || !root.tight) : (root.card.notes > 0 && !root.tight)): Counter {
+                    if root.room && (root.card.mark == "" ? (root.card.notes > 0 || !root.tight) : (root.card.notes > 0 && !root.tight))
+                        && !(root.brief && root.card.mark-who != ""): Counter {
                         icon: @image-url("icons/note.svg");
                         count: root.card.notes;
                     }
-                    if root.room && root.card.files > 0 && (root.card.mark == "" || !root.tight): Counter {
+                    if root.room && root.card.files > 0 && (root.card.mark == "" || !root.tight)
+                        && !(root.brief && root.card.mark-who != ""): Counter {
                         icon: @image-url("icons/attach.svg");
                         count: root.card.files;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
                     }
                 }
             }
@@ -1067,6 +1091,17 @@ component KeyButton inherits Rectangle {
     }
 }
 
+// переключатель отбора «Мой ход · N», «Молчат · N»; сжатый — значок с числом
+component CountButton inherits KeyButton {
+    in property <string> name;
+    in property <int> count;
+    in property <bool> short;
+    quiet: true;
+    checkable: true;
+    text: root.short ? root.count : root.name + " · " + root.count;
+    label: root.name + " · " + root.count;
+}
+
 component Line inherits Rectangle {
     height: 1px;
     background: Theme.divider;
@@ -1410,6 +1445,8 @@ component PageRow inherits Rectangle {
 }
 
 component Panel inherits Rectangle {
+    // заметки уходят в базу знаний и у карточки есть номер: сказать это у их заголовка
+    in property <bool> notes-in-base;
     // есть ли с кем переписываться
     property <bool> talks: root.panel.has-number && !Mode.alone;
     in property <PanelData> panel;
@@ -1714,6 +1751,12 @@ component Panel inherits Rectangle {
                         }
                     }
 
+                    // ход, названный разбором
+                    if root.panel.turn != "": Field {
+                        label: "Ход";
+                        value: root.panel.turn;
+                    }
+
                     if root.panel.creator != "": Field {
                         label: "Инициатор";
                         value: root.panel.creator;
@@ -1917,7 +1960,7 @@ component Panel inherits Rectangle {
                         }
 
                         if !Mode.alone: Text {
-                            text: "· не уходят в Интрасервис";
+                            text: root.notes-in-base ? "· в базу знаний, не в Интрасервис" : "· не уходят в Интрасервис";
                             font-size: 12px;
                             color: Theme.text-tertiary;
                             vertical-alignment: center;
@@ -2051,7 +2094,8 @@ component Panel inherits Rectangle {
             padding-top: 8px;
             padding-bottom: 16px;
             LineEdit {
-                placeholder-text: "Что сделано — Enter добавит запись";
+                placeholder-text: root.notes-in-base ? "Заметка себе и агенту — Enter добавит"
+                    : "Что сделано — Enter добавит запись";
                 changed has-focus => {
                     if self.has-focus {
                         Reading.last = false;
@@ -2162,18 +2206,30 @@ export component MainWindow inherits Window {
     // окно узкое, а переключатель показан: он — значок с числом, «Найти везде» — без слов
     // не привязкой: от ширины окна зависели бы слова кнопок, а от них — ширина окна, и это кольцо
     property <bool> squeeze;
+    // самое узкое окно с обоими переключателями: нет места и клавише у «Найти везде»
+    property <bool> keyless;
     function fit() {
-        root.squeeze = root.silent-count > 0 && root.width < 1120px;
+        root.keyless = root.silent-count > 0 && root.mine-count > 0 && root.width < 1000px;
+        root.squeeze = (root.silent-count > 0 && root.mine-count > 0 && root.width < 1260px)
+            || ((root.silent-count > 0 || root.mine-count > 0) && root.width < 1120px);
     }
     changed width => {
         root.fit();
     }
-    // фокус был на переключателе, когда пропала последняя отметка: кнопка ушла вместе с ним — клавиши снова слышит доска
+    // фокус был на переключателе, когда пропала его последняя отметка: кнопка ушла вместе с ним — клавиши снова слышит доска
     property <bool> silent-focused;
+    property <bool> mine-focused;
     changed silent-count => {
         root.fit();
         if root.silent-count == 0 && root.silent-focused {
             root.silent-focused = false;
+            keys.focus();
+        }
+    }
+    changed mine-count => {
+        root.fit();
+        if root.mine-count == 0 && root.mine-focused {
+            root.mine-focused = false;
             keys.focus();
         }
     }
@@ -2477,6 +2533,8 @@ export component MainWindow inherits Window {
                         root.panel-open = false;
                     } else if root.silent-only {
                         root.filter-silent(false);
+                    } else if root.mine-only {
+                        root.filter-mine(false);
                     } else {
                         root.select("");
                     }
@@ -2567,12 +2625,25 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        if root.silent-count > 0: KeyButton {
-                            quiet: true;
+                        if root.mine-count > 0: CountButton {
+                            icon: @image-url("icons/comment.svg");
+                            name: "Мой ход";
+                            count: root.mine-count;
+                            short: root.squeeze;
+                            checked: root.mine-only;
+                            changed focused => {
+                                root.mine-focused = self.focused;
+                            }
+                            clicked => {
+                                root.filter-mine(!root.mine-only);
+                            }
+                        }
+
+                        if root.silent-count > 0: CountButton {
                             icon: @image-url("icons/clock.svg");
-                            text: root.squeeze ? root.silent-count : "Молчат · " + root.silent-count;
-                            label: "Молчат · " + root.silent-count;
-                            checkable: true;
+                            name: "Молчат";
+                            count: root.silent-count;
+                            short: root.squeeze;
                             checked: root.silent-only;
                             changed focused => {
                                 root.silent-focused = self.focused;
@@ -2586,7 +2657,7 @@ export component MainWindow inherits Window {
                             quiet: true;
                             icon: @image-url("icons/search.svg");
                             text: root.squeeze ? "" : "Найти везде";
-                            key: "Ctrl+K";
+                            key: root.keyless ? "" : "Ctrl+K";
                             label: "Найти везде (Ctrl+K)";
                             clicked => {
                                 root.open-palette();
@@ -2810,6 +2881,7 @@ export component MainWindow inherits Window {
                         width: root.panel-width;
                         panel: root.panel;
                         writable: root.writable;
+                        notes-in-base: root.notes-in-base && root.panel.has-number;
                         can-sync: root.can-sync;
                         syncing: root.syncing;
                         sync-message: root.sync-message;

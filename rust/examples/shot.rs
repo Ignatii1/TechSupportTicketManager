@@ -98,21 +98,36 @@ fn mouse(window: &slint::Window, x: f32, y: f32, press: Option<bool>) {
     slint::platform::update_timers_and_animations();
 }
 
-/// Отметки «молчат» на каждой третьей карточке, кроме «Готово», и число на переключателе.
-fn silent(app: &App) {
+/// Отметки всех трёх видов и числа на переключателях — по кругу по карточкам, кроме «Готово» (люди выдуманы); ход по разбору — в панели.
+fn marks(app: &App) {
     use slint::Model;
-    let mut count = 0;
+    // (вид, слова, коротко, имя)
+    let kinds = [
+        (1, "ваш ход", "ход", ""),
+        (2, "ждём: Петрова Анна", "ждём", "Петрова Анна"),
+        (3, "молчат 12 д", "12 д", ""),
+        (3, "ждём 6 д: Бок-Полевая-Заречная", "6 д", "Бок-Полевая-Заречная"),
+    ];
+    let (mut n, mut mine, mut quiet) = (0, 0, 0);
     for column in app.window.get_columns().iter().take(3) {
-        for i in (0..column.cards.row_count()).filter(|i| i % 2 == 1 || column.cards.row_count() == 1) {
+        for i in 0..column.cards.row_count() {
             let mut card = column.cards.row_data(i).unwrap();
-            count += 1;
-            card.mark_short = format!("{} д", 7 * count).into();
-            card.mark_kind = 3;
-            card.mark = format!("молчат {} д", 7 * count).into();
+            let (kind, text, short, who) = kinds[n % kinds.len()];
+            n += 1;
+            mine += i32::from(kind == 1);
+            quiet += i32::from(kind == 3);
+            (card.mark, card.mark_short, card.mark_kind) = (text.into(), short.into(), kind);
+            card.mark_head = if who.is_empty() { "" } else { text.strip_suffix(who).unwrap().trim_end() }.into();
+            card.mark_who = who.into();
             column.cards.set_row_data(i, card);
         }
     }
-    app.window.set_silent_count(count);
+    app.window.set_mine_count(mine);
+    app.window.set_silent_count(quiet);
+    let mut panel = app.window.get_panel();
+    panel.turn = "Петрова Анна, ответ по счёту (27.12.2026)".into();
+    app.window.set_panel(panel);
+    app.window.set_notes_in_base(true);
 }
 
 fn main() {
@@ -267,7 +282,7 @@ fn main() {
         .into(),
     );
     app.window.set_update_version("1.12.0".into()); // полоса «Вышла версия» внизу доски
-    silent(&app); // «молчат N д» приносит заход выгрузки — здесь отметки ставятся прямо на карточки
+    marks(&app); // чей ход приносит заход выгрузки — здесь отметки ставятся прямо на карточки
     settle();
     save(&window, size, &out.join("board-light.png"));
     app.window.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Dark);

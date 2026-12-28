@@ -7,6 +7,7 @@ use crate::autoexport::{self, AutoExport, OpenWork};
 use crate::board::{AgeState, Board, Columns, Date, Filter, Priority, Status, Step, Ticket, delete_question, now, one_line, plural};
 use crate::capture::{self, Capture};
 use crate::keys;
+use crate::knowledge::Mark as Turn;
 use crate::link::LinkParser;
 use crate::refresh::{IMPORT_TITLE, NOTHING_TO_REFRESH, READ_ONLY, REFRESH_TITLE};
 use crate::settings::{Settings, account_key, load_settings, read_settings};
@@ -357,7 +358,7 @@ struct State {
     sync: autosync::AutoSync,
     /// Переписка: в памяти (`_commentCache`) и в панели (`_commentsShownFor`).
     conversations: conversations::Conversations,
-    /// Кто молчит после нас: отметки карточек (`app/silence.rs`).
+    /// Чей ход: отметки карточек (`app/silence.rs`).
     silence: silence::Silence,
     /// Чем открывать ссылку: оболочка Windows (`open_url`); проверки подменяют.
     opener: Rc<dyn Fn(&str)>,
@@ -476,6 +477,15 @@ fn number_shown(t: &Ticket, settings: &Settings) -> SharedString {
 }
 
 fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings, silence: &silence::Silence) -> CardData {
+    let mark = silence.mark(t, today, settings.silent_days);
+    // имя — отдельно от слов перед ним: на карточке обрезается только оно
+    let (head, who) = match &mark {
+        Some(Turn::Waits { who, .. }) => {
+            let text = mark.as_ref().map_or_else(String::new, Turn::text);
+            (text.strip_suffix(who.as_str()).unwrap_or_default().trim_end().to_string(), who.clone())
+        }
+        _ => Default::default(),
+    };
     CardData {
         key: t.id.as_str().into(),
         number: number_shown(t, settings),
@@ -495,9 +505,16 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings, silence:
         files: t.files.as_ref().map_or(0, Vec::len) as i32,
         notes: t.notes.len() as i32,
         has_link: !t.url.trim().is_empty(),
-        mark: silence.text(t, today, settings.silent_days).into(),
-        mark_short: silence.days_marked(t, today, settings.silent_days).map_or_else(String::new, |days| format!("{days} д")).into(),
-        mark_kind: silence.days_marked(t, today, settings.silent_days).map_or(0, |_| 3),
+        mark: mark.as_ref().map_or_else(String::new, Turn::text).into(),
+        mark_short: mark.as_ref().map_or_else(String::new, Turn::short).into(),
+        mark_kind: match &mark {
+            None => 0,
+            Some(Turn::Ours) => 1,
+            Some(m) if m.silent() => 3,
+            Some(_) => 2,
+        },
+        mark_head: head.into(),
+        mark_who: who.into(),
     }
 }
 
@@ -1162,9 +1179,15 @@ impl App {
             };
             App::filter(&weak, &state, |f| f.priority = priority);
         });
-        // пустой набор — «нажат»: кто молчит, подставит `sync_silent`
+        // пустой набор — «нажат»: номера подставит `sync_marked`. Нажата одна из двух
         let (weak, state) = (self.window.as_weak(), self.state.clone());
-        self.window.on_filter_silent(move |on| App::filter(&weak, &state, |f| f.silent = on.then(Default::default)));
+        self.window.on_filter_silent(move |on| {
+            App::filter(&weak, &state, |f| (f.silent, f.mine) = (on.then(Default::default), f.mine.take().filter(|_| !on)));
+        });
+        let (weak, state) = (self.window.as_weak(), self.state.clone());
+        self.window.on_filter_mine(move |on| {
+            App::filter(&weak, &state, |f| (f.mine, f.silent) = (on.then(Default::default), f.silent.take().filter(|_| !on)));
+        });
         let (weak, state) = (self.window.as_weak(), self.state.clone());
         self.window.on_toggle_old_done(move || App::filter(&weak, &state, |f| f.hide_old_done = !f.hide_old_done));
         self.window.on_edit_url(App::edit(self, Scope::Nothing, |st, key, text: SharedString| {
@@ -1707,7 +1730,7 @@ impl App {
         st.refreshed_on = today;
         let rules = st.settings.rules();
         st.filter.alone = st.alone();
-        App::sync_silent(st, today);
+        App::sync_marked(st, today);
         // «Входящих нет»: во «Входящих» карточек нет совсем (отбор их не прячет), а на доске они есть
         let inbox_empty = st.board.all().all(|t| t.status != Status::Inbox) && !st.board.is_empty();
         if let Some(w) = st.main.upgrade() {
