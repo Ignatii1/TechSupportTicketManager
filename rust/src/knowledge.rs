@@ -185,7 +185,7 @@ impl InBase {
     }
 
     /// Ход по разбору, если он в счёт: у закрытой заявки и по отставшему файлу — нет. Исполнитель тут ни при чём: разбор сказал прямо.
-    fn turned(&self) -> Option<&Named> {
+    pub(crate) fn turned(&self) -> Option<&Named> {
         self.named.as_ref().filter(|_| !self.over && !self.outdated)
     }
 

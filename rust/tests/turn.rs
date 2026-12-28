@@ -304,6 +304,17 @@ fn a_new_word_in_the_ticket_cancels_the_turn_and_my_own_moves_or_ends_it() {
         row("слов нет", word.clone(), &they, Some(they.clone()));
         row("слов нет", word, &we, Some(we.clone()));
     }
+    // ему ответили, и последнее слово моё: чужое новее разбора — ждать нечего, той же минуты — ещё ждём
+    let reminded = |others: &str| InBase { others: Some(at(others)), ..alive(said(Role::Me, "28.12.2026 12:00")) };
+    let moved = Some(waits("28.12.2026 12:00"));
+    for (others, want) in [("28.12.2026 10:01", None), ("28.12.2026 10:00", moved.clone()), ("27.12.2026 10:00", moved)] {
+        let base = reminded(others);
+        rows.push((
+            format!("чужое слово {others}, последнее моё"),
+            base.clone().with_named(Some(they.clone())),
+            InBase { named: want, ..base },
+        ));
+    }
     let none = alive(Word::Unknown);
     rows.push(("в разборе хода нет".into(), InBase { named: Some(they), ..none.clone() }.with_named(None), none));
     check(rows);

@@ -49,8 +49,7 @@ impl Silence {
 
     /// Ход, названный разбором, — строка «Ход» панели; пусто — не назван или уже не о том.
     pub fn turn(&self, t: &Ticket) -> String {
-        let named = self.current(t).filter(|base| !base.over && !base.outdated).and_then(|base| base.named.as_ref());
-        named.map_or_else(String::new, |named| named.words.clone())
+        self.current(t).and_then(InBase::turned).map_or_else(String::new, |named| named.words.clone())
     }
 
     /// Что о карточке ещё можно сказать по файлу: есть номер, не «Готово», и окно не слышало слов новее.

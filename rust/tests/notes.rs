@@ -607,6 +607,13 @@ fn notes_go_into_every_file_of_the_ticket() {
     assert_eq!(both.map(|rel| base.text(rel)), [with(911, &[A]), with(911, &[OLD, A])]);
     assert_eq!(base.sync(&[card_notes(911, SINCE, &[])], &mut known), (2, None), "удалённая уходит из обоих");
     assert_eq!(both.map(|rel| base.text(rel)), [plain(911), with(911, &[OLD])]);
+    // имя у самого предела: временный рядом не создать. Один записан, другой нет — заявка не сверена, в другой раз снова
+    let long = format!("2026-10/912 — {}.md", "a".repeat(241));
+    base.lay("2026-10/912 — Не печатает.md", plain(912));
+    base.lay(&long, plain(912));
+    let (written, error) = base.sync(&[card_notes(912, SINCE, &[A])], &mut known);
+    assert!(written == 1 && error.is_some(), "один из двух: {written}, {error:?}");
+    assert!(!known.contains_key(&912), "второй файл ещё ждёт");
 }
 
 #[test]
