@@ -1037,3 +1037,52 @@ fn an_allowed_write_is_recorded_whole() {
     assert!(written[0].head.contains("Content-Length: "), "и голова: {}", written[0].head);
     assert_eq!(paths(&seen), ["/api/task/5?include=status", "PUT /api/task/5"], "в журнале сервера — среди остальных запросов");
 }
+
+/// Все файлы кода под `folder`: путь от `src/` и текст без строк-комментариев.
+fn sources(folder: &std::path::Path) -> Vec<(String, String)> {
+    let mut all = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            all.extend(sources(&path));
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let code: Vec<&str> = text.lines().filter(|l| !l.trim_start().starts_with("//")).collect();
+            let name = path.strip_prefix(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap();
+            all.push((name.to_string_lossy().replace('\\', "/"), code.join("\n")));
+        }
+    }
+    all
+}
+
+/// Сторож видит только свои серверы, а код виден весь: менять заявку вправе одна форма ответа, а запрос не-`GET` есть в одном файле. Новое место
+/// записи — сперва сюда, и это решение пользователя (AGENTS.md, «Lines nobody crosses»).
+#[test]
+fn only_the_reply_form_writes_and_only_one_file_can() {
+    let code = sources(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")));
+    assert!(code.len() > 50, "проверка сама: код прочитан, файлов {}", code.len());
+    let having = |marks: &[&str]| -> Vec<&str> {
+        let mut files: Vec<&str> =
+            code.iter().filter(|(_, text)| marks.iter().any(|m| text.contains(m))).map(|(name, _)| name.as_str()).collect();
+        files.sort_unstable();
+        files
+    };
+    let callers = having(&[".change_task("]);
+    assert!(callers.iter().all(|f| *f == "app/reply.rs"), "заявку меняет не только форма ответа: {callers:?}");
+    // `.put(` бывает и у своих вещей: у клиента HTTP перед ним — агент
+    let methods = [
+        "agent.put(",
+        "agent.post(",
+        "agent.patch(",
+        "agent.delete(",
+        "ureq::put",
+        "ureq::post",
+        "ureq::patch",
+        "ureq::delete",
+        "Method::P",
+    ];
+    assert_eq!(having(&methods), ["intraservice/write.rs"], "запрос не-GET — только в одном файле");
+    // и клиент HTTP — только там, где его уже знают: новый агент — новое место, откуда что-то уходит
+    let agents = having(&["ureq::Agent", "agent("]);
+    assert_eq!(agents, ["intraservice/mod.rs", "intraservice/write.rs", "update.rs"], "кто ходит в сеть");
+}
