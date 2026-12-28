@@ -1,8 +1,8 @@
 //! Страницы базы знаний, написанные не выгрузкой (1.9.0): разбор заявки агентом — `answers/<номер>.md` — и статьи, подходящие к карточке по словам.
 //! Здесь — что показать и текст без разметки; показывает панель (`app/pages.rs`). Пишет их агент со своей стороны, программа только читает.
 
-use crate::export::read;
 use crate::export::table::Row;
+use crate::export::{one_line, read};
 use crate::rules::fold;
 use crate::similar::{Question, distinct};
 use crate::words::words;
@@ -41,7 +41,7 @@ impl Page {
     pub fn beginning(&self) -> String {
         const ENOUGH: usize = 400;
         let first = self.sections.iter().find(|s| !s.text.is_empty()).map_or("", |s| s.text.as_str());
-        crate::export::one_line(first).chars().take(ENOUGH).collect()
+        one_line(first).chars().take(ENOUGH).collect()
     }
 }
 
@@ -184,14 +184,18 @@ fn line(raw: &str, in_table: bool) -> Option<String> {
     Some(format!("{indent}{}", inline(body)))
 }
 
+/// Ограда кода; «```команда```» одной строкой — не она, а код в строке.
+fn fence(raw: &str) -> bool {
+    raw.trim_start().strip_prefix("```").is_some_and(|rest| !rest.contains('`'))
+}
+
 /// Страница: название — первый заголовок, нет — имя файла; разделы — по заголовкам «##», перед ними вступление.
 pub fn page(file: &str, text: &str) -> Page {
     let mut title = None;
     let mut sections = vec![(String::new(), Vec::<String>::new())];
     let (mut code, mut in_table) = (false, false);
     for raw in split(text).1 {
-        // «```команда```» одной строкой — не ограда, а код в строке
-        if raw.trim_start().strip_prefix("```").is_some_and(|rest| !rest.contains('`')) {
+        if fence(raw) {
             code = !code;
             continue;
         }
@@ -351,19 +355,70 @@ pub struct Turn {
     pub date: Option<NaiveDate>,
 }
 
+/// Отметка строки хода: агент ставит двоеточие и внутри выделения, и после.
+const TURN: [&str; 2] = ["**Ход:**", "**Ход**:"];
+/// Так разбор называет владельца базы, когда не по фамилии.
+const OURS: [&str; 7] = ["мы", "я", "мой", "наш", "за мной", "за нами", "владелец"];
+/// А так пишет, что ждать некого.
+const NOBODY: [&str; 3] = ["нет", "никто", "никого"];
+
 /// Чей ход по тексту разбора; `me` — имя пользователя, не известно — пусто. Строки нет или в последней пусто — None.
-pub fn turn(_text: &str, _me: &str) -> Option<Turn> {
-    None // заготовка К1
+pub fn turn(text: &str, me: &str) -> Option<Turn> {
+    let (mut code, mut last) = (false, None);
+    for raw in split(text).1 {
+        if fence(raw) {
+            code = !code;
+        } else if !code {
+            // две в одной строке — в счёт последняя; пример в «`» — не отметка
+            let written = |(before, _): &(&str, &str)| before.matches('`').count() % 2 == 0;
+            let marked = TURN.iter().filter_map(|mark| raw.rsplit_once(mark)).filter(written).map(|(_, rest)| rest);
+            last = marked.min_by_key(|rest| rest.len()).or(last);
+        }
+    }
+    let plain = inline(last?);
+    let words = one_line(&plain);
+    let who = name(&one_line(plain.trim().lines().next()?));
+    let called = fold(who.trim_end_matches('.'));
+    // ни буквы или «никто» — так ход снимают
+    let first = called.split_whitespace().next();
+    if !who.contains(char::is_alphanumeric) || NOBODY.iter().any(|word| Some(fold(word).as_str()) == first) {
+        return None;
+    }
+    let surname = |name: &str| name.split_whitespace().next().map(fold);
+    let ours = OURS.iter().any(|word| fold(word) == called) || surname(me) == surname(&called);
+    Some(Turn { date: last_date(&words), who, words, ours })
+}
+
+/// Имя в начале строки: до знака, тире или конца предложения. Точка инициала — часть имени.
+fn name(line: &str) -> String {
+    let end = [",", ":", ";", "/", "(", " — ", " - "].iter().filter_map(|mark| line.find(mark)).min();
+    let chars: Vec<char> = line[..end.unwrap_or(line.len())].trim().chars().collect();
+    let in_word = |i: Option<usize>| i.and_then(|i| chars.get(i)).is_some_and(|c| c.is_alphanumeric());
+    let initial = |i: usize| i > 0 && chars[i - 1].is_alphabetic() && !in_word(i.checked_sub(2));
+    let stop = (0..chars.len()).find(|&i| chars[i] == '.' && !in_word(Some(i + 1)) && !initial(i));
+    chars[..stop.unwrap_or(chars.len())].iter().collect::<String>().trim_end().to_string()
+}
+
+/// Последняя «(ДД.ММ.ГГГГ)» строки; такого дня не бывает — None.
+fn last_date(words: &str) -> Option<NaiveDate> {
+    let like = |s: &&str| s.bytes().zip(*b"(00.00.0000)").all(|(b, sample)| if sample == b'0' { b.is_ascii_digit() } else { b == sample });
+    let last = words.rmatch_indices('(').filter_map(|(at, _)| words.get(at..at + 12)).find(like)?;
+    NaiveDate::parse_from_str(last, "(%d.%m.%Y)").ok()
 }
 
 /// Разбор заявки; None — его нет или он пуст. Ошибка — есть, да не прочёлся: в другой раз прочтётся.
 pub fn answer(dir: &Path, id: Option<i32>) -> io::Result<Option<Page>> {
+    Ok(answer_and_text(dir, id)?.map(|(page, _)| page))
+}
+
+/// То же и текст файла: в нём строка хода.
+pub(crate) fn answer_and_text(dir: &Path, id: Option<i32>) -> io::Result<Option<(Page, String)>> {
     let Some(file) = id.map(answer_file) else { return Ok(None) };
     let text = match read::checked_text(dir, &file) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         read => read?,
     };
-    Ok(text.map(|text| page(&file, &text)).filter(|page| !page.sections.is_empty()))
+    Ok(text.map(|text| (page(&file, &text), text)).filter(|(page, _)| !page.sections.is_empty()))
 }
 
 /// Статьи к карточке из базы в папке.

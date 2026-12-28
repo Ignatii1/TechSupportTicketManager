@@ -79,6 +79,9 @@ fn a_line_in_a_code_block_or_in_the_properties_is_not_the_turn() {
         ("```net stop spooler```\n**Ход:** Петрова", "Петрова"),
         ("---\nтип: разбор\nитог: **Ход:** Иванов И.И.\n---\n\nтекст", ""),
         ("---\nтип: разбор\n---\n\n**Ход:** Петрова", "Петрова"),
+        // пример в строке кода — не отметка
+        ("Последней строкой пиши `**Ход:** Иванов И.И.`", ""),
+        ("Команда `net stop`. **Ход:** Петрова", "Петрова"),
         // черта посреди текста — не свойства
         ("# 702180\n\n---\n\n**Ход:** Петрова\n\n---\n\nтекст", "Петрова"),
     ];
@@ -88,14 +91,26 @@ fn a_line_in_a_code_block_or_in_the_properties_is_not_the_turn() {
 #[test]
 fn an_empty_last_line_means_the_agent_cleared_the_turn() {
     let after = |last: &str| turn(&format!("**Ход:** Иванов И.И. (27.12.2026)\n\n{last}\n"), "").map(|t| t.who);
-    let cleared = ["**Ход:**", "**Ход**:", "**Ход:** ", "**Ход:** .", "**Ход:** . .", "**Ход:** (28.12.2026)", "**Ход:** , ждём"];
+    let cleared = [
+        "**Ход:**",
+        "**Ход**:",
+        "**Ход:** ",
+        "**Ход:** .",
+        "**Ход:** . .",
+        "**Ход:** (28.12.2026)",
+        "**Ход:** , ждём",
+        "**Ход:** —",
+        "**Ход:** никто",
+        "**Ход:** нет.",
+        "**Ход:** Никого не ждём (28.12.2026)",
+    ];
     let named = |last: &str, want: &str| (last.to_string(), after(last), Some(want.to_string()));
-    check(
-        cleared
-            .map(|last| (last.to_string(), after(last), None))
-            .into_iter()
-            .chain([named("текст", "Иванов И.И."), named("**Ход:** Петрова", "Петрова")]),
-    );
+    check(cleared.map(|last| (last.to_string(), after(last), None)).into_iter().chain([
+        named("текст", "Иванов И.И."),
+        named("**Ход:** Петрова", "Петрова"),
+        named("**Ход:** Никитин", "Никитин"),
+        named("**Ход:** Нетребко, счёт", "Нетребко"),
+    ]));
 }
 
 #[test]
@@ -490,7 +505,8 @@ fn the_turn_comes_from_the_answer_file_and_its_time() {
     let they = |since: &str| Some(("Петрова Анна".to_string(), false, at(since)));
     let waits = || waits_for(None);
     // (случай, переписка, разбор, когда записан, что вышло)
-    let rows: [(&str, &[(&str, &str)], &str, &str, Read); 10] = [
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, &'a str, Read);
+    let rows: [Case; 11] = [
         ("после вопроса", &[asked], WAITS, "03.12.2026 12:00", (they("03.12.2026 12:00"), Some(false), waits())),
         (
             "тот же файл из Windows",
@@ -501,6 +517,13 @@ fn the_turn_comes_from_the_answer_file_and_its_time() {
         ),
         ("заявитель написал ещё", &[asked, (ASKER, "04.12.2026 10:00")], WAITS, "03.12.2026 12:00", (None, Some(true), Some(Mark::Ours))),
         ("я напомнил", &[asked, (ME, "04.12.2026 10:00")], WAITS, "03.12.2026 12:00", (they("04.12.2026 10:00"), Some(true), waits())),
+        (
+            "мне ответили, и я сказал спасибо: последнее слово моё, а ждать уже нечего",
+            &[asked, ("Петрова Анна", "04.12.2026 10:00"), (ME, "04.12.2026 11:00")],
+            WAITS,
+            "03.12.2026 12:00",
+            (None, Some(true), None),
+        ),
         (
             "ход мой — по фамилии",
             &[asked, (ME, "02.12.2026 11:00")],
