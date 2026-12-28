@@ -128,8 +128,11 @@ fn mark(e: &Env, n: i32) -> String {
     cards.into_iter().find(|c| c.number == number.as_str()).map_or("карточки нет".into(), |c| c.mark.into())
 }
 
-/// Чем отметки не такие. Ждём: заявка → сколько дней к `t0` молчат после нас (None — отметке не с чего быть); отметка — от порога
-/// настроек (`SilentDays`, по умолчанию 5).
+/// Вместо дней: последним писал заявитель или не писал никто — на карточке «ваш ход» (1.13.0).
+const MINE: Option<i64> = Some(-1);
+
+/// Чем отметки не такие. Ждём: заявка → сколько дней к `t0` молчат после нас (None — отметке не с чего быть; `MINE` — «ваш ход»);
+/// «молчат» — от порога настроек (`SilentDays`, по умолчанию 5).
 fn wrong(e: &Env, want: &[(i32, Option<i64>)]) -> Vec<String> {
     let day = Local::now().date_naive();
     e.app.tick_at(noon(day)); // день не сменился — ничего не делает
@@ -137,7 +140,8 @@ fn wrong(e: &Env, want: &[(i32, Option<i64>)]) -> Vec<String> {
     let shown = |days: i64| if days >= threshold { format!("молчат {days} д") } else { String::new() };
     want.iter()
         .filter_map(|&(n, days)| {
-            let want = days.map_or(String::new(), |d| shown(d + (day - t0()).num_days()));
+            let want =
+                if days == MINE { "ваш ход".into() } else { days.map_or(String::new(), |d| shown(d + (day - t0()).num_days())) };
             let got = mark(e, n);
             (got != want).then(|| format!("#{n}: «{got}» вместо «{want}»"))
         })
@@ -287,9 +291,9 @@ fn the_mark_says_how_long_they_are_silent_after_us(jobs: &Jobs) {
             (901, Some(12)), // моё слово
             (902, Some(5)),  // ровно порог
             (903, Some(4)),  // день до порога
-            (904, None),     // заявитель
+            (904, MINE),     // заявитель
             (905, None),     // участник
-            (906, None),     // не писал никто
+            (906, MINE),     // не писал никто
             (907, Some(12)), // исполнитель, не я
             (908, None),     // закрыта
             (909, None),     // передана другому
@@ -322,7 +326,7 @@ fn the_mark_stays_through_edits_and_filters(jobs: &Jobs) {
     assert_eq!(e.column(1), ["Заявка 902"], "проверка сама: отбор прячет 901");
     pass(&e);
     e.app.window.invoke_filter_text("".into());
-    let want = [(901, Some(12)), (902, None)];
+    let want = [(901, Some(12)), (902, MINE)];
     check(&e, "заход кончился, пока карточку прятал отбор", &want);
     select(&e, 901);
     let mut out = Vec::new();
@@ -400,12 +404,12 @@ fn a_ticket_the_pass_could_not_read_keeps_its_mark(jobs: &Jobs) {
 fn the_tickets_that_were_read_change_next_to_one_that_was_not(jobs: &Jobs) {
     let e = board("sb-partly", jobs, &[(901, Some(12)), (902, Some(12)), (903, None)]);
     pass(&e);
-    check(&e, "первый заход", &[(901, Some(12)), (902, Some(12)), (903, None)]);
+    check(&e, "первый заход", &[(901, Some(12)), (902, Some(12)), (903, MINE)]);
     e.world.errors.lock().unwrap().insert(901, 404);
     talk(&e, 902, &[mine(902, 12), said(REQUESTER, 1, "Не помогло")]);
     talk(&e, 903, &[mine(903, 7)]);
     pass(&e);
-    check(&e, "901 не прочитана, остальные прочитаны", &[(901, Some(12)), (902, None), (903, Some(7))]);
+    check(&e, "901 не прочитана, остальные прочитаны", &[(901, Some(12)), (902, MINE), (903, Some(7))]);
 }
 
 fn a_stopped_pass_keeps_the_marks(jobs: &Jobs) {
@@ -438,7 +442,7 @@ fn a_ticket_read_again_replaces_what_was_known(jobs: &Jobs) {
         &e,
         "второй заход",
         &[
-            (901, None),     // заявитель ответил
+            (901, MINE),     // заявитель ответил
             (902, None),     // закрыта
             (903, None),     // передана другому
             (904, Some(6)),  // я напомнил
@@ -609,21 +613,21 @@ fn cards_deleted_and_added_during_a_pass_dont_mix_the_marks_up(jobs: &Jobs) {
     landed(&e);
     e.wait("добавленная карточка прочитана", || !e.app.window.get_syncing());
     // о 9004 заход не знал: её добавили после того, как он начался
-    check(&e, "заход кончился", &[(9002, Some(7)), (9003, None), (9004, None), (9005, None)]);
+    check(&e, "заход кончился", &[(9002, Some(7)), (9003, MINE), (9004, None), (9005, MINE)]);
     pass(&e);
-    check(&e, "следующий заход", &[(9002, Some(7)), (9003, None), (9004, Some(12)), (9005, None)]);
+    check(&e, "следующий заход", &[(9002, Some(7)), (9003, MINE), (9004, Some(12)), (9005, MINE)]);
 }
 
 /// Своего способа сменить карточке номер у программы нет; другая карточка с тем же номером — есть.
 fn the_mark_belongs_to_the_number_not_to_the_card(jobs: &Jobs) {
     let e = board("sb-number", jobs, &[(9001, Some(12)), (9002, None)]);
     pass(&e);
-    check(&e, "первый заход", &[(9001, Some(12)), (9002, None)]);
+    check(&e, "первый заход", &[(9001, Some(12)), (9002, MINE)]);
     delete(&e, 9001);
-    check(&e, "соседняя карточка", &[(9002, None)]);
+    check(&e, "соседняя карточка", &[(9002, MINE)]);
     add(&e, 9001);
     e.wait("добавленная карточка прочитана", || !e.app.window.get_syncing());
-    check(&e, "заявку вернули новой карточкой", &[(9001, Some(12)), (9002, None)]);
+    check(&e, "заявку вернули новой карточкой", &[(9001, Some(12)), (9002, MINE)]);
 }
 
 // ---------- 6. дни — когда рисуем ----------
@@ -782,7 +786,7 @@ fn a_tick_that_reads_the_conversation_and_writes_the_file_keeps_the_mark(jobs: &
     talk(&e, 902, &[mine(902, 12), said(REQUESTER, 1, NEWS)]);
     e.app.auto_tick();
     landed(&e);
-    check(&e, "второй тик: я напомнил, во второй ответили", &[(901, Some(6)), (902, None)]);
+    check(&e, "второй тик: я напомнил, во второй ответили", &[(901, Some(6)), (902, MINE)]);
 }
 
 /// Что пришло после моего слова и как это назвать.
@@ -900,7 +904,7 @@ fn a_pass_over_the_new_file_decides_again(jobs: &Jobs) {
     touch(&e, 901);
     touch(&e, 902);
     pass(&e);
-    check(&e, "в файле 901 — моё напоминание, в 902 — ответ", &[(901, Some(6)), (902, None)]);
+    check(&e, "в файле 901 — моё напоминание, в 902 — ответ", &[(901, Some(6)), (902, MINE)]);
 }
 
 fn words_heard_on_another_server_are_about_another_ticket(jobs: &Jobs) {
@@ -1054,7 +1058,8 @@ fn a_pass_redraws_only_the_cards_whose_mark_changed(jobs: &Jobs) {
     let cards = vec![card(901, "InProgress"), card(902, "InProgress"), card(903, "InProgress"), card(904, "Inbox"), card(905, "Waiting")];
     let e = boot("sb-redraw", jobs, Setup { cards, ..Setup::default() });
     [901, 903, 905].iter().for_each(|&n| whisper(&e, n, &[mine(n, 12)]));
-    [902, 904].iter().for_each(|&n| whisper(&e, n, &[]));
+    // в этих последним писал участник: чей ход, не сказать — отметки нет
+    [902, 904].iter().for_each(|&n| whisper(&e, n, &[said(COLLEAGUE, 12, "Посмотрю")]));
     let heard = Heard::of(&e);
     pass(&e);
     assert_eq!(heard.take(), ["#901", "#903", "#905"], "первый заход: только карточки с новой отметкой");
@@ -1065,7 +1070,7 @@ fn a_pass_redraws_only_the_cards_whose_mark_changed(jobs: &Jobs) {
     talk(&e, 903, &[mine(903, 12), said(REQUESTER, 1, NEWS)]);
     pass(&e);
     assert_eq!(heard.take(), ["#903"], "третий: ответили в одной");
-    check(&e, "третий заход", &[(901, Some(12)), (903, None), (905, Some(12))]);
+    check(&e, "третий заход", &[(901, Some(12)), (903, MINE), (905, Some(12))]);
 }
 
 /// Пересозданную под мышью карточку уже не понести: нажатие было не на ней.
@@ -1104,7 +1109,7 @@ fn a_card_under_the_mouse_survives_the_end_of_a_pass(jobs: &Jobs) {
     carry(from);
     release(&e);
     landed(&e);
-    check(&e, "заход кончился, карточку несут", &[(901, None), (902, Some(12))]);
+    check(&e, "заход кончился, карточку несут", &[(901, MINE), (902, Some(12))]);
     drop_at(at("В работе", Role::List));
     assert_eq!((e.column(1).len(), e.column(2).len()), (1, 1), "карточка легла туда, куда её несли");
 }
@@ -1134,7 +1139,7 @@ fn a_pass_asks_what_it_asked_before(jobs: &Jobs) {
     let since = |e: &Env| e.paths().len();
     let mut from = since(&e);
     pass(&e);
-    check(&e, "проверка сама: заход", &[(901, Some(12)), (902, None)]);
+    check(&e, "проверка сама: заход", &[(901, Some(12)), (902, MINE)]);
     // автообновления не было: строку каждой заявки заход читает сам, а потом выгружает её — карточка и переписка
     let first = ["заявка 901", "заявка 901", "заявка 902", "заявка 902", "кто я", "переписка 901", "переписка 902"];
     assert_eq!(asked(&e, from), first, "первый заход");
@@ -1146,7 +1151,7 @@ fn a_pass_asks_what_it_asked_before(jobs: &Jobs) {
     landed(&e);
     // автообновление: кто я, статусы, мои открытые, карточки доски, которых среди них нет; выгрузке после него спрашивать нечего
     assert_eq!(asked(&e, from), ["заявка 901", "заявка 902", "кто я", "список", "статусы"], "тик таймера");
-    check(&e, "отметки на месте", &[(901, Some(12)), (902, None)]);
+    check(&e, "отметки на месте", &[(901, Some(12)), (902, MINE)]);
 }
 
 fn a_mark_is_not_an_edit(jobs: &Jobs) {

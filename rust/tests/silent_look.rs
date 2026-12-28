@@ -71,6 +71,7 @@ fn cut(r: Rect) -> Vec<(u8, u8, u8)> {
 
 const ME: &str = "Я Сам";
 const REQUESTER: &str = "Петрова Анна";
+const COLLEAGUE: &str = "Кузнецова Ольга";
 
 fn t0() -> NaiveDate {
     static DAY: OnceLock<NaiveDate> = OnceLock::new();
@@ -119,7 +120,8 @@ fn words(d: i64) -> String {
 
 // ---------- доска ----------
 
-/// Заявка `n`: колонка, сколько дней я жду ответа (None — писать некому), прочие поля карточки.
+/// Заявка `n`: колонка, сколько дней я жду ответа (None — последним писал участник: ни «молчат», ни «ваш ход»), прочие поля
+/// карточки.
 type Ticket = (i32, &'static str, Option<u64>, Value);
 
 fn t(n: i32, status: &'static str, waiting: Option<u64>) -> Ticket {
@@ -140,7 +142,7 @@ fn board(name: &str, jobs: &Jobs, tickets: &[Ticket], settings: Value) -> Env {
     let e = boot(name, jobs, Setup { cards, settings, ..Setup::default() });
     e.app.use_panel_pause(Duration::from_secs(3600));
     for (n, _, waiting, _) in tickets {
-        whisper(&e, *n, &waiting.map(mine).into_iter().collect::<Vec<_>>());
+        whisper(&e, *n, &[waiting.map_or_else(|| said(COLLEAGUE, 12, "Посмотрю"), mine)]);
     }
     e
 }
@@ -264,9 +266,10 @@ fn a_mark_stands_after_priority_and_unread_and_before_the_counters(jobs: &Jobs) 
     assert!((off(902, "3") - before[1]).abs() <= 0.5, "без отметки и пустого места нет: {} и {}", off(902, "3"), before[1]);
     assert!(off(901, "3") >= before[0] + mark.w, "счётчики уступили место отметке: {} и {}", off(901, "3"), before[0]);
 
-    talk(&e, 901, &[mine(12), said(REQUESTER, 1, "Не помогло")]);
+    // написал участник: чей ход, не сказать — отметки нет вовсе (ответ заявителя дал бы «ваш ход»)
+    talk(&e, 901, &[mine(12), said(COLLEAGUE, 1, "Посмотрю")]);
     pass(&e);
-    assert!(inside(&e, 901, &words(12)).is_empty(), "ответили — отметки нет");
+    assert!(inside(&e, 901, &words(12)).is_empty(), "написали — отметки нет");
     assert!((off(901, "3") - before[0]).abs() <= 0.5, "и пустого места на её месте нет: {} и {}", off(901, "3"), before[0]);
     assert_eq!(model_days(&e, 901), Some(0), "и дней нет");
 }
