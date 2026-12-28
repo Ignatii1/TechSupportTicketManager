@@ -195,7 +195,7 @@ fn longest() -> (ReplyData, Vec<ReplyRecord>, String) {
         ..data()
     };
     let author = "Константинопольская-Рождественская Александра Владиславовна";
-    let records = (0..4).map(|i| record(author, &format!("{long}{}", solid(150)), i == 1, i == 0)).collect();
+    let records = (0..10).map(|i| record(author, &format!("{long}{}", solid(150)), i == 1, i < 6)).collect();
     let text = (1..=40).map(|i| format!("строка {i}")).collect::<Vec<_>>().join("\n");
     (data, records, text)
 }
@@ -349,6 +349,37 @@ fn popped_up(a: &Screen, b: &Screen, w: &slint::Window) -> (f32, f32) {
         }
     }
     panic!("«другой…» ничего не раскрыл");
+}
+
+/// Шесть новых записей и четыре прежних: список листается, и до последней записи доходят.
+fn many_records_scroll(_: &Jobs) {
+    for (width, height) in SIZES {
+        let l = Look::new(&format!("many-{width}"), width, height);
+        let text = "Не печатает накладные на втором складе после обновления, проверяли дважды. ".repeat(3);
+        let records = (1..=10).map(|i| record("Петрова Анна", &format!("Запись {i}. {text}"), false, i <= 6)).collect();
+        l.show(data(), &STATUSES, records, "");
+        // запись, что ушла за край списка, не находится
+        let place = |i: usize| -> Option<Rect> {
+            let words = texts_with(l.w(), &format!("Запись {i}. "));
+            let shown = words.iter().flat_map(|t| named(l.w(), t)).map(|e| rect(&e));
+            let selectable = inputs(l.w()).into_iter().filter(|(t, _)| words.contains(t)).map(|(_, r)| r);
+            shown.chain(selectable).next()
+        };
+        let form = l.form();
+        let first = place(1).unwrap_or_else(|| panic!("{width}: самой новой записи не видно"));
+        assert!(first.y >= form.y && first.y < form.y + 200.0, "{width}: сверху — самая новая: {first:?} в {form:?}");
+        assert_eq!(place(10), None, "{width}: проверка сама: десять записей в форму разом не помещаются");
+        let (x, y, below) = (first.x + 20.0, first.y + 10.0, rect(&l.control("не менять")).y);
+        look::move_to(l.k.w(), x, y);
+        for _ in 0..40 {
+            let position = LogicalPosition::new(x, y);
+            l.k.w().dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -120.0 });
+            update();
+        }
+        let last = place(10).unwrap_or_else(|| panic!("{width}: колесо до последней записи не довело"));
+        assert!(last.y >= form.y && last.bottom() <= below, "{width}: последняя видна целиком: {last:?}, статусы с {below}");
+        assert_eq!(place(1), None, "{width}: первая ушла вверх");
+    }
 }
 
 /// Точек в этом месте, что стали другими.
@@ -555,6 +586,7 @@ fn reply_look() {
         ("кнопка читается целиком", the_button_is_readable),
         ("заголовок — одна строка", the_heading_is_one_line),
         ("записи и подсказка", the_records_and_the_hint_are_readable),
+        ("записей много", many_records_scroll),
         ("что не так — словами", what_is_wrong_is_said_in_words),
         ("выбранное видно", the_choice_is_seen),
         ("колесо ничего не выбирает", the_wheel_changes_nothing),

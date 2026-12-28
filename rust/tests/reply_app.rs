@@ -508,6 +508,27 @@ fn new_words_stop_the_sending(jobs: &Jobs) {
     assert_eq!(e.puts(1, "прочитал и нажал ещё раз"), [(path(A), want)]);
 }
 
+/// Новых записей больше четырёх — показаны все: иначе отвечают, не видя пятой. Под ними — четыре прежних, как обычно.
+fn every_new_record_is_shown(jobs: &Jobs) {
+    let e = boot("many-news", jobs, json!({}));
+    e.world.edit(A, |t| t.life = (1..=6).rev().map(|day| event(day, REQUESTER, &format!("Прежняя {day}"), true, WORK)).collect());
+    written(&e, A, WORDS);
+    let old = |from: u32| (3..=from).rev().map(|day| (format!("Прежняя {day}"), false)).collect::<Vec<_>>();
+    assert_eq!(e.records(), old(6), "новых нет — четыре последних");
+    for i in 1..=6 {
+        e.world.say(A, if i % 2 == 0 { COLLEAGUE } else { REQUESTER }, &format!("Новая {i}"));
+    }
+    e.send();
+    e.told(NEW_RECORDS);
+    e.puts(0, "шесть новых записей");
+    let mut want: Vec<(String, bool)> = (1..=6).rev().map(|i| (format!("Новая {i}"), true)).collect();
+    want.extend(old(6));
+    assert_eq!(e.records(), want, "все шесть новых показаны и отмечены, под ними — четыре прежних");
+    e.send();
+    e.sent();
+    e.puts(1, "прочитал все и отправил");
+}
+
 fn a_changed_status_stops_the_sending(jobs: &Jobs) {
     let e = boot("news-status", jobs, json!({}));
     written(&e, A, WORDS);
@@ -646,9 +667,9 @@ fn closing_while_checking_sends_nothing(jobs: &Jobs) {
     e.w().invoke_reply_close();
     assert!(!e.is_open(), "«Закрыть» закрывает сразу");
     e.world.release();
-    e.told("не отправлено");
+    e.wait("строка панели говорит, что не ушло", || e.w().get_sync_message() == "не отправлено: форму закрыли");
     e.puts(0, "закрыли, пока сверялось");
-    close_dialog(&e);
+    assert!(!e.w().get_dialog_open(), "закрыл сам — вопросом поверх доски не отвлекают{}", e.dump());
     assert!(e.w().get_reply_draft(), "черновик остался");
     e.open(A);
     assert_eq!(e.w().get_reply_text(), WORDS, "и слова целы");
@@ -749,17 +770,115 @@ fn another_form_while_checking_sends_nothing(jobs: &Jobs) {
     assert_eq!((put[0].0.clone(), &put[0].1["Comment"]), (path(B), &json!("Сканер заменён")));
 }
 
-fn another_card_closes_the_form(jobs: &Jobs) {
-    let e = boot("other", jobs, json!({}));
+/// Найти в окне поиска: строка заявки `n` в списке.
+#[track_caller]
+fn found(e: &Env, n: i32) -> i32 {
+    let f = &e.app.finder;
+    e.w().invoke_open_search();
+    f.set_words("заявка".into());
+    f.invoke_search();
+    let place = || f.get_rows().iter().position(|r| r.number.contains(&n.to_string()));
+    e.wait("окно поиска нашло заявку", || !f.get_busy() && place().is_some());
+    place().unwrap() as i32
+}
+
+/// Человек сам пошёл к другой карточке — форма прежней закрылась, черновик цел; к своей же — форма остаётся.
+fn going_to_another_card_closes_the_form(jobs: &Jobs) {
+    type Go = fn(&Env, i32);
+    let ways: [(&str, Go); 3] = [
+        ("щелчок по уведомлению", |e, n| {
+            let sync = || {
+                assert!(e.app.auto_sync_now(), "проверка сама: автообновление начато");
+                e.wait("конец автообновления", || !e.app.auto_sync_running());
+            };
+            sync(); // первый заход только запоминает
+            e.world.say(n, REQUESTER, "Как успехи?");
+            sync();
+            e.w().invoke_notification_clicked();
+        }),
+        ("«Открыть на доске» в окне поиска", |e, n| {
+            let i = found(e, n);
+            e.app.finder.invoke_select(i);
+            e.app.finder.invoke_open_on_board();
+        }),
+        ("заявка в окне «База знаний»", |e, n| e.app.centre.invoke_open_ticket(n)),
+    ];
+    for (way, go) in ways {
+        for (to, stays) in [(A, true), (B, false)] {
+            let e = boot("go-to", jobs, json!({}));
+            written(&e, A, WORDS);
+            e.choose("Выполнена");
+            go(&e, to);
+            e.turn();
+            let _ = e.app.finder.hide();
+            assert_eq!(e.w().get_selected_key(), key(to).as_str(), "{way}: проверка сама — выбрана #{to}{}", e.dump());
+            assert_eq!(e.is_open(), stays, "{way} → #{to}: форма #702180 — только своей заявки{}", e.dump());
+            if !stays {
+                e.press_send();
+            }
+            e.puts(0, way);
+            e.open(A);
+            let kept = (e.w().get_reply_text().to_string(), e.chosen());
+            assert_eq!(kept, (WORDS.to_string(), "Выполнена".to_string()), "{way} → #{to}: черновик цел");
+        }
+    }
+}
+
+/// Новая карточка, пока открыта форма, — на доске, но не выбрана: человек пишет ответ, и форма с его словами и фокусом остаётся.
+fn a_card_added_under_the_form_does_not_take_it_away(jobs: &Jobs) {
+    type Add = fn(&Env);
+    let ways: [(&str, Add); 2] = [
+        ("быстрое добавление по клавише", |e| {
+            e.app.toggle_capture();
+            e.app.capture.set_text("702199".into());
+            e.app.capture.invoke_edited("702199".into());
+            e.app.capture.invoke_accepted();
+        }),
+        ("«На доску» в окне поиска", |e| {
+            let i = found(e, 702199);
+            e.app.finder.invoke_add(i);
+            let _ = e.app.finder.hide();
+        }),
+    ];
+    for (way, add) in ways {
+        let e = boot("added", jobs, json!({}));
+        let w = e.w();
+        e.world.add(702199, "Новая заявка");
+        written(&e, A, WORDS);
+        e.choose("Выполнена");
+        add(&e);
+        e.wait(&format!("{way}: карточка на доске и прочитана"), || {
+            e.column(702199) == 0 && e.card(702199).title == "Новая заявка"
+        });
+        assert_eq!(w.get_selected_key(), key(A).as_str(), "{way}: выбрана по-прежнему та, в которую отвечают");
+        assert_eq!(
+            (e.is_open(), w.get_reply_text().as_str(), e.chosen().as_str()),
+            (true, WORDS, "Выполнена"),
+            "{way}: форма цела{}",
+            e.dump()
+        );
+        press(w.window(), "ю", false);
+        assert!(w.get_reply_text().contains('ю'), "{way}: и фокус в ней — набор идёт в текст{}", e.dump());
+        e.write(WORDS);
+        assert_eq!(w.get_sync_message(), "", "{way}: под заголовком панели — ничего о чужой карточке");
+        e.send();
+        e.sent();
+        let put = e.puts(1, way);
+        assert_eq!((put[0].0.clone(), &put[0].1["Comment"]), (path(A), &json!(WORDS)), "{way}: ответ ушёл в свою заявку");
+    }
+}
+
+fn a_card_added_while_checking_does_not_stop_it(jobs: &Jobs) {
+    let e = boot("added-check", jobs, json!({}));
     written(&e, A, WORDS);
-    e.choose("Выполнена");
-    // щелчок по уведомлению: карточка выбрана, хотя форма была открыта
-    e.select(B);
-    assert!(!e.is_open(), "выбрали другую карточку — форма прежней закрыта");
-    e.press_send();
-    e.puts(0, "форма закрыта");
-    e.select(A);
-    assert!(e.w().get_reply_draft(), "черновик прежней цел");
+    checking(&e);
+    e.app.toggle_capture();
+    e.app.capture.invoke_edited("купить картридж".into());
+    e.app.capture.invoke_accepted();
+    e.world.release();
+    e.sent();
+    let put = e.puts(1, "записали своё дело, пока сверялось");
+    assert_eq!((put[0].0.clone(), &put[0].1["Comment"]), (path(A), &json!(WORDS)));
 }
 
 fn switched_off_while_checking_sends_nothing(jobs: &Jobs) {
@@ -1230,15 +1349,27 @@ fn a_draft_with_a_status_no_longer_offered(jobs: &Jobs) {
     assert_eq!(e.puts(1, "ответ")[0].1.get("StatusId"), None, "и уходит ровно это");
 }
 
-fn who_sees_it_is_remembered_until_the_program_closes(jobs: &Jobs) {
+/// «Только сотрудники» — выбор одного ответа: следующий заявителю не должен молча уйти сотрудникам.
+fn who_sees_it_is_not_remembered(jobs: &Jobs) {
     let e = boot("kind", jobs, json!({}));
     e.open(A);
     assert!(!e.r().internal, "сначала — заявителю");
     e.w().invoke_reply_internal(true);
+    e.w().invoke_reply_close();
     e.open(B);
-    assert!(e.r().internal, "выбор помнится и в следующей заявке");
+    assert!(!e.r().internal, "в следующей заявке — снова заявителю");
     e.write(WORDS);
-    assert_eq!(e.r().button, "Отправить сотрудникам", "и кнопка об этом говорит");
+    e.w().invoke_reply_internal(true);
+    e.send();
+    e.sent();
+    e.open(B);
+    assert!(!e.r().internal, "и в той же, сразу после внутреннего");
+    e.write("Готово");
+    assert_eq!(e.r().button, "Отправить заявителю");
+    e.send();
+    e.sent();
+    let kinds: Vec<Value> = e.puts(2, "внутренний и обычный").iter().map(|(_, body)| body["IsPrivateComment"].clone()).collect();
+    assert_eq!(kinds, [true, false]);
 }
 
 fn drafts_outlive_other_settings_but_not_another_account(jobs: &Jobs) {
@@ -1339,6 +1470,31 @@ fn leaving_waits_for_the_answer(jobs: &Jobs) {
     assert_eq!(e.saved(A).0, Status::Waiting, "дождались: карточка в «Ждёт ответа», и это записано");
     assert!(!e.journal().contains("702180"), "всё известно — в errors.log писать нечего: «{}»", e.journal());
     e.puts(1, "вышли, пока уходило");
+}
+
+/// Программу закрыли, а ответ сервера — отказ или «неизвестно»: сказать уже негде — остаётся errors.log.
+fn a_failure_after_leaving_is_in_the_log(jobs: &Jobs) {
+    let failures = [
+        ("отказ", Put::Refuse(400, "Недостаточно прав на смену статуса"), "Недостаточно прав на смену статуса"),
+        ("неизвестно", Put::Nowhere, "500"),
+    ];
+    for (what, put, reason) in failures {
+        let e = boot("leave-failed", jobs, json!({}));
+        written(&e, A, WORDS);
+        e.choose(WAITS_NAME);
+        e.world.answers(put);
+        sending(&e);
+        let world = e.world.clone();
+        let server = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            world.release();
+        });
+        e.app.finish();
+        server.join().unwrap();
+        logged(&e, reason);
+        assert_eq!(e.saved(A).0, Status::InProgress, "{what}: карточка на месте");
+        e.puts(1, what);
+    }
 }
 
 fn leaving_does_not_wait_for_ever(jobs: &Jobs) {
@@ -1690,6 +1846,7 @@ fn reply_app() {
         ("свой ответ — не новый комментарий", own_words_are_not_unread),
         ("сверка: Changed — свежий", the_ticket_is_read_again_before_sending),
         ("сверка: новые записи", new_words_stop_the_sending),
+        ("сверка: новых записей много", every_new_record_is_shown),
         ("сверка: другой статус", a_changed_status_stops_the_sending),
         ("сверка: статус больше нельзя", a_status_no_longer_allowed_stops_the_sending),
         ("сверка: запись убрали", a_removed_record_stops_the_sending),
@@ -1702,7 +1859,9 @@ fn reply_app() {
         ("закрыли и открыли, пока уходило", closing_and_opening_again_while_sending),
         ("другая карточка, пока сверялось", another_card_while_checking_sends_nothing),
         ("форма другой заявки, пока сверялось", another_form_while_checking_sends_nothing),
-        ("другая карточка закрывает форму", another_card_closes_the_form),
+        ("человек пошёл к другой карточке", going_to_another_card_closes_the_form),
+        ("карточку добавили под формой", a_card_added_under_the_form_does_not_take_it_away),
+        ("карточку добавили, пока сверялось", a_card_added_while_checking_does_not_stop_it),
         ("выключили, пока сверялось", switched_off_while_checking_sends_nothing),
         ("выключили под открытой формой", switched_off_under_the_open_form),
         ("свой режим, пока сверялось", the_personal_mode_while_checking_sends_nothing),
@@ -1729,11 +1888,12 @@ fn reply_app() {
         ("и перечитать не вышло", when_nothing_can_be_read_again_it_stays_unknown),
         ("у каждой заявки свой черновик", every_ticket_keeps_its_own_draft),
         ("черновик со статусом, которого больше нет", a_draft_with_a_status_no_longer_offered),
-        ("кто увидит — помнится", who_sees_it_is_remembered_until_the_program_closes),
+        ("кто увидит — не помнится", who_sees_it_is_not_remembered),
         ("черновики и настройки", drafts_outlive_other_settings_but_not_another_account),
         ("доска под формой", the_board_lives_under_the_form),
         ("без нажатия — ничего", nothing_goes_without_a_press),
         ("выход ждёт ответа", leaving_waits_for_the_answer),
+        ("не ушло, а программу закрыли", a_failure_after_leaving_is_in_the_log),
         ("выход ждёт не вечно", leaving_does_not_wait_for_ever),
         ("выход посреди сверки", leaving_while_checking_starts_nothing),
         ("клавиша R", r_opens_the_form),

@@ -453,6 +453,8 @@ impl Drop for Env {
         self.world.release();
         let _ = self.app.window.hide();
         let _ = self.app.capture.hide();
+        let _ = self.app.finder.hide();
+        let _ = self.app.centre.hide();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
