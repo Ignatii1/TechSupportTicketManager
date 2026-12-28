@@ -31,6 +31,10 @@ pub struct Form {
     pub use_intraservice: bool,
     pub check_updates: bool,
     pub column_titles: [String; 4],
+    /// «Отвечать в заявки из программы».
+    pub allow_reply: bool,
+    /// «Предлагать смену статуса…» — сохранённое, даже когда первая выключена.
+    pub allow_status_offer: bool,
 }
 
 impl Form {
@@ -62,6 +66,8 @@ impl Form {
             use_intraservice: s.use_intraservice,
             check_updates: s.check_updates,
             column_titles: s.column_titles.clone(),
+            allow_reply: false,
+            allow_status_offer: false,
         }
     }
 }

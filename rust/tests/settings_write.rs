@@ -551,3 +551,60 @@ fn a_save_after_a_utf16_read_writes_utf8_without_a_bom() {
     assert_eq!(get(&saved, "WipLimit"), &serde_json::json!(8));
     fs::remove_dir_all(&dir).unwrap();
 }
+
+// ---------- выключатели записи (1.14.0): пишутся в поля C#, остальное как прочитано ----------
+
+#[test]
+fn the_write_switches_are_set_in_the_csharp_fields_and_nothing_else_changes() {
+    let text = r#"{"LastSearch": {"Words": "x"}, "ClaudeRelayEnabled": true, "StatusOnMove": {"Done": {"Id": 29, "Name": "Выполнена"}}, "Future": 1}"#;
+    let mut s = parse_settings(text).unwrap();
+    let before = fields(&settings_json(&s));
+    for (reply, offer) in [(true, false), (false, true), (true, true), (false, false)] {
+        s.set_allow_reply(reply);
+        s.set_allow_status_offer(offer);
+        let after = fields(&settings_json(&s));
+        assert_eq!(names(&after), names(&before), "{reply}/{offer}: порядок и набор полей прежние");
+        assert_eq!(
+            (get(&after, "AllowIntraserviceWrite"), get(&after, "AllowStatusWrite")),
+            (&Value::Bool(reply), &Value::Bool(offer)),
+            "{reply}/{offer}: записано в поля C#"
+        );
+        for (name, value) in &before {
+            if name != "AllowIntraserviceWrite" && name != "AllowStatusWrite" {
+                assert_eq!(get(&after, name), value, "{reply}/{offer}: поле {name} не тронуто");
+            }
+        }
+        assert_eq!((s.allow_reply(), s.allow_status_offer()), (reply, reply && offer), "{reply}/{offer}: читается");
+    }
+}
+
+#[test]
+fn switching_replies_off_and_on_through_the_file_keeps_the_status_offer() {
+    let dir = temp("switches");
+    let mut s = Settings::default();
+    s.set_allow_reply(true);
+    s.set_allow_status_offer(true);
+    s.save(&dir).unwrap();
+    let mut s = load_settings(&dir).0;
+    assert!(s.allow_status_offer(), "обе включены и пережили запись");
+    s.set_allow_reply(false);
+    s.save(&dir).unwrap();
+    let mut s = load_settings(&dir).0;
+    assert_eq!((s.allow_reply(), s.allow_status_offer()), (false, false), "ответы выключены — статус не предлагается");
+    s.set_allow_reply(true);
+    assert!(s.allow_status_offer(), "вторая галочка в файле не сброшена");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Против заглушки проходит: чтение уже есть. Держит «файл C# с true — включено, выключатель Rust пишет поверх него».
+#[test]
+fn a_file_written_by_csharp_with_true_is_on() {
+    let on: Vec<String> =
+        golden().into_iter().map(|(_, _, file, _)| file).filter(|f| f.contains("\"AllowIntraserviceWrite\": true")).collect();
+    assert!(!on.is_empty(), "в таблице есть файл C# с включённой записью");
+    for file in on {
+        let s = parse_settings(&file).unwrap();
+        assert!(s.allow_reply(), "ответы включены в C# — включены и здесь");
+        assert_eq!(s.allow_status_offer(), get(&fields(&file), "AllowStatusWrite") == &Value::Bool(true));
+    }
+}

@@ -112,6 +112,8 @@ fn read_form(w: &SettingsWindow) -> Form {
         use_intraservice: w.get_use_intraservice(),
         check_updates: w.get_check_updates(),
         column_titles: [w.get_title_inbox(), w.get_title_work(), w.get_title_waiting(), w.get_title_done()].map(String::from),
+        allow_reply: false,
+        allow_status_offer: false,
     }
 }
 

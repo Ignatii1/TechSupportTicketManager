@@ -185,6 +185,12 @@ impl Settings {
         self.allow_reply() && self.kept.get("AllowStatusWrite") == Some(&Value::Bool(true))
     }
 
+    /// Записать `AllowIntraserviceWrite` (то же поле C#).
+    pub fn set_allow_reply(&mut self, _on: bool) {}
+
+    /// Записать `AllowStatusWrite`.
+    pub fn set_allow_status_offer(&mut self, _on: bool) {}
+
     pub fn rules(&self) -> Rules {
         Rules { overdue_days: self.overdue_days, hide_done_days: self.hide_done_days, wip_limit: self.wip_limit }
     }

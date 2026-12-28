@@ -667,3 +667,88 @@ fn apply_writes_the_picture_switch_of_the_form() {
         assert_eq!(s.knowledge_image_text, on, "записано то, что в форме ({on})");
     }
 }
+
+// ---------- «Запись в Интрасервис» (1.14.0): поля C# `AllowIntraserviceWrite` и `AllowStatusWrite` ----------
+
+/// Настройки из файла с этими значениями двух выключателей (JSON как есть).
+fn switches(reply: &str, offer: &str) -> Settings {
+    let text = format!(r#"{{"AllowIntraserviceWrite": {reply}, "AllowStatusWrite": {offer}, "StatusOnMove": {{"Done": {{"Id": 29}}}}}}"#);
+    parse_settings(&text).unwrap()
+}
+
+/// Два поля, как они уйдут в settings.json.
+fn raw_switches(s: &Settings) -> (serde_json::Value, serde_json::Value) {
+    let v: serde_json::Value = serde_json::from_str(&settings_json(s)).unwrap();
+    (v["AllowIntraserviceWrite"].clone(), v["AllowStatusWrite"].clone())
+}
+
+#[test]
+fn form_of_shows_both_write_switches_off_by_default() {
+    let f = default_form();
+    assert_eq!((f.allow_reply, f.allow_status_offer), (false, false), "из коробки в Интрасервис ничего не пишется");
+}
+
+#[test]
+fn form_of_shows_the_stored_value_of_each_write_switch() {
+    // вторая галочка показывает сохранённое, даже когда первая выключена (она тогда серая, но не сброшена)
+    for (reply, offer) in [(true, false), (false, true), (true, true), (false, false)] {
+        let f = Form::of(&switches(&reply.to_string(), &offer.to_string()));
+        assert_eq!((f.allow_reply, f.allow_status_offer), (reply, offer), "в файле {reply} и {offer}");
+    }
+}
+
+#[test]
+fn form_of_shows_an_odd_write_switch_as_off() {
+    // включено только настоящее true; рядом — настоящее, чтобы видеть, что читается каждое поле само
+    for odd in [r#""true""#, "1", "null", "{}"] {
+        let f = Form::of(&switches(odd, "true"));
+        assert_eq!((f.allow_reply, f.allow_status_offer), (false, true), "первое поле {odd}");
+        let f = Form::of(&switches("true", odd));
+        assert_eq!((f.allow_reply, f.allow_status_offer), (true, false), "второе поле {odd}");
+    }
+}
+
+#[test]
+fn apply_writes_the_write_switches_both_ways() {
+    for (from, to) in
+        [((false, false), (true, false)), ((false, false), (false, true)), ((false, false), (true, true)), ((true, true), (false, false))]
+    {
+        let s = switches(&from.0.to_string(), &from.1.to_string());
+        let f = Form { allow_reply: to.0, allow_status_offer: to.1, ..Form::of(&s) };
+        let n = apply(&s, &f, &no_protect).unwrap();
+        assert_eq!(raw_switches(&n), (to.0.into(), to.1.into()), "было {from:?}, в форме {to:?}");
+        assert_eq!(n.kept.get("StatusOnMove"), s.kept.get("StatusOnMove"), "статусы по колонкам из C# не тронуты");
+    }
+}
+
+#[test]
+fn switching_replies_off_and_on_keeps_the_stored_status_offer() {
+    let s = switches("true", "true");
+    let off = apply(&s, &Form { allow_reply: false, ..Form::of(&s) }, &no_protect).unwrap();
+    assert!(!off.allow_reply(), "ответы выключены");
+    assert!(!off.allow_status_offer(), "без ответов статус не предлагается");
+    assert_eq!(raw_switches(&off), (false.into(), true.into()), "сама вторая галочка в файле осталась");
+    assert!(Form::of(&off).allow_status_offer, "и в форме она отмечена");
+    let on = apply(&off, &Form { allow_reply: true, ..Form::of(&off) }, &no_protect).unwrap();
+    assert!(on.allow_status_offer(), "включили ответы — предложение статуса вернулось само");
+}
+
+/// Против заглушки проходит (она поля не пишет вовсе): держит реализацию, которая пишет обе галочки при каждом «Сохранить».
+#[test]
+fn saving_other_fields_leaves_odd_write_switches_as_the_file_has_them() {
+    for odd in [r#""true""#, "1", "null", r#""false""#, "{}"] {
+        let s = switches(odd, odd);
+        let n = apply(&s, &Form { wip_limit: "9".into(), ..Form::of(&s) }, &no_protect).unwrap();
+        let was: serde_json::Value = serde_json::from_str(odd).unwrap();
+        assert_eq!(raw_switches(&n), (was.clone(), was), "правили только лимит: {odd} в обоих полях остаётся как было");
+        assert_eq!(n.wip_limit, 9, "сам лимит записан");
+    }
+}
+
+#[test]
+fn ticking_over_an_odd_value_writes_a_real_true() {
+    let s = switches(r#""true""#, "1");
+    let n = apply(&s, &Form { allow_reply: true, allow_status_offer: true, ..Form::of(&s) }, &no_protect).unwrap();
+    assert_eq!(raw_switches(&n), (true.into(), true.into()), "отметили — в файле настоящее true");
+    assert!(n.allow_status_offer(), "и обе включены");
+}
