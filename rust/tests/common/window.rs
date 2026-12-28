@@ -1,6 +1,8 @@
 //! Окно без экрана для проверок окон (`tests/ui.rs`, `tests/finder.rs`): программная отрисовка
 //! (`MinimalSoftwareWindow`), ответы потоков — очередь, которую `pump_until` выполняет, как цикл событий. Платформа Slint
 //! ставится один раз на процесс — поэтому в файле проверок окна одна проверка на всё.
+//!
+//! Каждое ожидание заодно смотрит, не послала ли программа запись, которой проверка не разрешала (`super::no_writes`).
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter};
@@ -38,6 +40,7 @@ pub fn posted() -> usize {
 pub fn wait_posted(what: &str, since: usize, n: usize, limit: Duration) {
     let until = Instant::now() + limit;
     while posted() < since + n {
+        super::no_writes();
         assert!(Instant::now() < until, "не дождались: {what} (потоки прислали {} из {n})", posted().saturating_sub(since));
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -97,6 +100,7 @@ impl Platform for Headless {
 pub fn pump_until(jobs: &Jobs, done: impl Fn() -> bool) {
     let until = Instant::now() + Duration::from_secs(15);
     loop {
+        super::no_writes();
         let pending = std::mem::take(&mut *jobs.lock().unwrap());
         for job in pending {
             job();
@@ -116,6 +120,7 @@ pub fn pump_until(jobs: &Jobs, done: impl Fn() -> bool) {
 pub fn wait_for(jobs: &Jobs, what: &str, limit: Duration, done: impl Fn() -> bool) {
     let until = Instant::now() + limit;
     loop {
+        super::no_writes();
         let pending = std::mem::take(&mut *jobs.lock().unwrap());
         for job in pending {
             job();
@@ -130,8 +135,10 @@ pub fn wait_for(jobs: &Jobs, what: &str, limit: Duration, done: impl Fn() -> boo
 }
 
 /// Подождать по-настоящему и дать сработать таймерам окна.
+#[track_caller]
 pub fn wait(d: Duration) {
     std::thread::sleep(d);
+    super::no_writes();
     slint::platform::update_timers_and_animations();
 }
 

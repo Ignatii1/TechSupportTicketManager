@@ -140,6 +140,8 @@ pub struct Server {
     pub log: Arc<Mutex<Vec<Req>>>,
     inflight: Arc<AtomicUsize>,
     max_inflight: Arc<AtomicUsize>,
+    /// Запись этому серверу — только с разрешения проверки (`super::writes`).
+    guard: Arc<super::Guard>,
 }
 
 impl Server {
@@ -310,6 +312,9 @@ fn handle(mut s: TcpStream, server: &Server) {
     while !head.ends_with(b"\r\n\r\n") && s.read(&mut byte).is_ok_and(|n| n == 1) {
         head.push(byte[0]);
     }
+    if server.guard.turned_away(&mut s, &String::from_utf8_lossy(&head)) {
+        return;
+    }
     let head = String::from_utf8_lossy(&head).to_lowercase();
     // голова — в нижнем регистре: пути у сервера без заглавных, заголовок `Range` ищется без учёта регистра
     let path = head.split(' ').nth(1).unwrap_or("").to_string();
@@ -393,6 +398,7 @@ pub fn serve() -> Server {
         log: Arc::default(),
         inflight: Arc::default(),
         max_inflight: Arc::default(),
+        guard: super::guard(&listener),
     };
     let shared = server.clone();
     thread::spawn(move || {

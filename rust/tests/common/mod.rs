@@ -8,8 +8,8 @@ pub mod index_kit;
 pub mod window;
 
 use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::sync::{Arc, Mutex};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex, Once};
 use std::thread;
 use std::time::Duration;
 
@@ -54,17 +54,136 @@ impl Reply {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Сторож: программа пишет в Интрасервис только там, где проверка это разрешила
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// Запись, дошедшая до поддельного сервера: любой запрос, кроме `GET`, — голова и тело, как пришли.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    pub method: String,
+    pub path: String,
+    pub head: String,
+    pub body: String,
+}
+
+type Accept = Arc<dyn Fn(&Written) -> Reply + Send + Sync>;
+
+/// Сторож одного поддельного сервера (`guard`). Пока проверка не разрешила запись (`writes`), любой не-`GET` — 405, строка в `REFUSED`
+/// и красная проверка: окна падают на ближайшем ожидании (`no_writes` в `window`), остальные — в конце программы проверок (`at_exit`).
+pub struct Guard {
+    /// Проверка, что подняла сервер (libtest называет её поток её именем).
+    test: String,
+    accept: Mutex<Option<Accept>>,
+    written: Arc<Mutex<Vec<Written>>>,
+}
+
+/// Сторожа всех серверов программы по адресу «127.0.0.1:порт»: по нему `writes` находит свой.
+static GUARDS: Mutex<Vec<(String, Arc<Guard>)>> = Mutex::new(Vec::new());
+/// Записи, которых никто не разрешал: чья проверка и что послали.
+static REFUSED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+unsafe extern "C" {
+    fn atexit(call: extern "C" fn()) -> i32;
+}
+
+/// Последнее слово программы проверок: была запись, которую никто не разрешал, — она кончается аварией, даже если libtest уже сказал «ok»
+/// (своего «в конце проверки» у него нет, а паника из деструктора потока оборвала бы и соседние проверки).
+/// ponytail: запись, посланная самым последним действием программы, может не успеть дойти — ждём её 50 мс и не дольше.
+extern "C" fn at_exit() {
+    thread::sleep(Duration::from_millis(50));
+    let refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+    if !refused.is_empty() {
+        eprintln!("\nЗАПИСЬ В ИНТРАСЕРВИС, КОТОРУЮ НИКТО НЕ РАЗРЕШАЛ:");
+        refused.iter().for_each(|(test, what)| eprintln!("  проверка {test}: {what}"));
+        std::process::abort();
+    }
+}
+
+/// Поставить сторожа серверу `listener`. Своему серверу проверки — так же: сторож при создании, `turned_away` — прочитав голову запроса.
+pub fn guard(listener: &TcpListener) -> Arc<Guard> {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| assert_eq!(unsafe { atexit(at_exit) }, 0, "сторож записи не встал"));
+    let test = thread::current().name().unwrap_or("?").to_string();
+    let guard = Arc::new(Guard { test, accept: Mutex::default(), written: Arc::default() });
+    GUARDS.lock().unwrap().push((listener.local_addr().unwrap().to_string(), guard.clone()));
+    guard
+}
+
+/// Разрешить запись серверу `url` (любому из этого модуля): на каждую `answer` решает, что ответить. Возвращает сами записи по порядку; в
+/// журнале сервера (`seen`) запись стоит среди остальных запросов — у серверов с одними путями строкой «PUT /api/task/5».
+pub fn writes(url: &str, answer: impl Fn(&Written) -> Reply + Send + Sync + 'static) -> Arc<Mutex<Vec<Written>>> {
+    let at = url.trim_start_matches("http://").split('/').next().unwrap_or_default();
+    let guard = GUARDS.lock().unwrap().iter().find(|(address, _)| address == at).map(|(_, guard)| guard.clone());
+    let guard = guard.unwrap_or_else(|| panic!("у сервера {url} нет сторожа"));
+    *guard.accept.lock().unwrap() = Some(Arc::new(answer));
+    guard.written.clone()
+}
+
+/// Упасть, если эта проверка послала запись серверу, который её не разрешал.
+#[track_caller]
+pub fn no_writes() {
+    let test = thread::current().name().unwrap_or("?").to_string();
+    let mine: Vec<String> = REFUSED.lock().unwrap().iter().filter(|(owner, _)| *owner == test).map(|(_, what)| what.clone()).collect();
+    assert!(mine.is_empty(), "запись в Интрасервис, которую никто не разрешал: {mine:?}");
+}
+
+impl Guard {
+    /// Что ответить на запись: чего решила проверка, а не разрешала — 405.
+    fn answer(&self, written: Written) -> Reply {
+        let accept = self.accept.lock().unwrap().clone();
+        match accept {
+            Some(accept) => {
+                self.written.lock().unwrap().push(written.clone());
+                accept(&written)
+            }
+            None => {
+                let what = format!("{} {} {}", written.method, written.path, written.body);
+                REFUSED.lock().unwrap().push((self.test.clone(), what));
+                Reply::new(405, "text/plain; charset=utf-8", "этому серверу запись не разрешали")
+            }
+        }
+    }
+
+    /// Для сервера, который разбирает запросы сам: голова прочитана; если это запись — ответить за него (true) и больше ничего не делать.
+    pub fn turned_away(&self, stream: &mut TcpStream, head: &str) -> bool {
+        let Some(written) = written(stream, head) else { return false };
+        send(stream, self.answer(written));
+        true
+    }
+}
+
+/// Запись, если в голове запроса не `GET` (пустая голова — соединение без запроса); тело дочитывается по Content-Length.
+fn written(stream: &mut TcpStream, head: &str) -> Option<Written> {
+    let mut words = head.split(' ');
+    let method = words.next().filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("GET"))?.to_string();
+    Some(Written { method, path: words.next().unwrap_or("").to_string(), head: head.to_string(), body: body_of(stream, head) })
+}
+
+/// Тело запроса — по Content-Length; не дошло целиком — пусто.
+fn body_of(stream: &mut TcpStream, head: &str) -> String {
+    let length = head
+        .lines()
+        .find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("content-length")))
+        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut body = vec![0u8; length];
+    let got = stream.read_exact(&mut body).map_or(0, |_| length);
+    String::from_utf8_lossy(&body[..got]).into_owned()
+}
+
 /// Поддельный сервер с маршрутами: `answer` получает путь запроса (с параметрами) и решает, что ответить. Заголовки
-/// каждого запроса записываются по порядку. Запросы — по одному: следующий ждёт, пока не ответят на прошлый.
+/// каждого запроса записываются по порядку. Запросы — по одному: следующий ждёт, пока не ответят на прошлый. Как и все серверы этого
+/// модуля, запись (не `GET`) он принимает, только если её разрешили (`writes`), — `answer` её не видит.
 pub fn route(answer: impl Fn(&str) -> Reply + Send + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let seen2 = seen.clone();
+    let (seen2, guard) = (seen.clone(), guard(&listener));
     thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { return };
-            reply_to(stream, &answer, &seen2, false);
+            reply_to(stream, &answer, &seen2, false, &guard);
         }
     });
     (url, seen)
@@ -84,20 +203,20 @@ fn parallel(answer: impl Fn(&str) -> Reply + Send + Sync + 'static, paths_only: 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let (seen2, answer) = (seen.clone(), Arc::new(answer));
+    let (seen2, answer, guard) = (seen.clone(), Arc::new(answer), guard(&listener));
     thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { return };
-            let (answer, seen) = (answer.clone(), seen2.clone());
-            thread::spawn(move || reply_to(stream, &*answer, &seen, paths_only));
+            let (answer, seen, guard) = (answer.clone(), seen2.clone(), guard.clone());
+            thread::spawn(move || reply_to(stream, &*answer, &seen, paths_only, &guard));
         }
     });
     (url, seen)
 }
 
-/// Один запрос: заголовки и тело (как пришли: голова, пустая строка, тело) — в `seen`, ответ — какой решил `answer`.
-/// `paths_only` — записать только путь запроса (окна проверяют по нему, что и когда читалось).
-fn reply_to(mut stream: std::net::TcpStream, answer: &dyn Fn(&str) -> Reply, seen: &Mutex<Vec<String>>, paths_only: bool) {
+/// Один запрос: заголовки и тело (как пришли: голова, пустая строка, тело) — в `seen`, ответ — какой решил `answer`, а на запись — сторож.
+/// `paths_only` — записать только путь запроса (окна проверяют по нему, что и когда читалось); у записи — с методом.
+fn reply_to(mut stream: TcpStream, answer: &dyn Fn(&str) -> Reply, seen: &Mutex<Vec<String>>, paths_only: bool, guard: &Guard) {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
@@ -105,17 +224,22 @@ fn reply_to(mut stream: std::net::TcpStream, answer: &dyn Fn(&str) -> Reply, see
     }
     let head = String::from_utf8_lossy(&head).into_owned();
     let path = head.split(' ').nth(1).unwrap_or("").to_string();
-    // тело запроса (запись: комментарий, статус) читается по Content-Length: слой записи проверяет, что именно ушло
-    let length = head
-        .lines()
-        .find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("content-length")))
-        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
-        .unwrap_or(0);
-    let mut body = vec![0u8; length];
-    let got = stream.read_exact(&mut body).map_or(0, |_| length);
-    let request = format!("{head}{}", String::from_utf8_lossy(&body[..got]));
-    seen.lock().unwrap().push(if paths_only { path.clone() } else { request });
-    let reply = answer(&path);
+    let written = written(&mut stream, &head);
+    seen.lock().unwrap().push(match &written {
+        Some(w) if paths_only => format!("{} {}", w.method, w.path),
+        Some(w) => format!("{head}{}", w.body),
+        None if paths_only => path.clone(),
+        None => head,
+    });
+    let reply = match written {
+        Some(written) => guard.answer(written),
+        None => answer(&path),
+    };
+    send(&mut stream, reply);
+}
+
+/// Отдать ответ: с задержкой, целиком, частью и обрывом или частью и молчанием — как велит `reply`.
+fn send(stream: &mut TcpStream, reply: Reply) {
     thread::sleep(reply.delay);
     let reason = match reply.code {
         200 => "OK",
@@ -123,6 +247,7 @@ fn reply_to(mut stream: std::net::TcpStream, answer: &dyn Fn(&str) -> Reply, see
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        405 => "Method Not Allowed",
         _ => "Error",
     };
     let location = reply.location.as_deref().map(|l| format!("Location: {l}\r\n")).unwrap_or_default();
@@ -146,6 +271,7 @@ fn reply_to(mut stream: std::net::TcpStream, answer: &dyn Fn(&str) -> Reply, see
             let _ = stream.write_all(&reply.body[..n]);
             let _ = stream.flush();
             // замолчало, не закрыв соединение: срок клиента истечёт раньше
+            let stream = stream.try_clone();
             thread::spawn(move || {
                 thread::sleep(Duration::from_secs(10));
                 drop(stream);
