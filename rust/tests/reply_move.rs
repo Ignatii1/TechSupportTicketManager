@@ -310,6 +310,7 @@ fn the_card_stays_where_it_was_put(jobs: &Jobs) {
     e.sent();
     assert_eq!(e.puts(1, "статус после переноса")[0].1["StatusId"], json!(DONE));
     assert_eq!(e.column(A), INBOX, "карточка остаётся, куда её положили");
+    e.app.save_now(); // доска пишется через паузу после правки
     assert_eq!(e.saved(A).0, Status::Inbox, "и на диске");
     // обычная «Ответить…» после этого снова переносит сама и закрывается словом «Закрыть»
     e.open(A);
@@ -421,6 +422,8 @@ fn past_the_edge_there_is_no_move(jobs: &Jobs) {
     // карточку кладут в «Готово», пока перенос ничего не предлагает, и включают предложение
     let e = boot("edge", jobs, json!({"StatusOnMove": every_column()}));
     move_to(&e, A, COMPLETED);
+    // выбранную карточку новые настройки перечитывают в потоке — её запрос попал бы между «до» и «после»
+    e.w().invoke_select("".into());
     apply(&e, |s| s.set_allow_status_offer(true));
     e.select(A);
     let before = e.paths();

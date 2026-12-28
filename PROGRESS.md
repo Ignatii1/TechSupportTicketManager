@@ -3,8 +3,11 @@
 Read before starting, update before finishing. Code map: `docs/map/` (index and the rules for everyone: `AGENTS.md`). Past rounds and their reasons: `docs/HISTORY.md` —
 add a short entry there when you finish; don't read it unless you need the why.
 
-## Current state (2026-12-28)
+## Current state (2026-12-29)
 
+- **1.14.0 — answers to Intraservice from the card: `v1.14.0`** (full release). «Ответить…» (or `R`): the last records, the agent's hint, the words, a new status, who will see it — one `PUT` by the button that names what will happen, after a fresh look at the ticket; never
+  repeated. A hand move into «Ждёт ответа» or «Готово» may offer the same form. **Both switches are off by default.** `src/reply.rs`, `src/app/reply.rs`, `src/intraservice/write.rs`, `ui/reply.slint` (`docs/map/rust.md` § 1.14.0). **Not verified on the live
+  server at all**: the first answer is to be sent together with the user into a test ticket (1д below). **Next:** 1.15.0 — screenshots and mail into a card; then reading data from the marking system.
 - **1.13.0 — whose turn on the board, notes in the ticket's file: `v1.13.0`** (full release). A card says «ваш ход», «ждём: Имя» or «молчат 12 д»; whom we wait for comes from the line `**Ход:** …` of the agent's
   answer and holds until somebody else writes in the ticket. «Мой ход · N» next to «Молчат · N». The card's notes go into the ticket's own file («Мои заметки», only when there are any), every export carries them over.
   Small: «скриншоты» instead of «снимки», the real state on the GitHub tile when another program sends the base, one git failure said once, `Tab` stays inside a question.
@@ -521,6 +524,9 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Open work
 
+- [ ] **1.14.0 на рабочем ПК — первая настоящая запись, вместе с пользователем** — 1д. Тестовая заявка, где видят только свои. (1) «Настройки» → «Запись в Интрасервис» → «Отвечать в заявки из программы». (2) «Ответить…»: название, статус и записи — как в Интрасервисе; в списке
+  статусов — те, что даёт сам Интрасервис (права `usertaskrights` живьём не видели). (3) Ответ «только сотрудники», без статуса: в заявке одна запись, помечена внутренней, переводы строк на месте. (4) Ответ заявителю со статусом: одна запись, статус сменился, карточка встала в колонку. (5) Пока форма
+  открыта, написать в заявку из браузера и нажать «Отправить»: не ушло, новое показано. **Прислать:** снимок заявки в Интрасервисе и `errors.log`.
 - [ ] **1.13.0 на рабочем ПК** — 1г, пять минут. (1) Через минуту-две на карточках «ждём: …» у заявок, где агент назвал ход; «Мой ход · N» — нажать, `Esc`. (2) Написать заметку на карточке; секунд через десять
   она в файле заявки (`tickets/…`), раздел «Мои заметки»; удалить — раздела нет. (3) Окно «База знаний» с выключенным «В GitHub — сами»: плитка говорит, всё ли отправлено. (4) `Tab` в вопросе «Удалить заявку?».
   **Прислать:** номера, где отметка неверна.

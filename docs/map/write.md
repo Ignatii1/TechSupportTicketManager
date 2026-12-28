@@ -1,5 +1,7 @@
 # Writes into Intraservice: the comment and the status
 
+**The Rust app (1.14.0)** has one form for both — `docs/map/rust.md` § 1.14.0; that is the living code. Below is the frozen C# app, the oracle of the words and of the situations.
+
 The only two writes, both off by default, never retried. `ViewModels/MainViewModel.Write.cs`, `.Status.cs`,
 `Services/HttpIntraserviceClient.Write.cs`. Checks: areas `comment`, `status`.
 

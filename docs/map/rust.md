@@ -508,6 +508,20 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 - **A note starts a pass** 5 s after the last edit (`pass_after_notes`), again every 5 s while another pass or auto-sync runs. Tests that count requests and add notes need `KnowledgeOpenTickets: false`.
 - **A worktree needs its own target folder**: two copies sharing one `CARGO_TARGET_DIR` can get the same crate hash, and one silently runs the other's library.
 
+## 1.14.0: an answer to Intraservice from the card (`src/reply.rs`, `src/app/reply.rs`, `src/intraservice/write.rs`, `ui/reply.slint`)
+
+- **One place writes.** `App::put_reply` → `Client::change_task`, called only by `reply_checked`, only from the stage `Checking`. `tests/write.rs` reads the sources: `.change_task(` lives in `app/reply.rs` alone, a non-`GET` request in
+  `write.rs` alone. The fakes of `tests/common` answer 405 to any write a check has not allowed (`common::writes`) and fail it. A new write is the user's decision, then these two checks.
+- **The request**: one `PUT api/task/{id}` with only what changes (`StatusId`, `Comment` + `IsPrivateComment`, `Changed` as the server sent it). Its own agent and connection, no pool, no redirect, no retry, 30 s. `Connected`, the last link of ureq's
+  connector chain, tells «not sent» (Refused) from «unknown»: the kind of the error does not. An answer that echoes the comment or the password is neither shown nor logged.
+- **The stages** (`Stage`): Reading → Ready → Checking → Sending → (Lost). The button starts `Checking`: the card, then the conversation, are read again — in this order: the other way round a record written in between would be accepted unseen. `reply::news` against what
+  was on the screen: anything new → nothing is sent, it is shown and marked; the button and Ctrl+Enter are deaf for 0.7 s then (`unread` in `ui/reply.slint`): the second click of a double click is not «read and pressed again». What goes is what is in the form when the check ends.
+- **Lost** — no answer: the ticket is re-read; the words found in it that were not there before (`arrived`) → sent; not found → said, the draft stays, the user decides. Never repeated by the program.
+- **A form belongs to its ticket**, not to the selection. Closed with a PUT on its way, it lives on and tells the outcome (the panel's line or a dialog); reopened — the same locked form. Drafts: per number, in memory, forgotten with the account. «Только сотрудники» is not remembered.
+  `finish_replies` waits 10 s for a PUT on its way; the rest goes to errors.log — number and reason, never the words.
+- **A hand move** (`offer_status` from `move_by_hand` and `on_drop_card` only) opens the form with the column's status when `AllowStatusWrite` is on; `StatusOnMove` of C# wins over the default rule. Nothing to offer → it closes by itself. After such a sending the card stays where it was put.
+- Slint traps: the std ComboBox changes under the wheel and picks the first item of a new model — the list «другой…» is ours; Tab selects the whole field, so the next letter would erase the answer; texts in a ScrollView need an explicit width.
+
 ## Notes and gotchas
 
 - **A read-only text can go away with the focus** (1.8.1, `Reading` in `ui/board.slint`): Slint destroys the element and tells nobody, and then no one hears the keys.
