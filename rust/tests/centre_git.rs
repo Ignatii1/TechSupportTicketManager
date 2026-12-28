@@ -139,7 +139,8 @@ fn around_itself(name: &str, jobs: &Jobs, push: bool) -> Env {
 fn the_tile_and_the_table_show_what_waits_and_what_is_sent(jobs: &Jobs) {
     let e = around_itself("cgit-off", jobs, false);
     let t = tiles(&e);
-    assert_eq!(t[2].1, "ждёт отправки 1 файл", "плитка «GitHub»: {:?}", t[2]);
+    assert_eq!(t[2].1, "ждут отправки 3 файла", "плитка «GitHub»: {:?}", t[2]);
+    // заявка, оглавление месяца и .gitignore, куда заход дописал временные
     assert_eq!(rows(&e)[0].sent, 2, "колонка «GitHub»: файл ждёт отправки");
     assert_eq!(e.app.centre.get_trouble(), "", "отправлять сами не просили — и жаловаться не на что");
     another_program_sends(&e.dir);
