@@ -212,7 +212,7 @@ const TOOLBAR: [(&str, Role); 8] = [
     ("Приоритет на доске", Role::Combobox),
 ];
 
-const WIDTHS: [u32; 5] = [1100, 1120, 1240, 1366, 1920];
+const WIDTHS: [u32; 6] = [960, 1100, 1120, 1240, 1366, 1920];
 
 /// Что не так в панели кнопок при этой ширине; `buttons` — имена переключателей, что должны быть.
 fn toolbar_wrong(e: &Env, width: u32, panel: bool, buttons: &[&str]) -> (Vec<String>, Vec<f32>) {
