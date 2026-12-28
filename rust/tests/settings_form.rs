@@ -654,7 +654,7 @@ fn apply_writes_the_new_versions_switch_both_ways() {
 fn form_of_shows_the_picture_switch_as_saved() {
     for on in [true, false] {
         let s = Settings { knowledge_image_text: on, ..Settings::default() };
-        assert_eq!(Form::of(&s).knowledge_image_text, on, "галочка «Читать текст на снимках» — как сохранено ({on})");
+        assert_eq!(Form::of(&s).knowledge_image_text, on, "галочка «Читать текст на скриншотах» — как сохранено ({on})");
     }
     assert!(default_form().knowledge_image_text, "по умолчанию — читать");
 }

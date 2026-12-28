@@ -24,7 +24,7 @@ use ticketboard::export::texts_queue::Budget;
 use ticketboard::ocr::Reader;
 use world::{Env, run};
 
-const BOX: &str = "Текст снимков";
+const BOX: &str = "Текст скриншотов";
 const OPEN: &str = "Открытые с доски";
 const CLOSED: &str = "Мои закрытые";
 const PUSH: &str = "В GitHub — сами";
@@ -116,18 +116,18 @@ fn passes_are_told_in_the_tile_and_the_journal(jobs: &Jobs) {
     let (e, f) = started("tx-read", jobs, Setup::default(), 2);
     assert_eq!(below(&e).0, "", "с запуска никто не читал — пусто");
     refresh(&e);
-    shows(&e, "снимки: 2 из 3", QUIET);
-    assert!(!look::texts_with(&e.app.centre, "снимки: 2 из 3").is_empty(), "строка на экране");
-    assert!(journal(&e).contains(&("Снимки: прочитано 2, осталось 1".to_string(), QUIET)), "журнал: {:?}", journal(&e));
+    shows(&e, "скриншоты: 2 из 3", QUIET);
+    assert!(!look::texts_with(&e.app.centre, "скриншоты: 2 из 3").is_empty(), "строка на экране");
+    assert!(journal(&e).contains(&("Скриншоты: прочитано 2, осталось 1".to_string(), QUIET)), "журнал: {:?}", journal(&e));
     refresh(&e);
-    shows(&e, "снимки: все 3", QUIET);
+    shows(&e, "скриншоты: все 3", QUIET);
     let said_now = said(&e);
-    assert_eq!(said_now[0], "Снимки: прочитано 1 — это все", "{said_now:?}");
+    assert_eq!(said_now[0], "Скриншоты: прочитано 1 — это все", "{said_now:?}");
     assert!(!said_now.iter().any(|l| l.starts_with("Всё свежее")), "новости снимков — не «всё свежее»: {said_now:?}");
     refresh(&e);
     e.wait("тихий заход сказал своё", || said(&e)[0] == "Всё свежее");
-    assert_eq!(said(&e).iter().filter(|l| l.starts_with("Снимки:")).count(), 2, "нечего читать — строки нет: {:?}", said(&e));
-    assert_eq!(below(&e), ("снимки: все 3".to_string(), QUIET));
+    assert_eq!(said(&e).iter().filter(|l| l.starts_with("Скриншоты:")).count(), 2, "нечего читать — строки нет: {:?}", said(&e));
+    assert_eq!(below(&e), ("скриншоты: все 3".to_string(), QUIET));
     assert_eq!(f.reads(), 3, "проверка сама: каждый снимок прочитан раз");
 }
 
@@ -135,13 +135,13 @@ fn what_cannot_be_read_is_said_until_it_can(jobs: &Jobs) {
     let (e, f) = started("tx-broken", jobs, Setup::default(), 100);
     f.break_with(BROKEN);
     refresh(&e);
-    shows(&e, "снимки не читаются", TROUBLE);
+    shows(&e, "скриншоты не читаются", TROUBLE);
     assert_eq!(trouble(&e), BROKEN, "вся причина — в строке бед");
     assert!(!look::texts_with(&e.app.centre, BROKEN).is_empty(), "и на экране");
-    assert!(!said(&e).iter().any(|l| l.contains("Снимки") || l.contains("Распознавалка")), "в журнале ни слова: {:?}", said(&e));
+    assert!(!said(&e).iter().any(|l| l.contains("Скриншоты") || l.contains("Распознавалка")), "в журнале ни слова: {:?}", said(&e));
     f.break_with("");
     refresh(&e);
-    shows(&e, "снимки: все 3", QUIET);
+    shows(&e, "скриншоты: все 3", QUIET);
     assert_eq!(trouble(&e), "", "следующий заход без беды её снимает");
 }
 
@@ -163,7 +163,7 @@ fn the_tick_off_stops_reading_and_takes_the_line_away(jobs: &Jobs) {
     // файл в том виде, в каком его пишет программа: дальше сравниваются все поля
     apply(&e, |_| {});
     refresh(&e);
-    shows(&e, "снимки: 1 из 3", QUIET);
+    shows(&e, "скриншоты: 1 из 3", QUIET);
     let before = e.settings();
     tick_box(&e, BOX);
     assert!(!ticked(&e, BOX));
@@ -185,14 +185,14 @@ fn the_tick_off_stops_reading_and_takes_the_line_away(jobs: &Jobs) {
     assert_eq!(e.settings()["KnowledgeImageText"], json!(true), "и обратно");
     refresh(&e);
     e.wait("включили — читает дальше", || f.reads() == 2);
-    shows(&e, "снимки: 2 из 3", QUIET);
+    shows(&e, "скриншоты: 2 из 3", QUIET);
 }
 
 fn the_tick_off_takes_the_trouble_away(jobs: &Jobs) {
     let (e, f) = started("tx-off-broken", jobs, Setup::default(), 100);
     f.break_with(BROKEN);
     refresh(&e);
-    shows(&e, "снимки не читаются", TROUBLE);
+    shows(&e, "скриншоты не читаются", TROUBLE);
     assert_eq!(trouble(&e), BROKEN, "проверка сама");
     tick_box(&e, BOX);
     assert_eq!((below(&e).0.as_str(), trouble(&e).as_str()), ("", ""), "выключили — ни строки, ни беды");
@@ -201,14 +201,14 @@ fn the_tick_off_takes_the_trouble_away(jobs: &Jobs) {
 fn a_tick_that_cannot_be_written_goes_back(jobs: &Jobs) {
     let (e, _f) = started("tx-denied", jobs, Setup::default(), 1);
     refresh(&e);
-    shows(&e, "снимки: 1 из 3", QUIET);
+    shows(&e, "скриншоты: 1 из 3", QUIET);
     let file = e.dir.join("settings.json");
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
     tick_box(&e, BOX);
     assert!(ticked(&e, BOX) && e.app.centre.get_read_images(), "не записалось — галочка назад");
     assert!(trouble(&e).starts_with("Не удалось сохранить: "), "причина словами: «{}»", trouble(&e));
-    assert_eq!(below(&e).0, "снимки: 1 из 3", "в работе — прежнее");
+    assert_eq!(below(&e).0, "скриншоты: 1 из 3", "в работе — прежнее");
     fs::remove_dir(&file).unwrap();
     tick_box(&e, BOX);
     assert!(!ticked(&e, BOX), "записалось — галочка снята");
@@ -279,7 +279,7 @@ fn another_folder_or_account_forgets_the_pictures(jobs: &Jobs) {
         put_ticket(&other, 2);
         f.break_with(BROKEN);
         refresh(&e);
-        shows(&e, "снимки не читаются", TROUBLE);
+        shows(&e, "скриншоты не читаются", TROUBLE);
         assert_eq!(trouble(&e), BROKEN, "проверка сама");
         apply(&e, |s| match moved {
             "папка" => s.knowledge_dir = other.display().to_string(),
@@ -313,7 +313,7 @@ fn the_narrowest_window_holds_all_four_ticks_and_a_long_trouble(jobs: &Jobs) {
     let long = "Распознавалка заснула и не отзывается, разбудите её в параметрах. ".repeat(6).trim().to_string();
     f.break_with(&long);
     refresh(&e);
-    shows(&e, "снимки не читаются", TROUBLE);
+    shows(&e, "скриншоты не читаются", TROUBLE);
     let found = look::named(&e.app.centre, &long);
     assert_eq!(found.len(), 1, "вся причина на экране");
     let r = look::rect(&found[0]);

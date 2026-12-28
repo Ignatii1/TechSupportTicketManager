@@ -899,7 +899,7 @@ fn the_update_switch_is_saved_and_applied(jobs: &Jobs) {
 
 // ---------- «Читать текст на снимках» (1.12.0) ----------
 
-const PICTURES: &str = "Читать текст на снимках";
+const PICTURES: &str = "Читать текст на скриншотах";
 const PUSH_ITSELF: &str = "Отправлять базу в GitHub сами";
 
 /// Окно открыто и так высоко, что видны все галочки.
@@ -988,8 +988,8 @@ fn the_settings_window() {
     section("«Новые версии»: сохранённое", &|| the_update_switch_is_shown_as_saved(&jobs));
     section("«Новые версии»: галочка", &|| the_update_switch_is_a_checkbox_of_the_window(&jobs));
     section("«Новые версии»: сохранение", &|| the_update_switch_is_saved_and_applied(&jobs));
-    section("«Текст на снимках»: сохранённое", &|| the_picture_switch_is_shown_as_saved(&jobs));
-    section("«Текст на снимках»: место", &|| the_picture_switch_is_in_the_knowledge_section(&jobs));
-    section("«Текст на снимках»: сохранение", &|| the_picture_switch_is_saved_and_applied(&jobs));
+    section("«Текст на скриншотах»: сохранённое", &|| the_picture_switch_is_shown_as_saved(&jobs));
+    section("«Текст на скриншотах»: место", &|| the_picture_switch_is_in_the_knowledge_section(&jobs));
+    section("«Текст на скриншотах»: сохранение", &|| the_picture_switch_is_saved_and_applied(&jobs));
     assert!(failed.is_empty(), "не прошли разделы:\n{}", failed.join("\n"));
 }

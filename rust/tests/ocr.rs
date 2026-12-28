@@ -175,7 +175,7 @@ fn any_size_fits_and_is_never_reduced_without_need() {
 #[test]
 fn elsewhere_there_is_no_recognition() {
     let answer = ready();
-    assert!(matches!(&answer, Err(text) if text.contains("только в Windows")), "ready() не на Windows: {answer:?}");
+    assert!(matches!(&answer, Err(text) if text.contains("на скриншотах читается только в Windows")), "ready() не на Windows: {answer:?}");
 }
 
 /// Что за файл, не важно: пустой и пропавший отвечают то же, что хороший, — снимок не объявлен негодным навсегда (папку потом откроют на Windows).
