@@ -29,6 +29,7 @@ pub mod notify;
 pub mod ocr;
 pub mod pages;
 pub mod refresh;
+pub mod reply;
 pub mod rules;
 pub mod search;
 pub mod settings;

@@ -9,9 +9,11 @@ pub mod html;
 pub mod parse;
 pub mod query;
 mod redirect;
+mod write;
 
 pub use errors::{auto_title, brief, capped, evidence, headline, http_code, is_transient, redact};
 pub use redirect::redirect_path;
+pub use write::{Change, Outcome, Said};
 
 use crate::export;
 use crate::rules::{self, ClosedNames};
