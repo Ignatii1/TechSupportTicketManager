@@ -1,7 +1,7 @@
 //! Клиент Интрасервиса — перенос `HttpIntraserviceClient` (слой 1): чтение карточки, истории, пользователя, статусов,
 //! списка по отбору; разбор ответов — `parse`, html → текст — `html`, тексты ошибок — `errors`, кодировка тела —
 //! `charset`, адрес списка — `query`. Ошибки — строкой и теми же фразами, что у C#: первая строка по-русски и коротко,
-//! дальше — что сервер ответил. Пишет клиент только в журнал (`Log`), и то если его дали.
+//! дальше — что сервер ответил. Всё это — чтение; заявку меняет только `write`, в журнал пишет `Log`, если его дали.
 
 pub mod charset;
 pub mod errors;
@@ -252,6 +252,8 @@ pub struct Client {
     timeout: Duration,
     /// Срок заголовков и срок каждого куска файла (`FileHeadersTimeout`, `FileIdleTimeout`).
     file_timeouts: (Duration, Duration),
+    /// Срок ответа на запись.
+    write_timeout: Duration,
     agent: ureq::Agent,
     log: Option<Arc<Log>>,
     /// Интрасервис выключили (`close`): работа, что ещё идёт с этим клиентом, больше ничего не спросит.
@@ -278,6 +280,7 @@ impl Client {
             secrets: [password.to_string(), token],
             timeout,
             file_timeouts: (FILE_HEADERS_TIMEOUT, FILE_IDLE_TIMEOUT),
+            write_timeout: write::WRITE_TIMEOUT,
             agent: agent(timeout, true),
             log: None,
             closed: AtomicBool::new(false),
@@ -413,7 +416,8 @@ impl Client {
         }
         if page && !html_expected && code != 416 {
             let (bytes, cut) = head_within(&rx, idle, stop)?;
-            return fail(self.page(CALL, &path, "файла", &charset::decode(&bytes, charset.as_deref()), cut));
+            let page = self.page(CALL, &path, "файла", &charset::decode(&bytes, charset.as_deref()), cut);
+            return fail(format!("сервер вернул страницу вместо файла:\n{page}"));
         }
         Ok(Ok(Opened { code, length, content_range, rx }))
     }
@@ -498,7 +502,7 @@ impl Client {
             return Ok(());
         }
         self.unparsed(&json, "check");
-        Err(format!("ответ не похож на API Интрасервиса:\n{}", evidence(&self.mask(&json))))
+        Err(format!("ответ не похож на API Интрасервиса:\n{}", self.shown(&self.mask(&json))))
     }
 
     /// Страница списка по отбору (`GetTasksAsync`), свежие по изменению сверху.
@@ -756,8 +760,8 @@ impl Client {
             return Err(format!("переадресация (HTTP {code}) на {} — похоже на страницу входа, а не на API", self.mask(&at)));
         }
         if !(200..300).contains(&code) {
-            let (bytes, cut) = head_of(resp.body_mut().as_reader());
-            return Err(self.refusal(code, None, not_found, path, call, &charset::decode(&bytes, charset.as_deref()), cut));
+            let (text, cut) = head_text(resp.body_mut(), charset.as_deref());
+            return Err(self.refusal(code, None, not_found, path, call, &text, cut));
         }
         match resp.body_mut().with_config().limit(BODY_LIMIT).read_to_vec() {
             Ok(bytes) => Ok(charset::decode_owned(bytes, charset.as_deref())),
@@ -769,8 +773,7 @@ impl Client {
     /// Сетевая ошибка до ответа — фразой C# (`HttpRequestException`): срок, адрес не годится, иначе «сервер недоступен».
     fn failure(&self, e: ureq::Error, limit: Duration) -> String {
         match e {
-            ureq::Error::Timeout(_) => no_answer(limit),
-            ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => no_answer(limit),
+            e if timed_out(&e) => no_answer(limit),
             e @ (ureq::Error::BadUri(_) | ureq::Error::Http(_)) => {
                 format!("адрес Интрасервиса в настройках не годится: {}", self.mask(&e.to_string()))
             }
@@ -781,8 +784,7 @@ impl Client {
     /// Ошибка посреди тела ответа (`IOException` у C#): срок — «не ответил», остальное — «соединение оборвалось».
     fn broken(&self, e: ureq::Error, limit: Duration) -> String {
         match e {
-            ureq::Error::Timeout(_) => no_answer(limit),
-            ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => no_answer(limit),
+            e if timed_out(&e) => no_answer(limit),
             e => format!("соединение оборвалось:\n{}", self.mask(&e.to_string())),
         }
     }
@@ -805,10 +807,11 @@ impl Client {
             let part = if cut { ", только начало" } else { "" };
             format!("{call}: HTTP {code} на {path} ({} симв.{part}):\n{}", body.chars().count(), errors::head(&body, errors::LOGGED_CHARS))
         });
-        format!("{what} (HTTP {code}):\n{}", evidence(&body))
+        format!("{what} (HTTP {code}):\n{}", self.shown(&body))
     }
 
-    /// Страница (html) вместо данных: начало — в журнал, в окно — фраза и что пришло. `instead` — вместо чего («файла»).
+    /// Страница (html) вместо данных (`PageAsync`): начало — в журнал, возвращает, что пришло, — для окна. `instead` — вместо чего
+    /// («файла»).
     fn page(&self, call: &str, path: &str, instead: &str, text: &str, cut: bool) -> String {
         let text = self.mask(text);
         self.log_once(&format!("{call} html"), || {
@@ -819,7 +822,7 @@ impl Client {
                 errors::head(&text, errors::LOGGED_CHARS)
             )
         });
-        format!("сервер вернул страницу вместо {instead}:\n{}", evidence(&text))
+        self.shown(&text)
     }
 
     /// Ответ пришёл, но не разобрался (`Unparsed`): его начало — в журнал, в окно — фраза и что пришло.
@@ -828,7 +831,13 @@ impl Client {
         self.log_once(call, || {
             format!("{call}: не разобран ответ сервера ({} симв.):\n{}", json.chars().count(), errors::head(&shown, errors::LOGGED_CHARS))
         });
-        format!("непонятный ответ сервера:\n{}", evidence(&shown))
+        format!("непонятный ответ сервера:\n{}", self.shown(&shown))
+    }
+
+    /// Ответ сервера (уже со звёздочками) — для окна (`evidence`). Звёздочки ещё раз: у страницы экранирование снято только здесь, и
+    /// пароль, написанный в ней как `p&amp;ss`, раньше не узнать.
+    fn shown(&self, body: &str) -> String {
+        self.mask(&evidence(body))
     }
 
     fn log_once(&self, key: &str, text: impl FnOnce() -> String) {
@@ -843,9 +852,8 @@ impl Client {
 }
 
 /// Агент: пароль за переадресацию не уходит (`max_redirects(0)`), тело ответа с ошибкой — тоже читаем. `pooled: false` — для
-/// записи: ureq не повторяет запрос, а запись на протухшем сокете из пула вернулась бы «неизвестно».
-// ponytail: `pooled: false`, свои первые слова отказа (`refusal`, `what: Some`) и не «файла» у `page` — заготовки записи слоя 6;
-// пока у каждого одно значение, и мутанты их других веток не видят. Запись пришла — проверки этих веток вместе с ней
+/// записи (`write`): ureq не повторяет запрос, а запись на протухшем сокете из пула вернулась бы «неизвестно»; и для разового
+/// запроса (`update`).
 pub(crate) fn agent(timeout: Duration, pooled: bool) -> ureq::Agent {
     let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
     let config = ureq::Agent::config_builder()
@@ -891,6 +899,21 @@ fn head_of(mut body: impl std::io::Read) -> (Vec<u8>, bool) {
     buf.truncate(n);
     let cut = n == errors::ERROR_BODY_BYTES && body.read(&mut [0u8; 1]).map_or(true, |k| k > 0);
     (buf, cut)
+}
+
+/// Начало тела ответа с ошибкой текстом; урезано ли — как у `head_of`.
+fn head_text(body: &mut ureq::Body, charset: Option<&str>) -> (String, bool) {
+    let (bytes, cut) = head_of(body.as_reader());
+    (charset::decode(&bytes, charset), cut)
+}
+
+/// Срок запроса вышел: по часам ureq или у самой системы.
+fn timed_out(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::Timeout(_) => true,
+        ureq::Error::Io(io) => io.kind() == std::io::ErrorKind::TimedOut,
+        _ => false,
+    }
 }
 
 /// Срок чтения вышел: у ureq это `Error::Timeout` внутри `io::Error` (вид у него — Other, не TimedOut).
