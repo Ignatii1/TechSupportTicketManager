@@ -3,8 +3,13 @@
 Read before starting, update before finishing. Code map: `docs/map/` (index and the rules for everyone: `AGENTS.md`). Past rounds and their reasons: `docs/HISTORY.md` —
 add a short entry there when you finish; don't read it unless you need the why.
 
-## Current state (2026-12-25)
+## Current state (2026-12-28)
 
+- **1.13.0 — whose turn on the board, notes in the ticket's file: `v1.13.0`** (full release). A card says «ваш ход», «ждём: Имя» or «молчат 12 д»; whom we wait for comes from the line `**Ход:** …` of the agent's
+  answer and holds until somebody else writes in the ticket. «Мой ход · N» next to «Молчат · N». The card's notes go into the ticket's own file («Мои заметки», only when there are any), every export carries them over.
+  Small: «скриншоты» instead of «снимки», the real state on the GitHub tile when another program sends the base, one git failure said once, `Tab` stays inside a question.
+  `src/pages.rs`, `src/knowledge.rs`, `src/export/notes.rs`, `src/app/silence.rs` (`docs/map/rust.md` § 1.13.0). Not verified on Windows: rendering, a locked ticket file. **Next:** 1.14.0 — answers to
+  Intraservice from the card (approved by the user 2026-12-28), then screenshots and mail into a card, then reading data from the marking system.
 - **1.12.0 — words on screenshots: `v1.12.0`** (full release, exe 18 927 104 bytes, +162 304 to 1.11.0). Windows reads the pictures of the base on this PC, 300 a pass, into `texts/<month>/<ticket>.md`; `Ctrl+K` and the agent find a
   ticket by them. «База знаний» shows how many are read; `KnowledgeImageText` switches it off. `src/ocr.rs`, `src/export/{texts,texts_queue}.rs` (`docs/map/rust.md` § 1.12.0).
   The engine is checked on Windows in CI, in English only. **Not known: how well it reads real screenshots in Russian** — «the measure», 1в below.
@@ -516,9 +521,9 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Open work
 
-- [ ] **`Tab` под вопросом** (найдено в 1.8.1): вопрос поверх доски («Удалить заявку с доски?») открыт, а `Tab` идёт по полям и кнопкам под ним
-  и до «Удалить» / «Отмена» за восемь нажатий не доходит; набранное после `Tab` уходит в поиск доски. `Enter` и `Esc` отвечают верно. У C# вопрос — своё
-  окно, `Tab` ходит по его кнопкам. Починка: пока вопрос открыт, `Tab` — между его кнопками.
+- [ ] **1.13.0 на рабочем ПК** — 1г, пять минут. (1) Через минуту-две на карточках «ждём: …» у заявок, где агент назвал ход; «Мой ход · N» — нажать, `Esc`. (2) Написать заметку на карточке; секунд через десять
+  она в файле заявки (`tickets/…`), раздел «Мои заметки»; удалить — раздела нет. (3) Окно «База знаний» с выключенным «В GitHub — сами»: плитка говорит, всё ли отправлено. (4) `Tab` в вопросе «Удалить заявку?».
+  **Прислать:** номера, где отметка неверна.
 - [ ] **1.2.0 на рабочем ПК** — 0ц. (1) «Поиск заявок»: строки, линии и фишки не пропадают под мышью и при прокрутке, на
   своём масштабе экрана. (2) `исп: я статус: открытые принтер` + Enter — две фишки и слово; × на фишке — новый поиск;
   номер заявки + Enter — сама заявка. (3) «Мои открытые», «Запомнить этот поиск», перезапуск — он на месте. (4) Галочки:
