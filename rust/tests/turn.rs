@@ -137,6 +137,8 @@ fn the_name_for_the_card_ends_at_the_first_mark_and_keeps_the_dot_of_an_initial(
         // конец предложения — тоже конец имени
         ("Петрова. Ждём счёт.", "Петрова"),
         ("Отдел закупок. Счёт, потом почта", "Отдел закупок"),
+        // точка внутри числа — не конец
+        ("Отдел 4.2, счёт", "Отдел 4.2"),
         ("Петрова<br>счёт", "Петрова"),
     ];
     check(rows.map(|(line, want)| (line.to_string(), who(&format!("**Ход:** {line}")), want.to_string())));
