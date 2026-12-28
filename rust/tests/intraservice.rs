@@ -476,3 +476,36 @@ fn my_open_as_known_user_skips_the_user_request() {
     assert_eq!(mine.me, Some(User { id: 40800, name: "Иванов Иван Иванович".into() }));
     assert_eq!(paths(&seen)[0], "/api/user?getcurrentuserinfo=true");
 }
+
+/// Пароль, который сервер вернул экранированным — в странице или в json, — не виден ни в ошибке, ни в журнале, и там, где ответ обрезан посреди него.
+#[test]
+fn an_escaped_password_is_hidden_from_the_error_and_the_log() {
+    const PASSWORD: &str = "p&ss<ворд>\"1";
+    let page = "p&amp;ss&lt;ворд&gt;&quot;1";
+    let json = r#"p&ss<ворд>\"1"#;
+    let long = "x".repeat(990);
+    let answers = [
+        (500, "text/html", format!("<html><body>вход: {page}</body></html>")),
+        (500, "text/html", format!("<html><body>{long} {page}</body></html>")),
+        (200, "text/html", format!("<html><body>вход: {page}</body></html>")),
+        (500, "application/json", format!(r#"{{"Message":"вход: {json}"}}"#)),
+        (200, "application/json", format!(r#"{{"Login":"вход: {json}"}}"#)),
+    ];
+    let mut wrong = Vec::new();
+    for (code, kind, body) in answers {
+        let (url, _) = common::serve(code, kind, &body, Duration::ZERO);
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = lines.clone();
+        let log = Log::new(move |text| sink.lock().unwrap().push(text.to_string()));
+        let error = Client::new(&url, "me", PASSWORD, Duration::from_secs(5)).with_log(log).get_task(1).unwrap_err();
+        let logged = lines.lock().unwrap().join("\n");
+        assert!(!logged.is_empty(), "проверка сама: ответ в журнале ({code}, {kind})");
+        for (place, text) in [("ошибка", &error), ("журнал", &logged)] {
+            // и начало пароля: дальше его могло обрезать
+            if ["ворд", "p&ss", "p&amp;ss"].iter().any(|part| text.contains(part)) {
+                wrong.push(format!("{code} {kind}, {place}: {}", text.chars().take(1200).collect::<String>().replace(&long, "x…")));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "пароль виден:\n{}", wrong.join("\n---\n"));
+}

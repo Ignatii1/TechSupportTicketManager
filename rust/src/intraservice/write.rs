@@ -156,8 +156,8 @@ impl Client {
     /// не узнаёт.
     fn echoes(&self, answer: &str, comment: Option<&Said>) -> bool {
         let bare = plain(&self.mask(answer));
-        let secrets = self.secrets.each_ref().map(|s| plain(s));
-        comment.is_some_and(|c| repeats(answer, &c.text)) || redact(&bare, &[&secrets[0], &secrets[1]]) != bare
+        let secrets: Vec<String> = self.secrets.iter().map(|s| plain(s)).collect();
+        comment.is_some_and(|c| repeats(answer, &c.text)) || redact(&bare, &secrets.iter().map(String::as_str).collect::<Vec<_>>()) != bare
     }
 
     /// Заявка и статусы, в которые её можно перевести; None — сервер прав не дал: решит при записи. Не принял сам include (400) —

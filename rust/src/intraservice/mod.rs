@@ -248,7 +248,8 @@ pub struct Client {
     base: String,
     auth: String,
     /// Что не должно попасть в текст ошибки и журнал: пароль и base64 «логин:пароль».
-    secrets: [String; 2],
+    /// и пароль, каким он бывает в ответе: экранированный в странице и в json.
+    secrets: Vec<String>,
     timeout: Duration,
     /// Срок заголовков и срок каждого куска файла (`FileHeadersTimeout`, `FileIdleTimeout`).
     file_timeouts: (Duration, Duration),
@@ -277,7 +278,7 @@ impl Client {
         Client {
             base: base_url.trim().trim_end_matches('/').to_string(),
             auth: format!("Basic {token}"),
-            secrets: [password.to_string(), token],
+            secrets: vec![password.to_string(), token, in_html(password), in_json(password)],
             timeout,
             file_timeouts: (FILE_HEADERS_TIMEOUT, FILE_IDLE_TIMEOUT),
             write_timeout: write::WRITE_TIMEOUT,
@@ -847,7 +848,7 @@ impl Client {
     }
 
     fn mask(&self, text: &str) -> String {
-        redact(text, &[&self.secrets[0], &self.secrets[1]])
+        redact(text, &self.secrets.iter().map(String::as_str).collect::<Vec<_>>())
     }
 }
 
@@ -905,6 +906,15 @@ fn head_of(mut body: impl std::io::Read) -> (Vec<u8>, bool) {
 fn head_text(body: &mut ureq::Body, charset: Option<&str>) -> (String, bool) {
     let (bytes, cut) = head_of(body.as_reader());
     (charset::decode(&bytes, charset), cut)
+}
+
+fn in_html(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
+}
+
+fn in_json(text: &str) -> String {
+    let quoted = serde_json::Value::from(text).to_string();
+    quoted[1..quoted.len() - 1].to_string()
 }
 
 /// Срок запроса вышел: по часам ureq или у самой системы.
