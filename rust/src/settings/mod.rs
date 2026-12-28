@@ -4,7 +4,7 @@
 
 pub mod form;
 
-use crate::board::Rules;
+use crate::board::{Rules, Status};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -198,6 +198,17 @@ impl Settings {
     /// Записать `AllowStatusWrite`.
     pub fn set_allow_status_offer(&mut self, on: bool) {
         self.kept.insert("AllowStatusWrite".into(), on.into());
+    }
+
+    /// Статусы, назначенные колонкам в C# (`StatusOnMove`), — номер и название, по `Status::index`; None — не заданы совсем, и действует обычное
+    /// правило. Заданы, а колонки среди них нет — ей не предлагают ничего.
+    pub fn status_on_move(&self) -> Option<[Option<(i32, String)>; 4]> {
+        let map = self.kept.get("StatusOnMove")?.as_object()?;
+        Some(Status::ALL.map(|column| {
+            let named = map.get(serde_json::to_value(column).ok()?.as_str()?)?;
+            let id = i32::try_from(named.get("Id")?.as_i64()?).ok()?;
+            Some((id, named.get("Name").and_then(Value::as_str).unwrap_or_default().to_string()))
+        }))
     }
 
     pub fn rules(&self) -> Rules {

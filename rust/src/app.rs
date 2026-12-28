@@ -1208,21 +1208,21 @@ impl App {
         }));
         self.window.on_add_note(self.edit_notes(|t, text| t.add_note(text, now())));
         self.window.on_delete_note(self.edit_notes(|t, id| t.delete_note(id)));
-        let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
+        let (weak, state, timer, inbox) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone(), self.inbox.clone());
         self.window.on_move_to(move |index| {
             let Some(w) = weak.upgrade() else { return };
             let key = w.get_selected_key().to_string();
             if let Some(to) = Status::from_index(index as usize) {
-                App::move_by_hand(&w, &state, &timer, &key, to);
+                App::move_by_hand(&w, &state, &inbox, &timer, &key, to);
             }
         });
-        let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
+        let (weak, state, timer, inbox) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone(), self.inbox.clone());
         self.window.on_shift(move |delta| {
             let Some(w) = weak.upgrade() else { return };
             let key = w.get_selected_key().to_string();
             let to = state.borrow().board.find(&key).and_then(|t| Board::shifted(t.status, delta));
             if let Some(to) = to {
-                App::move_by_hand(&w, &state, &timer, &key, to);
+                App::move_by_hand(&w, &state, &inbox, &timer, &key, to);
                 w.set_reveal(true);
             }
         });
@@ -1247,11 +1247,12 @@ impl App {
             st.board.find_mut(key).filter(|t| p.is_some_and(|p| t.priority != p)).zip(p).map(|(t, p)| t.priority = p).is_some()
         }));
 
-        let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
+        let (weak, state, timer, inbox) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone(), self.inbox.clone());
         self.window.on_drop_card(move |data, column, place| {
             let Some(w) = weak.upgrade() else { return };
             let Some(key) = data.user_data().and_then(|d| d.downcast::<String>().ok()) else { return };
             let Some(to) = Status::from_index(column as usize) else { return };
+            let from = state.borrow().board.find(&key).map(|t| t.status);
             let moved = {
                 let mut guard = state.borrow_mut();
                 let st = &mut *guard;
@@ -1259,6 +1260,10 @@ impl App {
             };
             if moved {
                 App::changed(&w, &state, &timer, Scope::Board, &key);
+                // переставили внутри колонки — предлагать нечего
+                if from != Some(to) {
+                    App::offer_status(&w, &state, &inbox, &key, to);
+                }
             }
         });
 
@@ -1583,16 +1588,24 @@ impl App {
         }
     }
 
-    /// Перенос рукой (кнопки, ←/→, перетаскивание): только своя доска; перенеслась — доска заново и запись через паузу.
-    /// Единственное место, куда слой 6 повесит запись статуса (`MoveByHand`/`OnDropped` у C#); F5 и автообновление сюда
-    /// не ходят — они двигают `Board::move_card` сами.
-    fn move_by_hand(w: &MainWindow, state: &Rc<RefCell<State>>, timer: &Rc<Timer>, key: &str, to: Status) {
+    /// Перенос рукой («Статус» в панели, меню карточки, ←/→; мышью — `on_drop_card`): только своя доска; перенеслась — доска заново, запись через
+    /// паузу, и форма предлагает тот же шаг в Интрасервисе (`MoveByHand`/`OnDropped` у C#). F5, автообновление и перенос после ответа сюда не
+    /// ходят — они двигают `Board::move_card` сами.
+    fn move_by_hand(
+        w: &MainWindow,
+        state: &Rc<RefCell<State>>,
+        inbox: &Arc<Mutex<Vec<Message>>>,
+        timer: &Rc<Timer>,
+        key: &str,
+        to: Status,
+    ) {
         let moved = {
             let mut st = state.borrow_mut();
             st.store.is_some() && st.board.move_card(key, to, now()).is_some()
         };
         if moved {
             App::changed(w, state, timer, Scope::Board, key);
+            App::offer_status(w, state, inbox, key, to);
         }
     }
 

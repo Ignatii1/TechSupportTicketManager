@@ -8,7 +8,7 @@ use super::*;
 use crate::conversation::{Row, to_rows};
 use crate::intraservice::{Client, Event, LifetimePage, Outcome};
 use crate::pages;
-use crate::reply::{Form, News, arrived, choices, column_after, hint, news};
+use crate::reply::{Form, News, arrived, choices, column_after, hint, news, offered};
 use crate::{ReplyData, ReplyRecord};
 
 /// Столько выход ждёт ответа на запись, что уже ушла.
@@ -97,6 +97,21 @@ pub(super) enum Answer {
     },
 }
 
+/// Карточку перенесли рукой — форма предлагает тот же шаг в Интрасервисе.
+struct Offer {
+    column: Status,
+    /// Колонка, как она названа на доске.
+    title: String,
+    /// Статус, назначенный ей в настройках; None — обычное правило.
+    named: Option<(i32, String)>,
+    /// Что выбрано за человека.
+    chosen: Option<i32>,
+    /// Черновик, каким он был до переноса.
+    draft: Form,
+    /// В форме что-то набрали или выбрали сами.
+    touched: bool,
+}
+
 struct Open {
     id: u64,
     to: To,
@@ -116,9 +131,54 @@ struct Open {
     hint: String,
     note: String,
     problem: bool,
+    /// None — форму открыли кнопкой, а не переносом.
+    offer: Option<Offer>,
 }
 
 impl Open {
+    /// Перенесли, а форму ещё не трогали.
+    fn untouched_offer(&self) -> bool {
+        self.offer.as_ref().is_some_and(|o| !o.touched)
+    }
+
+    /// Заявка прочитана: выбрать статус колонки, а нельзя — сказать почему (`OfferStatusCoreAsync` у C#). false — предлагать нечего: он уже стоит
+    /// или на сервере такого нет, а в настройках его и не называли.
+    fn choose_offered(&mut self) -> bool {
+        let Some(offer) = &mut self.offer else { return true };
+        let named = offer.named.as_ref().map(|(id, name)| (*id, name.as_str()));
+        // «уже стоит» — по номеру: название в настройках могло устареть
+        if named.is_some_and(|(id, _)| self.status_id == Some(id)) {
+            return false;
+        }
+        let note = match offered(offer.column, named, &self.directory) {
+            Ok(None) => return false,
+            Ok(Some(s)) if self.status_id == Some(s.id) => return false,
+            Ok(Some(s)) if self.choices.iter().any(|c| c.id == s.id) => {
+                offer.chosen = Some(s.id);
+                self.form.status = Some(s);
+                return true;
+            }
+            Ok(Some(s)) => format!("«{}» этой заявке сейчас недоступен — права не дают. Можно выбрать из доступных.", s.name),
+            Err(name) => format!(
+                "В настройках для «{}» — «{name}», а на сервере такого статуса нет: выберите сами или «Только на доске».",
+                offer.title
+            ),
+        };
+        self.say(&note);
+        true
+    }
+
+    /// Что из закрытой формы станет черновиком. После переноса: не трогали — черновик, каким был; трогали — слова и кто их увидит, но не
+    /// предложенный статус: его выбрал не человек.
+    fn into_draft(self) -> Form {
+        match self.offer {
+            None => self.form,
+            Some(offer) if !offer.touched => offer.draft,
+            Some(_) if self.form.words().is_empty() => Form::default(),
+            Some(offer) => Form { status: self.form.status.filter(|s| offer.chosen != Some(s.id)), ..self.form },
+        }
+    }
+
     fn on_its_way(&self) -> bool {
         matches!(self.stage, Stage::Sending | Stage::Lost(_))
     }
@@ -198,7 +258,7 @@ impl Open {
             failed: self.stage == Stage::Unread,
             note: self.note.as_str().into(),
             note_problem: self.problem,
-            close_text: "Закрыть".into(),
+            close_text: if self.offer.is_some() { "Только на доске" } else { "Закрыть" }.into(),
             reads: self.reads,
         }
     }
@@ -263,8 +323,9 @@ impl Replies {
             return None;
         }
         let form = self.shown.and_then(|id| self.remove(id))?;
-        self.keep(form.to.number, form.form);
-        (form.stage == Stage::Checking).then_some(form.to)
+        let interrupted = (form.stage == Stage::Checking).then(|| form.to.clone());
+        self.keep(form.to.number, form.into_draft());
+        interrupted
     }
 }
 
@@ -311,44 +372,95 @@ impl App {
     fn open_reply(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
         let mut guard = state.borrow_mut();
         let st = &mut *guard;
-        let Some(t) = st.board.find(&w.get_selected_key()).filter(|t| App::can_reply(st, t)) else { return };
-        let Some(number) = t.intraservice_id else { return };
-        let to = To { key: t.id.clone(), number, account: account_key(&st.settings) };
-        let (title, status) = (one_line(&t.title), t.external_status.clone().unwrap_or_default());
+        let Some(to) = App::reply_to(st, &w.get_selected_key()) else { return };
         if st.replies.on_screen().is_some_and(|f| f.to.same(&to)) {
             return;
         }
         App::drop_reply(w, st, "открыли ответ в другую заявку");
-        let id = match st.replies.forms.iter().find(|f| f.to.same(&to)) {
-            Some(f) => f.id, // её ответ ещё в пути
-            None => {
-                let page = st.conversations.life_of(&to.key).and_then(|life| life.as_ref().ok()).cloned().unwrap_or_default();
-                let form = st.replies.drafts.remove(&number).unwrap_or_default();
-                st.replies.last_id += 1;
-                let id = st.replies.last_id;
-                st.replies.forms.push(Open {
-                    id,
-                    to,
-                    stage: Stage::Reading,
-                    form,
-                    title,
-                    status,
-                    status_id: None,
-                    directory: Vec::new(),
-                    choices: Vec::new(),
-                    page,
-                    fresh: Vec::new(),
-                    reads: 0,
-                    hint: String::new(),
-                    note: String::new(),
-                    problem: false,
-                });
-                App::read_reply(st, id, w, inbox);
-                id
-            }
+        // её ответ ещё в пути — та же форма, запертая
+        match st.replies.forms.iter().find(|f| f.to.same(&to)).map(|f| f.id) {
+            Some(id) => st.replies.shown = Some(id),
+            None => App::new_reply(w, st, inbox, to, None),
+        }
+        App::show_opened(w, st);
+    }
+
+    /// Карточку перенесли рукой в эту колонку — предложить тот же шаг в Интрасервисе. Перенос стоит при любом исходе.
+    pub(super) fn offer_status(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, key: &str, column: Status) {
+        let mut guard = state.borrow_mut();
+        let st = &mut *guard;
+        // два переноса подряд: считается последний
+        if st.replies.on_screen().is_some_and(|f| f.stage == Stage::Reading && f.untouched_offer()) {
+            st.replies.hide();
+        }
+        // пишут ответ или он ещё в пути — с ним и разберутся
+        let to = App::reply_to(st, key).filter(|to| st.replies.on_screen().is_none() && !st.replies.forms.iter().any(|f| f.to.same(to)));
+        if let (Some(to), Some(offer)) = (to, App::offer_for(st, column)) {
+            App::new_reply(w, st, inbox, to, Some(offer));
+        }
+        App::show_opened(w, st);
+    }
+
+    /// Что предлагать колонке; None — ничего: выключено или статуса у неё нет.
+    fn offer_for(st: &State, column: Status) -> Option<Offer> {
+        if !st.settings.allow_status_offer() {
+            return None;
+        }
+        let named = match st.settings.status_on_move() {
+            Some(mut map) => Some(map[column.index()].take()?),
+            None if matches!(column, Status::Waiting | Status::Done) => None,
+            None => return None,
         };
+        let title = st.settings.columns().title(column).to_string();
+        Some(Offer { column, title, named, chosen: None, draft: Form::default(), touched: false })
+    }
+
+    /// Куда уйдёт ответ с этой карточки; None — отвечать нельзя или некуда.
+    fn reply_to(st: &State, key: &str) -> Option<To> {
+        let t = st.board.find(key).filter(|t| App::can_reply(st, t))?;
+        Some(To { key: t.id.clone(), number: t.intraservice_id?, account: account_key(&st.settings) })
+    }
+
+    /// Новая форма на экране; заявка читается.
+    fn new_reply(w: &MainWindow, st: &mut State, inbox: &Arc<Mutex<Vec<Message>>>, to: To, mut offer: Option<Offer>) {
+        let Some(t) = st.board.find(&to.key) else { return };
+        let (title, status) = (one_line(&t.title), t.external_status.clone().unwrap_or_default());
+        let known = st.conversations.life_of(&to.key).and_then(|life| life.as_ref().ok()).or(st.conversations.fresh(&to.key));
+        let page = known.cloned().unwrap_or_default();
+        let mut form = st.replies.drafts.remove(&to.number).unwrap_or_default();
+        if let Some(offer) = &mut offer {
+            offer.draft = form.clone();
+            form.status = None; // выберется статус колонки
+        }
+        st.replies.last_id += 1;
+        let id = st.replies.last_id;
+        st.replies.forms.push(Open {
+            id,
+            to,
+            stage: Stage::Reading,
+            form,
+            title,
+            status,
+            status_id: None,
+            directory: Vec::new(),
+            choices: Vec::new(),
+            page,
+            fresh: Vec::new(),
+            reads: 0,
+            hint: String::new(),
+            note: String::new(),
+            problem: false,
+            offer,
+        });
         st.replies.shown = Some(id);
-        w.set_reply_text(st.replies.on_screen().map_or("", |f| f.form.text.as_str()).into());
+        App::read_reply(st, id, w, inbox);
+    }
+
+    /// На экране другая форма: её текст — в поле.
+    fn show_opened(w: &MainWindow, st: &State) {
+        if let Some(f) = st.replies.on_screen() {
+            w.set_reply_text(f.form.text.as_str().into());
+        }
         App::show_reply(w, st);
     }
 
@@ -375,6 +487,7 @@ impl App {
         let mut st = state.borrow_mut();
         if let Some(f) = st.replies.on_screen_mut().filter(|f| !f.on_its_way()) {
             change(f);
+            f.offer.iter_mut().for_each(|offer| offer.touched = true);
             App::show_reply(w, &st);
         }
     }
@@ -575,7 +688,8 @@ impl App {
             let To { key, number, .. } = f.to;
             if let Some(status) = status {
                 let closed = st.settings.closed_names().with_flagged(&f.directory);
-                if let Some(to) = column_after(&status.name, &closed) {
+                // после переноса рукой карточка уже там, где её хотят видеть
+                if let Some(to) = column_after(&status.name, &closed).filter(|_| f.offer.is_none()) {
                     st.board.move_card(&key, to, now());
                 }
                 if let Some(t) = st.board.find_mut(&key) {
@@ -742,6 +856,9 @@ impl App {
                         let (_, gone) = f.take(look);
                         f.fresh.clear(); // отвечать ещё не начали: всё, что в заявке, — не новость
                         f.say(&gone.map_or_else(String::new, |gone| format!("Статус из черновика снят: {gone}.")));
+                        if !f.choose_offered() && f.untouched_offer() {
+                            st.replies.hide(); // предлагать нечего — и говорить не о чем
+                        }
                     }
                     Err(why) => {
                         f.stage = Stage::Unread;
