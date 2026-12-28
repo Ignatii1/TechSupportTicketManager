@@ -2241,6 +2241,19 @@ export component MainWindow inherits Window {
     in property <string> dialog-action;
     // у вопроса — кнопка отказа («Отмена», «Оставить»)
     in property <string> dialog-decline-text;
+    // кнопка вопроса, выбранная Tab: 0 — никакая, 1 — главная, 2 — отказ (у отчёта — единственная «Закрыть»)
+    property <int> dialog-chosen;
+    // нажата кнопка вопроса; выбор сбрасывается здесь: следующий из очереди встаёт в тот же миг, и `changed dialog-open` его не видит
+    function answer(main: bool) {
+        root.dialog-chosen = 0;
+        if root.dialog-action == "" {
+            root.dialog-close();
+        } else if main {
+            root.dialog-accept();
+        } else {
+            root.dialog-decline();
+        }
+    }
     // идут импорт и F5 — их кнопки недоступны, в шапке сказано
     in property <bool> importing;
     in property <bool> refreshing;
@@ -2353,6 +2366,7 @@ export component MainWindow inherits Window {
     // полями) — фокус снова у доски, иначе окно не слышит ничего, и Esc тоже. Вопрос открылся — тоже ей: набранное под ним не уходит в поле
     forward-focus: keys;
     changed dialog-open => {
+        root.dialog-chosen = 0;
         // вопрос закрыли поверх быстрого поиска — фокус его строке (она берёт его сама)
         if root.dialog-open || !root.palette-open {
             keys.focus();
@@ -2387,14 +2401,38 @@ export component MainWindow inherits Window {
                 if !root.update-held {
                     root.update-focused = false;
                 }
-                if event.text == Key.Escape && search.has-focus && !root.dialog-open {
+                // клавиши вопроса забраны раньше того, кто в фокусе (и выделенного мышью отчёта): Tab ходит только по его
+                // кнопкам, а не по полям под ним
+                if root.dialog-open {
+                    if event.text == Key.Tab || event.text == Key.Backtab {
+                        root.dialog-chosen = root.dialog-action == "" ? 2
+                            : root.dialog-chosen == 1 ? 2
+                            : root.dialog-chosen == 2 ? 1
+                            : event.text == Key.Backtab || event.modifiers.shift ? 2 : 1;
+                        return accept;
+                    }
+                    if event.text == Key.Escape {
+                        root.dialog-chosen = 0;
+                        root.dialog-close();
+                        return accept;
+                    }
+                    // Enter без выбора — главная кнопка (`IsDefault` у C#), пробел без выбора — ничего
+                    if event.text == Key.Return || event.text == " " {
+                        if !event.repeat && (event.text == Key.Return || root.dialog-chosen != 0) {
+                            root.answer(root.dialog-chosen != 2);
+                        }
+                        return accept;
+                    }
+                    return reject;
+                }
+                if event.text == Key.Escape && search.has-focus {
                     root.search-text = "";
                     root.filter-text("");
                     keys.focus();
                     return accept;
                 }
                 // Ctrl+F — в поиск и Ctrl+N — быстрое добавление отовсюду, и из полей; Ctrl+русская «а» и «т» — те же клавиши
-                if event.modifiers.control && !event.modifiers.alt && !root.dialog-open {
+                if event.modifiers.control && !event.modifiers.alt {
                     if event.text == "f" || event.text == "F" || event.text == "а" || event.text == "А" {
                         search.focus();
                         search.select-all();
@@ -2415,19 +2453,6 @@ export component MainWindow inherits Window {
             }
             key-pressed(event) => {
                 if root.dialog-open {
-                    if event.text == Key.Escape {
-                        root.dialog-close();
-                        return accept;
-                    }
-                    // Enter — главная кнопка (`IsDefault` у C#); у отчёта она одна — «Закрыть»
-                    if event.text == Key.Return && !event.repeat {
-                        if root.dialog-action == "" {
-                            root.dialog-close();
-                        } else {
-                            root.dialog-accept();
-                        }
-                        return accept;
-                    }
                     return reject;
                 }
                 // F5 — не символ: работает и из поля ввода; Ctrl+F5 и Shift+F5 — нет (их жмут по привычке из браузера)
@@ -2985,21 +3010,34 @@ export component MainWindow inherits Window {
 
                     HorizontalLayout {
                         alignment: end;
-                        spacing: 8px;
-                        if root.dialog-action != "": Button {
-                            text: root.dialog-action;
-                            primary: true;
-                            clicked => {
-                                root.dialog-accept();
+                        spacing: 2px;
+                        // рамка вокруг кнопки — выбранная Tab
+                        if root.dialog-action != "": Rectangle {
+                            border-width: root.dialog-chosen == 1 ? 2px : 0px;
+                            border-color: Theme.accent;
+                            border-radius: 6px;
+                            HorizontalLayout {
+                                padding: 3px;
+                                Button {
+                                    text: root.dialog-action;
+                                    primary: true;
+                                    clicked => {
+                                        root.answer(true);
+                                    }
+                                }
                             }
                         }
-                        Button {
-                            text: root.dialog-action == "" ? "Закрыть" : root.dialog-decline-text != "" ? root.dialog-decline-text : "Отмена";
-                            clicked => {
-                                if root.dialog-action == "" {
-                                    root.dialog-close();
-                                } else {
-                                    root.dialog-decline();
+                        Rectangle {
+                            border-width: root.dialog-chosen == 2 ? 2px : 0px;
+                            border-color: Theme.accent;
+                            border-radius: 6px;
+                            HorizontalLayout {
+                                padding: 3px;
+                                Button {
+                                    text: root.dialog-action == "" ? "Закрыть" : root.dialog-decline-text != "" ? root.dialog-decline-text : "Отмена";
+                                    clicked => {
+                                        root.answer(false);
+                                    }
                                 }
                             }
                         }
@@ -3631,7 +3669,7 @@ export component SettingsWindow inherits Window {
                     VerticalLayout {
                         padding-top: 8px;
                         CheckBox {
-                            text: "Читать текст на снимках";
+                            text: "Читать текст на скриншотах";
                             checked <=> root.knowledge-image-text;
                             toggled => { root.edited(); }
                         }

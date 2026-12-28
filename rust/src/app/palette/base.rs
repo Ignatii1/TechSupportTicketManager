@@ -147,7 +147,7 @@ impl Base {
 
 /// «Закрыта · 14.10.2026», у найденной только по снимку — с припиской.
 fn about(hit: &Hit) -> String {
-    let on_picture = if hit.by_picture { "слова на снимке" } else { "" };
+    let on_picture = if hit.by_picture { "слова на скриншоте" } else { "" };
     [meta(hit, "").as_str(), on_picture].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 

@@ -702,18 +702,28 @@ pub fn with_git(line: &str, outcome: &GitOutcome) -> String {
 /// Папка базы для git и можно ли ей быть подпапкой: папку по умолчанию отправляем, только если она сама корень репозитория,
 /// выбранная пользователем может быть подпапкой. Внутри неё папка программы — отказ.
 fn git_folder(settings: &Settings, data_dir: &Path) -> Result<(PathBuf, bool), String> {
-    let dir = settings.knowledge_path(data_dir);
+    let (dir, subfolder_ok) = knowledge_folder(settings, data_dir);
     if contains_program_folder(&dir, data_dir) {
         return Err(
             "папка базы содержит папку программы (settings.json, tickets.json) — не отправляю; выберите для базы другую папку".into()
         );
     }
-    Ok((dir, !settings.knowledge_dir.trim().is_empty()))
+    Ok((dir, subfolder_ok))
 }
 
-/// Состояние git папки базы из настроек — с теми же отказами, что у отправки. Только чтение.
+/// Папка базы и можно ли ей быть подпапкой — без отказа о папке программы.
+fn knowledge_folder(settings: &Settings, data_dir: &Path) -> (PathBuf, bool) {
+    (settings.knowledge_path(data_dir), !settings.knowledge_dir.trim().is_empty())
+}
+
+/// Состояние git папки базы из настроек. Только чтение. С теми же отказами, что у отправки; когда базу отправляет не программа
+/// (`KnowledgeGitPush` выключен), папка программы внутри базы не помеха: отказ — об отправке, читать безопасно.
 pub fn git_state(settings: &Settings, data_dir: &Path) -> GitState {
-    match git_folder(settings, data_dir) {
+    let folder = match settings.knowledge_git_push {
+        true => git_folder(settings, data_dir),
+        false => Ok(knowledge_folder(settings, data_dir)),
+    };
+    match folder {
         Ok((dir, subfolder_ok)) => Git::default().state(&dir, subfolder_ok),
         Err(why) => GitState::Refused(why),
     }

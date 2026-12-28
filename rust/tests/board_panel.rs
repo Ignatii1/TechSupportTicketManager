@@ -382,7 +382,7 @@ fn a_question_takes_the_keys_and_gives_them_back(_: &Jobs) {
     assert_eq!(k.app.window.get_description_text(), "Не печатает с утра", "под вопросом в поле не печатается");
     let cancel = || find(&k.app.window, "Отмена", Role::Button);
     assert_eq!(cancel().len(), 1, "проверка сама: вопрос на экране");
-    // Tab уводит на поля под вопросом, до его кнопок не доходит (PROGRESS): Enter оттуда — всё равно ответ на вопрос
+    // Tab ходит по кнопкам вопроса: Enter — ответ на вопрос
     k.key(Key::Tab);
     k.key(Key::Tab);
     k.key(Key::Return);

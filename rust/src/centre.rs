@@ -64,7 +64,7 @@ pub fn lines(report: &Report) -> Vec<Line> {
     if let Some(o) = report.texts.as_ref().filter(|o| o.read > 0) {
         let left = o.total.saturating_sub(o.done);
         let rest = if left == 0 { " — это все".to_string() } else { format!(", осталось {}", count(left)) };
-        out.push(line(Tone::Quiet, format!("Снимки: прочитано {}{rest}", count(o.read))));
+        out.push(line(Tone::Quiet, format!("Скриншоты: прочитано {}{rest}", count(o.read))));
     }
     // «всё свежее» — только когда заявки и правда смотрели, и до конца
     if out.is_empty() && !report.cut {
@@ -135,6 +135,8 @@ pub struct Journal {
     closed_written: usize,
     open: Option<Last>,
     git: Option<Last>,
+    /// Чем кончилась последняя отправка, о которой сказано: та же ошибка второй раз в журнал не идёт.
+    said_git: Option<GitOutcome>,
     /// Снимки по последнему заходу, что их читал.
     texts: Option<Outcome>,
 }
@@ -147,21 +149,31 @@ impl Journal {
         self.open = report.open.as_ref().map(of).or(self.open);
         self.texts = report.texts.clone().or(self.texts.take());
         self.closed_written += report.closed.as_ref().map_or(0, |p| p.written.len());
+        let all = lines(report);
+        let mut said = all.clone();
         if let Some(outcome) = &report.git {
+            if matches!(outcome, GitOutcome::Failed(_)) && self.said_git.as_ref() == Some(outcome) {
+                said.retain(|l| *l != told_of_git(outcome));
+            }
             self.keep_git(outcome, at);
         }
-        let lines = lines(report);
         // прочитанные снимки — тоже новость: два равных захода — две строки
         let wrote = [&report.closed, &report.open].into_iter().flatten().any(|p| !p.written.is_empty())
             || report.texts.as_ref().is_some_and(|o| o.read > 0)
             || matches!(report.git, Some(GitOutcome::Pushed { .. }));
-        let same = self.repeats == lines.len() && self.entries.iter().zip(lines.iter().rev()).all(|(e, l)| e.line == *l);
-        if same && !wrote {
-            self.entries.iter_mut().take(lines.len()).for_each(|e| e.at = at);
+        // наверху — прежние строки с ошибкой отправки (первый такой заход) или уже без неё (следующие)
+        for lines in [&all, &said] {
+            let same = self.repeats == lines.len() && self.entries.iter().zip(lines.iter().rev()).all(|(e, l)| e.line == *l);
+            if same && !wrote {
+                self.entries.iter_mut().take(lines.len()).for_each(|e| e.at = at);
+                return;
+            }
+        }
+        if said.is_empty() {
             return;
         }
-        self.repeats = if wrote { 0 } else { lines.len() };
-        lines.into_iter().for_each(|line| self.add(line, at));
+        self.repeats = if wrote { 0 } else { said.len() };
+        said.into_iter().for_each(|line| self.add(line, at));
     }
 
     /// Отправка по кнопке кончилась: сказать, и когда отправлять было нечего.
@@ -183,6 +195,7 @@ impl Journal {
     }
 
     fn keep_git(&mut self, outcome: &GitOutcome, at: Date) {
+        self.said_git = Some(outcome.clone());
         if *outcome != GitOutcome::NotRepo {
             self.git = Some(Last { at, failed: matches!(outcome, GitOutcome::Failed(_)) });
         }
@@ -230,10 +243,10 @@ pub fn tiles(journal: &Journal, look: Option<&Look>, open: &[OpenCard], settings
 
     // мелкая строка «В базе»: снимки
     let pictures = || match journal.pictures(settings) {
-        Some(o) if !o.problem.is_empty() => line(Tone::Trouble, "снимки не читаются"),
+        Some(o) if !o.problem.is_empty() => line(Tone::Trouble, "скриншоты не читаются"),
         Some(Outcome { total: 0, .. }) | None => nothing(),
-        Some(o) if o.done >= o.total => line(Tone::Quiet, format!("снимки: все {}", count(o.total))),
-        Some(o) => line(Tone::Quiet, format!("снимки: {} из {}", count(o.done), count(o.total))),
+        Some(o) if o.done >= o.total => line(Tone::Quiet, format!("скриншоты: все {}", count(o.total))),
+        Some(o) => line(Tone::Quiet, format!("скриншоты: {} из {}", count(o.done), count(o.total))),
     };
 
     let (value, note, detail) = match look.map(|l| &l.volume) {
@@ -273,7 +286,7 @@ pub fn tiles(journal: &Journal, look: Option<&Look>, open: &[OpenCard], settings
     };
     let detail = match look.map(|l| &l.git) {
         Some(GitState::NotRepo) => nothing(),
-        _ if !settings.knowledge_git_push && !journal.git.is_some_and(|last| last.failed) => line(Tone::Quiet, "сама не отправляется"),
+        _ if !settings.knowledge_git_push && !journal.git.is_some_and(|last| last.failed) => line(Tone::Quiet, "отправляет не программа"),
         _ => went(journal.git, "проверено", "не отправлено"),
     };
     let github = tile("GitHub", value, note, detail);

@@ -618,7 +618,7 @@ export component CentreWindow inherits Window {
                     }
 
                     CheckBox {
-                        text: "Текст снимков";
+                        text: "Текст скриншотов";
                         enabled: root.can-switch;
                         checked <=> root.read-images;
                         toggled => { root.switched(); }

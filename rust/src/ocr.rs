@@ -145,7 +145,7 @@ mod native {
         let bitmap = bitmap?;
         let lines = recognize(&engine, &bitmap);
         let _ = bitmap.Close();
-        lines.map_err(|e| Failure::Picture(format!("распознавание Windows не справилось со снимком{}", code(&e))))
+        lines.map_err(|e| Failure::Picture(format!("распознавание Windows не справилось со скриншотом{}", code(&e))))
     }
 
     fn engine(language: &str) -> Result<OcrEngine, String> {
@@ -163,7 +163,7 @@ mod native {
     /// Байты файла. Огромный не читаем: на 4 ГБ `WriteBytes` паникует.
     fn bytes(path: &Path) -> Result<Vec<u8>, Failure> {
         if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_BYTES) {
-            return Err(Failure::Picture("файл больше 1 ГБ — для снимка это слишком много".into()));
+            return Err(Failure::Picture("файл больше 1 ГБ — для скриншота это слишком много".into()));
         }
         match std::fs::read(path) {
             Ok(bytes) if bytes.is_empty() => Err(Failure::Picture("файл пуст".into())),
@@ -191,7 +191,7 @@ mod native {
         let decoder = BitmapDecoder::CreateAsync(stream).and_then(|opening| opening.join()).map_err(bad)?;
         let (width, height) = (decoder.PixelWidth().map_err(bad)?, decoder.PixelHeight().map_err(bad)?);
         if u64::from(width) * u64::from(height) > MAX_PIXELS {
-            return Err(Failure::Picture(format!("снимок слишком большой: {width}×{height}, а читаются до 100 млн точек")));
+            return Err(Failure::Picture(format!("скриншот слишком большой: {width}×{height}, а читаются до 100 млн точек")));
         }
         scaled(&decoder, width, height, scale(width, height, limit)).map_err(bad)
     }
@@ -250,7 +250,7 @@ mod native {
     use std::path::Path;
 
     pub fn ready() -> Result<(), String> {
-        Err("текст на снимках читается только в Windows".into())
+        Err("текст на скриншотах читается только в Windows".into())
     }
 
     pub fn read_in(_language: &str, _path: &Path) -> Lines {
