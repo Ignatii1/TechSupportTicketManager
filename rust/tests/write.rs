@@ -523,12 +523,13 @@ endings! {
 
 #[test]
 fn a_redirect_without_an_address_is_unknown_too() {
-    // карточка: 3xx на запись — «неизвестно»; куда, сервер не сказал, поэтому слова здесь не держим — только исход, код и честность
+    // карточка: 3xx на запись — «неизвестно»; куда, сервер не сказал, поэтому держим первое слово (это не ошибка сервера), исход и код
     let mut wrong = Vec::new();
     for code in [302, 304, 307] {
         let server = Raw::acting(Act::Say(format!("HTTP/1.1 {code} Status\r\nConnection: close\r\n\r\n").into_bytes()));
         let outcome = client(&server.url, LONG).change_task(ID, &comment("слово"));
-        let honest = matches!(&outcome, Outcome::Unknown(why) if why.contains("неизвестно") && why.contains(&format!("HTTP {code}")));
+        let honest = matches!(&outcome, Outcome::Unknown(why)
+            if why.starts_with("переадресация") && why.contains("неизвестно") && why.contains(&format!("HTTP {code}")));
         if !honest || server.counts() != (1, 1) {
             wrong.push(format!("{code} без Location: {outcome:?}, (соединений, запросов) {:?}", server.counts()));
         }

@@ -24,6 +24,7 @@ pub mod journal;
 pub mod keys;
 pub mod knowledge;
 pub mod link;
+pub mod mail;
 pub mod metrics;
 pub mod notify;
 pub mod ocr;
