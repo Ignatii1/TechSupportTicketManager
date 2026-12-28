@@ -161,7 +161,17 @@ export component ReplyForm inherits Rectangle {
 
     property <string> message: root.data.note == "" && root.data.loading ? "читаю заявку…" : root.data.note;
     property <int> reads: root.data.reads;
+    // новое только что показано: второй щелчок двойного — ещё не «прочитал и нажал снова»
+    property <bool> unread;
+    Timer {
+        interval: 700ms;
+        running: root.unread;
+        triggered => {
+            root.unread = false;
+        }
+    }
     changed reads => {
+        root.unread = root.data.note-problem;
         list.content-y = 0px;
         // выделяли слово в записи, а она могла уйти из списка
         if Reading.last {
@@ -230,7 +240,7 @@ export component ReplyForm inherits Rectangle {
                 }
                 if event.text == Key.Return && event.modifiers.control {
                     // клавишу держат — нажатие одно: иначе за отказом сразу ушла бы новая отправка
-                    if !event.repeat && root.data.enabled {
+                    if !event.repeat && root.data.enabled && !root.unread {
                         root.listing = false;
                         root.send();
                     }
@@ -571,7 +581,7 @@ export component ReplyForm inherits Rectangle {
 
                         SendButton {
                             text: root.data.button;
-                            enabled: root.data.enabled;
+                            enabled: root.data.enabled && !root.unread;
                             longest: box.width - 32px - 290px;
                             clicked => {
                                 root.send();

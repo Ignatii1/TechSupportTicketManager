@@ -499,6 +499,30 @@ fn typing_and_mouse_when_it_is_being_sent(_: &Jobs) {
     assert_eq!(l.press("Закрыть"), ["закрыть"], "а закрыть можно");
 }
 
+/// Двойной щелчок: сверка ответила между щелчками, и второй пришёлся на кнопку, когда новое уже на экране, но ещё не прочитано. Он ничего не
+/// отправляет — ни мышью, ни клавишами; через секунду кнопка снова работает.
+fn a_click_right_after_the_news_sends_nothing(_: &Jobs) {
+    let l = Look::new("news", 960, 600);
+    let shown = |reads: i32, note: &str| ReplyData { reads, note: note.into(), note_problem: !note.is_empty(), ..data() };
+    l.show(shown(1, ""), &STATUSES, vec![record("Петрова Анна", "Не печатает", false, false)], "Готово");
+    assert_eq!(l.press("Отправить заявителю"), ["отправить"], "проверка сама: кнопка работает");
+    let news = || vec![record("Петрова Анна", "Уже печатает", false, true), record("Петрова Анна", "Не печатает", false, false)];
+    l.show(shown(2, "Не отправлено: в заявке новые записи."), &STATUSES, news(), "Готово");
+    assert_eq!(l.press("Отправить заявителю"), [""; 0], "второй щелчок двойного — не «прочитал и нажал ещё раз»");
+    l.heard.borrow_mut().clear();
+    key(l.k.w(), Key::Return, true);
+    assert_eq!(l.heard.take(), [""; 0], "и Ctrl+Enter");
+    // правки и закрытие паузы не ждут
+    assert_eq!(l.press("только сотрудники"), ["внутренний true"], "выбор работает сразу");
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    update();
+    update();
+    assert_eq!(l.press("Отправить заявителю"), ["отправить"], "прочитали — кнопка снова отправляет");
+    // то же, что на экране, прочитано заново без новостей (отказ сервера) — паузы нет
+    l.show(shown(2, "Не отправлено: сервер не принял запись."), &STATUSES, news(), "Готово");
+    assert_eq!(l.press("Отправить заявителю"), ["отправить"]);
+}
+
 /// Сорок строк: видно то, что набирают сейчас.
 fn a_long_answer_follows_the_caret(_: &Jobs) {
     for (width, height) in SIZES {
@@ -592,6 +616,7 @@ fn reply_look() {
         ("колесо ничего не выбирает", the_wheel_changes_nothing),
         ("другой список ничего не выбирает", a_new_list_of_statuses_chooses_nothing),
         ("пока уходит — заперто", typing_and_mouse_when_it_is_being_sent),
+        ("щелчок сразу за новостями", a_click_right_after_the_news_sends_nothing),
         ("длинный ответ", a_long_answer_follows_the_caret),
         ("доска под формой", the_board_is_under_the_form),
         ("«Ответить…» у «Переписки»", the_button_stands_by_the_conversation),
