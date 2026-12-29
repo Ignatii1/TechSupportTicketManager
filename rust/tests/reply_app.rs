@@ -2213,6 +2213,23 @@ fn the_one_the_mark_names_is_addressed(jobs: &Jobs) {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Кого назвал разбор, ждали до дня, и он настал: в отметке «пора вернуться» имени нет, а ждали его — его и спросить.
+fn on_the_day_the_one_we_waited_for_is_addressed(jobs: &Jobs) {
+    let e = board_of("rem-due", jobs, ME, |c| {
+        c["Creator"] = ANNA.into();
+        c["Executors"] = OLGA.into();
+        c["HandTurn"] = hand(false, Some(-1));
+    });
+    let life = vec![word(12, "10:05:00", ME, "Проверьте", true), word(13, "09:00:00", ANNA, "Не печатает", true)];
+    talk(&e, life);
+    let named = (chrono::Local::now().date_naive() - chrono::Days::new(10)).format("%d.%m.%Y");
+    analysis(&e, &format!("Кузнецова О.П. — проверить лоток ({named})"));
+    pass(&e);
+    assert_eq!(e.card(A).mark.as_str(), "пора вернуться", "проверка сама: день настал");
+    remind(&e, A);
+    assert_eq!(text(&e), "Добрый день, Ольга! Подскажите, пожалуйста, есть ли новости по заявке?");
+}
+
 /// Случай: что, заявитель, переписка, был ли заход, читала ли панель, чего ждали.
 type Today = (&'static str, &'static str, Vec<Value>, bool, bool, &'static str);
 
@@ -2518,6 +2535,7 @@ fn reply_app() {
         ("напомнить: заявитель", the_requester_is_addressed_by_name),
         ("напомнить: сам себе", the_user_is_not_addressed_as_the_requester),
         ("напомнить: кого назвал разбор", the_one_the_mark_names_is_addressed),
+        ("напомнить: кого ждали до дня", on_the_day_the_one_we_waited_for_is_addressed),
         ("напомнить: сегодня уже писали", no_second_hello_on_the_same_day),
         ("напомнить: черновик со словами", a_draft_with_words_is_not_replaced),
         ("напомнить: форма уже открыта", an_open_form_is_left_as_it_is),
