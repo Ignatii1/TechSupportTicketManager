@@ -13,6 +13,7 @@ mod write;
 
 pub use errors::{auto_title, brief, capped, evidence, headline, http_code, is_transient, redact};
 pub use redirect::redirect_path;
+pub(crate) use write::plain;
 pub use write::{Change, Outcome, Said};
 
 use crate::export;
@@ -903,22 +904,22 @@ fn head_of(mut body: impl std::io::Read) -> (Vec<u8>, bool) {
 }
 
 /// Начало тела ответа с ошибкой текстом; урезано ли — как у `head_of`.
-fn head_text(body: &mut ureq::Body, charset: Option<&str>) -> (String, bool) {
+pub(crate) fn head_text(body: &mut ureq::Body, charset: Option<&str>) -> (String, bool) {
     let (bytes, cut) = head_of(body.as_reader());
     (charset::decode(&bytes, charset), cut)
 }
 
-fn in_html(text: &str) -> String {
+pub(crate) fn in_html(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
-fn in_json(text: &str) -> String {
+pub(crate) fn in_json(text: &str) -> String {
     let quoted = serde_json::Value::from(text).to_string();
     quoted[1..quoted.len() - 1].to_string()
 }
 
 /// Срок запроса вышел: по часам ureq или у самой системы.
-fn timed_out(e: &ureq::Error) -> bool {
+pub(crate) fn timed_out(e: &ureq::Error) -> bool {
     match e {
         ureq::Error::Timeout(_) => true,
         ureq::Error::Io(io) => io.kind() == std::io::ErrorKind::TimedOut,
@@ -927,7 +928,7 @@ fn timed_out(e: &ureq::Error) -> bool {
 }
 
 /// Срок чтения вышел: у ureq это `Error::Timeout` внутри `io::Error` (вид у него — Other, не TimedOut).
-fn is_timeout(e: &std::io::Error) -> bool {
+pub(crate) fn is_timeout(e: &std::io::Error) -> bool {
     e.get_ref().is_some_and(|i| matches!(i.downcast_ref::<ureq::Error>(), Some(ureq::Error::Timeout(_))))
 }
 
@@ -1012,7 +1013,7 @@ fn head_within(
 }
 
 /// Кодировка из `Content-Type`: значение `charset=` (без учёта регистра имени), None — не указана.
-fn charset_of(content_type: Option<&str>) -> Option<String> {
+pub(crate) fn charset_of(content_type: Option<&str>) -> Option<String> {
     content_type?.split(';').skip(1).find_map(|p| {
         let (name, value) = p.split_once('=')?;
         name.trim().eq_ignore_ascii_case("charset").then(|| value.trim().to_string())
@@ -1020,7 +1021,7 @@ fn charset_of(content_type: Option<&str>) -> Option<String> {
 }
 
 /// Срок запроса истёк: фраза называет срок этого запроса (у страницы заявок для сервисов — свой, 30 с).
-fn no_answer(limit: Duration) -> String {
+pub(crate) fn no_answer(limit: Duration) -> String {
     format!("сервер не ответил за {} с", seconds(limit))
 }
 

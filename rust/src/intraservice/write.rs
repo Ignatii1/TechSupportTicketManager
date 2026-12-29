@@ -194,7 +194,7 @@ fn repeats(answer: &str, comment: &str) -> bool {
 }
 
 /// Без экранирования json и html. Дважды: одно бывает внутри другого.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let once = |text: &str| decode_entities(&unescaped(text));
     once(&once(text))
 }
