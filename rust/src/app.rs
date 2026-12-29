@@ -26,6 +26,7 @@ mod centre;
 mod conversations;
 mod dialog;
 mod finder;
+mod marking;
 mod pages;
 mod palette;
 mod panel;

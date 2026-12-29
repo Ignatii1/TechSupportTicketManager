@@ -35,6 +35,11 @@ pub struct Form {
     pub allow_reply: bool,
     /// «Предлагать смену статуса…» — сохранённое, даже когда первая выключена.
     pub allow_status_offer: bool,
+    /// «Маркировка»: адрес запроса, логин и набранный пароль (пусто — не менять сохранённый).
+    // заготовка 1.16-M2: не заполняются и не записываются
+    pub marking_url: String,
+    pub marking_login: String,
+    pub marking_password: String,
 }
 
 impl Form {
@@ -68,6 +73,9 @@ impl Form {
             column_titles: s.column_titles.clone(),
             allow_reply: s.allow_reply(),
             allow_status_offer: s.stored_status_offer(),
+            marking_url: String::new(),
+            marking_login: String::new(),
+            marking_password: String::new(),
         }
     }
 }

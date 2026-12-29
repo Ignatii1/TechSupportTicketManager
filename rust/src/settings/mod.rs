@@ -127,6 +127,12 @@ pub struct Settings {
     pub column_titles: [String; 4],
     /// Запомненные поиски окна (`SearchPresets`, своё); по умолчанию — ни одного.
     pub search_presets: Vec<crate::conditions::Ready>,
+    /// Система маркировки (`MarkingUrl`, `MarkingLogin`, `MarkingPasswordProtected`, своё): пустой адрес — раздела в карточке нет.
+    // заготовка 1.16-M2: из файла не читаются и не пишутся
+    pub marking_url: String,
+    pub marking_login: String,
+    /// Зашифрован так же, как пароль Интрасервиса.
+    pub marking_password_protected: String,
     /// Всё, что прототип не понимает, как прочитано: `ClaudeRelayEnabled`, `AllowIntraserviceWrite`,
     /// `AllowStatusWrite`, `StatusOnMove`, незнакомые поля; и null у `ClosedStatusNames`. Не трогать: пишется назад как есть.
     // ponytail: поля открытые, не приватные — `Settings { .., ..Settings::default() }` снаружи крейта иначе не собрать
@@ -168,6 +174,9 @@ impl Default for Settings {
             knowledge_image_text: true,
             column_titles: Default::default(),
             search_presets: Vec::new(),
+            marking_url: String::new(),
+            marking_login: String::new(),
+            marking_password_protected: String::new(),
             kept: BTreeMap::new(),
             unread: Unread::default(),
         }
@@ -626,6 +635,9 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
             Some(Value::Array(list)) => list.into_iter().filter_map(|p| serde_json::from_value(p).ok()).collect(),
             _ => Vec::new(),
         },
+        marking_url: String::new(),
+        marking_login: String::new(),
+        marking_password_protected: String::new(),
         kept,
         unread: Unread::default(),
     })

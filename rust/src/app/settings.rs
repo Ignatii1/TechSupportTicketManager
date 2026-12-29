@@ -114,6 +114,9 @@ fn read_form(w: &SettingsWindow) -> Form {
         column_titles: [w.get_title_inbox(), w.get_title_work(), w.get_title_waiting(), w.get_title_done()].map(String::from),
         allow_reply: w.get_allow_reply(),
         allow_status_offer: w.get_allow_status_offer(),
+        marking_url: String::new(),
+        marking_login: String::new(),
+        marking_password: String::new(),
     }
 }
 

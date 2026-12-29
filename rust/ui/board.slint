@@ -3586,6 +3586,16 @@ export component SettingsWindow inherits Window {
     in-out property <bool> check-updates;
     in-out property <bool> allow-reply;
     in-out property <bool> allow-status-offer;
+    // «Маркировка» (заготовка 1.16-M2: полей на экране ещё нет)
+    in-out property <string> marking-url;
+    in-out property <string> marking-login;
+    in-out property <string> marking-password;
+    in property <string> marking-url-warning;
+    in property <string> marking-password-error;
+    in property <string> marking-password-placeholder: "Пароль";
+    in property <string> marking-check-result;
+    in property <bool> marking-checking;
+    callback check-marking();
     // свои названия колонок; пусто — обычное
     in-out property <string> title-inbox;
     in-out property <string> title-work;
