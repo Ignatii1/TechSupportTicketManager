@@ -880,7 +880,9 @@ fn a_former_note_is_kept_when_only_its_words_or_only_its_minute_are_the_same() {
 #[test]
 fn a_name_edited_by_hand_never_becomes_a_link_or_a_deletion() {
     let mut wrong = Vec::new();
-    for tail in ["a]] <% tp.x %>.png", "a|b.png", "a#b.png", "a^b.png", "a  b.png", "a.png ", "a%%b%%.png"] {
+    let tails = ["a]] {{x}}.png", "a#b.png", "a^b.png", "a  b.png", "a.png ", "a%%b%%.png", "a]] <% tp.x %>.png", "a|b.png"];
+    // файлов с последними двумя именами на Windows не бывает
+    for tail in &tails[..if cfg!(windows) { 6 } else { 8 }] {
         let base = base_with_ticket();
         let name = format!("{STAMP} — {tail}");
         let path = base.lay(&place(DEC, 901, &name), "x");

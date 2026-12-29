@@ -599,7 +599,11 @@ mod native {
         let got = read_back(&[(png(), b"not a picture at all".to_vec()), (CF_DIB, dib)]);
         let Pasted::Picture(bytes) = &got else { panic!("«PNG» не PNG — картинка из CF_DIB, а не {got:?}") };
         assert_eq!(seen(bytes).map(|rows| rows[0][0]), Ok(SEEN[0][0]), "картинка — из CF_DIB");
-        assert_eq!(read_back(&[(png(), b"not a picture at all".to_vec())]), Pasted::Nothing, "другой картинки нет — брать нечего");
+        assert_eq!(
+            read_back(&[(png(), b"not a picture at all".to_vec())]),
+            Pasted::Unread,
+            "другой картинки нет — сказать, что эту не прочесть"
+        );
     }
 
     #[test]
@@ -611,6 +615,6 @@ mod native {
         assert_eq!(read_back(&all[..2]), Pasted::Text, "Excel кладёт слова вместе с картинкой");
         assert_eq!(read_back(&[]), Pasted::Nothing, "пустой буфер");
         // память буфера бывает длиннее положенного — оборвано с запасом
-        assert_eq!(read_back(&[(CF_DIB, dib[..44].to_vec())]), Pasted::Nothing, "оборванная картинка — не картинка");
+        assert_eq!(read_back(&[(CF_DIB, dib[..44].to_vec())]), Pasted::Unread, "оборванная картинка — не картинка, и об этом сказано");
     }
 }
