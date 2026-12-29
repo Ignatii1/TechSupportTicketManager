@@ -1869,6 +1869,17 @@ fn many_huge_letters_do_not_push_the_ticket_out_of_the_queue() {
     assert_eq!(changed(&before, &base.files()), Vec::<String>::new());
 }
 
+/// Письмо крупнее предела — сказано, что велико: обрезок прочёлся бы как письмо без конца или как «битое».
+#[test]
+fn a_letter_over_the_limit_is_called_too_big() {
+    let base = Dir::new();
+    let path = base.lay(&place(DEC, 901, "2 — a.eml"), eml("Отчёт", "слова"));
+    fs::OpenOptions::new().write(true).open(&path).unwrap().set_len((50 << 20) + 1).unwrap();
+    assert_eq!(queue_all(&base, &Eyes::new()), Outcome { letters: 1, ..went(1, 1, 1) });
+    let text = base.text(&texts_file());
+    assert!(text.contains("больше 50 МБ"), "{text}");
+}
+
 /// Писем поменьше, но много: они не занимают и места, что оставлено словам скриншотов.
 #[test]
 fn letters_leave_room_for_the_words_of_pictures() {

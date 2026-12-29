@@ -174,6 +174,14 @@ fn lay(out: &mut [u8], unit: usize, chain: &[u32], data: &[u8]) {
     }
 }
 
+/// То же, а остаток последнего куска — чужие буквы: место в файле Outlook берёт вторично, и за концом потока лежит что угодно.
+fn lay_over_old(out: &mut [u8], unit: usize, chain: &[u32], data: &[u8]) {
+    lay(out, unit, chain, data);
+    if let (Some(&last), used @ 1..) = (chain.last(), data.len() % unit) {
+        out[last as usize * unit..][used..unit].fill(b'Z');
+    }
+}
+
 fn numbers(list: &[u32]) -> Vec<u8> {
     list.iter().flat_map(|n| n.to_le_bytes()).collect()
 }
@@ -235,7 +243,7 @@ fn compound(nodes: &[Node], sector: usize, tree: Tree) -> Compound {
     let mut pool = vec![0; count * 64];
     let mut mini = vec![NONE; count.next_multiple_of(per)];
     for (&i, chain) in short.iter().zip(&pieces) {
-        lay(&mut pool, 64, chain, entries[i].data);
+        lay_over_old(&mut pool, 64, chain, entries[i].data);
         link(&mut mini, chain);
         entries[i].start = chain[0];
     }
@@ -297,11 +305,11 @@ fn compound(nodes: &[Node], sector: usize, tree: Tree) -> Compound {
     let mut bytes = vec![0; sector * (1 + used + tables + more)];
     bytes[..512].copy_from_slice(&head);
     let body = &mut bytes[sector..];
-    lay(body, sector, &chains[0], &pool);
+    lay_over_old(body, sector, &chains[0], &pool);
     lay(body, sector, &chains[1], &directory);
     lay(body, sector, &chains[2], &numbers(&mini));
     for (&i, chain) in long.iter().zip(&chains[3..]) {
-        lay(body, sector, chain, entries[i].data);
+        lay_over_old(body, sector, chain, entries[i].data);
     }
     lay(body, sector, &table, &numbers(&fat));
     for (k, &at) in list.iter().enumerate() {
@@ -1459,6 +1467,16 @@ fn a_sector_number_out_of_the_file_is_refused() {
         }
     }
     whole_or_refused(&sample, SOON, cases);
+}
+
+/// Каждый признак составного файла нужен сам по себе: подпись, размер кусочка и порог коротких потоков (MS-CFB 2.2).
+#[test]
+fn a_header_wrong_in_one_place_is_refused() {
+    let file = compound(&outlook(TEXT), 512, Tree::Balanced);
+    let rows: [(&str, usize, &[u8]); 3] = [("подпись", 7, &[0xE2]), ("размер кусочка", 32, &[7]), ("порог", 56, &[0, 0x20])];
+    let read: Vec<&str> =
+        rows.iter().filter(|(_, at, bytes)| words("письмо.msg", &file.with(*at, bytes)).is_ok()).map(|(what, ..)| *what).collect();
+    assert_eq!(read, Vec::<&str>::new(), "прочитано, хотя заголовок не тот");
 }
 
 #[test]

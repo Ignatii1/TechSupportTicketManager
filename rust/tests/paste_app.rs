@@ -874,6 +874,34 @@ fn words_of_the_paste_that_failed_come_back_and_are_not_doubled(jobs: &Jobs) {
     none_of(wrong);
 }
 
+/// Две неудачи: у каждой своя причина — обе на виду; причина одна — сказана один раз.
+fn reasons_of_two_failures_are_told_once_each(jobs: &Jobs) {
+    let d = desk("pa-reasons", jobs);
+    let mut wrong = Vec::new();
+    let mut want = |what: &str, lines: &[&str]| {
+        d.settled();
+        let said = d.said();
+        if said.lines().count() != lines.len() || !lines.iter().all(|l| said.contains(l)) {
+            wrong.push(format!("{what}: сказано «{said}», а надо про {lines:?}"));
+        }
+    };
+    d.open(A);
+    d.paste(Files(vec![d.folder(), d.folder()]));
+    want("две папки сразу", &[NO_FOLDERS]);
+    d.open(B);
+    d.hold(B);
+    d.paste(Files(vec![d.missing()]));
+    d.paste(Files(vec![d.folder()]));
+    d.release();
+    want("разные причины подряд", &["пропал.txt", NO_FOLDERS]);
+    d.hold(B);
+    d.paste(Files(vec![d.folder()]));
+    d.paste(Files(vec![d.folder()]));
+    d.release();
+    want("одна и та же подряд", &[NO_FOLDERS]);
+    none_of(wrong);
+}
+
 /// Файл не лёг, а его карточка уже не на экране: человек узнаёт об этом всё равно — с номером и причиной.
 fn a_failure_finds_the_person_whatever_is_open(jobs: &Jobs) {
     let mut wrong = Vec::new();
@@ -1476,6 +1504,7 @@ fn paste_app() {
         ("пока кладётся: пишут дальше", words_typed_meanwhile_stay_in_the_field),
         ("пока кладётся: вторая вставка", two_pastes_in_a_row_are_two_notes),
         ("пока кладётся: первая из двух не легла", words_of_the_paste_that_failed_come_back_and_are_not_doubled),
+        ("две неудачи — две причины", reasons_of_two_failures_are_told_once_each),
         ("не легло, а карточка не на экране", a_failure_finds_the_person_whatever_is_open),
         ("вышли, пока клался", leaving_waits_for_a_file_on_its_way),
         ("картинка не прочиталась", a_picture_that_cannot_be_read_is_said),
