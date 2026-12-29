@@ -27,9 +27,10 @@ use ticketboard::export::{AttachmentScope, Context, escape, mask, read as back};
 use ticketboard::git::GitState;
 use ticketboard::intraservice::query::TaskQuery;
 use ticketboard::intraservice::{Client, Date, Event, Found};
-use ticketboard::knowledge::OpenCard;
+use ticketboard::knowledge::{OpenCard, in_text};
 use ticketboard::mail;
 use ticketboard::ocr::{Failure, Reader};
+use ticketboard::rules::ClosedNames;
 use ticketboard::settings::Settings;
 
 // ---------- папки ----------
@@ -606,6 +607,50 @@ fn base_with_ticket() -> Dir {
     let base = Dir::new();
     base.lay(FILE, ticket_file(CREATED));
     base
+}
+
+/// Крупный файл GitHub не примет, а в LFS своим файлам места нет: не кладём и говорим почему.
+#[test]
+fn a_file_too_big_for_the_base_is_refused_in_words() {
+    let (base, desk) = (Dir::new(), Dir::new());
+    let big = desk.lay("Архив.zip", "");
+    let limit = 50 * 1024 * 1024;
+    fs::OpenOptions::new().write(true).open(&big).unwrap().set_len(limit + 1).unwrap();
+    let why = store(&base.0, 901, DEC, now(), &NoteFile::File(big.clone())).unwrap_err();
+    assert!(why.contains("50 МБ") && why.contains("Архив.zip"), "какой файл и почему: {why}");
+    assert!(folder(&base, DEC).is_empty(), "и половины не осталось: {:?}", folder(&base, DEC).keys());
+    fs::OpenOptions::new().write(true).open(&big).unwrap().set_len(limit).unwrap();
+    assert!(store(&base.0, 901, DEC, now(), &NoteFile::File(big)).is_ok(), "ровно 50 МБ — ещё можно");
+}
+
+/// Файл приехал позже (git, чужой компьютер): тем же запуском «файла нет» сменяется ссылкой — карточка с пропавшим файлом не «сверена».
+#[test]
+fn a_file_that_comes_later_gets_its_link_in_the_same_run() {
+    let base = base_with_ticket();
+    let board = board(&[(WHEN, "слова", &[PICTURE.to_string()])]);
+    let mut known = HashMap::new();
+    let mut pass = || sync(&base.0, &of_board(&board), &mut known, &Turn::private(), &AtomicBool::new(false));
+    assert_eq!(pass(), (1, None));
+    assert!(base.text(FILE).contains(&format!("{PICTURE} — файла нет")), "проверка сама: файла ещё нет");
+    base.lay(&place(DEC, 901, PICTURE), "x");
+    assert_eq!(pass(), (1, None), "следующий заход того же запуска");
+    assert!(base.text(FILE).contains(&format!("![[files/2026-12/901/{PICTURE}]]")), "{}", base.text(FILE));
+    assert_eq!(pass(), (0, None), "и больше писать нечего");
+}
+
+/// `OPEN.md`: заметка из одних файлов — их именами, а не разметкой ссылки; со словами — слова.
+#[test]
+fn the_list_of_open_tickets_names_the_files_of_a_note_without_words() {
+    let base = base_with_ticket();
+    let msg = format!("{STAMP} — письмо.msg");
+    let files = [PICTURE.to_string(), msg.clone()];
+    files.iter().for_each(|name| drop(base.lay(&place(DEC, 901, name), "x")));
+    let last = |text: &str| {
+        note_pass(&base, &board(&[(WHEN, text, &files)]));
+        in_text(&base.text(FILE), "", &ClosedNames::default()).note.map(|note| note.words)
+    };
+    assert_eq!(last(""), Some(format!("{PICTURE}, {msg}")));
+    assert_eq!(last("прислали скрин"), Some("прислали скрин".into()));
 }
 
 /// Файл с таким разделом — собран проверкой, а не `put`.
