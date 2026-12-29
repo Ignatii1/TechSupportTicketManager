@@ -5,9 +5,11 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-29)
 
+- **1.18.0 — the user's own phrases in «Ответить…»: `v1.18.0`** (full release). Buttons above the text of the form: a press puts a short phrase into the field, with a greeting by name where it is empty; the list is edited in the settings (`ReplyPhrases`), «Напомнить» takes its phrase from it. Nothing is sent by a press.
+  `src/reply.rs`, `src/app/reply.rs` (`docs/map/rust.md` § 1.18.0). **Not verified on Windows by hand** (1и below). **Next:** what the user finds on the work PC (1д–1и); the state of marking codes — when its request and answer come; an idea for the user to decide: record finished work from a chat as a ticket (a new write).
 - **1.17.0 — the board by whose turn it is, a day to come back, «Напомнить»: `v1.17.0`** (full release, exe 21 097 984 bytes, +533 504 to 1.16.0). A second view of the board (`V`): «Мой ход», «Ждём», «Молчат», «Готово», laid out by the program; the turn can be named by hand (a drop, ←/→, the row «Ход» of the card, its menu) and put off
   till a day — then the card comes back with a notification. «Напомнить» opens the reply form with a phrase in it. One judge for the card, the column, the panel and `OPEN.md`: `src/turns.rs` (`docs/map/rust.md` § 1.17.0). On a copy of the user's base (34 open tickets): 9 / 13 / 12 instead of 29 in «Входящие».
-  **Not verified on Windows by hand** (1з below): the look, the notification and its click, dragging in the new view. **Next:** 1.18.0 — the user's own phrases in «Ответить…» (approved 2026-12-29); the state of marking codes waits for the user.
+  **Not verified on Windows by hand** (1з below): the look, the notification and its click, dragging in the new view.
 - **1.16.0 — asking the marking system from the card: `v1.16.0`** (full release, exe 20 564 480 bytes, +325 632 to 1.15.0). The orders and packages found in the ticket stand as rows with «Спросить»; one press is one `POST` that only reads (`"test": true`), the summary stands under the number and becomes a note. Settings: address, login, password, «Проверить».
   `src/marking.rs`, `src/app/marking.rs` (`docs/map/rust.md` § 1.16.0). On the user's own answer and a copy of the base: the codes are found (3 255 of 3 259 counted another way). **Not verified: no request has gone from the program to the live system yet** (1ж below); the read-only account is asked for by the user.
   **Next:** the second question (the state of codes) when the user has its request and answer.
@@ -533,6 +535,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Open work
 
+- [ ] **1.18.0 на рабочем ПК** — 1и, две минуты. (1) «Ответить…» → «Проверьте»: в поле приветствие, верное имя и фраза; ещё раз — ничего не добавилось; закрыть, не отправляя. (2) «Настройки» → «Запись в Интрасервис» → «Фразы для ответа»: поправить строку, сохранить — кнопка в форме новая. **Прислать:** какие фразы лишние и каких не хватает.
 - [ ] **1.17.0 на рабочем ПК** — 1з, пять минут. (1) `V` или «По ходу»: в «Мой ход» — правда те, где отвечать вам? Лишняя или пропущенная — номер заявки. (2) Перетащить карточку из «Мой ход» в «Ждём» и обратно; в «Молчат» не берёт. (3) Карточка → «Ход» → «Вернуться…» → завтра: встала в «Ждём» последней,
   на карточке «ждём до …»; назавтра утром — уведомление, щелчок открывает карточку, она первая в «Мой ход». (4) «Напомнить» под «Ходом» (если ответы включены): в форме фраза с именем; закрыть, не отправляя. **Прислать:** что не так, снимок окна и `errors.log`.
 - [ ] **1.16.0 на рабочем ПК** — 1ж, пять минут, лучше с учётной записью только на чтение. (1) «Настройки» → «Маркировка»: адрес, логин, пароль, «Проверить» — «Адрес и пароль верны…». (2) Карточка с номером заказа: раздел «Маркировка», «Спросить», ответ под номером и заметкой. Сверить числа с Postman: артикулы, упаковки, коды.
