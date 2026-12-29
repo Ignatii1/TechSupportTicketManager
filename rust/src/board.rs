@@ -268,6 +268,12 @@ fn file_names<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> 
     Ok(names)
 }
 
+/// Ход рукой: непонятный (правили руками, писала версия новее) — нет хода, а не нет доски. «At»: null — тоже: `date` прочёл бы его как «сейчас».
+fn hand_turn<'de, D: Deserializer<'de>>(d: D) -> Result<Option<HandTurn>, D::Error> {
+    let written = Option::<Value>::deserialize(d)?.filter(|v| v.get("At").is_some_and(Value::is_string));
+    Ok(written.and_then(|v| serde_json::from_value(v).ok()))
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct Note {
@@ -377,8 +383,8 @@ pub struct Ticket {
     pub unread_comments: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_to_me: Option<bool>,
-    // заглушка 1.17-X1: не читается и не пишется
-    #[serde(skip)]
+    /// Своё, не C#: названный рукой ход; «Готово» его стирает.
+    #[serde(default, deserialize_with = "hand_turn", skip_serializing_if = "Option::is_none")]
     pub hand_turn: Option<HandTurn>,
     /// `Changed` заявки, который видела доска (`ServerChanged`, `[JsonIgnore]`): только в памяти — ставит синхронизация
     /// (`sync::apply`) и новая карточка из списка; по нему автообновление решает, перечитывать ли переписку.
@@ -572,7 +578,7 @@ impl Ticket {
         joined(&[&self.service, &self.task_type])
     }
 
-    /// Как `Ticket.MoveTo`: дата смены колонки — сейчас, «выполнена» — только в «Готово».
+    /// Как `Ticket.MoveTo`: дата смены колонки — сейчас, «выполнена» — только в «Готово»; там ждать уже нечего — и хода рукой нет.
     pub fn move_to(&mut self, status: Status, now: Date) {
         if self.status == status {
             return;
@@ -580,6 +586,9 @@ impl Ticket {
         self.status = status;
         self.status_changed_at = now;
         self.completed_at = (status == Status::Done).then_some(now);
+        if status == Status::Done {
+            self.hand_turn = None;
+        }
     }
 
     /// Заметка сверху, как `AddNote`: пустая (одни пробелы) — не добавляется.
@@ -735,17 +744,7 @@ impl Board {
     /// Карточка, на которую ведёт стрелка от `key`: видимые его колонки, у края — None (остаться). Выбора нет или он спрятан отбором —
     /// первая видимая доски: стрелки начинают с неё.
     pub fn neighbour(&self, key: &str, step: Step, now: Date, rules: Rules, filter: &Filter) -> Option<String> {
-        let columns = Status::ALL.map(|s| self.visible(s, now, rules, filter));
-        let Some((column, i)) = columns.iter().find_map(|c| Some((c, c.iter().position(|t| t.id == key)?))) else {
-            return columns.iter().flatten().next().map(|t| t.id.clone());
-        };
-        let to = match step {
-            Step::Up => i.saturating_sub(1),
-            Step::Down => (i + 1).min(column.len() - 1),
-            Step::First => 0,
-            Step::Last => column.len() - 1,
-        };
-        (to != i).then(|| column[to].id.clone())
+        neighbour_in(&Status::ALL.map(|s| self.visible(s, now, rules, filter)), key, step)
     }
 
     /// Быстрый поиск: карточка заявки `id` (строка — номер или ссылка) — первой, за ней карточки, где есть все слова: другие могут лишь
@@ -781,14 +780,17 @@ impl Board {
         self.columns[Status::Inbox.index()].push(t);
     }
 
-    // заглушка 1.17-X1
-    pub fn name_turn(&mut self, _key: &str, _ours: bool, _until: Option<NaiveDate>, _now: Date) -> bool {
-        false
+    /// Назвать ход рукой. Тот же самый ещё раз — новый, с новым временем: прежний мог уже кончиться. false — нет такой карточки или она в
+    /// «Готово».
+    pub fn name_turn(&mut self, key: &str, ours: bool, until: Option<NaiveDate>, now: Date) -> bool {
+        let Some(t) = self.find_mut(key).filter(|t| t.status != Status::Done) else { return false };
+        t.hand_turn = Some(HandTurn { ours, at: now, until, other: Map::new() });
+        true
     }
 
-    // заглушка 1.17-X1
-    pub fn forget_turn(&mut self, _key: &str) -> bool {
-        false
+    /// Снять ход, названный рукой; false — снимать нечего.
+    pub fn forget_turn(&mut self, key: &str) -> bool {
+        self.find_mut(key).is_some_and(|t| t.hand_turn.take().is_some())
     }
 
     /// Убрать с доски (`DeleteSelected`).
@@ -821,9 +823,18 @@ impl Board {
     }
 }
 
-// заглушка 1.17-X1
-pub fn neighbour_in(_columns: &[Vec<&Ticket>; 4], _key: &str, _step: Step) -> Option<String> {
-    None
+/// То же, что `Board::neighbour`, по данным колонкам: у доски по ходу они свои.
+pub fn neighbour_in(columns: &[Vec<&Ticket>; 4], key: &str, step: Step) -> Option<String> {
+    let Some((column, i)) = columns.iter().find_map(|c| Some((c, c.iter().position(|t| t.id == key)?))) else {
+        return columns.iter().flatten().next().map(|t| t.id.clone());
+    };
+    let to = match step {
+        Step::Up => i.saturating_sub(1),
+        Step::Down => (i + 1).min(column.len() - 1),
+        Step::First => 0,
+        Step::Last => column.len() - 1,
+    };
+    (to != i).then(|| column[to].id.clone())
 }
 
 /// Текст для быстрого поиска: строчными, «ё» — «е», «№» — «#», как у номера карточки.

@@ -304,7 +304,13 @@ fn a_new_word_in_the_ticket_cancels_the_turn_and_my_own_moves_or_ends_it() {
         let base = InBase { answer: Some(Answer { stale: true }), status: "В работе".into(), ..alive(word.clone()) };
         let got = base.clone().with_named(Some(named.clone()));
         // остальное о заявке — как было
-        rows.push((format!("{what}; ход {}: {word:?}", if named.ours { "наш" } else { "чужой" }), got, InBase { named: want, ..base }));
+        // наш ход кончился — помнится когда: ход рукой, названный раньше него, не оживает
+        let ended = (named.ours && want.is_none()).then_some(named.said);
+        rows.push((
+            format!("{what}; ход {}: {word:?}", if named.ours { "наш" } else { "чужой" }),
+            got,
+            InBase { named: want, ended, ..base },
+        ));
     };
     for role in [Role::Requester, Role::Executor, Role::Other] {
         for when in ["28.12.2026 10:01", "29.12.2026 00:00"] {

@@ -496,10 +496,10 @@ fn number_shown(t: &Ticket, settings: &Settings) -> SharedString {
 }
 
 fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings, silence: &silence::Silence) -> CardData {
-    let mark = silence.mark(t, today, settings.silent_days);
+    let mark = silence.mark(t, today, settings);
     // имя — отдельно от слов перед ним: на карточке обрезается только оно
     let (head, who) = match &mark {
-        Some(Turn::Waits { who, .. }) => {
+        Some(Turn::Waits { who, .. } | Turn::Wrote { who }) => {
             let text = mark.as_ref().map_or_else(String::new, Turn::text);
             (text.strip_suffix(who.as_str()).unwrap_or_default().trim_end().to_string(), who.clone())
         }
@@ -528,7 +528,8 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings, silence:
         mark_short: mark.as_ref().map_or_else(String::new, Turn::short).into(),
         mark_kind: match &mark {
             None => 0,
-            Some(Turn::Ours) => 1,
+            Some(Turn::Ours | Turn::Due) => 1,
+            Some(Turn::Wrote { .. }) => 4,
             Some(m) if m.silent() => 3,
             Some(_) => 2,
         },

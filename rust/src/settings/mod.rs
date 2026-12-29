@@ -42,7 +42,7 @@ const CS_ORDER: [&str; 25] = [
 
 /// Свои поля (с 1.1.0), которых у C# нет: пишутся после его полей; C# читает мимо них, а записав файл, теряет — тогда снова
 /// «включено» (нет поля = включено), а названия колонок и запомненные поиски пропадают.
-const OURS: [&str; 12] = [
+const OURS: [&str; 13] = [
     "KnowledgeOpenTickets",
     "KnowledgeGitPush",
     "UseIntraservice",
@@ -55,6 +55,7 @@ const OURS: [&str; 12] = [
     "MarkingUrl",
     "MarkingLogin",
     "MarkingPasswordProtected",
+    "BoardByTurn",
 ];
 
 /// Первые 20 полей CS_ORDER и `LastSearch` — их прототип понимает; остальное лежит в `Settings::kept`.
@@ -399,6 +400,9 @@ pub fn settings_json(s: &Settings) -> String {
             fields.push((name, Field::Plain(Value::from(value.clone()))));
         }
     }
+    if s.board_by_turn {
+        fields.push((OURS[12], Field::Plain(Value::from(true))));
+    }
     fields.extend(
         s.kept
             .iter()
@@ -507,6 +511,8 @@ struct File {
     marking_url: Option<Value>,
     marking_login: Option<Value>,
     marking_password_protected: Option<Value>,
+    /// Своё же: не bool — доска по колонкам
+    board_by_turn: Option<Value>,
 }
 
 impl Default for File {
@@ -546,6 +552,7 @@ impl Default for File {
             marking_url: None,
             marking_login: None,
             marking_password_protected: None,
+            board_by_turn: None,
         }
     }
 }
@@ -660,7 +667,7 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         marking_url: words(f.marking_url),
         marking_login: words(f.marking_login),
         marking_password_protected: words(f.marking_password_protected),
-        board_by_turn: false, // заглушка 1.17-X1
+        board_by_turn: f.board_by_turn.as_ref().and_then(Value::as_bool).unwrap_or(false),
         kept,
         unread: Unread::default(),
     })

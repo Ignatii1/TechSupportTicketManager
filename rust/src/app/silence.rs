@@ -1,10 +1,11 @@
 //! Чей ход на карточках (1.11.0 «молчат», 1.13.0 «ваш ход», «ждём»): что заходы выгрузки прочли в файлах заявок и что окно с тех пор
-//! слышало в переписке. Чей ход и сколько дней — `knowledge::InBase`; здесь — верить ли этому ещё. Живёт запуск: на диск ничего не пишется.
+//! слышало в переписке. Чей ход и сколько дней — `turns::place`; здесь — верить ли этому ещё. Живёт запуск: на диск ничего не пишется.
 
 use super::*;
 use crate::export::read::Comment;
 use crate::intraservice::{Event, LifetimePage};
-use crate::knowledge::{InBase, Mark};
+use crate::knowledge::{InBase, Mark, newer};
+use crate::turns;
 use chrono::{NaiveDate, NaiveDateTime};
 use std::collections::HashSet;
 
@@ -43,22 +44,29 @@ impl Silence {
     }
 
     /// Отметка на карточке; None — сказать нечего. Дни считаются здесь, при рисовании: полночь наступает и без захода.
-    pub fn mark(&self, t: &Ticket, today: NaiveDate, after: i64) -> Option<Mark> {
-        self.current(t)?.mark(today, after)
+    pub fn mark(&self, t: &Ticket, today: NaiveDate, settings: &Settings) -> Option<Mark> {
+        self.current(t)?;
+        turns::place(t, self.in_base(t), &settings.closed_names(), today, settings.silent_days).mark
     }
 
-    /// Ход, названный разбором, — строка «Ход» панели; пусто — не назван или уже не о том.
+    /// Ход, названный разбором, — строка «Ход» панели; пусто — не назван, назван рукой позже или уже не о том.
     pub fn turn(&self, t: &Ticket) -> String {
-        self.current(t).and_then(InBase::turned).map_or_else(String::new, |named| named.words.clone())
+        self.current(t).and_then(|base| Some(base.turned()?.words.clone())).unwrap_or_default()
     }
 
-    /// Что о карточке ещё можно сказать по файлу: есть номер, не «Готово», и окно не слышало слов новее.
-    fn current(&self, t: &Ticket) -> Option<&InBase> {
-        let id = t.intraservice_id.filter(|_| t.status != Status::Done)?;
-        let base = self.known.get(&id)?;
-        // файл хранит минуты: слово той же минуты — то же самое. Без даты у отметки — уступает любому услышанному
-        let outrun =
-            self.heard.get(&id).is_some_and(|heard| base.marked_since().is_none_or(|since| *heard - since >= chrono::Duration::minutes(1)));
+    fn in_base(&self, t: &Ticket) -> Option<&InBase> {
+        self.known.get(&t.intraservice_id?)
+    }
+
+    /// Что о карточке сейчас верно, вместе с ходом, названным рукой; None — она в «Готово» или окно слышало слово новее.
+    fn current(&self, t: &Ticket) -> Option<InBase> {
+        if t.status == Status::Done {
+            return None;
+        }
+        let base = self.in_base(t).cloned().unwrap_or_default().with_hand(t.hand_turn.as_ref());
+        // без даты у отметки — уступает любому услышанному
+        let heard = t.intraservice_id.and_then(|id| self.heard.get(&id));
+        let outrun = heard.is_some_and(|heard| base.marked_since().is_none_or(|since| newer(*heard, since)));
         (!outrun).then_some(base)
     }
 }
@@ -74,9 +82,8 @@ impl App {
     /// перенос. Отметка — не правка: доска не пишется.
     pub(super) fn change_silence(st: &mut State, change: impl FnOnce(&mut Silence)) {
         let now = now();
-        let marks = |st: &State| -> Vec<Option<Mark>> {
-            st.board.all().map(|t| st.silence.mark(t, now.date_naive(), st.settings.silent_days)).collect()
-        };
+        let marks =
+            |st: &State| -> Vec<Option<Mark>> { st.board.all().map(|t| st.silence.mark(t, now.date_naive(), &st.settings)).collect() };
         let before = marks(st);
         change(&mut st.silence);
         for (t, (was, is)) in st.board.all().zip(before.iter().zip(marks(st))) {
@@ -100,9 +107,8 @@ impl App {
     /// Числа на переключателях «Мой ход · N» и «Молчат · N» — по всей доске; нажатый отбирает тех, кто помечен сейчас, а без отметок
     /// отпускается. true — набор отобранных стал другим: колонки пора строить заново.
     pub(super) fn sync_marked(st: &mut State, today: NaiveDate) -> bool {
-        let after = st.settings.silent_days;
         let marks: Vec<(i32, Mark)> =
-            st.board.all().filter_map(|t| Some((t.intraservice_id?, st.silence.mark(t, today, after)?))).collect();
+            st.board.all().filter_map(|t| Some((t.intraservice_id?, st.silence.mark(t, today, &st.settings)?))).collect();
         // (число, нажат, набор стал другим)
         let pick = |filter: &mut Option<HashSet<i32>>, wanted: fn(&Mark) -> bool| {
             let numbers: HashSet<i32> = marks.iter().filter(|(_, mark)| wanted(mark)).map(|(id, _)| *id).collect();

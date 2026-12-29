@@ -1,8 +1,9 @@
-//! Доска по ходу (1.17.0): в какой колонке карточка — «Мой ход», «Ждём», «Молчат», «Готово», — в каком порядке, и что значит
-//! положить её в другую. Заглушки карточки X1: тела — для исполнителя.
+//! Доска по ходу (1.17.0): в какой колонке карточка — «Мой ход», «Ждём», «Молчат», «Готово», — в каком порядке, что говорит её отметка и что
+//! значит положить её в другую колонку. Чей ход — `knowledge::InBase`; колонку, отметку и порядок решает одна `place`.
 
 use crate::board::{Board, Date, Filter, Rules, Status, Ticket};
-use crate::knowledge::{InBase, Mark};
+use crate::knowledge::{InBase, Mark, Whose};
+use crate::reply::column_after;
 use crate::rules::ClosedNames;
 use chrono::{NaiveDate, NaiveDateTime};
 
@@ -19,15 +20,20 @@ impl Side {
     pub const ALL: [Side; 4] = [Side::Mine, Side::Waiting, Side::Silent, Side::Done];
 
     pub fn index(self) -> usize {
-        usize::MAX
+        self as usize
     }
 
-    pub fn from_index(_i: usize) -> Option<Side> {
-        None
+    pub fn from_index(i: usize) -> Option<Side> {
+        Side::ALL.get(i).copied()
     }
 
     pub fn title(self) -> &'static str {
-        ""
+        match self {
+            Side::Mine => "Мой ход",
+            Side::Waiting => "Ждём",
+            Side::Silent => "Молчат",
+            Side::Done => "Готово",
+        }
     }
 }
 
@@ -39,19 +45,45 @@ pub struct Place {
     pub order: (u8, Option<NaiveDateTime>),
 }
 
-/// `base` — что о заявке в базе, без хода, названного рукой: его `place` берёт с карточки.
-pub fn place(_t: &Ticket, _base: Option<&InBase>, _closed: &ClosedNames, _today: NaiveDate, _after: i64) -> Place {
-    Place { side: Side::Done, mark: None, order: (u8::MAX, None) }
+/// `base` — что о заявке в базе, без хода, названного рукой: его `place` берёт с карточки. Кто ждёт дольше, тот выше, но сперва — те, кому
+/// обещан день, а в «Ждём» они последние: до него о них можно не думать.
+pub fn place(t: &Ticket, base: Option<&InBase>, closed: &ClosedNames, today: NaiveDate, after: i64) -> Place {
+    if t.status == Status::Done {
+        return Place { side: Side::Done, mark: None, order: (0, None) };
+    }
+    let base = base.cloned().unwrap_or_default().with_hand(t.hand_turn.as_ref());
+    let mark = base.mark(today, after);
+    let since = base.marked_since();
+    let (side, order) = match (base.whose(today), mark.as_ref()) {
+        (Some(Whose::Due(day)), _) => (Side::Mine, (0, Some(day.into()))),
+        (Some(Whose::Ours), _) => (Side::Mine, (1, since)),
+        (Some(Whose::Unclear(_)), _) => (Side::Mine, (2, since)),
+        (Some(Whose::Theirs), Some(&Mark::Waits { until: Some(day), .. })) => (Side::Waiting, (2, Some(day.into()))),
+        (Some(Whose::Theirs), Some(mark)) if mark.silent() => (Side::Silent, (0, since)),
+        (Some(Whose::Theirs), _) => (Side::Waiting, (0, since)),
+        (None, _) if waits(t, closed) => (Side::Waiting, (1, None)),
+        (None, _) => (Side::Mine, (3, None)),
+    };
+    Place { side, mark, order }
 }
 
-pub fn columns<'a>(
-    _board: &'a Board,
-    _now: Date,
-    _rules: Rules,
-    _filter: &Filter,
-    _place: &dyn Fn(&Ticket) -> Place,
-) -> [Vec<&'a Ticket>; 4] {
-    Default::default()
+/// Ждём ли ответа — по самой карточке, когда о ходе ничего не известно: по её колонке или статусу в Интрасервисе.
+fn waits(t: &Ticket, closed: &ClosedNames) -> bool {
+    let column = t.external_status.as_deref().and_then(|status| column_after(status, closed));
+    t.status == Status::Waiting || column == Some(Status::Waiting)
+}
+
+/// Видимые при отборе карточки по колонкам хода; при равенстве — как на доске, без даты — в конце своего разряда.
+pub fn columns<'a>(board: &'a Board, now: Date, rules: Rules, filter: &Filter, place: &dyn Fn(&Ticket) -> Place) -> [Vec<&'a Ticket>; 4] {
+    let mut sides: [Vec<_>; 4] = Default::default();
+    for t in board.all().filter(|t| t.matches(filter, now, rules)) {
+        let Place { side, order: (rank, since), .. } = place(t);
+        sides[side.index()].push(((rank, since.is_none(), since), t));
+    }
+    sides.map(|mut side| {
+        side.sort_by_key(|(order, _)| *order);
+        side.into_iter().map(|(_, t)| t).collect()
+    })
 }
 
 /// Что значит положить карточку в другую колонку.
@@ -62,11 +94,25 @@ pub enum Act {
     Reopen { to: Status, ours: bool },
 }
 
-pub fn act(_from: Side, _to: Side) -> Option<Act> {
-    None
+/// None — ничего: колонка та же или «Молчат» — туда рукой не кладут, это дни.
+pub fn act(from: Side, to: Side) -> Option<Act> {
+    match (from, to) {
+        _ if from == to => None,
+        (_, Side::Silent) => None,
+        (_, Side::Done) => Some(Act::Finish),
+        (Side::Done, Side::Mine) => Some(Act::Reopen { to: Status::InProgress, ours: true }),
+        (Side::Done, Side::Waiting) => Some(Act::Reopen { to: Status::Waiting, ours: false }),
+        (_, Side::Mine) => Some(Act::Name { ours: true }),
+        (_, Side::Waiting) => Some(Act::Name { ours: false }),
+    }
 }
 
-/// ←/→ по колонкам хода.
-pub fn stepped(_from: Side, _delta: i32) -> Option<Side> {
-    None
+/// ←/→ по колонкам хода: «Молчат» — мимо, из неё — как из «Ждём»; у края — None.
+pub fn stepped(from: Side, delta: i32) -> Option<Side> {
+    match (from, delta.signum()) {
+        (Side::Mine, 1) | (Side::Done, -1) => Some(Side::Waiting),
+        (Side::Waiting | Side::Silent, 1) => Some(Side::Done),
+        (Side::Waiting | Side::Silent, -1) => Some(Side::Mine),
+        _ => None,
+    }
 }
