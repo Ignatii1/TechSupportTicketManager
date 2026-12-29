@@ -85,6 +85,7 @@ CHECKS = {
     "src/reply.rs": ["reply"],
     "src/intraservice/write.rs": ["write"],
     "src/app/reply.rs": ["reply_app", "reply_move"],
+    "src/app/attach_note.rs": ["paste_app", "paste_rules", "paste_look"],
     "src/app/pages.rs": ["pages_window"],
     "src/export/solution.rs": ["solution"],
     "src/export/read.rs": ["export_back", "palette_base", "solution", "knowledge_open"],
