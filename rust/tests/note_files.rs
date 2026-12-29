@@ -862,6 +862,42 @@ fn the_name_of_a_file_that_is_not_there_never_becomes_markup() {
 }
 
 /// Часы перевели или `tickets.json` правили: заметка старше своей карточки. По заметке от прежней карточки её не отличить, если сравнить не то.
+/// Заметка прежней карточки — другая, если отличается хоть время, хоть слова: своя с теми же словами её не заменяет.
+#[test]
+fn a_former_note_is_kept_when_only_its_words_or_only_its_minute_are_the_same() {
+    let base = Dir::new();
+    let former = [("28.12.2026 09:00", "перезвонить"), ("28.12.2026 10:00", "принтер в сети")];
+    base.lay(FILE, noted(&ticket_file(CREATED), &former));
+    // своя — тоже старше карточки: часы переводили
+    let board = board_since("29.12.2026 12:00:00", &[("28.12.2026 10:00:00", "перезвонить", &[])]);
+    note_pass(&base, &board);
+    let want = [former[0], ("28.12.2026 10:00", "принтер в сети"), ("28.12.2026 10:00", "перезвонить")];
+    same(&base.text(FILE), &noted(&ticket_file(CREATED), &want), "файл заявки");
+    assert_eq!(note_pass(&base, &board).0, 0, "и второй раз писать нечего");
+}
+
+/// Имя в `tickets.json` поправили руками, и файл с таким именем есть: ссылка порвалась бы — он назван словами, без разметки, и удалению не подлежит.
+#[test]
+fn a_name_edited_by_hand_never_becomes_a_link_or_a_deletion() {
+    let mut wrong = Vec::new();
+    for tail in ["a]] <% tp.x %>.png", "a|b.png", "a#b.png", "a^b.png", "a  b.png", "a.png ", "a%%b%%.png"] {
+        let base = base_with_ticket();
+        let name = format!("{STAMP} — {tail}");
+        let path = base.lay(&place(DEC, 901, &name), "x");
+        note_pass(&base, &board(&[(WHEN, "слова", std::slice::from_ref(&name))]));
+        let text = base.text(FILE);
+        let line = text.lines().find(|l| l.contains(STAMP)).unwrap_or_default();
+        if line.contains("[[") || !line.ends_with(" — файла нет") {
+            wrong.push(format!("{tail:?}: «{line}»"));
+        }
+        let _ = drop_files(&base.0, 901, DEC, std::slice::from_ref(&name), &[]);
+        if !path.exists() {
+            wrong.push(format!("{tail:?}: удалён файл, который назвала не программа"));
+        }
+    }
+    none_of(wrong);
+}
+
 #[test]
 fn a_note_older_than_its_card_is_not_doubled_because_of_its_files() {
     let base = base_with_ticket();

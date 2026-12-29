@@ -76,8 +76,8 @@ impl Noted {
 fn parts(md: &str) -> (&str, Vec<String>) {
     let (words, last) = md.rsplit_once("\n\n").unwrap_or(("", md));
     match last.lines().map(file_in).collect::<Option<Vec<_>>>() {
-        Some(names) if !names.is_empty() => (words, names),
-        _ => (md, Vec::new()),
+        Some(names) => (words, names),
+        None => (md, Vec::new()),
     }
 }
 

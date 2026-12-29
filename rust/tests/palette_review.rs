@@ -15,7 +15,7 @@ use look::{Rect, Role, click_at, find, one, place, rect};
 use serde_json::json;
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use world::{Env, board_picture, card_key, row, run};
 
 const HINT: &str = "Карточки доски и база знаний — сразу, заявки Интрасервиса — через полсекунды.\nНомер или ссылка — сама заявка. Условия — прямо в строке: исп: я, статус: закрытые, сервис: печать, с: 01.11.2026.";
@@ -574,12 +574,20 @@ fn a_result_that_came_to_a_closed_layer_is_said_on_reopening(jobs: &Jobs) {
     hold(&e, "/api/task/702185");
     ctrl(&e, "e");
     press(&e, Key::Escape);
-    let since = posted();
     release(&e);
-    wait_posted("итог выгрузки", since, 1, Duration::from_secs(6));
-    e.wait("разобран", || e.jobs.lock().unwrap().is_empty());
-    open(&e);
-    let said = e.app.window.get_palette().said.to_string();
+    // присылают окну и другие потоки (указатель базы): по счёту посылок итог не узнать — слой открывают, пока он не сказан. Разбирают пришедшее,
+    // только пока слой закрыт
+    let until = Instant::now() + Duration::from_secs(6);
+    let said = loop {
+        e.wait("пришедшее разобрано", || e.jobs.lock().unwrap().is_empty());
+        open(&e);
+        let said = e.app.window.get_palette().said.to_string();
+        if said.contains("500") || Instant::now() > until {
+            break said;
+        }
+        press(&e, Key::Escape);
+        std::thread::sleep(Duration::from_millis(10));
+    };
     assert!(said.contains("500"), "чем кончилась выгрузка — сказано: «{said}»");
     press(&e, "0");
     assert_eq!(e.app.window.get_palette().said, "", "новая строка — прежнее сказанное ни к чему");
