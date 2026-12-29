@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-29)
 
-- **1.17.0 — the board by whose turn it is, a day to come back, «Напомнить»: `v1.17.0`** (full release). A second view of the board (`V`): «Мой ход», «Ждём», «Молчат», «Готово», laid out by the program; the turn can be named by hand (a drop, ←/→, the row «Ход» of the card, its menu) and put off
+- **1.17.0 — the board by whose turn it is, a day to come back, «Напомнить»: `v1.17.0`** (full release, exe 21 097 984 bytes, +533 504 to 1.16.0). A second view of the board (`V`): «Мой ход», «Ждём», «Молчат», «Готово», laid out by the program; the turn can be named by hand (a drop, ←/→, the row «Ход» of the card, its menu) and put off
   till a day — then the card comes back with a notification. «Напомнить» opens the reply form with a phrase in it. One judge for the card, the column, the panel and `OPEN.md`: `src/turns.rs` (`docs/map/rust.md` § 1.17.0). On a copy of the user's base (34 open tickets): 9 / 13 / 12 instead of 29 in «Входящие».
   **Not verified on Windows by hand** (1з below): the look, the notification and its click, dragging in the new view. **Next:** 1.18.0 — the user's own phrases in «Ответить…» (approved 2026-12-29); the state of marking codes waits for the user.
 - **1.16.0 — asking the marking system from the card: `v1.16.0`** (full release, exe 20 564 480 bytes, +325 632 to 1.15.0). The orders and packages found in the ticket stand as rows with «Спросить»; one press is one `POST` that only reads (`"test": true`), the summary stands under the number and becomes a note. Settings: address, login, password, «Проверить».
