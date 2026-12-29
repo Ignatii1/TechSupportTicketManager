@@ -903,6 +903,45 @@ fn said(body: &str) -> String {
     got.said
 }
 
+/// Данных нет, а слова есть — в json они или нет: «упаковок 0» вместо причины обмануло бы.
+#[test]
+fn words_inside_json_are_words_of_the_server() {
+    assert_eq!(said(r#""Нет такого документа""#), "Нет такого документа");
+    assert_eq!(
+        said(r#"{"Error":"Нет такого документа","Code":7,"Details":{"Hint":"проверьте номер"}}"#),
+        "Нет такого документа; проверьте номер"
+    );
+    assert_eq!(said(r#"["первое","","второе"]"#), "первое; второе");
+    assert_eq!(said(r#"{"ok":false,"count":0}"#), r#"{"ok":false,"count":0}"#, "слов нет — как есть");
+    let long = said(&json!({"Error": "ё".repeat(900)}).to_string());
+    assert!(long.chars().count() <= 500, "и здесь не больше 500 знаков: {}", long.chars().count());
+    // заказ есть, а товаров в нём нет — это данные, а не слова
+    let got = read(&json!({"OrderNo": ORDER, "Type": "in", "goods": []}));
+    assert_eq!((got.said.as_str(), got.order.as_deref(), got.goods), ("", Some(ORDER), 0));
+}
+
+#[test]
+fn nothing_at_all_is_called_so() {
+    for body in ["", " ", "\r\n", "null", "{}", "[]", " [ ] ", "\"\""] {
+        assert_eq!(said(body), "пустой ответ", "{body:?}");
+    }
+}
+
+#[test]
+fn a_package_without_a_number_is_not_a_package() {
+    let got = read(&json!({"goods": [{"PckgNo": "", "markingCodes": [sent_code(1)]}, {"PckgNo": "  ", "x": [{"PckgNo": "box"}]}]}));
+    assert_eq!((got.packages, got.codes.len()), (packages([("box", inside(0, 0))]), 1), "коды из неё — в счёт");
+}
+
+/// Сервер отдаёт код и с криптохвостом, а в заявке его обычно нет: ищется по 31 знаку.
+#[test]
+fn a_crypto_tail_does_not_hide_the_code() {
+    let gs = char::from(29);
+    let long = base64_of(&format!("{}{gs}91EE10{gs}92abcdef", full_code(1)));
+    let got = read(&json!({"markingCodes": [long, sent_code(2)]}));
+    assert_eq!((got.codes, got.unread), (codes(1..=2), 0));
+}
+
 #[test]
 fn an_answer_in_words_is_kept_as_it_is() {
     let words = [
