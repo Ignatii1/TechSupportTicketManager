@@ -33,7 +33,7 @@ pub fn approved_by(text: &str) -> Option<String> {
 }
 
 /// Файл больше этого — не файл заявки: читать незачем.
-const LIMIT: u64 = 4 * 1024 * 1024;
+pub(super) const LIMIT: u64 = 4 * 1024 * 1024;
 
 /// Текст файла заявки по пути от корня базы; путь вон из базы, нет файла, не прочитать — None.
 pub fn text(dir: &Path, file: &str) -> Option<String> {

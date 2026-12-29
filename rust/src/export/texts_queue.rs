@@ -15,6 +15,9 @@ use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// Сколько в файле текстов — письмам: в файле крупнее `read::LIMIT` программа уже ничего не прочтёт, и слова снимков пропали бы вместе с ними.
+const FOR_LETTERS: usize = read::LIMIT as usize - (512 << 10);
+
 const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "jfif", "bmp", "gif", "webp"];
 
 /// Сколько снимков, писем и времени — одному заходу: остальное дочитают следующие.
@@ -153,6 +156,9 @@ impl Ticket {
     fn read(&mut self, dir: &Path, reader: &Reader, eyes: bool, more: &dyn Fn(usize) -> bool) -> (usize, Result<(), String>) {
         let folder = folder_of(dir, &self.owner);
         let (mut read, mut went) = (0, Ok(()));
+        let owner = &self.owner;
+        let room = |shot: &Shot| format(owner, std::slice::from_ref(shot)).len();
+        let mut taken: usize = self.pictures.iter().filter(|p| p.is_letter()).filter_map(|p| p.shot.as_ref()).map(room).sum();
         for picture in self.pictures.iter_mut().filter(|p| !p.done()) {
             let letter = picture.is_letter();
             if !letter && (!eyes || went.is_err()) {
@@ -165,8 +171,15 @@ impl Ticket {
             let lines = if letter {
                 // не прочитался сам файл (держит Outlook) — это не «битое»: прочтётся следующим заходом
                 let Ok(bytes) = letter_bytes(&path) else { continue };
-                // ponytail: в письме до мегабайта слов, а файл текстов читается до 4 МБ: четырёх таких писем одной заявки ему уже не вместить
-                mail::words(&picture.name, &bytes)
+                let lines = mail::words(&picture.name, &bytes);
+                let shot = Shot { file: picture.file, name: picture.name.clone(), size: picture.size, lines };
+                let size = room(&shot);
+                if taken + size > FOR_LETTERS {
+                    Err("слова не поместились: писем у заявки слишком много".into())
+                } else {
+                    taken += size;
+                    shot.lines
+                }
             } else {
                 match (reader.read)(&path) {
                     Ok(lines) => Ok(lines),

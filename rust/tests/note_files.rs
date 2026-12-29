@@ -1808,6 +1808,29 @@ fn a_huge_letter_takes_no_more_than_a_megabyte() {
     assert_eq!(changed(&before, &base.files()), Vec::<String>::new());
 }
 
+/// Файл текстов читается до 4 МБ. Письма, что в него уже не влезают, названы непрочитанными — а заявка из очереди не выпадает: новые
+/// скриншоты читаются, и слова ищутся.
+#[test]
+fn many_huge_letters_do_not_push_the_ticket_out_of_the_queue() {
+    let base = Dir::new();
+    let bytes = eml("Отчёт", &"строка журнала с кодом 0x80070005\n".repeat(60_000));
+    for n in 2..8 {
+        base.lay(&place(DEC, 901, &format!("{n} — a.eml")), &bytes);
+    }
+    assert_eq!(queue_all(&base, &Eyes::new()), Outcome { letters: 6, ..went(6, 6, 6) });
+    assert!(base.files()[&texts_file()].0.len() < 4 << 20, "файл прочтётся и программой");
+    let shots = parse(&base.text(&texts_file())).expect("файл разбирается");
+    let told: Vec<bool> = shots.iter().map(|s| s.lines.is_ok()).collect();
+    assert_eq!(told, [true, true, true, false, false, false], "первые — словами, лишние — пометкой");
+    assert!(shots[5].lines.as_ref().unwrap_err().contains("не поместил"), "{:?}", shots[5].lines);
+    base.lay(&place(DEC, 901, "9 — экран.png"), "Снимок 9");
+    assert_eq!(queue_all(&base, &Eyes::new()), Outcome { letters: 6, ..went(7, 7, 1) }, "новый скриншот прочитан");
+    base.make_old();
+    let before = base.files();
+    assert_eq!(queue_all(&base, &Eyes::new()), Outcome { letters: 6, ..went(7, 7, 0) });
+    assert_eq!(changed(&before, &base.files()), Vec::<String>::new());
+}
+
 // ---------- 8. что говорит окно «База знаний» ----------
 
 /// Заход, что читал: всего, разобрано, прочитано им, из них писем, что сломалось.
