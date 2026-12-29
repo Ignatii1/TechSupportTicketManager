@@ -1834,15 +1834,7 @@ fn three_refused_names_ask_the_tickets_the_same_way_each_time() {
     fake.tickets(|_| {
         (
             200,
-            tasks_page(&[task_row(
-                1,
-                Some("Иванов И. И."),
-                Some(5),
-                Some("Романов Р. С."),
-                Some("38472"),
-                Some("Сидоров С."),
-                Some("21"),
-            )]),
+            tasks_page(&[task_row(1, Some("Иванов И. И."), Some(5), Some("Романов Р. С."), Some("38472"), Some("Сидоров С."), Some("21"))]),
         )
     });
     resolve_in(
@@ -1906,15 +1898,7 @@ fn each_role_has_its_own_label_numbers_and_ticket_request() {
     fake.tickets(|_| {
         (
             200,
-            tasks_page(&[task_row(
-                1,
-                Some("Иванов И. И."),
-                Some(5),
-                Some("Романов Р. С."),
-                Some("38472"),
-                Some("Сидоров С."),
-                Some("21"),
-            )]),
+            tasks_page(&[task_row(1, Some("Иванов И. И."), Some(5), Some("Романов Р. С."), Some("38472"), Some("Сидоров С."), Some("21"))]),
         )
     });
     let r = resolve_in(
