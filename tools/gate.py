@@ -96,6 +96,18 @@ def parallel(commands, cwd):
     return not failed, text + (f"\nFAILED ({len(failed)}): {', '.join(failed)}" if failed else "")
 
 
+def drop_old_checks(exes):
+    """Собранные раньше исполняемые файлы этих же проверок: смена версии пересобирает все под новым именем, и прежние полторы сотни по
+    50 МБ остаются - 8 ГБ за выпуск. Только имена собранных сейчас проверок: чужое в папке не трогаем."""
+    current = {Path(exe).name for _, exe in exes}
+    names = {name for name, _ in exes}
+    for folder in {Path(exe).parent for _, exe in exes}:
+        for old in folder.iterdir():
+            stem, dash, mark = old.name.removesuffix(".exe").rpartition("-")
+            if dash and stem in names and len(mark) == 16 and old.name not in current and old.suffix in ("", ".exe"):
+                old.unlink(missing_ok=True)
+
+
 def rust_tests(targets, cwd):
     """Собрать все проверки одним cargo, запустить их исполняемые файлы по JOBS сразу (cargo test гонял их по одному)."""
     # json-render-diagnostics: исполняемые файлы - JSON в stdout, ошибки компилятора - обычным текстом в stderr
@@ -109,6 +121,7 @@ def rust_tests(targets, cwd):
             exes.append((message["target"]["name"], message["executable"]))
     if not ok or not exes:
         return False, "\n".join(line for line in built.splitlines() if not line.startswith("{"))
+    drop_old_checks(exes)
     exes.sort(key=lambda e: not e[0].startswith(WINDOWS))
     return parallel([(name, [exe]) for name, exe in exes], cwd)
 
