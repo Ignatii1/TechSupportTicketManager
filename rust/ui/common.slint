@@ -296,9 +296,12 @@ export component SmallButton inherits Rectangle {
         x: 0;
         width: 0px;
         enabled: root.enabled;
+        // клавишу держат — нажатие одно
         key-pressed(event) => {
             if event.text == Key.Space || event.text == Key.Return {
-                root.clicked();
+                if !event.repeat {
+                    root.clicked();
+                }
                 return accept;
             }
             reject

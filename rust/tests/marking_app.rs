@@ -114,6 +114,56 @@ fn the_packages_beyond_five_are_counted(jobs: &Jobs) {
     none_of(wrong);
 }
 
+/// Все упаковки — по кнопке: без заказа в заявке спросить можно только о них, а с заказом нужная бывает и не из него.
+fn all_the_packages_are_shown_on_request(jobs: &Jobs) {
+    const ALL: &str = "Показать все";
+    let packs: Vec<String> = (1..=7).map(pack).collect();
+    let mut wrong = Vec::new();
+    for (what, head, rest) in
+        [("без заказа", "Не едут", "и ещё 2 упаковки"), ("с заказом", ORDER, "и ещё 2 упаковки — найдутся в ответе о заказе")]
+    {
+        let b = bench("ma-all", jobs, vec![card(A, &format!("{head} {}", packs.join(" "))), card(B, &packs[..5].join(" "))]);
+        b.open(B);
+        if !look::find(b.w(), ALL, look::Role::Button).is_empty() {
+            wrong.push(format!("{what}: пять упаковок видны все, а кнопка «{ALL}» есть"));
+        }
+        b.open(A);
+        let orders = usize::from(head == ORDER);
+        if b.rows().len() != orders + 5 || b.lines(rest) != 1 {
+            wrong.push(format!("{what}: строк {}, нет «{rest}» — {}", b.rows().len(), b.section()));
+        }
+        let (x, y) = look::place(b.w(), ALL, look::Role::Button).centre();
+        look::click_at(b.window(), x, y);
+        if b.rows()[orders..] != packs[..] || b.has("и ещё") || !look::find(b.w(), ALL, look::Role::Button).is_empty() {
+            wrong.push(format!("{what}: нажали «{ALL}» — строки {:?}\n{}", b.rows(), b.section()));
+        }
+        // ответ — под своей строкой, даже когда «Показать все» нажали уже в другой карточке: упаковка с ответом видна всегда
+        b.ask(&packs[6]);
+        if b.rows().len() != orders + 7 || b.marks.bodies() != [question(&packs[6], "")] {
+            wrong.push(format!("{what}: спросили о седьмой — строк {}, ушло {:?}", b.rows().len(), b.marks.bodies()));
+        }
+        b.open(B);
+        b.w().invoke_show_all_packages();
+        b.open(A);
+        let few: Vec<String> = [&packs[..5], &packs[6..]].concat();
+        if b.rows()[orders..] != few[..] || !b.has("и ещё 1 упаковка") || !b.has(NO_SUCH) {
+            wrong.push(format!("{what}: вернулись — строки {:?}\n{}", b.rows(), b.section()));
+        }
+    }
+    none_of(wrong);
+}
+
+/// Образец номера в словах сервера («проверьте номер (АБ000000-…)») становится заметкой — но не строкой «Спросить».
+fn a_sample_in_the_answer_is_not_a_row(jobs: &Jobs) {
+    let b = two("ma-sample", jobs);
+    b.open(A);
+    let rows = b.rows();
+    b.marks.say(400, format!("Нет документа. Проверьте номер (АБ000000-ПРИХОД-26 или 00{}1a)", "0".repeat(20 + 1)));
+    b.ask(ORDER);
+    assert!(b.noted(A).first().is_some_and(|text| text.contains("АБ000000-ПРИХОД-26")), "проверка сама: слова в заметке {:?}", b.noted(A));
+    assert_eq!(b.rows(), rows, "новых строк нет");
+}
+
 fn codes_alone_ask_for_a_number(jobs: &Jobs) {
     let codes: Vec<String> = (1..=12).map(code).collect();
     let b = bench("ma-codes", jobs, vec![card(A, &codes.join("\n"))]);
@@ -615,11 +665,22 @@ fn an_answer_finds_a_card_nobody_looks_at(jobs: &Jobs) {
         }
         b.w().invoke_filter_text("".into());
         b.open(A);
+        b.answered();
         if b.lines(&words(ORDER)) != 1 || b.free() != b.rows() {
             wrong.push(format!("{what}: открыли снова — {}", b.section()));
         }
     }
     none_of(wrong);
+}
+
+/// Программа живёт в трее днями: вчерашний ответ — с числом.
+#[test]
+fn an_answer_of_another_day_says_the_day() {
+    let at = |text: &str| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap().and_local_timezone(chrono::Local).unwrap();
+    let said = |asked: &str, now: &str| ticketboard::app::marking::asked_at(at(asked).into(), at(now).into());
+    assert_eq!(said("2026-12-28 14:05", "2026-12-28 23:59"), "спрошено 14:05");
+    assert_eq!(said("2026-12-28 23:59", "2026-12-29 00:01"), "спрошено 28.12 в 23:59");
+    assert_eq!(said("2025-12-29 14:05", "2026-12-29 14:05"), "спрошено 29.12 в 14:05");
 }
 
 fn a_number_asked_again_has_one_answer(jobs: &Jobs) {
@@ -962,6 +1023,8 @@ fn marking_app() {
     run(&[
         ("7: номера — строками", the_numbers_of_a_ticket_are_rows),
         ("7: больше пяти упаковок", the_packages_beyond_five_are_counted),
+        ("7: показать все упаковки", all_the_packages_are_shown_on_request),
+        ("7: образец в словах сервера", a_sample_in_the_answer_is_not_a_row),
         ("7: одни коды", codes_alone_ask_for_a_number),
         ("7: где ищутся номера", numbers_are_looked_for_in_every_text_of_the_card),
         ("7: один номер — одна строка", one_number_is_one_row),

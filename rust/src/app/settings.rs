@@ -23,6 +23,13 @@ struct Checked {
     result: Result<(), String>,
 }
 
+/// То же — у «Проверить» раздела «Маркировка»: сервер ответил словами.
+struct MarkingChecked {
+    gen_: u64,
+    form: Form,
+    result: Result<String, String>,
+}
+
 /// Слабые ручки приложения для обратных вызовов окна: сильные дали бы круг (окно → обратный вызов → приложение → окно).
 pub(super) struct WeakApp {
     window: slint::Weak<MainWindow>,
@@ -114,9 +121,9 @@ fn read_form(w: &SettingsWindow) -> Form {
         column_titles: [w.get_title_inbox(), w.get_title_work(), w.get_title_waiting(), w.get_title_done()].map(String::from),
         allow_reply: w.get_allow_reply(),
         allow_status_offer: w.get_allow_status_offer(),
-        marking_url: String::new(),
-        marking_login: String::new(),
-        marking_password: String::new(),
+        marking_url: w.get_marking_url().into(),
+        marking_login: w.get_marking_login().into(),
+        marking_password: w.get_marking_password().into(),
     }
 }
 
@@ -159,6 +166,9 @@ fn show_errors(w: &SettingsWindow, st: &State) {
     w.set_base_url_error(e.base_url.into());
     w.set_auto_sync_minutes_error(e.auto_sync_minutes.into());
     w.set_base_url_warning(form::http_warning(&f).into());
+    w.set_marking_url_error(e.marking_url.into());
+    w.set_marking_url_warning(form::marking_http_warning(&f).into());
+    w.set_marking_password_error(form::marking_password_error(&f, &st.settings).into());
     let folder = st.settings.knowledge_path(&st.data_dir);
     w.set_auto_export_note(auto_export_note(f.auto_export_reach, &folder.to_string_lossy()).into());
 }
@@ -191,10 +201,17 @@ fn fill(w: &SettingsWindow, st: &State) {
     w.set_title_work(work.into());
     w.set_title_waiting(waiting.into());
     w.set_title_done(done.into());
-    let stored = !st.settings.password_protected.is_empty();
-    w.set_password_placeholder(if stored { "сохранён — пусто, чтобы не менять" } else { "Пароль" }.into());
+    w.set_marking_url(f.marking_url.into());
+    w.set_marking_login(f.marking_login.into());
+    w.set_marking_password(f.marking_password.into());
+    let placeholder =
+        |stored: &str| if stored.is_empty() { "Пароль" } else { "сохранён — пусто, чтобы не менять" };
+    w.set_password_placeholder(placeholder(&st.settings.password_protected).into());
+    w.set_marking_password_placeholder(placeholder(&st.settings.marking_password_protected).into());
     w.set_check_result("".into());
     w.set_checking(false);
+    w.set_marking_check_result("".into());
+    w.set_marking_checking(false);
     w.set_save_error("".into());
     show_errors(w, st);
 }
@@ -205,6 +222,7 @@ fn show_in(w: &SettingsWindow, state: &Rc<RefCell<State>>) {
     if fresh {
         let mut st = state.borrow_mut();
         st.settings_gen += 1; // ответ проверки из прежнего открытия уже не сюда
+        st.marking_gen += 1;
         fill(w, &st);
     }
     repaint::come_forward(w);
@@ -217,7 +235,7 @@ fn show_in(w: &SettingsWindow, state: &Rc<RefCell<State>>) {
 fn save(app: &App) {
     let w = &app.settings;
     let form = read_form(w);
-    if form::check(&form).any() {
+    if form::check(&form).any() || !form::marking_password_error(&form, &app.state.borrow().settings).is_empty() {
         w.set_save_error("Исправьте поля с ошибками".into());
         return;
     }
@@ -305,6 +323,56 @@ fn deliver(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec
     }
 }
 
+/// «Проверить» раздела «Маркировка»: по форме, пустым вопросом; ничего не сохраняется.
+fn check_marking(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<MarkingChecked>>>) {
+    if w.get_marking_checking() {
+        return;
+    }
+    let form = read_form(w);
+    let mut guard = state.borrow_mut();
+    let st = &mut *guard;
+    if let Err(text) = form::marking_input(&form, &st.settings) {
+        w.set_marking_check_result(text.into());
+        return;
+    }
+    let mut s = st.settings.clone();
+    let client = match form::put_marking(&mut s, &form, &*st.protector).and_then(|()| st.marking.client(&s)) {
+        Ok(client) => client,
+        Err(e) => {
+            w.set_marking_check_result(format!("Не удалось: {e}").into());
+            return;
+        }
+    };
+    st.marking_gen += 1;
+    let gen_ = st.marking_gen;
+    w.set_marking_check_result("Проверяю…".into());
+    w.set_marking_checking(true);
+    let (inbox, weak) = (inbox.clone(), w.as_weak());
+    std::thread::spawn(move || {
+        let result = client.check();
+        inbox.lock().unwrap_or_else(|e| e.into_inner()).push(MarkingChecked { gen_, form, result });
+        let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver_marking());
+    });
+}
+
+/// Ответ о маркировке: показан, только если окно то же, открыто и в её полях то, с чем спросили.
+fn deliver_marking(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<MarkingChecked>>>) {
+    let answers = std::mem::take(&mut *inbox.lock().unwrap_or_else(|e| e.into_inner()));
+    let asked = |f: Form| (f.marking_url, f.marking_login, f.marking_password);
+    for a in answers {
+        if a.gen_ != state.borrow().marking_gen || !w.window().is_visible() {
+            continue;
+        }
+        w.set_marking_checking(false);
+        let text = match a.result {
+            _ if asked(read_form(w)) != asked(a.form) => String::new(),
+            Ok(said) => format!("Адрес и пароль верны. Сервер ответил: {said}"),
+            Err(e) => format!("Не удалось: {e}"),
+        };
+        w.set_marking_check_result(text.into());
+    }
+}
+
 impl App {
     pub(super) fn downgrade(&self) -> WeakApp {
         WeakApp {
@@ -367,6 +435,11 @@ impl App {
                 let _ = w.hide();
             }
         });
+        let inbox: Arc<Mutex<Vec<MarkingChecked>>> = Arc::default();
+        let (sw, state, answers) = (self.settings.as_weak(), self.state.clone(), inbox.clone());
+        self.settings.on_check_marking(move || sw.upgrade().into_iter().for_each(|w| check_marking(&w, &state, &answers)));
+        let (sw, state) = (self.settings.as_weak(), self.state.clone());
+        self.settings.on_deliver_marking(move || sw.upgrade().into_iter().for_each(|w| deliver_marking(&w, &state, &inbox)));
         let inbox: Arc<Mutex<Vec<Checked>>> = Arc::default();
         let (sw, state, answers) = (self.settings.as_weak(), self.state.clone(), inbox.clone());
         self.settings.on_check_connection(move || {

@@ -1439,7 +1439,112 @@ component NoteField inherits Rectangle {
     }
 }
 
+// «Маркировка»: номер, о котором можно спросить, ход вопроса о нём и ответ; пусто — не спрашивают, не спрашивали
+export struct MarkingRow { number: string, asking: string, answer: string, when: string }
+
+component MarkingSection inherits VerticalLayout {
+    in property <[MarkingRow]> rows;
+    // «и ещё 37 упаковок…» и сколько в заявке кодов; пусто — строки нет
+    in property <string> more;
+    in property <string> codes;
+    // вопрос один на всю программу: пока он идёт, не нажать ни одну
+    in property <bool> busy;
+    callback ask(string);
+    callback show-all();
+    spacing: 4px;
+    Text {
+        text: "Маркировка";
+        font-size: 14px;
+        font-weight: 600;
+        color: Theme.text-primary;
+    }
+
+    for r in root.rows: VerticalLayout {
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: r.number;
+                color: Theme.text-primary;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+
+            SmallButton {
+                text: "Спросить";
+                accessible-label: "Спросить: " + r.number;
+                enabled: !root.busy;
+                clicked => {
+                    root.ask(r.number);
+                }
+            }
+        }
+
+        if r.asking != "": Text {
+            text: r.asking;
+            font-size: 12px;
+            color: Theme.text-tertiary;
+        }
+
+        // ответ — под своим номером: туда и смотрит тот, кто нажал
+        if r.answer != "": VerticalLayout {
+            padding-top: 2px;
+            padding-bottom: 8px;
+            padding-left: 12px;
+            Selectable {
+                text: r.answer;
+                font-size: 13px;
+            }
+
+            Text {
+                text: r.when;
+                font-size: 12px;
+                color: Theme.text-tertiary;
+            }
+        }
+    }
+
+    if root.more != "": HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.more;
+            font-size: 12px;
+            color: Theme.text-tertiary;
+            wrap: word-wrap;
+            min-width: 0px;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            SmallButton {
+                text: "Показать все";
+                clicked => {
+                    root.show-all();
+                }
+            }
+        }
+    }
+
+    if root.codes != "": Text {
+        text: root.codes;
+        font-size: 12px;
+        color: Theme.text-tertiary;
+        wrap: word-wrap;
+    }
+}
+
 component Panel inherits Rectangle {
+    // есть ли в карточке номера, о которых спрашивают систему маркировки
+    in property <bool> marking-there;
+    in property <bool> marking-busy;
+    in property <string> marking-more;
+    in property <string> marking-codes;
+    in property <[MarkingRow]> marking-rows;
+    callback ask-marking(string);
+    callback show-all-packages();
     // заметки уходят в базу знаний и у карточки есть номер: сказать это у их заголовка
     in property <bool> notes-in-base;
     // есть ли с кем переписываться
@@ -1809,6 +1914,22 @@ component Panel inherits Rectangle {
                                 root.ask-base();
                             }
                         }
+                    }
+                }
+
+                if root.marking-there: MarkingSection {
+                    rows: root.marking-rows;
+                    more: root.marking-more;
+                    codes: root.marking-codes;
+                    busy: root.marking-busy;
+                    // кнопка на время вопроса гаснет, а «Показать все» уходит совсем: клавиши должна слышать доска
+                    ask(number) => {
+                        root.leave-field();
+                        root.ask-marking(number);
+                    }
+                    show-all => {
+                        root.leave-field();
+                        root.show-all-packages();
                     }
                 }
 
@@ -2213,6 +2334,14 @@ component UpdateStrip inherits VerticalLayout {
 }
 
 export component MainWindow inherits Window {
+    // «Маркировка» у выбранной карточки (app/marking.rs)
+    in property <bool> marking-there;
+    in property <bool> marking-busy;
+    in property <string> marking-more;
+    in property <string> marking-codes;
+    in property <[MarkingRow]> marking-rows;
+    callback ask-marking(string);
+    callback show-all-packages();
     // идут импорт или F5 — сказано в заголовке окна, как `BoardTitle` у C#; иначе — итог автообновления («обновлено 12:05»)
     title: root.importing ? "Заявки — импорт…" : root.refreshing ? "Заявки — обновляю статусы…"
         : root.sync-state != "" ? "Заявки · " + root.sync-state : "Заявки";
@@ -2993,6 +3122,17 @@ export component MainWindow inherits Window {
                     }
 
                     if root.panel-shown: Panel {
+                        marking-there: root.marking-there;
+                        marking-busy: root.marking-busy;
+                        marking-more: root.marking-more;
+                        marking-codes: root.marking-codes;
+                        marking-rows: root.marking-rows;
+                        ask-marking(number) => {
+                            root.ask-marking(number);
+                        }
+                        show-all-packages => {
+                            root.show-all-packages();
+                        }
                         x: parent.width - self.width;
                         width: root.panel-width;
                         panel: root.panel;
@@ -3586,16 +3726,20 @@ export component SettingsWindow inherits Window {
     in-out property <bool> check-updates;
     in-out property <bool> allow-reply;
     in-out property <bool> allow-status-offer;
-    // «Маркировка» (заготовка 1.16-M2: полей на экране ещё нет)
+    // «Маркировка»: система, которую спрашивают из карточки
     in-out property <string> marking-url;
     in-out property <string> marking-login;
     in-out property <string> marking-password;
+    in property <string> marking-url-error;
     in property <string> marking-url-warning;
     in property <string> marking-password-error;
     in property <string> marking-password-placeholder: "Пароль";
     in property <string> marking-check-result;
     in property <bool> marking-checking;
     callback check-marking();
+    callback deliver-marking();
+    // поле её пароля под курсором: из него не копируют, как и из пароля Интрасервиса
+    property <bool> in-marking-password;
     // свои названия колонок; пусто — обычное
     in-out property <string> title-inbox;
     in-out property <string> title-work;
@@ -3636,7 +3780,7 @@ export component SettingsWindow inherits Window {
         capture-key-pressed(event) => {
             // пароль в буфер не уходит: Ctrl+C и Ctrl+X в его поле — мимо (русские С и Ч — тоже, до перевода в латиницу; «C»
             // заглавной Slint копированием не считает)
-            if password-box.has-focus && event.modifiers.control && (event.text == "c" || event.text == "x" || event.text == "с"
+            if (password-box.has-focus || root.in-marking-password) && event.modifiers.control && (event.text == "c" || event.text == "x" || event.text == "с"
                     || event.text == "ч" || event.text == "С" || event.text == "Ч") {
                 return accept;
             }
@@ -3958,6 +4102,69 @@ export component SettingsWindow inherits Window {
                             toggled => { root.edited(); }
                         }
                         FieldNote { text: "Ответ уходит в Интрасервис только по кнопке в окне «Ответить…»: там видно, кто его увидит и какой станет статус. Сама программа ничего не пишет."; }
+                    }
+
+                    if root.use-intraservice: VerticalLayout {
+                        spacing: 4px;
+                        SectionTitle { text: "Маркировка"; }
+                        SettingsLabeled {
+                            label: "Адрес запроса";
+                            LineEdit {
+                                text <=> root.marking-url;
+                                edited => { root.edited(); }
+                            }
+                        }
+
+                        FieldError { text: root.marking-url-error; }
+                        FieldError { text: root.marking-url-warning; color: Theme.caution-fg; }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            SettingsLabeled {
+                                label: "Логин";
+                                LineEdit {
+                                    text <=> root.marking-login;
+                                    edited => { root.edited(); }
+                                }
+                            }
+
+                            SettingsLabeled {
+                                label: "Пароль";
+                                PasswordBox {
+                                    text <=> root.marking-password;
+                                    placeholder-text: root.marking-password-placeholder;
+                                    edited => { root.edited(); }
+                                    changed has-focus => { root.in-marking-password = self.has-focus; }
+                                }
+                            }
+                        }
+
+                        FieldError { text: root.marking-password-error; }
+                        HorizontalLayout {
+                            padding-top: 8px;
+                            spacing: 12px;
+                            alignment: start;
+                            // слова сервера бывают в три строки: кнопка с ними не растёт
+                            VerticalLayout {
+                                alignment: start;
+                                Button {
+                                    text: "Проверить";
+                                    enabled: !root.marking-checking;
+                                    clicked => { root.check-marking(); }
+                                }
+                            }
+
+                            TextInput {
+                                text: root.marking-check-result;
+                                read-only: true;
+                                wrap: word-wrap;
+                                font-size: 13px;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                                max-width: 380px;
+                            }
+                        }
+
+                        FieldNote { text: "Программа спрашивает о заказе или упаковке по кнопке в карточке и ничего не записывает. Без адреса, логина или пароля раздела в карточке нет."; }
                     }
 
                     SectionTitle { text: "Новые версии"; }

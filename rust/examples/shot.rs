@@ -1,5 +1,5 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, marking-light.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -317,6 +317,7 @@ fn main() {
     palette_shots(&app, &window, out, size);
     reply_shots(&app, &window, out, size);
     note_shots(&app, &window, out, size);
+    marking_shots(&app, &window, out, size);
 
     // широкое окно (как у пользователя, ~1900 px): панель шире, длинное описание — целиком
     let wide = PhysicalSize::new(1900, 1000);
@@ -354,7 +355,13 @@ fn main() {
     save(&settings, tall, &out.join("settings-dark.png"));
     // всё окно настроек целиком, без прокрутки: нижние разделы (база знаний, 1.1.0) иначе на снимке не видны
     app.settings.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Light);
-    let full = PhysicalSize::new(560 * 2, 1300 * 2);
+    app.settings.set_marking_url("http://marking.example.ru/orders".into());
+    app.settings.set_marking_login("reader".into());
+    app.settings.invoke_edited();
+    app.settings.set_marking_check_result(
+        "Адрес и пароль верны. Сервер ответил: Не заполнено ни одно из полей запроса, укажите номер заказа или упаковки".into(),
+    );
+    let full = PhysicalSize::new(560 * 2, 2300 * 2);
     settings.set_size(full);
     settle();
     save(&settings, full, &out.join("settings-full.png"));
@@ -649,6 +656,47 @@ fn palette_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size
     w.set_panel_open(panel);
     window.set_size(size);
     settle();
+}
+
+/// «Маркировка» в карточке: вопрос идёт, ответ под строками, номеров много (номера выдуманы).
+fn marking_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size: PhysicalSize) {
+    use slint::language::ColorScheme;
+    use ticketboard::MarkingRow;
+    let w = &app.window;
+    let row = |number: &str, asking: &str, answer: &str, when: &str| MarkingRow {
+        number: number.into(),
+        asking: asking.into(),
+        answer: answer.into(),
+        when: when.into(),
+    };
+    let pack = |n: usize| format!("0024000000000000000{n:03}Me1");
+    w.set_marking_there(true);
+    w.set_marking_busy(true);
+    w.set_marking_more("и ещё 37 упаковок — найдутся в ответе о заказе".into());
+    w.set_marking_codes("Кодов в заявке: 12 — найдутся в ответе о заказе или упаковке".into());
+    let summary = [
+        "АБ000123-ПРИХОД-26: артикулов 2, упаковок 40, кодов 1 960".to_string(),
+        format!("Упаковка {} — есть, внутри упаковок 0, кодов 49", pack(1)),
+        format!("Упаковка {} — нет", pack(2)),
+        "Код 09520000000011…Pg4x — есть".into(),
+        "Код 09520000000028…Qh5y — похожий есть, сверьте".into(),
+    ];
+    let mut rows =
+        vec![row("АБ000123-ПРИХОД-26", "", &summary.join("\n"), "спрошено 14:05"), row("ВГ000456-ВОЗВРАТ-26", "спрашиваю… 12 с", "", "")];
+    rows.push(row(&pack(1), "", "Не удалось: логин или пароль не подошли (HTTP 401)", "спрошено 28.12 в 17:40"));
+    rows.extend((2..=5).map(|n| row(&pack(n), "", "", "")));
+    w.set_marking_rows(Rc::new(slint::VecModel::from(rows)).into());
+    let tall = PhysicalSize::new(size.width, size.height * 3 / 2);
+    window.set_size(tall);
+    for (theme, name) in [(ColorScheme::Light, "light"), (ColorScheme::Dark, "dark")] {
+        w.global::<ticketboard::Palette>().set_color_scheme(theme);
+        w.set_marking_busy(name == "light");
+        settle();
+        save(window, tall, &out.join(format!("marking-{name}.png")));
+    }
+    w.global::<ticketboard::Palette>().set_color_scheme(ColorScheme::Light);
+    w.set_marking_there(false);
+    window.set_size(size);
 }
 
 /// Форма «Ответить…»: читается, готова (подсказка, статус), новые записи, «неизвестно», обязательный комментарий, список статусов, кнопка с

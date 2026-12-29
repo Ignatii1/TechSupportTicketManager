@@ -26,7 +26,7 @@ mod centre;
 mod conversations;
 mod dialog;
 mod finder;
-mod marking;
+pub mod marking;
 mod pages;
 mod palette;
 mod panel;
@@ -157,6 +157,8 @@ enum Message {
     },
     /// Файлы заметки легли в базу или не легли (`app/attach_note.rs`).
     Stored(attach_note::Stored),
+    /// Система маркировки ответила или нет (`app/marking.rs`).
+    Marking(marking::Answered),
 }
 
 /// Под чем начат заход автовыгрузки: учётная запись и папка из настроек (`StillExporting`).
@@ -373,6 +375,8 @@ struct State {
     silence: silence::Silence,
     /// Ответы в заявки: форма на экране, те, что ещё в пути, и черновики (`app/reply.rs`).
     replies: reply::Replies,
+    /// «Маркировка»: вопрос в пути и ответы (`app/marking.rs`).
+    marking: marking::Marking,
     /// Чем открывать ссылку: оболочка Windows (`open_url`); проверки подменяют.
     opener: Rc<dyn Fn(&str)>,
     /// Окно доски: `refresh_in` говорит ему, пуста ли доска.
@@ -385,6 +389,8 @@ struct State {
     protector: Protector,
     /// Какое «открытие» окна «Настройки» и какая проверка в нём идёт: ответ потока чужого поколения не показывается.
     settings_gen: u64,
+    /// То же — у «Проверить» раздела «Маркировка».
+    marking_gen: u64,
 }
 
 /// Карточку начали читать (⟳, тихое чтение): когда и какая отметка была до того — не прочиталась, вернётся прежняя.
@@ -708,12 +714,14 @@ impl App {
             conversations: Default::default(),
             silence: Default::default(),
             replies: Default::default(),
+            marking: Default::default(),
             opener: Rc::new(open_url),
             main: window.as_weak(),
             client_maker: None,
             applied: None,
             protector: settings::default_protector(),
             settings_gen: 0,
+            marking_gen: 0,
         };
         // перенос прежних файлов, список «не возвращать на доску», смена учётной записи — только у своей доски с прочитанными
         // настройками: настройки по умолчанию — не «другая учётная запись»; отметку автовыгрузка берёт уже после этого
@@ -753,6 +761,7 @@ impl App {
         app.wire_pages();
         app.wire_reply();
         app.wire_attach_note();
+        app.wire_marking();
         Ok(app)
     }
 
@@ -1598,6 +1607,7 @@ impl App {
             Message::AttachmentStatus { row, text } => App::attachment_status(w, state, row, text),
             Message::Fetched { job, result } => App::fetched(w, state, job, result),
             Message::Stored(done) => App::stored(w, state, inbox, timer, done),
+            Message::Marking(done) => App::marking_answered(w, state, inbox, timer, done),
         }
         if probe || files_before != files_of(&state.borrow()) {
             App::probe_next(w, state, inbox);

@@ -165,6 +165,21 @@ fn a_line_break_is_not_a_space() {
     finds_nothing(&owned(&["Накладная 00012345\n- приход - 26 штук", "АБ000123-\nПРИХОД-26", "АБ000123-ПРИХОД\r\n-26"]));
 }
 
+/// Одни нули — образец («номер вида АБ000000-ПРИХОД-26»): так пишет и сам сервер, а его слова становятся заметкой заявки.
+#[test]
+fn a_sample_of_zeros_is_not_a_number() {
+    let packs = [format!("00{}Me1", "0".repeat(20)), "0".repeat(24), "0".repeat(25)];
+    let orders = ["АБ000000-ПРИХОД-26", "аб 00000-приход-26", "АБ00000000000 - ПРИХОД - 26", "WMS00000000"];
+    finds_nothing(&[&owned(&orders)[..], &packs[..]].concat());
+    // один знак не ноль — уже номер
+    let last = format!("00{}1Me1", "0".repeat(19));
+    finds(vec![
+        ("АБ000001-ПРИХОД-26".into(), vec![order("АБ000001-ПРИХОД-26")]),
+        ("WMS00000001".into(), vec![order("WMS00000001")]),
+        (last.clone(), vec![Number::Package(last)]),
+    ]);
+}
+
 #[test]
 fn the_case_of_an_order_does_not_matter() {
     let of = |text: &str, number: &str| (text.to_string(), vec![order(number)]);
@@ -611,11 +626,11 @@ fn thousands_of_numbers() {
     let count = 100_000;
     let found = within(Duration::from_secs(30), "сто тысяч номеров, и каждый дважды", move || {
         let line = |n: usize| format!("АБ{n:06}-ПРИХОД-26\n");
-        let once: String = (0..count).map(line).collect();
+        let once: String = (1..=count).map(line).collect();
         numbers(&format!("{once}{once}"))
     });
     assert_eq!(found.len(), count);
-    assert_eq!(found.last(), Some(&order("АБ099999-ПРИХОД-26")));
+    assert_eq!(found.last(), Some(&order("АБ100000-ПРИХОД-26")));
 }
 
 #[test]

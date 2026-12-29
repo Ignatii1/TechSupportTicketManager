@@ -133,8 +133,7 @@ fn an_odd_value_does_not_spoil_the_file() {
 // ---------------------------------------------------------------------------------------------------------------------
 
 const SECTION: &str = "Маркировка";
-const NOTE: &str =
-    "Программа спрашивает о заказе или упаковке по кнопке в карточке и ничего не записывает. Пустой адрес — раздела в карточке нет.";
+const NOTE: &str = "Программа спрашивает о заказе или упаковке по кнопке в карточке и ничего не записывает. Без адреса, логина или пароля раздела в карточке нет.";
 const HTTP: &str = "По http пароль уходит открытым текстом — лучше https";
 const OTHER_HOST: &str = "Адрес другой — введите пароль ещё раз";
 const CHECKING: &str = "Проверяю…";
@@ -418,6 +417,56 @@ fn the_stored_password_does_not_go_to_another_host(jobs: &Jobs) {
     if !e.save() || e.ours() != [far.url.clone(), LOGIN.into(), locked("новый")] {
         wrong.push(format!("с набранным паролем не сохранилось: {:?}, «{}»", e.ours(), e.w().get_save_error()));
     }
+    // другой порт — другая программа; https вместо http — тоже спросим: там может отвечать не тот
+    for change in [|url: &str| url.replacen("http://", "https://", 1), |url: &str| url.replacen("/orders", "0/orders", 1)] {
+        let e = Env::open("port", jobs, json!({"MarkingUrl": "http://mark.example.ru:808/orders"}));
+        let url = change("http://mark.example.ru:808/orders");
+        e.typed(|w| w.set_marking_url(url.as_str().into()));
+        if !shown(&e) || e.save() {
+            wrong.push(format!("«{url}» вместо порта 808 по http: пароль не спрошен"));
+        }
+    }
+    none_of(wrong);
+}
+
+/// Адрес, по которому не спросить, — ошибка у поля, а не раздел, который всегда отвечает «не удалось».
+fn an_address_must_be_whole(jobs: &Jobs) {
+    let mut wrong = Vec::new();
+    for bad in ["mark.example.ru/orders", "ftp://mark.example.ru/", "http://", "заказы"] {
+        let e = Env::open("whole", jobs, json!({}));
+        let before = e.text();
+        e.typed(|w| (w.set_marking_url(bad.into()), w.set_marking_password("п".into())).0);
+        let error = e.w().get_marking_url_error().to_string();
+        if !error.starts_with("Нужен полный адрес") || !e.on_screen(&error) {
+            wrong.push(format!("«{bad}»: у поля «{error}»"));
+        }
+        let said = e.checked();
+        if said.is_empty() || said.contains("верны") || e.marks.counts() != (0, 0) {
+            wrong.push(format!("«{bad}»: «Проверить» сказала «{said}»"));
+        }
+        if e.save() || e.text() != before || e.w().get_save_error() != FIX_FIELDS {
+            wrong.push(format!("«{bad}» сохранилось: {:?}", e.ours()));
+        }
+    }
+    let e = Env::open("whole", jobs, json!({}));
+    if !e.w().get_marking_url_error().is_empty() {
+        wrong.push(format!("адрес годный, а у поля «{}»", e.w().get_marking_url_error()));
+    }
+    none_of(wrong);
+}
+
+/// Раздел спрятан — его поля ни при чём: сохранить не мешают (ошибки не видно) и сами не меняются.
+fn a_hidden_section_is_not_saved(jobs: &Jobs) {
+    let mut wrong = Vec::new();
+    for url in ["http://far.example.ru/orders", "не адрес", ""] {
+        let e = Env::open("hidden", jobs, json!({}));
+        let before = e.ours();
+        e.typed(|w| w.set_marking_url(url.into()));
+        e.typed(|w| w.set_use_intraservice(false));
+        if !e.save() || e.ours() != before {
+            wrong.push(format!("«{url}» и свой режим: {:?}, «{}»", e.ours(), e.w().get_save_error()));
+        }
+    }
     none_of(wrong);
 }
 
@@ -681,13 +730,15 @@ fn none_of(wrong: Vec<String>) {
 fn the_marking_section_of_the_settings_window() {
     let (_windows, jobs) = install();
     type Section = (&'static str, fn(&Jobs));
-    let sections: [Section; 18] = [
+    let sections: [Section; 20] = [
         ("раздел на месте", the_section_is_in_its_place),
         ("свой режим", the_personal_mode_hides_the_section),
         ("сохранённое показано", the_form_shows_what_is_saved),
         ("набранное сохранено", typed_fields_are_saved),
         ("сохранили другое", saving_something_else_leaves_it_alone),
         ("другой сервер", the_stored_password_does_not_go_to_another_host),
+        ("адрес целиком", an_address_must_be_whole),
+        ("спрятанный раздел", a_hidden_section_is_not_saved),
         ("тот же сервер, другой путь", another_path_of_the_same_host_keeps_the_password),
         ("через пустой адрес", an_empty_address_does_not_open_the_way_for_the_password),
         ("«Проверить»: слова", the_check_says_what_the_server_said),

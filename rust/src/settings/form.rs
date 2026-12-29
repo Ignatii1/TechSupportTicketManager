@@ -36,7 +36,6 @@ pub struct Form {
     /// «Предлагать смену статуса…» — сохранённое, даже когда первая выключена.
     pub allow_status_offer: bool,
     /// «Маркировка»: адрес запроса, логин и набранный пароль (пусто — не менять сохранённый).
-    // заготовка 1.16-M2: не заполняются и не записываются
     pub marking_url: String,
     pub marking_login: String,
     pub marking_password: String,
@@ -73,8 +72,8 @@ impl Form {
             column_titles: s.column_titles.clone(),
             allow_reply: s.allow_reply(),
             allow_status_offer: s.stored_status_offer(),
-            marking_url: String::new(),
-            marking_login: String::new(),
+            marking_url: s.marking_url.clone(),
+            marking_login: s.marking_login.clone(),
             marking_password: String::new(),
         }
     }
@@ -91,6 +90,7 @@ pub struct Errors {
     pub silent_days: String,
     pub base_url: String,
     pub auto_sync_minutes: String,
+    pub marking_url: String,
 }
 
 impl Errors {
@@ -104,6 +104,7 @@ impl Errors {
             &self.silent_days,
             &self.base_url,
             &self.auto_sync_minutes,
+            &self.marking_url,
         ]
         .iter()
         .any(|e| !e.is_empty())
@@ -157,7 +158,7 @@ fn is_valid_url(url: &str) -> bool {
     !host.is_empty() && host.split('.').all(|l| !l.is_empty()) && host.chars().all(char_ok) && port_ok(port)
 }
 
-/// Ошибки по полям — те же семь проверок и тексты, что у окна C#, и своя — «Молчат».
+/// Ошибки по полям — те же семь проверок и тексты, что у окна C#, и свои — «Молчат» и адрес «Маркировки».
 pub fn check(form: &Form) -> Errors {
     let url = form.base_url.trim();
     Errors {
@@ -173,12 +174,26 @@ pub fn check(form: &Form) -> Errors {
         silent_days: range_error(&form.silent_days, 1, 90),
         base_url: if url.is_empty() || is_valid_url(url) { String::new() } else { BAD_URL.into() },
         auto_sync_minutes: range_error(&form.auto_sync_minutes, 0, 120),
+        // раздел спрятан — ошибки в нём не увидеть; `apply` его тогда и не пишет
+        marking_url: match form.marking_url.trim() {
+            url if !form.use_intraservice || url.is_empty() || is_valid_url(url) => String::new(),
+            _ => "Нужен полный адрес запроса: http://…".into(),
+        },
     }
 }
 
 /// Предупреждение под адресом (не ошибка, сохранить можно); пусто — нет.
 pub fn http_warning(form: &Form) -> String {
-    let url = form.base_url.trim();
+    plain_http(&form.base_url)
+}
+
+/// То же под адресом «Маркировки».
+pub fn marking_http_warning(form: &Form) -> String {
+    plain_http(&form.marking_url)
+}
+
+fn plain_http(url: &str) -> String {
+    let url = url.trim();
     let http = url.as_bytes().get(..7).is_some_and(|b| b.eq_ignore_ascii_case(b"http://"));
     if http && is_valid_url(url) {
         "По http пароль уходит открытым текстом — лучше https".into()
@@ -194,6 +209,44 @@ pub fn connection_input(form: &Form, stored_password_set: bool) -> Result<(), St
     }
     if form.login.trim().is_empty() || (form.password.is_empty() && !stored_password_set) {
         return Err("Нужны логин и пароль".into());
+    }
+    Ok(())
+}
+
+/// Что скажет «Проверить» у «Маркировки» до запроса.
+pub fn marking_input(form: &Form, saved: &Settings) -> Result<(), String> {
+    if !is_valid_url(&form.marking_url) {
+        return Err("Укажите полный адрес запроса".into());
+    }
+    if form.marking_login.trim().is_empty() || (form.marking_password.is_empty() && saved.marking_password_protected.is_empty()) {
+        return Err("Нужны логин и пароль".into());
+    }
+    Some(marking_password_error(form, saved)).filter(|e| !e.is_empty()).map_or(Ok(()), Err)
+}
+
+/// Сохранённый пароль уходит только туда, для чего его набирали: другой сервер (порт, протокол) — набрать ещё раз.
+pub fn marking_password_error(form: &Form, saved: &Settings) -> String {
+    let server = |url: &str| {
+        let url = url.trim().to_lowercase();
+        let end = url.match_indices(['/', '?', '#']).map(|(i, _)| i).nth(2).unwrap_or(url.len());
+        url[..end].to_string()
+    };
+    let moved = !form.marking_url.trim().is_empty() && server(&form.marking_url) != server(&saved.marking_url);
+    if form.use_intraservice && moved && form.marking_password.is_empty() && !saved.marking_password_protected.is_empty() {
+        "Адрес другой — введите пароль ещё раз".into()
+    } else {
+        String::new()
+    }
+}
+
+/// Поля «Маркировки» — из формы. Адрес стёрли — и пароль забыт: иначе через пустой адрес он ушёл бы на другой сервер.
+pub fn put_marking(s: &mut Settings, form: &Form, protect: &dyn Fn(&str) -> Result<String, String>) -> Result<(), String> {
+    s.marking_url = form.marking_url.trim().into();
+    s.marking_login = form.marking_login.trim().into();
+    if !form.marking_password.is_empty() {
+        s.marking_password_protected = protect(&form.marking_password)?;
+    } else if s.marking_url.is_empty() {
+        s.marking_password_protected.clear();
     }
     Ok(())
 }
@@ -233,6 +286,9 @@ pub fn apply(s: &Settings, form: &Form, protect: &dyn Fn(&str) -> Result<String,
     }
     if !form.password.is_empty() {
         n.password_protected = protect(&form.password)?;
+    }
+    if form.use_intraservice {
+        put_marking(&mut n, form, protect)?;
     }
     Ok(n)
 }

@@ -31,6 +31,7 @@ impl App {
             let st = &mut *guard;
             let old = std::mem::replace(&mut st.settings, new);
             let account_moved = account_changed(&old, &st.settings);
+            st.marking.settings_changed(&old, &st.settings);
             // клиент — из новых настроек, один раз
             let before = std::mem::replace(&mut st.client, client_for(st.journal.as_deref(), &st.settings, st.client_maker.as_ref()));
             self.show_mode_of(&st.settings); // раньше доски и панели: они рисуются уже по нему

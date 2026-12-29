@@ -102,7 +102,8 @@ fn package_at(text: &[char], at: usize) -> Option<(Number, usize)> {
     }
     // дальше 26 не смотрим: длиннее 25 — уже не она
     let len = run(&text[..text.len().min(at + 26)], at, latin);
-    let whole = matches!(len, 24 | 25) && run(text, at, |c| c.is_ascii_digit()) >= 22;
+    // одни нули — образец, а не упаковка; так же и заказ ниже
+    let whole = matches!(len, 24 | 25) && run(text, at, |c| c.is_ascii_digit()) >= 22 && run(text, at, |c| c == '0') < 22;
     whole.then(|| (Number::Package(text[at..at + len].iter().collect()), at + len))
 }
 
@@ -118,6 +119,9 @@ fn order_at(text: &[char], at: usize) -> Option<(Number, usize)> {
     let letters = run(text, at, letter);
     let digits = run(text, at + letters, digit);
     let head = at + letters + digits;
+    if run(text, at + letters, |c| c == '0') == digits {
+        return None;
+    }
 
     let warehouse = letters == 3 && text[at..at + 3].iter().map(char::to_ascii_uppercase).eq("WMS".chars());
     if warehouse && (8..=12).contains(&digits) && ends(head) {

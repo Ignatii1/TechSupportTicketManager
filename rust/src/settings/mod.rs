@@ -42,7 +42,7 @@ const CS_ORDER: [&str; 25] = [
 
 /// Свои поля (с 1.1.0), которых у C# нет: пишутся после его полей; C# читает мимо них, а записав файл, теряет — тогда снова
 /// «включено» (нет поля = включено), а названия колонок и запомненные поиски пропадают.
-const OURS: [&str; 9] = [
+const OURS: [&str; 12] = [
     "KnowledgeOpenTickets",
     "KnowledgeGitPush",
     "UseIntraservice",
@@ -52,6 +52,9 @@ const OURS: [&str; 9] = [
     "CheckUpdates",
     "SkippedVersion",
     "KnowledgeImageText",
+    "MarkingUrl",
+    "MarkingLogin",
+    "MarkingPasswordProtected",
 ];
 
 /// Первые 20 полей CS_ORDER и `LastSearch` — их прототип понимает; остальное лежит в `Settings::kept`.
@@ -128,7 +131,6 @@ pub struct Settings {
     /// Запомненные поиски окна (`SearchPresets`, своё); по умолчанию — ни одного.
     pub search_presets: Vec<crate::conditions::Ready>,
     /// Система маркировки (`MarkingUrl`, `MarkingLogin`, `MarkingPasswordProtected`, своё): пустой адрес — раздела в карточке нет.
-    // заготовка 1.16-M2: из файла не читаются и не пишутся
     pub marking_url: String,
     pub marking_login: String,
     /// Зашифрован так же, как пароль Интрасервиса.
@@ -389,6 +391,11 @@ pub fn settings_json(s: &Settings) -> String {
     if !s.skipped_version.is_empty() {
         fields.push((OURS[7], Field::Plain(Value::from(s.skipped_version.clone()))));
     }
+    for (name, value) in OURS[9..].iter().zip([&s.marking_url, &s.marking_login, &s.marking_password_protected]) {
+        if !value.is_empty() {
+            fields.push((name, Field::Plain(Value::from(value.clone()))));
+        }
+    }
     fields.extend(
         s.kept
             .iter()
@@ -493,6 +500,10 @@ struct File {
     column_titles: Option<Value>,
     /// Своё же: не массив — поисков нет, негодный элемент пропускается
     search_presets: Option<Value>,
+    /// Своё же: не строка — поля нет
+    marking_url: Option<Value>,
+    marking_login: Option<Value>,
+    marking_password_protected: Option<Value>,
 }
 
 impl Default for File {
@@ -529,6 +540,9 @@ impl Default for File {
             knowledge_image_text: None,
             column_titles: None,
             search_presets: None,
+            marking_url: None,
+            marking_login: None,
+            marking_password_protected: None,
         }
     }
 }
@@ -585,6 +599,11 @@ pub fn strip_jsonc(text: &str) -> String {
     out
 }
 
+/// Строка своего поля; не строка — пусто.
+fn words(value: Option<Value>) -> String {
+    value.as_ref().and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
 pub fn parse_settings(text: &str) -> Result<Settings, String> {
     // `null` — настройки по умолчанию, как `Deserialize(...) ?? new()` у C#: не испорчен, не откладывается
     if strip_jsonc(text).trim() == "null" {
@@ -629,15 +648,15 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         silent_days: f.silent_days.as_ref().and_then(Value::as_i64).filter(|days| *days > 0).unwrap_or(Settings::default().silent_days),
         check_updates: f.check_updates.as_ref().and_then(Value::as_bool).unwrap_or(true),
         knowledge_image_text: f.knowledge_image_text.as_ref().and_then(Value::as_bool).unwrap_or(true),
-        skipped_version: f.skipped_version.as_ref().and_then(Value::as_str).unwrap_or_default().to_string(),
+        skipped_version: words(f.skipped_version),
         column_titles: std::array::from_fn(|i| f.column_titles.as_ref().and_then(|v| v.get(i)?.as_str()).unwrap_or_default().to_string()),
         search_presets: match f.search_presets {
             Some(Value::Array(list)) => list.into_iter().filter_map(|p| serde_json::from_value(p).ok()).collect(),
             _ => Vec::new(),
         },
-        marking_url: String::new(),
-        marking_login: String::new(),
-        marking_password_protected: String::new(),
+        marking_url: words(f.marking_url),
+        marking_login: words(f.marking_login),
+        marking_password_protected: words(f.marking_password_protected),
         kept,
         unread: Unread::default(),
     })

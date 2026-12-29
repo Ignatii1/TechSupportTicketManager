@@ -74,6 +74,7 @@ impl App {
         w.set_notes_in_base(open_can_run(st));
         App::show_reply_button(w, st);
         App::show_note_message(w, st);
+        App::show_marking(w, st);
         let Some(t) = st.board.find(&key) else {
             st.notes.set_vec(Vec::new());
             st.comments.set_vec(Vec::new());

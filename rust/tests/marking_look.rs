@@ -75,14 +75,14 @@ fn the_section_stands_right_after_the_base_buttons(jobs: &Jobs) {
         wrong.push(format!("заголовок {head:?} не между кнопками базы {above:?} и остальными разделами {:?}", below()));
     }
     b.ask(ORDER);
-    // сверху вниз: заголовок, заказы, упаковки, «и ещё», коды, ответ
-    let mut order = vec![head.y];
-    order.extend(b.rows().iter().map(|n| b.button(n).y));
-    order.extend(["и ещё 2 упаковки", "Кодов в заявке: 12", NO_SUCH].map(|part| at(&b, part).y));
+    // сверху вниз: заголовок, заказ и под ним его ответ, остальные строки, «и ещё», коды
+    let mut order = vec![head.y, b.button(ORDER).y, at(&b, NO_SUCH).y];
+    order.extend(b.rows().iter().skip(1).map(|n| b.button(n).y));
+    order.extend(["и ещё 2 упаковки", "Кодов в заявке: 12"].map(|part| at(&b, part).y));
     if order.windows(2).any(|p| p[0] >= p[1]) || order.len() != 1 + 7 + 3 {
         wrong.push(format!("строки не друг под другом: {order:?}"));
     }
-    let end = [NO_SUCH, "спрошено"].map(|part| at(&b, part).bottom()).into_iter().fold(0.0, f32::max);
+    let end = at(&b, "Кодов в заявке: 12").bottom();
     if below().iter().any(|y| *y < end) {
         wrong.push(format!("раздел кончается на {end}, а следующие начались выше: {:?}", below()));
     }
@@ -280,7 +280,7 @@ fn what_changes_is_repainted_where_it_stands(jobs: &Jobs) {
             ("спросили", &|w| ask(w, ORDER)),
             ("прокрутка вниз", &|w| scroll(w, -53.0)),
             ("спросили о другом", &|w| ask(w, OTHER)),
-            ("прокрутка вверх", &|w| scroll(w, 31.0)),
+            ("прокрутка дальше: упаковку ответы столкнули вниз", &|w| scroll(w, -431.0)),
             ("спросили об упаковке", &|w| ask(w, &pack(1))),
             ("строк стало меньше", &|w| w.invoke_edit_description(ORDER.into())),
             ("прокрутка до верха", &|w| scroll(w, 500.0)),
