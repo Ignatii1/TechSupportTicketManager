@@ -52,10 +52,21 @@ fn good(n: u64) -> String {
     gtin(952_000_000_000 + n)
 }
 
-/// Код маркировки: 01, GTIN, 21 и эти 13 знаков.
-fn mark(n: u64, tail: &str) -> String {
-    assert_eq!(tail.chars().count(), 13, "проверка сама: в хвосте кода 13 знаков: {tail}");
-    format!("01{}21{tail}", good(n))
+/// Серийный номер кода: обычно 20 знаков (так у 3 247 кодов настоящих заявок из 3 259) и редко — 13.
+const SERIAL: &str = "5abcdefghijklmnoPg4x";
+const SHORT_SERIAL: &str = "5abcdefghPg4x";
+/// Криптохвост: за кодом он идёт после знака GS, а где знаки потерялись — вплотную.
+const CRYPTO: &str = "91EE1192abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQR=";
+
+/// Начало кода: 01, GTIN, 21.
+fn start(n: u64) -> String {
+    format!("01{}21", good(n))
+}
+
+/// Код маркировки: начало и серийный номер из 20 или 13 знаков.
+fn mark(n: u64, serial: &str) -> String {
+    assert!(matches!(serial.len(), 13 | 20), "проверка сама: в серийном номере 20 или 13 знаков: {serial}");
+    format!("{}{serial}", start(n))
 }
 
 /// Номер упаковки: 00, 20 цифр и хвост.
@@ -79,7 +90,7 @@ fn within<T: Send + 'static>(limit: Duration, what: &str, work: impl FnOnce() ->
 fn the_samples_themselves() {
     // образец карточки: 04600000000015; и по правилу GS1 — вторая сумма для 13 нечётных весов
     assert_eq!((gtin(460_000_000_001), gtin(0)), ("04600000000015".into(), "00000000000000".into()));
-    assert_eq!((pack(1, "Me1").len(), mark(1, "5abcdefghPg4x").len()), (25, 31));
+    assert_eq!((pack(1, "Me1").len(), mark(1, SERIAL).len(), mark(1, SHORT_SERIAL).len()), (25, 38, 31));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -315,19 +326,22 @@ fn a_little_too_long_or_too_short_is_not_a_package() {
 
 #[test]
 fn a_code_in_a_sentence() {
-    let one = mark(1, "5abcdefghPg4x");
-    let texts = [
-        one.clone(),
-        format!("Код {one} не найден"),
-        format!("Код:{one}"),
-        format!("код{one}"),
-        format!("«{one}»"),
-        format!("({one}"),
-        format!("\"{one}"),
-        format!("строка 1\n{one}\nстрока 3"),
-        format!("\u{1F4E6}{one}"),
-    ];
-    finds(texts.into_iter().map(|text| (text, vec![code(&one)])).collect());
+    let mut cases = Vec::new();
+    for one in [mark(1, SERIAL), mark(1, SHORT_SERIAL)] {
+        let texts = [
+            one.clone(),
+            format!("Код {one} не найден"),
+            format!("Код:{one}"),
+            format!("код{one}"),
+            format!("«{one}»"),
+            format!("({one}"),
+            format!("\"{one}"),
+            format!("строка 1\n{one}\nстрока 3"),
+            format!("\u{1F4E6}{one}"),
+        ];
+        cases.extend(texts.map(|text| (text, vec![code(&one)])));
+    }
+    finds(cases);
 }
 
 #[test]
@@ -335,27 +349,25 @@ fn any_printable_sign_may_be_in_a_code() {
     // и «;», и «,», и кавычка, и «&», и обратная черта: знаки кода — не разметка
     let mut cases = Vec::new();
     for sign in '!'..='~' {
-        for tail in [format!("{sign}bcdefghijklm"), format!("abcdef{sign}hijklm"), format!("abcdefghijkl{sign}")] {
-            let one = mark(1, &tail);
+        // первый знак, последний, посередине и по обе стороны тринадцатого
+        for (serial, at) in [(SERIAL, 0), (SERIAL, 6), (SERIAL, 12), (SERIAL, 13), (SERIAL, 19), (SHORT_SERIAL, 0), (SHORT_SERIAL, 12)] {
+            let one = mark(1, &format!("{}{sign}{}", &serial[..at], &serial[at + 1..]));
             cases.push((format!("Код {one} не найден"), vec![code(&one)]));
         }
     }
-    let quoted = [mark(1, "5\";'<b>&amp;|"), mark(2, "\\\",,;;||<<>>&")];
+    let quoted = [mark(1, "5\";'<b>&amp;|,.:)(!#"), mark(2, "\\\",,;;||<<>>&5)':\".,"), mark(3, "5\";'<b>&amp;|")];
     cases.push((quoted.join("\n"), quoted.iter().map(|one| code(one)).collect()));
     finds(cases);
 }
 
 #[test]
 fn whatever_follows_a_code_is_not_the_code() {
-    let one = mark(1, "5abcdefghPg4x");
+    let one = mark(1, SERIAL);
     let after = [
         "",
         " ",
-        ".",
         ". Не найден",
-        ",",
         ";",
-        "\"",
         "»",
         "\n",
         "\r\n",
@@ -365,35 +377,152 @@ fn whatever_follows_a_code_is_not_the_code() {
         "Ж",
         "…",
         "\u{1F4E6}",
-        "\u{1d}91EE11\u{1d}92abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQR=",
-        "91EE1192abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQR=",
         "\u{1d}93abcd",
+        &format!("\u{1d}{CRYPTO}"),
+        CRYPTO,
+        "abcdefghijklmnopqrstuvwxyz",
     ];
     finds(after.iter().map(|after| (format!("Код {one}{after}"), vec![code(&one)])).collect());
+    // за коротким — всё, что не продолжает серийный номер до двадцати знаков
+    let one = mark(1, SHORT_SERIAL);
+    let after = ["", " ", " and more words", "\n", "\t", "\u{A0}", "не найден", "…", "\u{1F4E6}", &format!("\u{1d}{CRYPTO}")];
+    finds(after.iter().map(|after| (format!("Код {one}{after}"), vec![code(&one)])).collect());
+}
+
+/// Печатных знаков после «21» подряд — сколько угодно; серийный номер — двадцать первых, а не набралось двадцати — тринадцать.
+#[test]
+fn as_many_signs_as_a_serial_number_has() {
+    let signs = format!("{SERIAL}KLM");
+    let after = ["", " and more words", "\n", "\t1234567", "\u{A0}1234567", "не найден", "\u{1d}91EE11", "\u{7f}abcdefg", "\u{1F4E6}"];
+    let (mut cases, mut nothing) = (Vec::new(), Vec::new());
+    for run in [11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23] {
+        for start in [start(1), format!("(01){}(21)", good(1))] {
+            for after in after {
+                let text = format!("{start}{}{after}", &signs[..run]);
+                match run {
+                    ..13 => nothing.push(text),
+                    13..20 => cases.push((text, vec![code(&mark(1, &signs[..13]))])),
+                    _ => cases.push((text, vec![code(&mark(1, SERIAL))])),
+                }
+            }
+        }
+    }
+    finds(cases);
+    finds_nothing(&nothing);
+}
+
+#[test]
+fn punctuation_glued_behind_a_code_is_not_the_code() {
+    // так коды и стоят в заявках: в кавычках, в скобках, через запятую
+    let glued = ["'", ":", "\"", ",", ".", ")", ";", "\",", "').", "\"),", "..."];
+    let mut cases = Vec::new();
+    for one in [mark(1, SERIAL), mark(1, SHORT_SERIAL)] {
+        for glued in glued {
+            for after in ["", " дальше", "\n"] {
+                cases.push((format!("Код {one}{glued}{after}"), vec![code(&one)]));
+            }
+        }
+    }
+    // за коротким их бывает и шесть: двадцати знаков всё ещё нет
+    let short = mark(1, SHORT_SERIAL);
+    cases.push((format!("[[\"{short}\"]]}}}}."), vec![code(&short)]));
+    finds(cases);
 }
 
 #[test]
 fn codes_side_by_side() {
-    // хвост первого кончается цифрой: второй код — всё равно отдельный
-    let (one, other) = (mark(1, "abcdefghijk12"), mark(2, "0123456789012"));
-    let both = vec![code(&one), code(&other)];
-    let between = ["", ";", ",", " ", "\n", "\u{1d}91EE11\u{1d}92abc=", "\", \"", " и "];
-    finds(between.iter().map(|b| (format!("{one}{b}{other}"), both.clone())).collect());
+    // первый кончается цифрой, второй с неё начинается: он всё равно отдельный — и за коротким тоже
+    let between = ["", ";", ",", "\",\"", "','", ";01;", " ", ", ", "\", \"", "\n", " и ", &format!("\u{1d}{CRYPTO} ")];
+    let mut cases = Vec::new();
+    for first in ["abcdefghijklmnopqr12", "abcdefghijk12"] {
+        for second in ["01234567890123456789", "0123456789012"] {
+            let (one, other) = (mark(1, first), mark(2, second));
+            cases.extend(between.iter().map(|b| (format!("{one}{b}{other}"), vec![code(&one), code(&other)])));
+        }
+    }
+    finds(cases);
+}
+
+#[test]
+fn short_codes_glued_in_a_row() {
+    // разделителя нет вовсе: сканер прислал их одной строкой
+    let short: Vec<String> = (0..300).map(|n| mark(n, &format!("s{n:012}"))).collect();
+    let mixed: Vec<String> =
+        (0..300).map(|n| if n % 3 == 0 { mark(n, &format!("s{n:019}")) } else { mark(n, &format!("s{n:012}")) }).collect();
+    let all = |codes: &[String]| codes.iter().map(|one| code(one)).collect::<Vec<_>>();
+    let written = format!("(01){}(21){SHORT_SERIAL}(01){}(21){SHORT_SERIAL}", good(1), good(2));
+    finds(vec![
+        (short.concat(), all(&short)),
+        (mixed.concat(), all(&mixed)),
+        (written, vec![code(&mark(1, SHORT_SERIAL)), code(&mark(2, SHORT_SERIAL))]),
+    ]);
+}
+
+#[test]
+fn a_list_of_codes_without_spaces() {
+    // ответ системы, вставленный в заявку: кавычка, запятая, кавычка — и следующий код
+    let list = |codes: &[String]| format!("{{\"codes\":[\"{}\"]}}", codes.join("\",\""));
+    let long: Vec<String> = (0..50).map(|n| mark(n, &format!("s{n:019}"))).collect();
+    let short: Vec<String> = (0..50).map(|n| mark(n, &format!("s{n:012}"))).collect();
+    let all = |codes: &[String]| codes.iter().map(|one| code(one)).collect::<Vec<_>>();
+    finds(vec![(list(&long), all(&long)), (list(&short), all(&short))]);
+}
+
+/// Где в печатных знаках за «21» начинается следующий код, там первый кончился: с 14-го знака и дальше у первого — тринадцать.
+#[test]
+fn a_code_that_begins_inside_a_serial_number() {
+    let (signs, second) = (format!("{SERIAL}KLM"), mark(2, "z1234567890123456789"));
+    let mut cases = Vec::new();
+    for at in 14..=20 {
+        cases.push((format!("{}{}{second}", start(1), &signs[..at - 1]), vec![code(&mark(1, &signs[..13])), code(&second)]));
+    }
+    // второй оборван, кодом не стал — а первый всё равно кончился на нём
+    cases.push((format!("{}{}{}abc", start(1), &signs[..13], start(2)), vec![code(&mark(1, &signs[..13]))]));
+    // с 21-го — обычный код вплотную к обычному
+    cases.push((format!("{}{SERIAL}{second}", start(1)), vec![code(&mark(1, SERIAL)), code(&second)]));
+    // с 13-го: двенадцати знаков у кода не бывает, значит это его собственные знаки
+    let own = format!("{}{}{second}", start(1), &signs[..12]);
+    cases.push((own.clone(), vec![code(&own[..38])]));
+    finds(cases);
+}
+
+#[test]
+fn what_only_looks_like_a_code_inside_a_serial_number() {
+    // не та контрольная цифра, не «21», тринадцать цифр: серийный номер идёт дальше, до двадцати знаков
+    let right = good(2);
+    let wrong = format!("{}{}", &right[..13], (right.as_bytes()[13] - b'0' + 1) % 10);
+    let inside =
+        [format!("01{wrong}21{SERIAL}"), format!("01{right}22{SERIAL}"), format!("01{}x21{SERIAL}", &right[..13]), "01".repeat(20)];
+    finds(
+        inside
+            .iter()
+            .map(|inside| {
+                let text = format!("{}{SHORT_SERIAL}{inside}", start(1));
+                let expected = vec![code(&text[..38])];
+                (text, expected)
+            })
+            .collect(),
+    );
 }
 
 #[test]
 fn a_code_written_with_brackets() {
     // из сканера и из накладной: ищем в ответе всё равно слитно
-    let (one, tail) = (mark(1, "5abcdefghPg4x"), "5abcdefghPg4x");
-    let written = format!("(01){}(21){tail}", good(1));
-    let texts = [
-        written.clone(),
-        format!("Код {written} не найден"),
-        format!("код:{written}."),
-        format!("{written}(91)EE11(92)abc="),
-        format!("{written}\n{one}"),
-    ];
-    finds(texts.into_iter().map(|text| (text, vec![code(&one)])).collect());
+    let mut cases = Vec::new();
+    for serial in [SERIAL, SHORT_SERIAL] {
+        let (one, written) = (mark(1, serial), format!("(01){}(21){serial}", good(1)));
+        let texts = [
+            written.clone(),
+            format!("Код {written} не найден"),
+            format!("код:{written}."),
+            format!("({written})"),
+            format!("{written}\u{1d}(91)EE11"),
+            format!("{written}\n{one}"),
+        ];
+        cases.extend(texts.map(|text| (text, vec![code(&one)])));
+    }
+    cases.push((format!("(01){}(21){SERIAL}(91)EE11(92)abc=", good(1)), vec![code(&mark(1, SERIAL))]));
+    finds(cases);
 }
 
 #[test]
@@ -401,24 +530,24 @@ fn a_wrong_check_digit_is_not_a_code() {
     // из десяти последних цифр верна одна
     for n in [1, 2, 37, 905] {
         let right = good(n);
-        let all: Vec<String> = (0..10).map(|last| format!("01{}{last}215abcdefghPg4x", &right[..13])).collect();
+        let all: Vec<String> = (0..10).map(|last| format!("01{}{last}21{SERIAL}", &right[..13])).collect();
         let (good, bad): (Vec<String>, Vec<String>) = all.into_iter().partition(|text| text[2..16] == right);
         finds(good.iter().map(|text| (text.clone(), vec![code(text)])).collect());
         finds_nothing(&bad);
-        finds_nothing(&[format!("(01){}(21)5abcdefghPg4x", &bad[0][2..16])]);
+        finds_nothing(&[format!("(01){}(21){SERIAL}", &bad[0][2..16])]);
     }
 }
 
 #[test]
 fn a_short_tail_is_not_a_code() {
-    let start = format!("01{}21", good(1));
+    let start = start(1);
     // двенадцать знаков, а дальше — то, что знаком кода быть не может: пробел тоже не знак
     let mut texts: Vec<String> =
         ["", " и ещё", " and some more words", "\t1234", "\u{A0}1234", "не найден", "\u{1d}91EE11", "\u{7f}abc", "\u{1F4E6}abc"]
             .iter()
             .map(|after| format!("{start}abcdefghijkl{after}"))
             .collect();
-    texts.extend([start.clone(), format!("{start} abcdefghijklm"), format!("({start}"), format!("(01){}(21)abcdefghijkl", good(1))]);
+    texts.extend([start.clone(), format!("{start} {SERIAL}"), format!("({start}"), format!("(01){}(21)abcdefghijkl", good(1))]);
     finds_nothing(&texts);
 }
 
@@ -427,33 +556,34 @@ fn other_long_numbers_are_not_codes() {
     let right = good(1);
     finds_nothing(&[
         right.clone(),
-        format!("02{right}215abcdefghPg4x"),
-        format!("01{right}225abcdefghPg4x"),
-        format!("01{} 215abcdefghPg4x", &right[..13]),
-        format!("01{right} 215abcdefghPg4x"),
-        format!("01{}215abcdefghPg4x", &right[1..]),
+        format!("02{right}21{SERIAL}"),
+        format!("01{right}22{SERIAL}"),
+        format!("01{} 21{SERIAL}", &right[..13]),
+        format!("01{right} 21{SERIAL}"),
+        format!("01{}21{SERIAL}", &right[1..]),
     ]);
 }
 
 #[test]
 fn nothing_is_taken_from_inside_a_code_or_a_package() {
     // внутри хвоста кода — «номер заказа»
-    let one = mark(1, ";12345-abc-26");
+    let (one, short) = (mark(1, ";;12345-abc-26;;;;;;"), mark(1, ";12345-abc-26"));
     // внутри упаковки — «01», GTIN с верной цифрой и «21»; следующие знаки тоже годились бы коду
     let box_with_a_code = format!("0001{}2107Me1", good(2));
     assert_eq!(box_with_a_code.len(), 25, "проверка сама: это номер упаковки");
     finds(vec![
         (format!("Код {one}, срочно"), vec![code(&one)]),
+        (format!("Код {short}, срочно"), vec![code(&short)]),
         (format!("{box_with_a_code};{ORDER}"), vec![package(&box_with_a_code), order(ORDER)]),
-        (format!("{box_with_a_code};;;;;;;;;;;"), vec![package(&box_with_a_code)]),
+        (format!("{box_with_a_code}{}", ";".repeat(30)), vec![package(&box_with_a_code)]),
     ]);
 }
 
 #[test]
 fn numbers_come_in_order_of_appearance_and_once() {
-    let (one, other, a_code, wms) = (pack(1, "Me1"), pack(2, "Me1"), mark(1, "5abcdefghPg4x"), "WMS00012345");
+    let (one, other, a_code, wms) = (pack(1, "Me1"), pack(2, "Me1"), mark(1, SERIAL), "WMS00012345");
     let text = format!(
-        "Код {a_code} из упаковки {one}, заказ {ORDER}.\nЗаказ аб000123 – приход – 26, код (01){}(21)5abcdefghPg4x,\n\
+        "Код {a_code} из упаковки {one}, заказ {ORDER}.\nЗаказ аб000123 – приход – 26, код (01){}(21){SERIAL},\n\
          упаковки {other} и {one}; {wms}, wms00012345; АБ000124-ПРИХОД-26 {a_code}",
         good(1)
     );
@@ -492,7 +622,7 @@ fn thousands_of_numbers() {
 fn a_megabyte_of_anything_ends_soon() {
     // срок щедрый (сборка отладочная, машина занята): за него успевает поиск, что идёт по тексту раз, но не тот, что возвращается
     // с каждого знака — у него здесь сотни миллиардов шагов
-    let starts = format!("01{}21", good(1));
+    let (starts, long, short) = (start(1), mark(1, SERIAL), mark(1, SHORT_SERIAL));
     let spaces = " ".repeat(1000);
     let units = [
         "7",
@@ -512,6 +642,8 @@ fn a_megabyte_of_anything_ends_soon() {
         "WMS",
         "WMS0000000",
         starts.as_str(),
+        long.as_str(),
+        short.as_str(),
         spaces.as_str(),
     ];
     for unit in units {
@@ -550,7 +682,7 @@ fn well_formed(number: &Number) -> bool {
                 && s[22..].bytes().all(|b| b.is_ascii_alphanumeric())
         }
         Number::Code(s) => {
-            s.len() == 31
+            matches!(s.len(), 31 | 38)
                 && s.bytes().all(|b| b.is_ascii_graphic())
                 && s.starts_with("01")
                 && digits(&s[2..16], 14, 14)
@@ -564,7 +696,7 @@ fn well_formed(number: &Number) -> bool {
 fn whatever_the_text_only_real_numbers_come_out() {
     // тексты из кусков номеров вперемешку: не упасть посреди знака, не взять кривого, не повторить, и найденное находится снова
     let (one, two) = (good(1), good(2));
-    let (start, written) = (format!("01{one}21"), format!("(01){two}(21)"));
+    let (start, written) = (start(1), format!("(01){two}(21)"));
     let pieces = [
         &start,
         &written,
@@ -597,7 +729,8 @@ fn whatever_the_text_only_real_numbers_come_out() {
         "ё",
         ";",
         "_",
-        "5abcdefghPg4x",
+        SHORT_SERIAL,
+        "KLMNOPq",
         "000000000000000001",
         &one,
         &two,
@@ -643,7 +776,7 @@ fn sent_code(n: u64) -> String {
 }
 
 fn full_code(n: u64) -> String {
-    mark(1, &format!("s{n:012}"))
+    mark(1, &format!("s{n:019}"))
 }
 
 #[track_caller]
@@ -766,7 +899,8 @@ fn a_code_that_cannot_be_read_is_still_counted() {
 #[test]
 fn a_code_keeps_every_sign() {
     // после разбора — те же знаки, что искать в заявке: кавычки, «&» и разделитель групп
-    let texts = [mark(1, "5\";'<b>&amp;|"), format!("партия 7{}91EE11", char::from(29)), "а\u{0}б".to_string()];
+    let texts =
+        [mark(1, "5\";'<b>&amp;|,.:)(!#"), mark(1, "5\";'<b>&amp;|"), format!("партия 7{}91EE11", char::from(29)), "а\u{0}б".to_string()];
     let got = read(&json!({"markingCodes": texts.iter().map(|text| base64_of(text)).collect::<Vec<_>>()}));
     assert_eq!((got.codes, got.unread), (texts.into_iter().collect(), 0));
 }
@@ -848,7 +982,7 @@ fn a_broken_answer_is_not_a_panic() {
 
 #[test]
 fn an_answer_of_thirty_two_megabytes_is_counted() {
-    let (boxes, each) = (680, 1000);
+    let (boxes, each) = (600, 1000);
     let body: String = (0..boxes)
         .map(|b| {
             let codes: Vec<String> = (0..each).map(|n| format!("\"{}\"", sent_code(b * each + n))).collect();
@@ -933,13 +1067,89 @@ fn a_package_without_a_number_is_not_a_package() {
     assert_eq!((got.packages, got.codes.len()), (packages([("box", inside(0, 0))]), 1), "коды из неё — в счёт");
 }
 
-/// Сервер отдаёт код и с криптохвостом, а в заявке его обычно нет: ищется по 31 знаку.
+/// Коды ответа, какими их помнит разбор.
+fn kept(sent: &[String]) -> HashSet<String> {
+    let got = read(&json!({"markingCodes": sent.iter().map(|text| base64_of(text)).collect::<Vec<_>>()}));
+    assert_eq!(got.unread, 0, "все прочитаны: {sent:?}");
+    got.codes
+}
+
+/// Каждый код ответа запомнен так, как ждали; показывает все расхождения сразу.
+#[track_caller]
+fn keeps(cases: &[(String, String)]) {
+    let wrong: Vec<String> = cases
+        .iter()
+        .map(|(sent, expected)| (sent, expected, kept(std::slice::from_ref(sent))))
+        .filter(|(_, expected, got)| *got != HashSet::from([expected.to_string()]))
+        .map(|(sent, expected, got)| format!("{sent:?}\n   запомнен: {got:?}\n   ждали:    {expected:?}"))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Сервер отдаёт код и с криптохвостом, а в заявке его обычно нет: код — то, что до знака GS.
 #[test]
 fn a_crypto_tail_does_not_hide_the_code() {
-    let gs = char::from(29);
-    let long = base64_of(&format!("{}{gs}91EE10{gs}92abcdef", full_code(1)));
-    let got = read(&json!({"markingCodes": [long, sent_code(2)]}));
-    assert_eq!((got.codes, got.unread), (codes(1..=2), 0));
+    let middle = format!("{}{}", start(1), &SERIAL[..17]);
+    let cases = [mark(1, SERIAL), mark(1, SHORT_SERIAL), middle].map(|one| (format!("{one}\u{1d}{CRYPTO}"), one));
+    keeps(&cases);
+    assert_eq!(kept(&[cases[0].0.clone(), cases[0].1.clone()]).len(), 1, "с хвостом и без него — один и тот же код");
+}
+
+#[test]
+fn a_crypto_tail_without_its_separator() {
+    // знак GS потерялся: от длинного — 38 знаков, а короче — как прислан, серийный номер бывает любым до двадцати
+    let (long, short) = (mark(1, SERIAL), mark(1, SHORT_SERIAL));
+    let as_sent = |len: usize| (long[..len].to_string(), long[..len].to_string());
+    keeps(&[
+        (format!("{long}{CRYPTO}"), long.clone()),
+        (format!("{long}9"), long.clone()),
+        (format!("{short}91EE119"), format!("{short}91EE119")),
+        (short.clone(), short.clone()),
+        as_sent(38),
+        as_sent(37),
+        as_sent(35),
+        as_sent(32),
+    ]);
+}
+
+/// Первый знак GS потерялся, а второй, перед «92», на месте: до него — код и ещё шесть чужих знаков. Серийный номер длиннее двадцати не
+/// бывает, и остаться с чужими знаками — ложное «нет» обычному коду заявки.
+#[test]
+fn a_crypto_tail_with_only_its_second_separator() {
+    let (long, tail) = (mark(1, SERIAL), "91EE11\u{1d}92abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQR=");
+    keeps(&[(format!("{long}{tail}"), long.clone())]);
+    let got = read(&json!({"goods": [{"markingCodes": [base64_of(&format!("{long}{tail}"))]}]}));
+    let told = summary(&order(ORDER), &got, &[code(&long)]);
+    assert_eq!(told.lines().last(), Some("Код 09520000000011…Pg4x — есть"));
+}
+
+#[test]
+fn what_is_not_a_code_in_the_list_is_kept_as_sent() {
+    // начало не то или до знака GS слишком мало: резать нечего
+    let right = good(1);
+    let wrong = format!("{}{}", &right[..13], (right.as_bytes()[13] - b'0' + 1) % 10);
+    let texts = [
+        format!("01{wrong}21{SERIAL}\u{1d}{CRYPTO}"),
+        format!("01{wrong}21{SERIAL}{CRYPTO}"),
+        format!("02{right}21{SERIAL}\u{1d}{CRYPTO}"),
+        format!("01{right}22{SERIAL}{CRYPTO}"),
+        format!("{}{}\u{1d}{CRYPTO}", start(1), &SERIAL[..12]),
+        pack(1, "Me1"),
+        "длинное слово, которое кодом не было и которое никто не режет".to_string(),
+    ];
+    keeps(&texts.map(|text| (text.clone(), text)));
+}
+
+#[test]
+fn a_hostile_code_is_not_a_panic() {
+    // кириллица в серийном номере: предел в 38 приходится на середину знака
+    for lead in ["", "a", "ab"] {
+        for tail in ["ж".repeat(40), format!("{}\u{1d}91", "ж".repeat(40)), "\u{1F4E6}".repeat(20)] {
+            let got =
+                within(Duration::from_secs(30), "код с кириллицей", move || kept(&[format!("{}{lead}{tail}", start(1))]));
+            assert_eq!(got.len(), 1, "код посчитан: {got:?}");
+        }
+    }
 }
 
 #[test]
@@ -995,7 +1205,7 @@ fn named(number: &Number) -> String {
     match number {
         Number::Order(s) => s.clone(),
         Number::Package(s) => format!("Упаковка {s}"),
-        Number::Code(s) => format!("Код {}…{}", &s[2..16], &s[27..]),
+        Number::Code(s) => format!("Код {}…{}", &s[2..16], &s[s.len() - 4..]),
     }
 }
 
@@ -1041,7 +1251,7 @@ fn unreadable_codes_are_in_the_count() {
 #[test]
 fn the_packages_and_codes_of_the_ticket_are_looked_up() {
     let (here, gone) = (pack(1, "Me1"), pack(2, "Me1"));
-    let (found, lost) = (mark(1, "5abcdefghPg4x"), mark(2, "5abcdefghQh5y"));
+    let (found, lost) = (mark(1, SERIAL), mark(2, "5abcdefghijklmnoQh5y"));
     let got = having(&[&here], inside(10, 200), &[&found]);
     // в заявке код раньше упаковки, а в сводке — упаковки, потом коды
     let ticket = [code(&lost), package(&gone), order(ORDER), code(&found), package(&here)];
@@ -1073,16 +1283,138 @@ fn thousands_inside_a_package() {
 
 #[test]
 fn a_code_is_never_written_whole() {
-    let (found, lost) = (mark(1, "5abcdefghPg4x"), mark(2, "5;\"<&|,'Q;\"<y"));
-    let got = having(&[], inside(0, 0), &[&found]);
-    let text = summary(&order(ORDER), &got, &[code(&found), code(&lost)]);
+    let (found, short, lost) = (mark(1, SERIAL), mark(3, "5abcdefghRk6z"), mark(2, "5;\"<&|,'Q);:.,'#;\"<y"));
+    let got = having(&[], inside(0, 0), &[&found, &short]);
+    let text = summary(&order(ORDER), &got, &[code(&found), code(&short), code(&lost)]);
     let lines: Vec<&str> = text.lines().skip(1).collect();
-    assert_eq!(lines, ["Код 09520000000011…Pg4x — есть", "Код 09520000000028…;\"<y — нет"]);
+    let third = format!("Код {}…Rk6z — есть", good(3));
+    assert_eq!(lines, ["Код 09520000000011…Pg4x — есть", &third, "Код 09520000000028…;\"<y — нет"]);
+}
+
+/// Есть ли код заявки в ответе с этими кодами — по словам сводки.
+#[track_caller]
+fn is_here(ticket: &str, answered: &[&str]) -> bool {
+    let text = summary(&order(ORDER), &having(&[], inside(0, 0), answered), &[code(ticket)]);
+    match text.lines().nth(1).and_then(|line| line.rsplit_once(" — ")).map(|(_, end)| end) {
+        Some("есть") => true,
+        Some("нет") => false,
+        _ => panic!("ни «есть», ни «нет»: {text}"),
+    }
+}
+
+/// Ложное «нет» — худшее, что может сказать сводка: по нему человек пойдёт искать пропажу, которой не было.
+#[test]
+fn a_code_is_here_by_itself_by_its_start_or_by_its_part() {
+    let (long, short, other) = (mark(1, SERIAL), mark(1, &SERIAL[..13]), mark(2, SERIAL));
+    let missed: Vec<String> = [
+        ("тот же код", long.as_str(), long.as_str()),
+        ("тот же короткий", &short, &short),
+        ("в заявке за коротким кодом стояло ещё семь знаков", &long, &short),
+        ("из заявки скопирована часть кода", &short, &long),
+        ("часть кода, который короче обычного", &short, &long[..35]),
+        ("часть кода с одним лишним знаком", &short, &long[..32]),
+    ]
+    .iter()
+    .filter(|(_, ticket, answered)| !is_here(ticket, &[&other, answered, "слова", ""]))
+    .map(|(what, ticket, answered)| format!("{what}: в заявке {ticket}, в ответе {answered}"))
+    .collect();
+    assert!(missed.is_empty(), "код в ответе есть, а сводка сказала «нет»:\n{}", missed.join("\n"));
+}
+
+#[test]
+fn a_code_that_only_looks_alike_is_not_here() {
+    let (long, short) = (mark(1, SERIAL), mark(1, &SERIAL[..13]));
+    // код, где знак номер `at` (с единицы) — другой
+    let changed = |code: &str, at: usize| format!("{}~{}", &code[..at - 1], &code[at..]);
+    let wrong: Vec<String> = [
+        ("другой последний знак", long.as_str(), changed(&long, 38)),
+        ("первые 31 — те же, дальше — нет", &long, changed(&long, 32)),
+        ("короткий отличается последним знаком от начала длинного", &long, changed(&short, 31)),
+        ("часть отличается последним знаком", &short, changed(&long, 31)),
+        ("часть отличается первым знаком серийного номера", &short, changed(&long, 19)),
+        ("короткие отличаются последним знаком", &short, changed(&short, 31)),
+        ("тот же серийный номер у другого товара", &long, mark(2, SERIAL)),
+        ("и часть его", &short, mark(2, SERIAL)),
+        ("другой регистр", &long, format!("{}{}", start(1), SERIAL.to_uppercase())),
+        ("в ответе только начало кода", &long, start(1)),
+        ("в ответе на знак меньше", &short, short[..30].to_string()),
+        ("пустой код в ответе", &long, String::new()),
+        ("часть стоит не в начале", &short, format!("x{long}")),
+    ]
+    .iter()
+    .filter(|(_, ticket, answered)| is_here(ticket, &[answered]))
+    .map(|(what, ticket, answered)| format!("{what}: в заявке {ticket}, в ответе {answered}"))
+    .collect();
+    assert!(wrong.is_empty(), "кода в ответе нет, а сводка сказала «есть»:\n{}", wrong.join("\n"));
+}
+
+/// Весь путь: сервер прислал код так, человек записал его в заявке эдак — сводка говорит «есть», а о похожем соседнем — «нет».
+#[test]
+fn a_code_is_found_however_the_ticket_and_the_server_write_it() {
+    let around = |one: &str, serial: &str| {
+        vec![
+            one.to_string(),
+            format!("«{one}»"),
+            format!("(\"{one}\"),"),
+            format!("'{one}':"),
+            format!("{one}\u{1d}{CRYPTO}"),
+            format!("{one}{CRYPTO}"),
+            format!("(01){}(21){serial}", good(1)),
+            format!("(01){}(21){serial}\u{1d}(91)EE11", good(1)),
+            format!("[\"{}\",\"{one}\"]", mark(7, "z1234567890123456789")),
+            format!("{}{one}", mark(7, "z123456789012")),
+        ]
+    };
+    let (long, short) = (mark(1, SERIAL), mark(1, SHORT_SERIAL));
+    // обычный код — и целиком, и частью: оборван, сокращён многоточием
+    let mut written = around(&long, SERIAL);
+    written.extend((31..38).flat_map(|len| [long[..len].to_string(), format!("{}…", &long[..len]), format!("{}\n", &long[..len])]));
+    let sent = [long.clone(), format!("{long}\u{1d}{CRYPTO}"), format!("{long}{CRYPTO}")];
+    // и редкий, короткий: за ним — что угодно, и семь знаков, и больше
+    let mut short_written = around(&short, SHORT_SERIAL);
+    short_written.extend([
+        format!("{short}\"],\"count\":1}}"),
+        format!("{short}</td></tr>"),
+        format!("(01){}(21){SHORT_SERIAL}(91)EE11(92)abc=", good(1)),
+    ]);
+    let short_sent = [short.clone(), format!("{short}\u{1d}{CRYPTO}")];
+
+    // сосед того же товара: первые тринадцать знаков серийного номера — те же, дальше — другие
+    let foreign = mark(1, &format!("{}ZZZZZZZ", &SERIAL[..13]));
+    let mut missed = Vec::new();
+    for (written, sent) in [(&written, &sent[..]), (&short_written, &short_sent[..])] {
+        for text in written {
+            for sent in sent {
+                let got = read(&json!({"goods": [{"markingCodes": [base64_of(&mark(8, SERIAL)), base64_of(sent)]}]}));
+                let ticket: Vec<Number> = numbers(&format!("Код {text} и {foreign} тоже"));
+                let ticket: Vec<Number> =
+                    ticket.into_iter().filter(|number| !matches!(number, Number::Code(c) if c[2..16] == good(7))).collect();
+                let told = summary(&order(ORDER), &got, &ticket);
+                let ends: Vec<&str> = told.lines().skip(1).filter_map(|line| line.rsplit(' ').next()).collect();
+                if ends != ["есть", "нет"] {
+                    missed.push(format!("в заявке {text:?}, в ответе {sent:?}\n   {told}"));
+                }
+            }
+        }
+    }
+    assert!(missed.is_empty(), "код в ответе есть, а сводка говорит не то:\n{}", missed.join("\n"));
+}
+
+#[test]
+fn the_rest_is_counted_by_the_same_rule() {
+    // двадцать чужих, а за ними — коды, которые есть целиком, началом и частью, и один похожий
+    let (long, short) = (|n: u64| mark(n, SERIAL), |n: u64| mark(n, &SERIAL[..13]));
+    let mut ticket: Vec<Number> = (100..120).map(|n| code(&long(n))).collect();
+    ticket.extend([code(&long(1)), code(&long(2)), code(&short(3)), code(&short(4))]);
+    let alike = long(4).replace('l', "~"); // «l» — тринадцатый знак серийного номера
+    let got = having(&[], inside(0, 0), &[&long(1), &short(2), &long(3), &alike]);
+    let told = summary(&order(ORDER), &got, &ticket);
+    assert_eq!(told.lines().last(), Some("и ещё 4: есть 3, нет 1"));
 }
 
 #[test]
 fn a_package_asked_for_itself() {
-    let (asked, other, a_code) = (pack(1, "Me1"), pack(2, "Me1"), mark(1, "5abcdefghPg4x"));
+    let (asked, other, a_code) = (pack(1, "Me1"), pack(2, "Me1"), mark(1, SERIAL));
     let mut got = having(&[&asked], inside(10, 200), &[&a_code]);
     got.goods = 0;
     got.packages.extend((100..110).map(|n| (pack(n, "Me1"), inside(0, 20))));
@@ -1098,7 +1430,7 @@ fn a_package_asked_for_itself() {
 fn words_of_the_server_are_the_whole_summary() {
     // данных не было: сказать об упаковке «нет» — соврать
     let words = Answer { said: "Нет такого документа. Проверьте номер".into(), ..Answer::default() };
-    let ticket = [order(ORDER), package(&pack(1, "Me1")), code(&mark(1, "5abcdefghPg4x"))];
+    let ticket = [order(ORDER), package(&pack(1, "Me1")), code(&mark(1, SERIAL))];
     assert_eq!(summary(&order(ORDER), &words, &ticket), "АБ000123-ПРИХОД-26: Нет такого документа. Проверьте номер");
     let expected = format!("Упаковка {}: Нет такого документа. Проверьте номер", pack(1, "Me1"));
     assert_eq!(summary(&package(&pack(1, "Me1")), &words, &ticket), expected);
@@ -1107,7 +1439,7 @@ fn words_of_the_server_are_the_whole_summary() {
 /// Сводка заявки, где упаковок `packed` и кодов `coded`; есть в ответе — у кого номер не из `gone` (номера идут подряд: упаковки, коды).
 fn crowd(packed: u64, coded: u64, gone: &[u64]) -> (Vec<String>, Vec<String>) {
     let ticket: Vec<Number> =
-        (0..packed).map(|n| package(&pack(n, "Me1"))).chain((packed..packed + coded).map(|n| code(&mark(n, "5abcdefghPg4x")))).collect();
+        (0..packed).map(|n| package(&pack(n, "Me1"))).chain((packed..packed + coded).map(|n| code(&mark(n, SERIAL)))).collect();
     let is_here = |n: usize| !gone.contains(&(n as u64));
     let mut got = having(&[], inside(0, 0), &[]);
     for number in ticket.iter().enumerate().filter(|(n, _)| is_here(*n)).map(|(_, number)| number) {
@@ -1366,7 +1698,7 @@ fn a_check_asks_for_nothing() {
 #[test]
 fn a_code_is_never_asked_for() {
     let server = Server::saying(data());
-    let why = server.client().ask(&code(&mark(1, "5abcdefghPg4x"))).expect_err("по коду не спрашивают");
+    let why = server.client().ask(&code(&mark(1, SERIAL))).expect_err("по коду не спрашивают");
     assert!(!why.trim().is_empty(), "и об этом сказано");
     assert_eq!(server.counts(), (0, 0), "сервер ничего не видел");
 }
