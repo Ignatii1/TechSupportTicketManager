@@ -955,6 +955,24 @@ fn as_deep_as_sixty_four() {
     }
 }
 
+/// Глубина считается скобками, где бы они ни стояли: в словах, в товарах, среди кодов.
+#[test]
+fn the_sixty_fifth_bracket_is_the_first_too_deep() {
+    let shapes: [(&str, &str, &str, usize); 4] = [
+        ("слова", "[\"слово\"", "]", 1),
+        ("товары", "{\"goods\":[{\"a\":1}", "]}", 3),
+        ("среди кодов", "{\"markingCodes\":[{\"a\":1}", "]}", 3),
+        ("товары в товарах", "{\"goods\":[{\"goods\":[1]}", "]}", 4),
+    ];
+    for (what, open, close, own) in shapes {
+        for (depth, fits) in [(64, true), (65, false)] {
+            let outer = depth - own;
+            let text = format!("{}{open}{close}{}", "[".repeat(outer), "]".repeat(outer));
+            assert_eq!(answer(text.as_bytes()).is_ok(), fits, "{what}: скобок {depth}");
+        }
+    }
+}
+
 #[test]
 fn deeper_than_sixty_four_is_an_error() {
     // не слова сервера и не паника: и чуть глубже, и так, что кончился бы стек
