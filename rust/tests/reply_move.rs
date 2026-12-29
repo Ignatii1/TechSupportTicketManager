@@ -282,6 +282,53 @@ fn a_draft_comes_with_its_words_and_the_offered_status(jobs: &Jobs) {
     assert_eq!(e.puts(1, "черновик и статус переноса")[0].1, want);
 }
 
+/// Что осталось черновиком: признак на кнопке, а открыв снова — слова, «только сотрудники» и статус.
+fn left(e: &Env) -> (bool, String, bool, String) {
+    let marked = e.w().get_reply_draft();
+    e.open(A);
+    (marked, e.w().get_reply_text().to_string(), e.r().internal, e.chosen())
+}
+
+/// «Только на доске»: предложенный статус выбрал не человек — в черновике его нет; набранное человеком — остаётся.
+fn what_is_left_of_an_offer_closed_with_only_the_board(jobs: &Jobs) {
+    let none = || String::new();
+    // не трогали: прежний черновик — как был, весь
+    let e = on("left-old", jobs);
+    e.select(A);
+    e.open(A);
+    e.write(WORDS);
+    e.w().invoke_reply_internal(true);
+    e.choose("Открыта");
+    e.w().invoke_reply_close();
+    move_to(&e, A, COMPLETED);
+    offers(&e, A, COMPLETED, "Выполнена");
+    e.w().invoke_reply_close();
+    assert_eq!(left(&e), (true, WORDS.into(), true, "Открыта".into()), "черновик до переноса цел{}", e.dump());
+    // слов нет — и черновика нет, хоть статус и выбирали
+    let e = on("left-empty", jobs);
+    move_to(&e, A, COMPLETED);
+    offers(&e, A, COMPLETED, "Выполнена");
+    e.choose("Открыта");
+    e.w().invoke_reply_close();
+    assert_eq!(left(&e), (false, none(), false, none()), "без слов оставлять нечего{}", e.dump());
+    // слова — остаются, предложенный статус — нет
+    let e = on("left-words", jobs);
+    move_to(&e, A, COMPLETED);
+    offers(&e, A, COMPLETED, "Выполнена");
+    e.write(WORDS);
+    e.w().invoke_reply_close();
+    assert_eq!(left(&e), (true, WORDS.into(), false, none()), "«Выполнена» предложила программа{}", e.dump());
+    // а свой статус — выбор человека
+    let e = on("left-own", jobs);
+    move_to(&e, A, COMPLETED);
+    offers(&e, A, COMPLETED, "Выполнена");
+    e.write(WORDS);
+    e.choose("Открыта");
+    e.w().invoke_reply_close();
+    assert_eq!(left(&e), (true, WORDS.into(), false, "Открыта".into()), "статус выбрал человек{}", e.dump());
+    e.puts(0, "закрывали, не отправляя");
+}
+
 // ---------- отправка ----------
 
 fn sending_from_the_offer_is_one_put(jobs: &Jobs) {
@@ -559,6 +606,7 @@ fn reply_move() {
         ("дальше края", past_the_edge_there_is_no_move),
         ("F5", f5_offers_nothing),
         ("автообновление", auto_sync_offers_nothing),
+        ("что остаётся от закрытой формы", what_is_left_of_an_offer_closed_with_only_the_board),
         ("форма уже открыта", an_open_form_is_not_replaced),
         ("форма ещё читает", a_form_that_is_still_reading_is_not_replaced),
         ("ответ в пути", an_answer_on_its_way_is_not_joined_by_a_second_form),

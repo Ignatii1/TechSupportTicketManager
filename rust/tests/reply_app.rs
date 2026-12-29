@@ -547,6 +547,27 @@ fn a_changed_status_stops_the_sending(jobs: &Jobs) {
     assert_eq!(e.puts(1, "ещё раз")[0].1["StatusId"], json!(DONE));
 }
 
+/// Статус сменили, а записи о том в переписке нет — всё равно новость; и форма узнаёт, что показанное сменилось (`reads`: по нему кнопка
+/// молчит после новостей, а список прокручивается к свежим).
+fn a_status_changed_without_a_record_stops_the_sending(jobs: &Jobs) {
+    let e = boot("silent-status", jobs, json!({}));
+    e.open(A);
+    e.write(WORDS);
+    e.choose("Выполнена");
+    let reads = e.r().reads;
+    e.world.edit(A, |t| t.status = DONE);
+    e.send();
+    e.told("сменился статус");
+    e.told("заявка уже в статусе «Выполнена»");
+    e.puts(0, "статус сменили без записи");
+    assert!(e.r().reads > reads, "показано новое: было {reads}, стало {}", e.r().reads);
+    assert_eq!(e.chosen(), "", "и выбирать его больше незачем{}", e.dump());
+    // прочитал и нажал ещё раз — слова уходят, статус уже стоит
+    e.send();
+    e.sent();
+    assert_eq!(e.puts(1, "слова после новости")[0].1.get("StatusId"), None);
+}
+
 fn a_status_no_longer_allowed_stops_the_sending(jobs: &Jobs) {
     let e = boot("taken", jobs, json!({}));
     written(&e, A, WORDS);
@@ -1848,6 +1869,7 @@ fn reply_app() {
         ("сверка: новые записи", new_words_stop_the_sending),
         ("сверка: новых записей много", every_new_record_is_shown),
         ("сверка: другой статус", a_changed_status_stops_the_sending),
+        ("сверка: статус сменили без записи", a_status_changed_without_a_record_stops_the_sending),
         ("сверка: статус больше нельзя", a_status_no_longer_allowed_stops_the_sending),
         ("сверка: запись убрали", a_removed_record_stops_the_sending),
         ("сверка не удалась", a_failed_check_stops_the_sending),
