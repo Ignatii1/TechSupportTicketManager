@@ -2582,6 +2582,16 @@ fn the_user_himself_is_not_greeted(jobs: &Jobs) {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// До первого захода программа не знает, как меня зовут: последним мог писать я сам — здоровается без имени.
+fn before_the_first_pass_nobody_is_named(jobs: &Jobs) {
+    let e = board_of("phr-early", jobs, ME, |c| c["Creator"] = ANNA.into());
+    talk(&e, vec![word(12, "10:05:00", ME, "Проверьте", true), word(13, "10:05:00", ANNA, "Не печатает", true)]);
+    e.open(A);
+    e.loaded();
+    phrase(&e, "Проверьте");
+    assert_eq!(text(&e), format!("{HI}{CHECK}"));
+}
+
 fn no_second_hello_from_a_phrase(jobs: &Jobs) {
     let earlier = || word(12, "10:05:00", ANNA, "Не печатает", true);
     let today = |who: &str, words: &str, public: bool| word(0, "00:00:01", who, words, public);
@@ -3067,6 +3077,7 @@ fn reply_app() {
         ("фразы: приветствие и отправка кнопкой", a_press_greets_and_the_words_go_only_by_the_button),
         ("фразы: кому «добрый день»", who_is_greeted_by_name),
         ("фразы: себя по имени не зовут", the_user_himself_is_not_greeted),
+        ("фразы: до первого захода — без имени", before_the_first_pass_nobody_is_named),
         ("фразы: сегодня уже писали", no_second_hello_from_a_phrase),
         ("фразы: сотрудникам и переключение", the_staff_is_not_greeted_and_switching_changes_nothing),
         ("фразы: набранное цело", a_press_keeps_what_was_typed),
