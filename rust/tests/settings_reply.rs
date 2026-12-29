@@ -1,5 +1,5 @@
 //! «Настройки», раздел «Запись в Интрасервис» (карточка 1.14-R4a): две галочки C# `AllowIntraserviceWrite` и
-//! `AllowStatusWrite`. Платформа Slint ставится раз на процесс — проверка одна, разделы под `catch_unwind`, упавшие называются
+//! `AllowStatusWrite`, и поле «Фразы для ответа» (1.18.0). Платформа Slint ставится раз на процесс — проверка одна, разделы под `catch_unwind`, упавшие называются
 //! все разом. Окно без экрана; запросов нет (клиента не из чего собрать).
 
 mod common;
@@ -233,10 +233,194 @@ fn the_personal_mode_hides_the_section() {
     assert_eq!(e.boxes(), (true, true, true), "с прежними отметками");
 }
 
+// ---------- «Фразы для ответа» (1.18.0) ----------
+
+const PHRASES: &str = "Фразы для ответа";
+const PHRASES_NOTE: &str = "Фраза на строке: «Название: текст». Название — на кнопке в форме, текст встанет в ответ";
+const USUAL_BUTTON: &str = "Вернуть обычные";
+const TOO_MANY: &str = "Не больше 12 фраз";
+const USUAL_LINES: &str = "Напомнить: Подскажите, пожалуйста, есть ли новости по заявке?\n\
+Закрываем?: Ещё нужна какая-то помощь или могу закрывать заявку?\n\
+Проверьте: Готово, проверьте, пожалуйста.\n\
+Смотрю: Сейчас проверю.\n\
+Пришлите: Пришлите, пожалуйста, отчёт с ошибкой или скриншот.\n\
+Жду: Спасибо! Жду вашего ответа.";
+const REPLY_ON: &str = r#""AllowIntraserviceWrite": true"#;
+const OWN: &str = r#""AllowIntraserviceWrite": true, "ReplyPhrases": [{"Name": "Жду", "Text": "Спасибо"}, {"Name": "Ок", "Text": "Да"}]"#;
+
+fn own() -> serde_json::Value {
+    serde_json::json!([{"Name": "Жду", "Text": "Спасибо"}, {"Name": "Ок", "Text": "Да"}])
+}
+
+impl Env {
+    /// Поле фраз — по имени; его может не быть.
+    fn phrase_fields(&self) -> Vec<i_slint_backend_testing::ElementHandle> {
+        slint::platform::update_timers_and_animations();
+        look::find(self.w(), PHRASES, look::Role::TextInput)
+    }
+
+    #[track_caller]
+    fn phrase_field(&self) -> i_slint_backend_testing::ElementHandle {
+        let mut found = self.phrase_fields();
+        assert_eq!(found.len(), 1, "в разделе одно поле «{PHRASES}»");
+        found.remove(0)
+    }
+
+    #[track_caller]
+    fn field(&self) -> String {
+        let value = self.phrase_field().accessible_value().unwrap_or_default().to_string();
+        value.replace("\r\n", "\n").trim_end().to_string()
+    }
+
+    /// Набрать в поле.
+    #[track_caller]
+    fn type_phrases(&self, text: &str) {
+        self.phrase_field().set_accessible_value(text);
+        slint::platform::update_timers_and_animations();
+    }
+
+    #[track_caller]
+    fn usual_again(&self) {
+        look::one(self.w(), USUAL_BUTTON, look::Role::Button).invoke_accessible_default_action();
+        slint::platform::update_timers_and_animations();
+    }
+
+    fn says(&self, text: &str) -> bool {
+        slint::platform::update_timers_and_animations();
+        !look::texts_with(self.w(), text).is_empty()
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        fs::read(self.dir.join("settings.json")).unwrap()
+    }
+}
+
+fn the_phrases_are_shown_only_with_answers_on() {
+    let e = Env::open("phr-hidden", "");
+    let parts = |e: &Env| (e.phrase_fields().len(), e.says(PHRASES_NOTE), look::find(e.w(), USUAL_BUTTON, look::Role::Button).len());
+    assert_eq!(parts(&e), (0, false, 0), "отвечать не разрешено — поля фраз нет");
+    e.click(REPLY);
+    assert_eq!(parts(&e), (1, true, 1), "отметили «{REPLY}» — поле, пояснение и «{USUAL_BUTTON}» сразу, до «Сохранить»");
+    assert!(look::find(e.w(), PHRASES, look::Role::Text).len() == 1, "и подпись «{PHRASES}» над полем");
+    e.click(REPLY);
+    assert_eq!(parts(&e), (0, false, 0), "сняли — нет");
+}
+
+fn the_field_shows_the_usual_phrases_and_fits() {
+    let e = Env::open("phr-place", REPLY_ON);
+    assert_eq!(e.field(), USUAL_LINES, "свои не заданы — в поле обычные");
+    let title = look::place(e.w(), SECTION, look::Role::Text);
+    let field = look::rect(&e.phrase_field());
+    let note = look::place(e.w(), PHRASES_NOTE, look::Role::Text);
+    let button = look::place(e.w(), USUAL_BUTTON, look::Role::Button);
+    let after = look::place(e.w(), AFTER, look::Role::Checkbox);
+    assert!(title.y < field.y && field.bottom() <= note.y && note.y < after.y, "в разделе: {title:?} {field:?} {note:?} {after:?}");
+    assert!(field.bottom() <= button.y && button.bottom() <= after.y, "«{USUAL_BUTTON}» под полем: {field:?} {button:?}");
+    assert!(field.h >= 80.0 && field.w >= 300.0, "поле в несколько строк: {field:?}");
+    assert!([field, note, button].iter().all(|r| r.x >= 0.0 && r.right() <= 560.0), "в ширине окна: {field:?} {note:?} {button:?}");
+    assert!(!note.overlaps(&button) && !field.overlaps(&button), "не налезают: {note:?} {button:?} {field:?}");
+    assert!(!e.says(TOO_MANY), "ошибки нет");
+}
+
+fn the_saved_phrases_are_shown() {
+    let e = Env::open("phr-shown", OWN);
+    assert_eq!(e.field(), "Жду: Спасибо\nОк: Да");
+    let e = Env::open("phr-empty", r#""AllowIntraserviceWrite": true, "ReplyPhrases": []"#);
+    assert_eq!(e.field(), "", "убрали все — поле пустое");
+}
+
+fn saved_phrases_go_to_the_file() {
+    let e = Env::open("phr-save", REPLY_ON);
+    let before = e.bytes();
+    e.type_phrases("Жду: Спасибо\nОк: Да");
+    assert_eq!(e.bytes(), before, "до «Сохранить» ничего не записано");
+    e.save();
+    assert_eq!(e.file()["ReplyPhrases"], own(), "записано в «ReplyPhrases»");
+    assert_eq!(e.applied.borrow().len(), 1, "и применено сразу");
+    e.show();
+    assert_eq!(e.field(), "Жду: Спасибо\nОк: Да", "открыли снова");
+    e.type_phrases("");
+    e.save();
+    assert_eq!(e.file()["ReplyPhrases"], serde_json::json!([]), "стёрли всё — пустой список записан");
+    e.show();
+    assert_eq!(e.field(), "");
+    e.usual_again();
+    assert_eq!(e.field(), USUAL_LINES, "«{USUAL_BUTTON}» заполняет поле");
+    assert_eq!(e.file()["ReplyPhrases"], serde_json::json!([]), "а файл не трогает: сохраняет «Сохранить»");
+    e.save();
+    assert!(e.file().get("ReplyPhrases").is_none(), "обычные в файле не пишутся: {}", e.file());
+}
+
+fn cancel_forgets_the_phrases() {
+    let e = Env::open("phr-cancel", OWN);
+    let before = e.bytes();
+    e.usual_again();
+    assert_eq!(e.field(), USUAL_LINES);
+    assert!(e.w().window().is_visible(), "окно не закрылось");
+    e.w().invoke_cancel();
+    assert_eq!(e.bytes(), before, "«Отмена» после «{USUAL_BUTTON}» ничего не пишет");
+    e.show();
+    assert_eq!(e.field(), "Жду: Спасибо\nОк: Да", "правка забыта");
+}
+
+fn thirteen_phrases_are_not_saved() {
+    let e = Env::open("phr-many", OWN);
+    let before = e.bytes();
+    let thirteen: String = (1..=13).map(|i| format!("Ф{i}: слова\n")).collect();
+    e.type_phrases(&thirteen);
+    e.w().invoke_save();
+    slint::platform::update_timers_and_animations();
+    assert!(e.w().window().is_visible(), "окно не сохранено и не закрыто");
+    assert_eq!(e.bytes(), before, "файл прежний");
+    assert!(e.applied.borrow().is_empty(), "и ничего не применено");
+    assert!(e.says(TOO_MANY), "сказано «{TOO_MANY}»");
+    let error = look::place(e.w(), TOO_MANY, look::Role::Text);
+    let field = look::rect(&e.phrase_field());
+    assert!(error.y >= field.bottom() && error.y <= field.bottom() + 100.0 && error.right() <= 560.0, "под полем: {field:?} {error:?}");
+    e.usual_again();
+    assert!(!e.says(TOO_MANY), "«{USUAL_BUTTON}» — в поле шесть фраз, и ошибки больше нет");
+    e.type_phrases(&thirteen);
+    assert!(e.says(TOO_MANY), "ошибка видна сразу, как набрали тринадцатую");
+    let twelve: String = (1..=12).map(|i| format!("Ф{i}: слова\n")).collect();
+    e.type_phrases(&twelve);
+    assert!(!e.says(TOO_MANY), "убрали лишнюю — ошибка ушла");
+    e.save();
+    assert_eq!(e.file()["ReplyPhrases"].as_array().map(Vec::len), Some(12));
+}
+
+/// Ошибочный список, а раздел спрятали: невидимое поле не держит окно и не пишется.
+fn a_hidden_field_does_not_hold_the_window() {
+    for (tag, personal) in [("phr-off", false), ("phr-alone", true)] {
+        let e = Env::open(tag, OWN);
+        e.type_phrases(&"Ф: слова\n".repeat(13));
+        e.w().invoke_save();
+        assert!(e.w().window().is_visible(), "проверка сама: с тринадцатью не сохраняется");
+        if personal {
+            e.w().set_use_intraservice(false);
+            e.w().invoke_edited();
+        } else {
+            e.click(REPLY);
+        }
+        e.save();
+        assert_eq!(e.file()["ReplyPhrases"], own(), "{tag}: список прежний");
+    }
+}
+
+fn saving_something_else_keeps_the_phrases() {
+    let long = r#""AllowIntraserviceWrite": true, "ReplyPhrases": [{"Name": "Очень длинное название фразы для кнопки", "Text": "Да"}]"#;
+    let e = Env::open("phr-other", long);
+    let was = e.file()["ReplyPhrases"].clone();
+    e.w().set_wip_limit("9".into());
+    e.w().invoke_edited();
+    e.save();
+    assert_eq!(e.file()["WipLimit"], 9, "проверка сама: сохранено");
+    assert_eq!(e.file()["ReplyPhrases"], was, "правили только лимит: фразы — как были, и длинное название");
+}
+
 #[test]
 fn the_write_switches_of_the_settings_window() {
     let (_windows, _jobs) = install();
-    let sections: [(&str, fn()); 9] = [
+    let sections: [(&str, fn()); 17] = [
         ("раздел на месте", the_section_is_in_its_place),
         ("из коробки выключено", both_are_off_by_default),
         ("сохранённое показано", the_saved_values_are_shown),
@@ -246,6 +430,14 @@ fn the_write_switches_of_the_settings_window() {
         ("«Отмена»", cancel_writes_nothing),
         ("чужие значения при сохранении другого", saving_something_else_keeps_odd_values),
         ("свой режим", the_personal_mode_hides_the_section),
+        ("фразы: видны, когда отвечать разрешено", the_phrases_are_shown_only_with_answers_on),
+        ("фразы: обычные, на месте", the_field_shows_the_usual_phrases_and_fits),
+        ("фразы: свои показаны", the_saved_phrases_are_shown),
+        ("фразы: сохранение и «Вернуть обычные»", saved_phrases_go_to_the_file),
+        ("фразы: «Отмена»", cancel_forgets_the_phrases),
+        ("фразы: больше двенадцати", thirteen_phrases_are_not_saved),
+        ("фразы: спрятанное поле", a_hidden_field_does_not_hold_the_window),
+        ("фразы: сохраняют другое", saving_something_else_keeps_the_phrases),
     ];
     let mut failed: Vec<String> = Vec::new();
     for (name, run) in sections {

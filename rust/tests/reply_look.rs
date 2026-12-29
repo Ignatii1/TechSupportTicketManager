@@ -91,6 +91,8 @@ impl Look {
         let h = heard.clone();
         w.on_reply_status(move |i| h.borrow_mut().push(format!("статус {i}")));
         let h = heard.clone();
+        w.on_reply_phrase(move |i| h.borrow_mut().push(format!("фраза {i}")));
+        let h = heard.clone();
         w.on_reply_internal(move |on| h.borrow_mut().push(format!("внутренний {on}")));
         let h = heard.clone();
         w.on_reply_edited(move |text| h.borrow_mut().push(format!("набрано «{text}»")));
@@ -603,6 +605,145 @@ fn the_button_stands_by_the_conversation(_: &Jobs) {
     }
 }
 
+// ---------- свои фразы (1.18.0) ----------
+
+const USUAL_NAMES: [&str; 6] = ["Напомнить", "Закрываем?", "Проверьте", "Смотрю", "Пришлите", "Жду"];
+
+/// Двенадцать разных названий по 24 знака.
+fn twelve() -> Vec<String> {
+    (1..=12).map(|i| format!("Подключение к базе №{i:02}ууу").chars().take(24).collect()).collect()
+}
+
+impl Look {
+    fn phrases(&self, names: &[impl AsRef<str>]) {
+        self.w().set_reply_phrases(list(names.iter().map(|s| SharedString::from(s.as_ref())).collect()));
+        update();
+        let _ = inputs(self.w());
+        update();
+    }
+
+    #[track_caller]
+    fn phrase(&self, name: &str) -> Rect {
+        place(self.w(), &format!("Фраза: {name}"), Role::Button)
+    }
+
+    fn phrase_count(&self) -> usize {
+        i_slint_backend_testing::ElementQuery::from_root(self.w())
+            .match_predicate(|e| e.accessible_label().is_some_and(|l| l.starts_with("Фраза: ")))
+            .find_all()
+            .len()
+    }
+}
+
+/// Без фраз ряда нет; с фразами он стоит между «Увидит…» и полем, а щелчок называет место фразы в списке.
+fn the_phrases_stand_between_the_choice_and_the_text(_: &Jobs) {
+    let l = Look::new("phr-where", 1100, 720);
+    l.plain(data());
+    let field = |l: &Look| rect(&l.control("Текст ответа"));
+    let segment = |l: &Look| rect(&l.control("только сотрудники"));
+    assert_eq!(l.phrase_count(), 0, "фраз нет — кнопок нет");
+    let bare = field(&l).y - segment(&l).bottom();
+    assert!(bare < 24.0, "и места под ряд не оставлено: {bare}");
+    l.phrases(&USUAL_NAMES);
+    let (over, under) = (segment(&l).bottom(), field(&l).y);
+    let mut left = 0.0;
+    for (i, name) in USUAL_NAMES.iter().enumerate() {
+        let r = l.phrase(name);
+        assert!(r.y >= over && r.bottom() <= under, "«{name}» между выбором и полем: {r:?}, {over}..{under}");
+        assert!(r.x >= left, "«{name}» — по порядку, не налезает: {r:?} после {left}");
+        left = r.right();
+        assert_eq!(l.press(&format!("Фраза: {name}")), [format!("фраза {i}")], "щелчок по «{name}»");
+    }
+    l.phrases(&[] as &[&str]);
+    assert_eq!(l.phrase_count(), 0, "список опустел — ряда нет");
+    assert!(field(&l).y - segment(&l).bottom() < 24.0, "и поле вернулось на место");
+}
+
+/// Всё в форме, ничего друг на друге, всё нажимается.
+fn check_phrases(l: &Look, at: &str, names: &[String], send: &str, wrong: &mut Vec<String>) {
+    let form = l.form();
+    let mut places: Vec<(String, Rect)> = names.iter().map(|n| (n.clone(), l.phrase(n))).collect();
+    let count = places.len();
+    for name in ["Увидит заявитель", "только сотрудники", "Текст ответа", "не менять", send, "Закрыть"]
+    {
+        places.push((name.to_string(), rect(&l.control(name))));
+    }
+    for (i, (name, r)) in places.iter().enumerate() {
+        let inside = r.x >= form.x && r.right() <= form.right() + 0.5 && r.y >= form.y && r.bottom() <= form.bottom() + 0.5;
+        if !inside && name != "Текст ответа" {
+            wrong.push(format!("{at}: «{name}» не помещается: {r:?} в {form:?}"));
+        }
+        for (other, o) in places.iter().skip(i + 1).filter(|(_, o)| r.overlaps(o)) {
+            wrong.push(format!("{at}: «{name}» {r:?} налез на «{other}» {o:?}"));
+        }
+    }
+    let field = rect(&l.control("Текст ответа"));
+    let below = rect(&l.control("не менять")).y;
+    if below - field.y < 60.0 {
+        wrong.push(format!("{at}: полю ответа мало места: {field:?}, статусы с {below}"));
+    }
+    for (i, (name, r)) in places.iter().take(count).enumerate() {
+        // знак в 12 точек — не уже пяти с половиной
+        let need = name.chars().count() as f32 * 5.5;
+        if r.w < need || r.h < 24.0 {
+            wrong.push(format!("{at}: «{name}» обрезана: {r:?}, словам нужно около {need}"));
+        }
+        let heard = l.press(&format!("Фраза: {name}"));
+        if heard != [format!("фраза {i}")] {
+            wrong.push(format!("{at}: щелчок по «{name}» — {heard:?}, ждали «фраза {i}»"));
+        }
+    }
+}
+
+fn twelve_long_names_fit_and_wrap(_: &Jobs) {
+    let names = twelve();
+    assert!(names.iter().all(|n| n.chars().count() == 24), "проверка сама: по 24 знака: {names:?}");
+    let mut wrong = Vec::new();
+    for (width, height) in SIZES.into_iter().chain([(1280, 720)]) {
+        let l = Look::new(&format!("phr-{width}"), width, height);
+        for (dark, theme) in [(false, "светлая"), (true, "тёмная")] {
+            l.theme(dark);
+            let at = format!("окно {width}×{height}, {theme}");
+            l.plain(data());
+            l.phrases(&names);
+            check_phrases(&l, &at, &names, "Отправить заявителю", &mut wrong);
+        }
+        let rows: std::collections::BTreeSet<i32> = names.iter().map(|n| l.phrase(n).y as i32).collect();
+        if rows.len() < 2 {
+            wrong.push(format!("окно {width}×{height}: двенадцать длинных названий в одну строку не помещаются: {rows:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "не так {}: {wrong:#?}", wrong.len());
+}
+
+/// Обычные фразы и всё самое длинное в форме разом — и в самом узком окне ряд не выталкивает кнопки.
+fn the_usual_phrases_fit_with_the_longest_of_the_rest(_: &Jobs) {
+    let usual: Vec<String> = USUAL_NAMES.map(String::from).to_vec();
+    let mut wrong = Vec::new();
+    for (width, height) in SIZES {
+        let l = Look::new(&format!("phr-long-{width}"), width, height);
+        let (data, records, text) = longest();
+        l.show(data.clone(), &LONG_STATUSES, records, &text);
+        l.phrases(&usual);
+        check_phrases(&l, &format!("окно {width}×{height}, длинное"), &usual, data.button.as_str(), &mut wrong);
+    }
+    assert!(wrong.is_empty(), "не так {}: {wrong:#?}", wrong.len());
+}
+
+fn the_phrases_are_locked_while_it_is_being_sent(_: &Jobs) {
+    let l = Look::new("phr-busy", 960, 600);
+    l.plain(data());
+    l.phrases(&USUAL_NAMES);
+    assert_eq!(l.press("Фраза: Жду"), ["фраза 5"], "проверка сама: кнопка работает");
+    l.plain(ReplyData { busy: true, enabled: false, note: "отправляю…".into(), ..data() });
+    let _ = inputs(l.w());
+    for name in USUAL_NAMES {
+        let button = format!("Фраза: {name}");
+        assert_eq!(l.control(&button).accessible_enabled(), Some(false), "чтец экрана слышит, что «{name}» недоступна");
+        assert_eq!(l.press(&button), [""; 0], "уходит — «{name}» не нажимается");
+    }
+}
+
 #[test]
 fn reply_look() {
     run_sections(&[
@@ -620,5 +761,9 @@ fn reply_look() {
         ("длинный ответ", a_long_answer_follows_the_caret),
         ("доска под формой", the_board_is_under_the_form),
         ("«Ответить…» у «Переписки»", the_button_stands_by_the_conversation),
+        ("фразы: место и щелчок", the_phrases_stand_between_the_choice_and_the_text),
+        ("фразы: двенадцать длинных", twelve_long_names_fit_and_wrap),
+        ("фразы: обычные и всё длинное", the_usual_phrases_fit_with_the_longest_of_the_rest),
+        ("фразы: пока уходит — заперты", the_phrases_are_locked_while_it_is_being_sent),
     ]);
 }

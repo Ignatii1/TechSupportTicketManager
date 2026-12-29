@@ -2653,6 +2653,9 @@ export component MainWindow inherits Window {
     in property <[ReplyRecord]> reply-records;
     // куда перевести: частые — первыми
     in property <[string]> reply-statuses;
+    // названия своих фраз над текстом ответа; нажали — место в этом списке
+    in property <[string]> reply-phrases;
+    callback reply-phrase(int);
     callback open-reply();
     callback open-reminder();
     callback reply-edited(string);

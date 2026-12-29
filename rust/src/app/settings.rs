@@ -124,6 +124,7 @@ fn read_form(w: &SettingsWindow) -> Form {
         marking_url: w.get_marking_url().into(),
         marking_login: w.get_marking_login().into(),
         marking_password: w.get_marking_password().into(),
+        reply_phrases: String::new(),
     }
 }
 

@@ -752,3 +752,97 @@ fn ticking_over_an_odd_value_writes_a_real_true() {
     assert_eq!(raw_switches(&n), (true.into(), true.into()), "отметили — в файле настоящее true");
     assert!(n.allow_status_offer(), "и обе включены");
 }
+
+// ---------- «Фразы для ответа» (1.18.0) ----------
+
+const USUAL_LINES: &str = "Напомнить: Подскажите, пожалуйста, есть ли новости по заявке?\n\
+Закрываем?: Ещё нужна какая-то помощь или могу закрывать заявку?\n\
+Проверьте: Готово, проверьте, пожалуйста.\n\
+Смотрю: Сейчас проверю.\n\
+Пришлите: Пришлите, пожалуйста, отчёт с ошибкой или скриншот.\n\
+Жду: Спасибо! Жду вашего ответа.";
+
+fn phrase(name: &str, text: &str) -> ticketboard::reply::Phrase {
+    ticketboard::reply::Phrase { name: name.into(), text: text.into() }
+}
+
+fn answering(phrases: Option<Vec<ticketboard::reply::Phrase>>) -> Settings {
+    let mut s = Settings { reply_phrases: phrases, ..Settings::default() };
+    s.set_allow_reply(true);
+    s
+}
+
+/// Форма настроек с этим текстом в поле фраз.
+fn typed(s: &Settings, field: &str) -> Form {
+    Form { reply_phrases: field.into(), ..Form::of(s) }
+}
+
+fn too_many() -> String {
+    (1..=13).map(|i| format!("Ф{i}: слова\n")).collect()
+}
+
+#[test]
+fn the_field_shows_the_phrases_in_use() {
+    let shown = |p| Form::of(&answering(p)).reply_phrases.trim_end().replace("\r\n", "\n");
+    assert_eq!(shown(None), USUAL_LINES, "свои не заданы — в поле обычные");
+    assert_eq!(shown(Some(vec![])), "", "убрали все — поле пустое");
+    assert_eq!(shown(Some(vec![phrase("Жду", "Спасибо"), phrase("Ок", "Да")])), "Жду: Спасибо\nОк: Да");
+}
+
+#[test]
+fn saving_the_field_stores_the_list() {
+    let own = vec![phrase("Жду", "Спасибо")];
+    let saved = |was, field: &str| {
+        let s = answering(was);
+        apply(&s, &typed(&s, field), &no_protect).unwrap().reply_phrases
+    };
+    assert_eq!(saved(None, "Жду: Спасибо"), Some(own.clone()), "набрали свои");
+    assert_eq!(saved(Some(own.clone()), "Смотрю: Сейчас"), Some(vec![phrase("Смотрю", "Сейчас")]), "поправили свои");
+    assert_eq!(saved(Some(own.clone()), USUAL_LINES), None, "вернули обычные — в файле их нет");
+    assert_eq!(
+        saved(Some(own.clone()), &format!("\n  {}\n\n", USUAL_LINES.replace('\n', "  \r\n"))),
+        None,
+        "пробелы и пустые строки — те же обычные"
+    );
+    assert_eq!(saved(None, ""), Some(vec![]), "стёрли всё — кнопок нет, и это запоминается");
+    assert_eq!(saved(None, "  \n \n"), Some(vec![]));
+}
+
+/// Сохраняют другое — список из файла остаётся как был, и с тем, чего поле набрать не даёт: длинное название, двоеточие в нём.
+#[test]
+fn an_untouched_field_keeps_the_list_from_the_file() {
+    let odd = vec![phrase("Очень длинное название фразы для кнопки", "Да"), phrase("Акт: сверка", "Нет")];
+    for was in [None, Some(vec![]), Some(odd)] {
+        let s = answering(was.clone());
+        let form = Form { wip_limit: "7".into(), ..Form::of(&s) };
+        assert!(!check(&form).any(), "{was:?}");
+        assert_eq!(apply(&s, &form, &no_protect).unwrap().reply_phrases, was, "поле не трогали");
+    }
+}
+
+#[test]
+fn more_than_twelve_phrases_stop_the_saving() {
+    let s = answering(None);
+    let form = typed(&s, &too_many());
+    let errors = check(&form);
+    assert_eq!(errors.reply_phrases, "Не больше 12 фраз");
+    assert!(errors.any(), "с такой ошибкой окно не сохраняют");
+    let twelve: String = (1..=12).map(|i| format!("Ф{i}: слова\n")).collect();
+    assert_eq!(check(&typed(&s, &twelve)), Errors::default(), "двенадцать — можно");
+}
+
+/// Раздела на экране нет — ошибку в нём не увидеть: она не держит окно, а список остаётся прежним.
+#[test]
+fn a_hidden_field_blocks_nothing_and_writes_no_garbage() {
+    let own = vec![phrase("Жду", "Спасибо")];
+    let s = answering(Some(own.clone()));
+    // проверка сама: на виду такая ошибка есть
+    assert!(check(&typed(&s, &too_many())).any(), "с разделом на виду тринадцать фраз не сохранить");
+    for (what, form) in [
+        ("«Отвечать» сняли", Form { allow_reply: false, ..typed(&s, &too_many()) }),
+        ("свой режим", Form { use_intraservice: false, ..typed(&s, &too_many()) }),
+    ] {
+        assert_eq!(check(&form), Errors::default(), "{what}: невидимое поле не мешает");
+        assert_eq!(apply(&s, &form, &no_protect).unwrap().reply_phrases, Some(own.clone()), "{what}: список прежний");
+    }
+}

@@ -138,6 +138,8 @@ pub struct Settings {
     pub marking_password_protected: String,
     /// Доска стоит по ходу, а не по колонкам (`BoardByTurn`, своё); по умолчанию — нет.
     pub board_by_turn: bool,
+    /// Свои фразы формы «Ответить…» (`ReplyPhrases`, своё); None — обычные.
+    pub reply_phrases: Option<Vec<crate::reply::Phrase>>,
     /// Всё, что прототип не понимает, как прочитано: `ClaudeRelayEnabled`, `AllowIntraserviceWrite`,
     /// `AllowStatusWrite`, `StatusOnMove`, незнакомые поля; и null у `ClosedStatusNames`. Не трогать: пишется назад как есть.
     // ponytail: поля открытые, не приватные — `Settings { .., ..Settings::default() }` снаружи крейта иначе не собрать
@@ -183,6 +185,7 @@ impl Default for Settings {
             marking_login: String::new(),
             marking_password_protected: String::new(),
             board_by_turn: false,
+            reply_phrases: None,
             kept: BTreeMap::new(),
             unread: Unread::default(),
         }
@@ -668,6 +671,7 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         marking_login: words(f.marking_login),
         marking_password_protected: words(f.marking_password_protected),
         board_by_turn: f.board_by_turn.as_ref().and_then(Value::as_bool).unwrap_or(false),
+        reply_phrases: None,
         kept,
         unread: Unread::default(),
     })

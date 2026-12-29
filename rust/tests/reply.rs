@@ -8,7 +8,10 @@ use ticketboard::board::Status as Column;
 use ticketboard::intraservice::html::html_to_text;
 use ticketboard::intraservice::{Change, Event, Said, Status};
 use ticketboard::pages::page;
-use ticketboard::reply::{Button, Form, News, arrived, choices, column_after, first_name, hint, news, offered, reminder};
+use ticketboard::reply::{
+    Button, Form, News, Phrase, arrived, choices, column_after, first_name, hello, hint, lines, news, offered, phrases, put, reminder,
+    usual,
+};
 use ticketboard::rules::ClosedNames;
 
 /// Строка таблицы: что за случай, что вышло, чего ждали.
@@ -575,4 +578,158 @@ fn the_reminder_is_a_short_polite_phrase() {
         (None, true, format!("Подскажите, {PLEASE}")),
     ];
     check(rows.map(|(name, today, want)| (format!("имя {name:?}, сегодня писали: {today}"), reminder(name, today), want)));
+}
+
+// ---------- свои фразы (1.18.0) ----------
+
+const ASK: &str = "Подскажите, пожалуйста, есть ли новости по заявке?";
+const CHECK: &str = "Готово, проверьте, пожалуйста.";
+const TOO_MANY: &str = "Не больше 12 фраз";
+
+fn phrase(name: &str, text: &str) -> Phrase {
+    Phrase { name: name.into(), text: text.into() }
+}
+
+fn list(rows: &[(&str, &str)]) -> Vec<Phrase> {
+    rows.iter().map(|&(name, text)| phrase(name, text)).collect()
+}
+
+/// Шесть обычных фраз — названия и слова.
+const USUAL: [(&str, &str); 6] = [
+    ("Напомнить", ASK),
+    ("Закрываем?", "Ещё нужна какая-то помощь или могу закрывать заявку?"),
+    ("Проверьте", CHECK),
+    ("Смотрю", "Сейчас проверю."),
+    ("Пришлите", "Пришлите, пожалуйста, отчёт с ошибкой или скриншот."),
+    ("Жду", "Спасибо! Жду вашего ответа."),
+];
+
+#[test]
+fn the_usual_phrases_are_these_six() {
+    assert_eq!(usual(), list(&USUAL), "обычные фразы, по порядку");
+}
+
+/// Что набрано в поле настроек → какие фразы: (случай, поле, названия и слова).
+fn field_cases() -> Vec<(&'static str, String, Vec<Phrase>)> {
+    let one = |what: &'static str, field: &str, name: &str, text: &str| (what, field.to_string(), vec![phrase(name, text)]);
+    // строка без разделения: вся она — слова
+    let whole = |what: &'static str, field: &str, name: &str| (what, field.to_string(), vec![phrase(name, field.trim())]);
+    let long_word = "Ж".repeat(40);
+    let cut_word = format!("{}…", "Ж".repeat(23));
+    vec![
+        ("пустое поле", String::new(), Vec::new()),
+        ("одни пробелы и пустые строки", "\n   \n\t\n".into(), Vec::new()),
+        one("название и текст", "Проверьте: Готово, проверьте.", "Проверьте", "Готово, проверьте."),
+        one("пробелы по краям и у двоеточия", "   Жду  :   Спасибо  ", "Жду", "Спасибо"),
+        one("двоеточие без пробелов", "Жду:Спасибо", "Жду", "Спасибо"),
+        one("двоеточие — 24-й знак", "Уточнить по акту сверки: пришлите номер", "Уточнить по акту сверки", "пришлите номер"),
+        one("отступ в счёт не идёт", "      Уточнить по акту сверки: да", "Уточнить по акту сверки", "да"),
+        whole("двоеточие — 25-й знак", "Уточнить по акту сверки?: пришлите номер", "Уточнить по акту…"),
+        whole("двоеточие далеко", "Когда будет удобно подключиться к вашему компьютеру: сегодня или завтра?", "Когда будет удобно…"),
+        whole("двоеточие в конце", "Проверьте:", "Проверьте:"),
+        whole("после двоеточия только пробелы", "Жду :    ", "Жду :"),
+        whole("перед двоеточием пусто", ": Спасибо", ": Спасибо"),
+        one("два двоеточия — делит первое", "Проверьте: Вот: это", "Проверьте", "Вот: это"),
+        whole("строка без двоеточия", "Сейчас проверю.", "Сейчас проверю."),
+        whole("ровно 24 знака — название целиком", "Уточнить по акту сверки?", "Уточнить по акту сверки?"),
+        whole("25 знаков — по словам, с «…»", "Уточнить по акту сверки?!", "Уточнить по акту…"),
+        whole("обрезано по слову", "Проверьте сегодня самостоятельно всё ещё раз", "Проверьте сегодня…"),
+        ("слово длиннее названия", long_word.clone(), vec![phrase(&cut_word, &long_word)]),
+        ("переводы строк Windows", "Жду: Спасибо\r\nСмотрю: Сейчас\r\n".into(), list(&[("Жду", "Спасибо"), ("Смотрю", "Сейчас")])),
+        (
+            "пустые строки между фразами, порядок как набран",
+            "\n\nСмотрю: Сейчас\n   \nЖду: Спасибо\n\n".into(),
+            list(&[("Смотрю", "Сейчас"), ("Жду", "Спасибо")]),
+        ),
+        ("одно название дважды — обе", "Жду: раз\nЖду: два".into(), list(&[("Жду", "раз"), ("Жду", "два")])),
+    ]
+}
+
+#[test]
+fn a_line_of_the_field_is_a_phrase() {
+    check(field_cases().into_iter().map(|(what, field, want)| (format!("{what}: «{field}»"), phrases(&field), Ok(want))));
+}
+
+fn numbered(n: usize) -> (String, Vec<Phrase>) {
+    let want: Vec<Phrase> = (1..=n).map(|i| phrase(&format!("Ф{i}"), &format!("слова {i}"))).collect();
+    (want.iter().map(|p| format!("{}: {}\n", p.name, p.text)).collect(), want)
+}
+
+#[test]
+fn no_more_than_twelve_phrases() {
+    let (twelve, want12) = numbered(12);
+    let spaced = twelve.replace('\n', "\n\n  \n");
+    check([
+        ("двенадцать".to_string(), phrases(&twelve), Ok(want12.clone())),
+        ("двенадцать и пустые строки".to_string(), phrases(&spaced), Ok(want12)),
+        ("тринадцать".to_string(), phrases(&numbered(13).0), Err(TOO_MANY.to_string())),
+        ("сорок".to_string(), phrases(&numbered(40).0), Err(TOO_MANY.to_string())),
+    ]);
+}
+
+#[test]
+fn the_list_goes_back_into_the_field_line_by_line() {
+    let written = |p: &[Phrase]| lines(p).trim_end().replace("\r\n", "\n");
+    let usual_lines = USUAL.map(|(name, text)| format!("{name}: {text}")).join("\n");
+    check([
+        ("обычные".to_string(), written(&list(&USUAL)), usual_lines),
+        ("две".to_string(), written(&list(&[("Жду", "Спасибо"), ("Смотрю", "Вот: это")])), "Жду: Спасибо\nСмотрю: Вот: это".to_string()),
+        ("ни одной".to_string(), written(&[]), String::new()),
+    ]);
+}
+
+/// Всё, что поле умеет дать, в него же возвращается без потерь.
+#[test]
+fn what_the_field_gave_comes_back_the_same() {
+    let mut all: Vec<(String, Vec<Phrase>)> = field_cases().into_iter().map(|(what, _, want)| (what.to_string(), want)).collect();
+    all.push(("обычные".into(), list(&USUAL)));
+    all.push(("двенадцать".into(), numbered(12).1));
+    check(all.into_iter().map(|(what, want)| {
+        let field = lines(&want);
+        (format!("{what}: в поле «{field}»"), phrases(&field), Ok(want))
+    }));
+}
+
+#[test]
+fn a_press_puts_the_phrase_into_the_field() {
+    const HI: &str = "Добрый день, Анна! ";
+    let p = CHECK;
+    let rows: Vec<(&str, String, &str, String)> = vec![
+        ("поле пустое — приветствие и фраза", "".into(), HI, format!("{HI}{p}")),
+        ("поле пустое, здороваться не надо", "".into(), "", p.into()),
+        ("одни пробелы и переводы строк — пустое", "  \n\t \n".into(), HI, format!("{HI}{p}")),
+        ("после точки — через пробел", "Сделал.".into(), HI, format!("Сделал. {p}")),
+        ("после слова — через пробел", "Сделал".into(), "", format!("Сделал {p}")),
+        ("после перевода строки — как есть", "Сделал.\n".into(), HI, format!("Сделал.\n{p}")),
+        ("после перевода строки Windows", "Сделал.\r\n".into(), "", format!("Сделал.\r\n{p}")),
+        ("после пробела — как есть", "Сделал. ".into(), HI, format!("Сделал. {p}")),
+        ("после приветствия второго нет", "Добрый день! ".into(), HI, format!("Добрый день! {p}")),
+        ("отступ в начале цел", "  отступ".into(), "", format!("  отступ {p}")),
+        ("та же фраза уже стоит", p.into(), HI, p.into()),
+        ("поле кончается ею", format!("{HI}{p}"), HI, format!("{HI}{p}")),
+        ("кончается ею после своих слов", format!("Сделал. {p}"), "", format!("Сделал. {p}")),
+        ("фраза в середине — не в конце", format!("{p} И ещё."), HI, format!("{p} И ещё. {p}")),
+        ("конец похож, но не та", "Готово, проверьте".into(), "", format!("Готово, проверьте {p}")),
+    ];
+    check(rows.into_iter().map(|(what, field, hi, want)| (format!("{what}: «{field}»"), put(&field, p, hi), want)));
+}
+
+#[test]
+fn who_is_greeted_and_when_not() {
+    const ANNA: &str = "Добрый день, Анна! ";
+    const DAY: &str = "Добрый день! ";
+    let rows = [
+        (Some("Анна"), false, false, ANNA),
+        (None, false, false, DAY),
+        (Some("Анна"), true, false, ""),
+        (None, true, false, ""),
+        (Some("Анна"), false, true, ""),
+        (None, false, true, ""),
+        (Some("Анна"), true, true, ""),
+        (None, true, true, ""),
+    ];
+    check(rows.map(|(name, today, internal, want)| {
+        let what = format!("имя {name:?}, сегодня писали: {today}, только сотрудникам: {internal}");
+        (what, hello(name, today, internal), want.to_string())
+    }));
 }

@@ -197,3 +197,121 @@ fn the_view_of_the_board_is_written_after_the_marking_fields_only_when_by_turn()
     let back = parse_settings(&json).unwrap();
     assert_eq!((back.board_by_turn, back.kept.get("Appendix")), (true, Some(&serde_json::json!(7))), "прочитанное назад — то же");
 }
+
+// ---------- «ReplyPhrases» (1.18.0, свои фразы) ----------
+
+fn phrase(name: &str, text: &str) -> ticketboard::reply::Phrase {
+    ticketboard::reply::Phrase { name: name.into(), text: text.into() }
+}
+
+fn compact(json: &str) -> String {
+    json.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Фразы из файла с этим значением `ReplyPhrases`.
+fn read_phrases(value: &str) -> Option<Vec<ticketboard::reply::Phrase>> {
+    parse_settings(&format!(r#"{{"IntraserviceLogin": "me", "ReplyPhrases": {value}}}"#)).unwrap().reply_phrases
+}
+
+#[test]
+fn own_phrases_are_read_from_the_file() {
+    let rows = [
+        (
+            r#"[{"Name":"Жду","Text":"Спасибо"},{"Name":"Смотрю","Text":"Сейчас проверю."}]"#,
+            Some(vec![phrase("Жду", "Спасибо"), phrase("Смотрю", "Сейчас проверю.")]),
+        ),
+        ("[]", Some(vec![])),
+        // название длиннее кнопки — в файле целиком
+        (
+            r#"[{"Name":"Очень длинное название фразы для кнопки","Text":"Да"}]"#,
+            Some(vec![phrase("Очень длинное название фразы для кнопки", "Да")]),
+        ),
+        // без слов — пропущен, остальные на месте
+        (
+            r#"[{"Name":"пусто"},{"Name":"пусто","Text":""},{"Name":"пробелы","Text":"  "},{"Name":"число","Text":7},null,"строка",{"Name":"Жду","Text":"Спасибо"}]"#,
+            Some(vec![phrase("Жду", "Спасибо")]),
+        ),
+        // без названия — оно из начала слов, как у строки без двоеточия
+        (r#"[{"Text":"Сейчас проверю."}]"#, Some(vec![phrase("Сейчас проверю.", "Сейчас проверю.")])),
+        ("null", None),
+        ("true", None),
+        ("7", None),
+        (r#""Жду: Спасибо""#, None),
+        (r#"{"Name":"Жду","Text":"Спасибо"}"#, None),
+    ];
+    let wrong: Vec<String> = rows
+        .into_iter()
+        .filter_map(|(value, want)| {
+            let got = read_phrases(value);
+            (got != want).then(|| format!("ReplyPhrases = {value}: вышло {got:?}, ждали {want:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "свои фразы из файла:\n  {}", wrong.join("\n  "));
+    assert_eq!(parse_settings("{}").unwrap().reply_phrases, None, "нет поля — обычные");
+    assert_eq!(Settings::default().reply_phrases, None);
+}
+
+#[test]
+fn the_usual_list_in_the_file_is_the_same_as_none() {
+    let usual = serde_json::Value::from(
+        [
+            ("Напомнить", "Подскажите, пожалуйста, есть ли новости по заявке?"),
+            ("Закрываем?", "Ещё нужна какая-то помощь или могу закрывать заявку?"),
+            ("Проверьте", "Готово, проверьте, пожалуйста."),
+            ("Смотрю", "Сейчас проверю."),
+            ("Пришлите", "Пришлите, пожалуйста, отчёт с ошибкой или скриншот."),
+            ("Жду", "Спасибо! Жду вашего ответа."),
+        ]
+        .map(|(name, text)| serde_json::json!({"Name": name, "Text": text}))
+        .to_vec(),
+    );
+    let s = parse_settings(&serde_json::json!({ "ReplyPhrases": usual }).to_string()).unwrap();
+    assert_eq!(s.reply_phrases, None, "список, равный обычному, — это «обычные»");
+    // на одну фразу меньше — уже свой
+    let five = serde_json::Value::from(usual.as_array().unwrap()[..5].to_vec());
+    let s = parse_settings(&serde_json::json!({ "ReplyPhrases": five }).to_string()).unwrap();
+    assert_eq!(s.reply_phrases.map(|p| p.len()), Some(5), "пять из обычных — свой список");
+}
+
+#[test]
+fn own_phrases_are_written_after_the_view_of_the_board() {
+    let mut s = parse_settings(r#"{"BoardByTurn": true, "Appendix": 7}"#).unwrap();
+    s.reply_phrases = Some(vec![phrase("Жду", "Спасибо"), phrase("Ок", "Да")]);
+    let json = settings_json(&s);
+    let want = r#""BoardByTurn":true,"ReplyPhrases":[{"Name":"Жду","Text":"Спасибо"},{"Name":"Ок","Text":"Да"}],"Appendix":7}"#;
+    assert!(compact(&json).ends_with(want), "после BoardByTurn и перед незнакомыми полями: {json}");
+    let back = parse_settings(&json).unwrap();
+    assert_eq!(back.reply_phrases, s.reply_phrases, "прочитанное назад — то же");
+    assert!(!back.kept.contains_key("ReplyPhrases"), "своё поле — не «чужое»");
+}
+
+#[test]
+fn the_usual_list_is_not_written_and_an_empty_one_is() {
+    let mut s = Settings { reply_phrases: None, ..Settings::default() };
+    assert!(!settings_json(&s).contains("ReplyPhrases"), "обычные — поля в файле нет");
+    s.reply_phrases = Some(ticketboard::reply::usual());
+    let json = settings_json(&s);
+    assert!(!json.contains("ReplyPhrases"), "равные обычным — тоже: {json}");
+    s.reply_phrases = Some(vec![]);
+    let json = settings_json(&s);
+    assert!(compact(&json).contains(r#""ReplyPhrases":[]"#), "пустой список — кнопок нет, и это записано: {json}");
+    assert_eq!(parse_settings(&json).unwrap().reply_phrases, Some(vec![]));
+}
+
+/// Мусор в поле — обычные фразы; остальной файл — байт в байт как без него, и пишется без него.
+#[test]
+fn garbage_in_the_phrases_leaves_the_rest_of_the_file_byte_for_byte() {
+    let rest = r#""IntraserviceLogin": "me", "WipLimit": 7, "BoardByTurn": true, "Appendix": {"x": [1]}"#;
+    let without = settings_json(&parse_settings(&format!("{{{rest}}}")).unwrap());
+    for garbage in ["null", "7", r#""да""#, r#"{"a": 1}"#] {
+        let s = parse_settings(&format!(r#"{{{rest}, "ReplyPhrases": {garbage}}}"#)).unwrap();
+        assert_eq!(s.reply_phrases, None, "{garbage}");
+        assert_eq!(settings_json(&s), without, "{garbage}: остальное не тронуто, мусора в файле нет");
+    }
+    // и со своими фразами остальные поля те же: добавлена только одна
+    let mut own = parse_settings(&format!("{{{rest}}}")).unwrap();
+    own.reply_phrases = Some(vec![phrase("Жду", "Спасибо")]);
+    let mut with: serde_json::Value = serde_json::from_str(&settings_json(&own)).unwrap();
+    assert!(with.as_object_mut().unwrap().remove("ReplyPhrases").is_some(), "своё поле записано");
+    assert_eq!(with, serde_json::from_str::<serde_json::Value>(&without).unwrap());
+}

@@ -201,3 +201,37 @@ pub fn reminder(name: Option<&str>, spoke_today: bool) -> String {
         (true, None) => format!("Подскажите, {ASK}"),
     }
 }
+
+// ---------- свои фразы (1.18.0) ----------
+
+/// Короткая фраза: `name` — на кнопке в форме, `text` — что встанет в ответ.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Phrase {
+    pub name: String,
+    pub text: String,
+}
+
+/// Обычные фразы: пока свои не заданы.
+pub fn usual() -> Vec<Phrase> {
+    Vec::new()
+}
+
+/// Поле настроек — в список.
+pub fn phrases(_text: &str) -> Result<Vec<Phrase>, String> {
+    Ok(Vec::new())
+}
+
+/// Список — обратно в поле: «Название: текст» на строке.
+pub fn lines(_phrases: &[Phrase]) -> String {
+    String::new()
+}
+
+/// Поле ответа после нажатия на фразу.
+pub fn put(_field: &str, _phrase: &str, _hello: &str) -> String {
+    String::new()
+}
+
+/// Приветствие перед фразой в пустом поле.
+pub fn hello(_name: Option<&str>, _spoke_today: bool, _internal: bool) -> String {
+    String::new()
+}

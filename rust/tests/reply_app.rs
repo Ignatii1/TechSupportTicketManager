@@ -2438,6 +2438,527 @@ fn the_reminder_fits_the_narrowest_panel(jobs: &Jobs) {
     e.puts(0, "щелчки");
 }
 
+// =====================================================================================================================
+// Свои фразы (1.18.0): ряд кнопок над текстом. Нажатие только вписывает слова в поле; отправляет человек, своей кнопкой
+// =====================================================================================================================
+
+const CHECK: &str = "Готово, проверьте, пожалуйста.";
+const WAIT_YOU: &str = "Спасибо! Жду вашего ответа.";
+const USUAL_NAMES: [&str; 6] = ["Напомнить", "Закрываем?", "Проверьте", "Смотрю", "Пришлите", "Жду"];
+const HI_ANNA: &str = "Добрый день, Анна! ";
+const HI: &str = "Добрый день! ";
+
+/// Кнопки фраз на экране, по строкам слева направо: (имя после «Фраза: », кнопка).
+fn phrase_buttons(e: &Env) -> Vec<(String, i_slint_backend_testing::ElementHandle)> {
+    e.turn();
+    let _ = look::inputs(e.w());
+    e.turn();
+    let mut found: Vec<(look::Rect, String, i_slint_backend_testing::ElementHandle)> = Vec::new();
+    for b in i_slint_backend_testing::ElementQuery::from_root(e.w()).match_accessible_role(look::Role::Button).find_all() {
+        let Some(name) = b.accessible_label().and_then(|l| l.strip_prefix("Фраза: ").map(String::from)) else { continue };
+        let r = look::rect(&b);
+        if !found.iter().any(|(o, n, _)| *n == name && (o.x, o.y) == (r.x, r.y)) {
+            found.push((r, name, b));
+        }
+    }
+    found.sort_by(|a, b| a.0.y.total_cmp(&b.0.y).then(a.0.x.total_cmp(&b.0.x)));
+    found.into_iter().map(|(_, name, b)| (name, b)).collect()
+}
+
+fn phrase_names(e: &Env) -> Vec<String> {
+    phrase_buttons(e).into_iter().map(|(name, _)| name).collect()
+}
+
+/// Нажать фразу — как чтец экрана.
+#[track_caller]
+fn phrase(e: &Env, name: &str) {
+    let all = phrase_buttons(e);
+    let found = all.iter().find(|(n, _)| n == name);
+    let (_, button) = found.unwrap_or_else(|| panic!("в форме нет «Фраза: {name}»: {:?}{}", phrase_names(e), e.dump()));
+    button.invoke_accessible_default_action();
+    e.turn();
+    let _ = look::inputs(e.w());
+    e.turn();
+}
+
+/// Свои фразы в настройках программы.
+fn own(phrases: &[(&str, &str)]) -> Value {
+    Value::from(phrases.iter().map(|(name, words)| json!({"Name": name, "Text": words})).collect::<Vec<_>>())
+}
+
+/// Открытая форма `A`, заход был (программа знает, как меня зовут), заявитель — `creator`; `events` — переписка свежими вперёд.
+#[track_caller]
+fn greeting(name: &str, jobs: &Jobs, me: &str, creator: &str, events: Vec<Value>) -> Env {
+    let e = board_of(name, jobs, me, |c| {
+        if !creator.is_empty() {
+            c["Creator"] = creator.into();
+        }
+    });
+    talk(&e, events);
+    pass(&e);
+    e.open(A);
+    e
+}
+
+fn the_row_is_there_and_a_press_sends_nothing(jobs: &Jobs) {
+    let e = boot("phr-row", jobs, json!({}));
+    e.open(A);
+    assert_eq!(phrase_names(&e), USUAL_NAMES, "в форме — обычные фразы по порядку{}", e.dump());
+    let field = look::rect(&look::named(e.w(), "Текст ответа")[0]);
+    let segment = look::rect(&look::named(e.w(), "только сотрудники")[0]);
+    for (name, button) in phrase_buttons(&e) {
+        let r = look::rect(&button);
+        assert!(r.y >= segment.bottom() && r.bottom() <= field.y, "«{name}» между «Увидит…» и полем: {segment:?} {r:?} {field:?}");
+    }
+    e.puts(0, "открыли"); // и круг до сервера: всё отправленное дошло
+    let before = e.paths();
+    for name in USUAL_NAMES {
+        phrase(&e, name);
+    }
+    assert!(text(&e).contains(CHECK) && text(&e).contains(WAIT_YOU), "проверка сама: фразы в поле: «{}»", text(&e));
+    assert!(e.is_open() && !e.r().busy, "форма на экране, ничего не уходит{}", e.dump());
+    e.puts(0, "нажатие фразы ничего не отправляет");
+    assert_eq!(e.paths(), before, "и ничего не спрашивает");
+}
+
+fn a_press_greets_and_the_words_go_only_by_the_button(jobs: &Jobs) {
+    let e = greeting("phr-send", jobs, ME, ANNA, vec![word(12, "10:05:00", ANNA, "Не печатает", true)]);
+    let stamp = changed(&e, A);
+    assert!(!e.r().enabled, "проверка сама: отправлять пока нечего");
+    phrase(&e, "Проверьте");
+    let want = format!("{HI_ANNA}{CHECK}");
+    assert_eq!(text(&e), want, "пустое поле: приветствие и фраза{}", e.dump());
+    assert_eq!((e.r().button.as_str(), e.r().enabled), ("Отправить заявителю", true), "кнопка отправки видит эти слова");
+    e.puts(0, "само ничего не ушло");
+    e.send();
+    e.sent();
+    assert_eq!(e.puts(1, "нажали «Отправить»"), [(path(A), words(&want, &stamp))], "уходит то, что встало в поле");
+}
+
+/// Случай: что, заявитель, переписка свежими вперёд, чего ждали перед фразой.
+type Greeted = (&'static str, &'static str, Vec<Value>, &'static str);
+
+fn who_is_greeted_by_name(jobs: &Jobs) {
+    const HI_OLGA: &str = "Добрый день, Ольга! ";
+    let by = |who: &str, words: &str| word(12, "10:05:00", who, words, true);
+    let older = |who: &str| word(13, "10:05:00", who, "Раньше", true);
+    let approval = "Пользователь Кузнецова Ольга Петровна согласовал заявку.";
+    let cases: [Greeted; 11] = [
+        ("писал исполнитель — его", ANNA, vec![by(OLGA, "Смотрю"), older(ANNA)], HI_OLGA),
+        ("писал заявитель", ANNA, vec![by(ANNA, "Не печатает"), older(OLGA)], HI_ANNA),
+        ("внутренняя запись — не в счёт", ANNA, vec![word(12, "10:05:00", OLGA, "Смотрю", false), older(ANNA)], HI_ANNA),
+        ("смена статуса без слов — не в счёт", ANNA, vec![by(OLGA, ""), older(ANNA)], HI_ANNA),
+        ("запись робота — не в счёт", ANNA, vec![by("IntraService", "Заявка просрочена"), older(OLGA)], HI_OLGA),
+        ("согласование — не в счёт", ANNA, vec![by(OLGA, approval), older(ANNA)], HI_ANNA),
+        ("мои слова — не в счёт", ANNA, vec![by(ME, "Проверьте"), older(OLGA)], HI_OLGA),
+        ("писал только я — заявителя", ANNA, vec![by(ME, "Проверьте")], HI_ANNA),
+        ("переписка пуста — заявителя", ANNA, Vec::new(), HI_ANNA),
+        ("у писавшего имя не по форме — без имени, а не заявителя", ANNA, vec![by("Кузнецова Ольга", "Смотрю"), older(ANNA)], HI),
+        ("у заявителя имя не по форме", "Заявкина Анна", vec![by(ME, "Проверьте")], HI),
+    ];
+    let mut wrong = Vec::new();
+    for (what, creator, events, hi) in cases {
+        let e = greeting("phr-whom", jobs, ME, creator, events);
+        phrase(&e, "Проверьте");
+        same(&mut wrong, what, text(&e), &format!("{hi}{CHECK}"));
+        e.puts(0, what);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+fn the_user_himself_is_not_greeted(jobs: &Jobs) {
+    const SELF: &str = "Новиков Пётр Ильич";
+    let mine = || word(12, "10:05:00", "новиков  пётр ильич", "Проверьте", true);
+    let older = word(13, "10:05:00", OLGA, "Смотрю", true);
+    let mut wrong = Vec::new();
+    for (what, events, want) in [
+        ("заявитель — я сам", vec![mine()], format!("{HI}{CHECK}")),
+        ("мои слова, записанные иначе, — не в счёт", vec![mine(), older], format!("Добрый день, Ольга! {CHECK}")),
+    ] {
+        let e = greeting("phr-self", jobs, SELF, SELF, events);
+        phrase(&e, "Проверьте");
+        same(&mut wrong, what, text(&e), &want);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+fn no_second_hello_from_a_phrase(jobs: &Jobs) {
+    let earlier = || word(12, "10:05:00", ANNA, "Не печатает", true);
+    let today = |who: &str, words: &str, public: bool| word(0, "00:00:01", who, words, public);
+    let bare = CHECK.to_string();
+    let hi = format!("{HI_ANNA}{CHECK}");
+    let cases = [
+        ("открыто писал сегодня", vec![today(ME, "Жду", true), earlier()], bare.clone()),
+        ("внутренне писал сегодня", vec![today(ME, "Жду", false), earlier()], bare),
+        ("писал вчера под полночь", vec![word(1, "23:59:59", ME, "Жду", true), earlier()], hi.clone()),
+        ("сегодня только смена статуса", vec![today(ME, "", true), earlier()], hi.clone()),
+        ("сегодня писал заявитель", vec![today(ANNA, "Жду", true), earlier()], hi),
+    ];
+    let mut wrong = Vec::new();
+    for (what, events, want) in cases {
+        let e = greeting("phr-today", jobs, ME, ANNA, events);
+        phrase(&e, "Проверьте");
+        same(&mut wrong, what, text(&e), &want);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// «Только сотрудники» — без приветствия; переключили после нажатия — в поле ничего не меняется.
+fn the_staff_is_not_greeted_and_switching_changes_nothing(jobs: &Jobs) {
+    let e = greeting("phr-staff", jobs, ME, ANNA, vec![word(12, "10:05:00", ANNA, "Не печатает", true)]);
+    e.w().invoke_reply_internal(true);
+    phrase(&e, "Проверьте");
+    assert_eq!(text(&e), CHECK, "сотрудникам — без приветствия{}", e.dump());
+    e.w().invoke_reply_internal(false);
+    assert_eq!(text(&e), CHECK, "переключили на заявителя — приветствие не дописывается");
+    e.write("");
+    phrase(&e, "Проверьте");
+    let greeted = format!("{HI_ANNA}{CHECK}");
+    assert_eq!(text(&e), greeted, "заявителю в пустое поле — с приветствием");
+    e.w().invoke_reply_internal(true);
+    assert_eq!(text(&e), greeted, "переключили на сотрудников — набранное не трогают");
+    assert_eq!(e.r().button, "Отправить сотрудникам");
+}
+
+/// Набранное не пропадает: фраза встаёт в конец, где бы ни был курсор и что бы ни было выделено.
+fn a_press_keeps_what_was_typed(jobs: &Jobs) {
+    let e = boot("phr-typed", jobs, json!({}));
+    e.open(A);
+    let w = e.w().window();
+    e.write("");
+    for k in ["Н", "е", "т", "."] {
+        press(w, k, false);
+    }
+    phrase(&e, "Проверьте");
+    let first = format!("Нет. {CHECK}");
+    assert_eq!(text(&e), first, "набранное клавишами цело, фраза — в конце, через пробел{}", e.dump());
+    phrase(&e, "Проверьте");
+    assert_eq!(text(&e), first, "та же фраза второй раз не дописывается");
+    press(w, Key::Home, true);
+    phrase(&e, "Жду");
+    let second = format!("{first} {WAIT_YOU}");
+    assert_eq!(text(&e), second, "курсор был в начале — фраза всё равно в конце");
+    press(w, "!", false);
+    assert_eq!(text(&e), format!("{second}!"), "курсор после нажатия — в конце, фокус — в тексте");
+    press(w, "a", true);
+    phrase(&e, "Смотрю");
+    let third = format!("{second}! Сейчас проверю.");
+    assert_eq!(text(&e), third, "было выделено всё — не заменено, а дописано");
+    press(w, "!", false);
+    assert_eq!(text(&e), format!("{third}!"), "и выделения не осталось: набор ничего не стирает");
+    e.write("Сделал.\n");
+    phrase(&e, "Жду");
+    assert_eq!(text(&e), format!("Сделал.\n{WAIT_YOU}"), "после перевода строки — как есть");
+    e.write("  \n ");
+    e.w().invoke_reply_internal(true);
+    phrase(&e, "Жду");
+    assert_eq!(text(&e), WAIT_YOU, "одни пробелы — поле пустое");
+    e.puts(0, "набор и фразы");
+}
+
+/// Пока заявка читается, не прочиталась или изменилась — фраза встаёт, и ответ сервера её не стирает.
+fn the_reading_of_the_ticket_does_not_wipe_a_phrase(jobs: &Jobs) {
+    let e = boot("phr-reading", jobs, json!({}));
+    e.world.hold("GET");
+    e.press_reply(A);
+    phrase(&e, "Жду");
+    assert!(e.r().loading && text(&e).ends_with(WAIT_YOU), "пока читается, фраза уже в поле{}", e.dump());
+    let typed = text(&e);
+    e.world.release();
+    e.loaded();
+    assert_eq!(text(&e), typed, "прочитали — текст тот же");
+    // пока писали, в заявке появилась запись: не отправлено, а набранное на месте
+    e.world.say(A, REQUESTER, "Уже не надо");
+    e.send();
+    e.told("Не отправлено");
+    assert_eq!(text(&e), typed, "и после новостей");
+    e.puts(0, "чтения");
+}
+
+fn the_row_is_locked_while_the_answer_is_on_its_way(jobs: &Jobs) {
+    let e = boot("phr-way", jobs, json!({}));
+    written(&e, A, WORDS);
+    sending(&e);
+    let locked = |what: &str| {
+        let buttons = phrase_buttons(&e);
+        assert_eq!(buttons.len(), 6, "{what}: ряд на месте{}", e.dump());
+        for (name, b) in &buttons {
+            assert_eq!(b.accessible_enabled(), Some(false), "{what}: «{name}» заперта");
+        }
+        phrase(&e, "Проверьте");
+        assert_eq!(text(&e), WORDS, "{what}: в поле — то, что уходит{}", e.dump());
+    };
+    locked("пока уходит");
+    e.w().invoke_reply_close();
+    e.select(A);
+    e.press_reply(A);
+    locked("закрыли и открыли, а ответ в пути");
+    e.world.release();
+    e.sent();
+    e.puts(1, "одна запись");
+}
+
+/// Пока заявка сверяется, поля ещё открыты: что в форме к концу сверки, то и уходит — и фраза, нажатая в это время.
+fn a_phrase_pressed_while_checking_goes_with_the_answer(jobs: &Jobs) {
+    let e = boot("phr-checking", jobs, json!({}));
+    written(&e, A, WORDS);
+    let stamp = changed(&e, A);
+    checking(&e);
+    phrase(&e, "Жду");
+    let both = format!("{WORDS} {WAIT_YOU}");
+    assert_eq!(text(&e), both, "сверяется — фраза встаёт в поле{}", e.dump());
+    e.world.release();
+    e.sent();
+    assert_eq!(e.puts(1, "одна запись"), [(path(A), words(&both, &stamp))], "и уходит вместе с ответом");
+}
+
+/// Что вписала кнопка — набранный текст: черновик, как любой другой, и у каждой заявки свой.
+fn what_a_press_put_is_a_draft(jobs: &Jobs) {
+    let e = boot("phr-draft", jobs, json!({}));
+    e.open(A);
+    phrase(&e, "Проверьте");
+    let put = text(&e);
+    assert!(put.ends_with(CHECK), "проверка сама: фраза в поле: «{put}»");
+    e.w().invoke_reply_close();
+    e.select(A);
+    assert!(e.w().get_reply_draft(), "у «Ответить…» — «черновик»{}", e.dump());
+    e.open(B);
+    assert_eq!(text(&e), "", "у другой заявки — своё");
+    e.w().invoke_reply_close();
+    e.open(A);
+    assert_eq!(text(&e), put, "открыли снова — фраза на месте");
+    e.puts(0, "черновик");
+}
+
+/// Форму открыл перенос карточки: фраза — это уже правка, и закрытая форма её не теряет.
+fn a_phrase_in_the_form_of_a_hand_move_is_not_lost(jobs: &Jobs) {
+    let e = boot("phr-moved", jobs, json!({"AllowStatusWrite": true}));
+    e.select(A);
+    e.w().invoke_shift(1);
+    e.turn();
+    assert!(e.is_open(), "проверка сама: перенос предложил статус{}", e.dump());
+    e.loaded();
+    phrase(&e, "Жду");
+    let put = text(&e);
+    assert!(put.ends_with(WAIT_YOU), "фраза в форме переноса{}", e.dump());
+    e.w().invoke_reply_close();
+    e.turn();
+    e.open(A);
+    assert_eq!(text(&e), put, "«Только на доске» — набранное в черновике");
+    e.puts(0, "перенос");
+}
+
+fn the_key_held_on_a_phrase_does_not_type(jobs: &Jobs) {
+    for hold in [slint::SharedString::from(Key::Return), " ".into()] {
+        let e = boot("phr-held", jobs, json!({}));
+        e.open(A);
+        let w = e.w().window();
+        // назад из текста — последняя фраза ряда
+        tab(&e, true);
+        w.dispatch_event(WindowEvent::KeyPressed { text: hold.clone() });
+        e.turn();
+        let _ = look::inputs(e.w());
+        for _ in 0..5 {
+            w.dispatch_event(WindowEvent::KeyPressRepeated { text: hold.clone() });
+        }
+        w.dispatch_event(WindowEvent::KeyReleased { text: hold.clone() });
+        e.turn();
+        let put = text(&e);
+        assert!(put.ends_with(WAIT_YOU), "клавиша на «Фраза: Жду» вписала её: «{put}»{}", e.dump());
+        assert_eq!(put.matches(WAIT_YOU).count(), 1, "один раз");
+        press(w, "!", false);
+        assert_eq!(text(&e), format!("{put}!"), "повторы зажатой клавиши в ответ не попали, курсор — в конце");
+        e.puts(0, "зажатая клавиша");
+    }
+}
+
+fn tab(e: &Env, back: bool) {
+    let w = e.w().window();
+    if back {
+        w.dispatch_event(WindowEvent::KeyPressed { text: Key::Shift.into() });
+    }
+    press(w, if back { Key::Backtab } else { Key::Tab }, false);
+    if back {
+        w.dispatch_event(WindowEvent::KeyReleased { text: Key::Shift.into() });
+    }
+}
+
+/// Круг Tab: «только сотрудники» → фразы по порядку → текст; назад — так же.
+fn tab_goes_through_the_phrases_in_their_place(jobs: &Jobs) {
+    let e = boot("phr-tab", jobs, json!({}));
+    e.open(A);
+    let w = e.w().window();
+    let pressed = |e: &Env| {
+        press(w, " ", false);
+        e.turn();
+        let _ = look::inputs(e.w());
+        e.turn();
+        text(e)
+    };
+    let want = ["Подскажите", "Ещё нужна", "Готово, проверьте", "Сейчас проверю", "отчёт с ошибкой", "Жду вашего"];
+    let mut wrong = Vec::new();
+    // назад из текста: k-й шаг — k-я фраза с конца
+    for k in 1..=6 {
+        e.write("");
+        (0..k).for_each(|_| tab(&e, true));
+        let got = pressed(&e);
+        if !got.contains(want[6 - k]) {
+            wrong.push(format!("Shift+Tab ×{k}: ждали «{}», в поле «{got}»", want[6 - k]));
+        }
+        e.write("");
+    }
+    // дальше назад — «только сотрудники», и вперёд от них — первая фраза
+    for (k, words) in want.iter().enumerate() {
+        e.write("");
+        (0..7).for_each(|_| tab(&e, true));
+        (0..=k).for_each(|_| tab(&e, false));
+        let got = pressed(&e);
+        if !got.contains(words) {
+            wrong.push(format!("от «только сотрудники» Tab ×{}: ждали «{words}», в поле «{got}»", k + 1));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}{}", e.dump());
+    assert!(!e.r().internal, "пробел на «только сотрудники» не нажимали");
+    // а после последней фразы — текст
+    e.write("");
+    (0..7).for_each(|_| tab(&e, true));
+    (0..7).for_each(|_| tab(&e, false));
+    press(w, "ы", false);
+    assert_eq!(text(&e), "ы", "после фраз — поле ответа");
+    e.puts(0, "Tab и пробел на фразах");
+}
+
+fn own_phrases_are_on_the_buttons(jobs: &Jobs) {
+    const LONG: &str = "Очень длинное название фразы, которое в кнопку целиком не влезет никак";
+    let wide = "ж".repeat(24);
+    let phrases = own(&[("Акт", "Пришлите акт."), (LONG, "Длинная."), (&wide, "Широкая."), ("Акт", "Акт получен.")]);
+    let e = boot("phr-own", jobs, json!({"ReplyPhrases": phrases}));
+    e.open(A);
+    let buttons = phrase_buttons(&e);
+    let names: Vec<&str> = buttons.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names.len(), 4, "свои фразы вместо обычных: {names:?}{}", e.dump());
+    assert_eq!((names[0], names[2], names[3]), ("Акт", wide.as_str(), "Акт"), "по порядку, одинаковые названия — обе");
+    assert!(names[1].starts_with("Очень длинное назв"), "длинное: «{}»", names[1]);
+    let width = |i: usize| look::rect(&buttons[i].1).w;
+    assert!(width(1) <= width(2) * 1.25, "длинное название на кнопке обрезано: {} против {} у 24 знаков", width(1), width(2));
+    buttons[3].1.invoke_accessible_default_action();
+    e.turn();
+    assert!(text(&e).ends_with("Акт получен."), "вторая «Акт» вписывает своё: «{}»", text(&e));
+    e.write("");
+    phrase(&e, names[1]);
+    assert!(text(&e).ends_with("Длинная."), "и длинная — свои слова: «{}»", text(&e));
+}
+
+fn no_phrases_no_row(jobs: &Jobs) {
+    let e = boot("phr-none", jobs, json!({"ReplyPhrases": []}));
+    e.open(A);
+    assert_eq!(phrase_names(&e), Vec::<String>::new(), "список пуст — кнопок нет");
+    // проверка сама: без этой настройки кнопки есть
+    let usual = boot("phr-some", jobs, json!({}));
+    usual.open(A);
+    assert_eq!(phrase_names(&usual), USUAL_NAMES);
+}
+
+/// Сохранённый список действует сразу, и в открытой форме; набранное в ней цело.
+fn a_saved_list_acts_in_the_open_form(jobs: &Jobs) {
+    let e = boot("phr-saved", jobs, json!({}));
+    e.open(A);
+    e.write(WORDS);
+    let set = |list: Option<Vec<(&str, &str)>>| {
+        apply(&e, |s| {
+            s.reply_phrases =
+                list.map(|l| l.iter().map(|(n, t)| ticketboard::reply::Phrase { name: n.to_string(), text: t.to_string() }).collect())
+        })
+    };
+    set(Some(vec![("Акт", "Пришлите акт.")]));
+    assert_eq!(phrase_names(&e), ["Акт"], "в открытой форме — новые кнопки{}", e.dump());
+    assert_eq!(text(&e), WORDS, "набранное цело");
+    phrase(&e, "Акт");
+    assert_eq!(text(&e), format!("{WORDS} Пришлите акт."), "и вписывают новые слова");
+    set(Some(vec![]));
+    assert_eq!(phrase_names(&e), Vec::<String>::new(), "убрали все — ряда нет");
+    set(None);
+    assert_eq!(phrase_names(&e), USUAL_NAMES, "вернули обычные");
+    e.puts(0, "настройки");
+}
+
+/// Программа, где «ждём» ответа, а свои фразы — `phrases`.
+fn waiting_with(name: &str, jobs: &Jobs, creator: &str, phrases: Value) -> Env {
+    let settings = json!({"KnowledgeOpenTickets": true, "ReplyPhrases": phrases});
+    let e = boot_cards(name, jobs, settings, true, Duration::from_secs(20), ME, &|c| {
+        c[0]["Status"] = "Waiting".into();
+        c[0]["Creator"] = creator.into();
+    });
+    talk(&e, vec![word(12, "10:05:00", ME, "Проверьте, пожалуйста", true)]);
+    e
+}
+
+fn the_reminder_takes_its_own_phrase(jobs: &Jobs) {
+    const MINE: &str = "Есть новости по акту?";
+    let custom = || own(&[("Смотрю", "Смотрю."), ("Напомнить", MINE)]);
+    let spoke = || vec![word(0, "00:00:01", ME, "Жду", true), word(12, "10:05:00", ME, "Проверьте", true)];
+    let earlier = || vec![word(12, "10:05:00", ME, "Проверьте", true)];
+    let anna = format!("{HI_ANNA}{MINE}");
+    let cases = [
+        ("своя фраза с именем", ANNA, custom(), earlier(), anna.clone()),
+        ("без имени", "Заявкина Анна", custom(), earlier(), format!("{HI}{MINE}")),
+        ("сегодня уже писали — с маленькой буквы", ANNA, custom(), spoke(), "Анна, есть новости по акту?".to_string()),
+        ("сегодня писали и без имени — как есть", "Заявкина Анна", custom(), spoke(), MINE.to_string()),
+        ("название другими буквами", ANNA, own(&[("НАПОМНИТЬ", MINE)]), earlier(), anna.clone()),
+        ("две — берётся первая", ANNA, own(&[("напомнить", MINE), ("Напомнить", "Вторая?")]), earlier(), anna),
+        ("убрали из списка — обычная", ANNA, own(&[("Напомнить про акт", MINE), ("Смотрю", "Смотрю.")]), earlier(), ASK_ANNA.to_string()),
+        ("список пуст — обычная", ANNA, own(&[]), spoke(), AGAIN_ANNA.to_string()),
+    ];
+    let mut wrong = Vec::new();
+    for (what, creator, phrases, events, want) in cases {
+        let e = waiting_with("phr-remind", jobs, creator, phrases);
+        talk(&e, events);
+        pass(&e);
+        e.select(A);
+        e.read_panel();
+        remind(&e, A);
+        same(&mut wrong, what, text(&e), &want);
+        e.puts(0, what);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Нетронутая своя фраза «Напомнить» — не черновик, и нажатие той же фразы в ряду её не трогает.
+fn the_untouched_own_reminder_is_not_a_draft(jobs: &Jobs) {
+    let custom = own(&[("Напомнить", "Есть новости по акту?"), ("Жду", "Жду акт.")]);
+    let mut wrong = Vec::new();
+    for (what, phrases, mine, want) in [
+        ("своя", custom.clone(), "Есть новости по акту?", format!("{HI_ANNA}Есть новости по акту?")),
+        ("обычная", Value::Null, "Подскажите", ASK_ANNA.to_string()),
+    ] {
+        let e = waiting_with("phr-untouched", jobs, ANNA, phrases);
+        remind(&e, A);
+        e.loaded();
+        same(&mut wrong, what, text(&e), &want);
+        phrase(&e, "Напомнить");
+        same(&mut wrong, &format!("{what}: «Напомнить» в ряду поверх той же фразы ({mine})"), text(&e), &want);
+        e.w().invoke_reply_close();
+        e.select(A);
+        if e.w().get_reply_draft() {
+            wrong.push(format!("{what}: нетронутая фраза стала черновиком"));
+        }
+        e.open(A);
+        same(&mut wrong, &format!("{what}: потом «Ответить…»"), text(&e), "");
+    }
+    // дописали фразу из ряда — это уже набранное
+    let e = waiting_with("phr-added", jobs, ANNA, custom);
+    remind(&e, A);
+    e.loaded();
+    phrase(&e, "Жду");
+    let both = format!("{HI_ANNA}Есть новости по акту? Жду акт.");
+    same(&mut wrong, "«Напомнить» и ещё фраза", text(&e), &both);
+    e.w().invoke_reply_close();
+    e.open(A);
+    same(&mut wrong, "и это черновик", text(&e), &both);
+    e.puts(0, "черновики");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn reply_app() {
     run(&[
@@ -2542,5 +3063,24 @@ fn reply_app() {
         ("напомнить: поправленная фраза", a_changed_phrase_is_a_draft),
         ("напомнить: выбранный статус", a_chosen_status_is_kept_without_the_untouched_phrase),
         ("напомнить: узкая панель", the_reminder_fits_the_narrowest_panel),
+        ("фразы: ряд, нажатие ничего не шлёт", the_row_is_there_and_a_press_sends_nothing),
+        ("фразы: приветствие и отправка кнопкой", a_press_greets_and_the_words_go_only_by_the_button),
+        ("фразы: кому «добрый день»", who_is_greeted_by_name),
+        ("фразы: себя по имени не зовут", the_user_himself_is_not_greeted),
+        ("фразы: сегодня уже писали", no_second_hello_from_a_phrase),
+        ("фразы: сотрудникам и переключение", the_staff_is_not_greeted_and_switching_changes_nothing),
+        ("фразы: набранное цело", a_press_keeps_what_was_typed),
+        ("фразы: пока читается и после новостей", the_reading_of_the_ticket_does_not_wipe_a_phrase),
+        ("фразы: пока уходит — заперты", the_row_is_locked_while_the_answer_is_on_its_way),
+        ("фразы: нажали, пока сверяется", a_phrase_pressed_while_checking_goes_with_the_answer),
+        ("фразы: черновик", what_a_press_put_is_a_draft),
+        ("фразы: форма после переноса", a_phrase_in_the_form_of_a_hand_move_is_not_lost),
+        ("фразы: зажатая клавиша", the_key_held_on_a_phrase_does_not_type),
+        ("фразы: Tab", tab_goes_through_the_phrases_in_their_place),
+        ("фразы: свои на кнопках", own_phrases_are_on_the_buttons),
+        ("фразы: список пуст", no_phrases_no_row),
+        ("фразы: сохранили при открытой форме", a_saved_list_acts_in_the_open_form),
+        ("напомнить: своя фраза", the_reminder_takes_its_own_phrase),
+        ("напомнить: своя нетронутая", the_untouched_own_reminder_is_not_a_draft),
     ]);
 }

@@ -39,6 +39,8 @@ pub struct Form {
     pub marking_url: String,
     pub marking_login: String,
     pub marking_password: String,
+    /// «Фразы для ответа», как набраны: «Название: текст» на строке.
+    pub reply_phrases: String,
 }
 
 impl Form {
@@ -75,6 +77,7 @@ impl Form {
             marking_url: s.marking_url.clone(),
             marking_login: s.marking_login.clone(),
             marking_password: String::new(),
+            reply_phrases: String::new(),
         }
     }
 }
@@ -91,6 +94,7 @@ pub struct Errors {
     pub base_url: String,
     pub auto_sync_minutes: String,
     pub marking_url: String,
+    pub reply_phrases: String,
 }
 
 impl Errors {
@@ -162,6 +166,7 @@ fn is_valid_url(url: &str) -> bool {
 pub fn check(form: &Form) -> Errors {
     let url = form.base_url.trim();
     Errors {
+        reply_phrases: String::new(),
         hotkey: if crate::hotkey::parse(&form.hotkey).is_some() {
             String::new()
         } else {
