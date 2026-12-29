@@ -130,11 +130,16 @@ pub struct Ticket {
     pub life: Vec<Value>,
     /// Куда можно перевести; None — сервер прав не прислал.
     pub rights: Option<Vec<i32>>,
+    /// Заявитель и исполнители — полными именами.
+    pub creator: String,
+    pub executors: String,
 }
 
 type Meddle = Box<dyn FnOnce(&World) + Send>;
 
 pub struct World {
+    /// Как пользователя зовут на сервере.
+    pub me: Mutex<String>,
     pub tickets: Mutex<BTreeMap<i32, Ticket>>,
     pub put: Mutex<Put>,
     /// Что успели сделать с заявкой другие, пока запись шла: выполняется, когда она пришла, до её разбора.
@@ -179,8 +184,11 @@ impl World {
                 event(8, COLLEAGUE, "Посмотрю завтра", false, OPENED),
             ],
             rights: Some(vec![OPENED, CANCELLED, DONE, WAITS]),
+            creator: REQUESTER.into(),
+            executors: ME.into(),
         };
         World {
+            me: Mutex::new(ME.into()),
             tickets: Mutex::new(BTreeMap::from([(A, ticket(A, "Принтер\r\nна складе")), (B, ticket(B, "Сканер в архиве"))])),
             put: Mutex::new(Put::Honest),
             meddle: Mutex::default(),
@@ -258,8 +266,8 @@ impl World {
     }
 
     fn task(&self, n: i32, t: &Ticket) -> Value {
-        json!({"Id": n, "Name": t.name, "StatusId": t.status, "StatusName": status_name(t.status), "Creator": REQUESTER, "CreatorId": 9,
-            "Executors": ME, "ExecutorIds": "7", "Created": "2026-12-08T09:00:00", "Changed": t.changed, "Description": "Описание"})
+        json!({"Id": n, "Name": t.name, "StatusId": t.status, "StatusName": status_name(t.status), "Creator": t.creator, "CreatorId": 9,
+            "Executors": t.executors, "ExecutorIds": "7", "Created": "2026-12-08T09:00:00", "Changed": t.changed, "Description": "Описание"})
     }
 
     fn read(&self, path: &str) -> Reply {
@@ -271,7 +279,7 @@ impl World {
             return Reply::new(*code, "text/plain; charset=utf-8", "сервер прилёг");
         }
         if path.starts_with("/api/user?getcurrentuserinfo") {
-            return Reply::json(&json!({"Id": 7, "Name": ME}).to_string());
+            return Reply::json(&json!({"Id": 7, "Name": *self.me.lock().unwrap()}).to_string());
         }
         if path.starts_with("/api/taskstatus") {
             return Reply::json(&directory().to_string());
@@ -470,6 +478,12 @@ pub fn boot_as(name: &str, jobs: &Jobs, settings: Value, owner: bool) -> Env {
 
 /// `within` — срок ответа на запись.
 pub fn boot_with(name: &str, jobs: &Jobs, settings: Value, owner: bool, within: Duration) -> Env {
+    boot_cards(name, jobs, settings, owner, within, ME, &|_| {})
+}
+
+/// То же, а пользователя на сервере зовут `me`, и карточки доски (первые две — `A` и `B`) поправляет `patch`; заявитель и исполнители
+/// на сервере — те же, что на карточке.
+pub fn boot_cards(name: &str, jobs: &Jobs, settings: Value, owner: bool, within: Duration, me: &str, patch: &dyn Fn(&mut [Value])) -> Env {
     static N: AtomicUsize = AtomicUsize::new(0);
     let world = Arc::new(World::new());
     let (reads, takes) = (world.clone(), world.clone());
@@ -484,6 +498,14 @@ pub fn boot_with(name: &str, jobs: &Jobs, settings: Value, owner: bool, within: 
         .map(|(n, title)| json!({"Id": key(n), "Title": title, "Status": "InProgress", "IntraserviceId": n, "ExternalStatus": "В работе", "Url": format!("https://hd/Task/View/{n}")}))
         .collect();
     cards.push(json!({"Id": key(PLAIN), "Title": "Своё дело", "Status": "InProgress"}));
+    patch(&mut cards);
+    *world.me.lock().unwrap() = me.into();
+    for (n, card) in [A, B].into_iter().zip(&cards) {
+        world.edit(n, |t| {
+            t.creator = card["Creator"].as_str().unwrap_or(REQUESTER).into();
+            t.executors = card["Executors"].as_str().unwrap_or(me).into();
+        });
+    }
     std::fs::write(dir.join("tickets.json"), Value::from(cards).to_string()).unwrap();
     let mut all = json!({"IntraserviceBaseUrl": url, "IntraserviceLogin": "me", "IntraservicePasswordProtected": "AQAA", "AutoSyncMinutes": 15,
         "KnowledgeDir": base.display().to_string(), "KnowledgeOpenTickets": false, "KnowledgeGitPush": false, "AutoExportClosed": false,

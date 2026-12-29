@@ -164,3 +164,13 @@ pub fn hint(answer: &Page) -> String {
     let told = answer.sections.iter().filter(|s| s.head.starts_with("Что сказать") && !s.text.is_empty());
     told.map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n\n").trim().to_string()
 }
+
+/// Имя для обращения: только из «Фамилия Имя Отчество»; иначе — None.
+pub fn first_name(_full: &str) -> Option<String> {
+    None
+}
+
+/// Фраза «Напомнить»: `spoke_today` — пользователь сегодня уже писал в заявке, здороваться второй раз незачем.
+pub fn reminder(_name: Option<&str>, _spoke_today: bool) -> String {
+    String::new()
+}

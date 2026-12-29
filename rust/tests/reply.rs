@@ -8,7 +8,7 @@ use ticketboard::board::Status as Column;
 use ticketboard::intraservice::html::html_to_text;
 use ticketboard::intraservice::{Change, Event, Said, Status};
 use ticketboard::pages::page;
-use ticketboard::reply::{Button, Form, News, arrived, choices, column_after, hint, news, offered};
+use ticketboard::reply::{Button, Form, News, arrived, choices, column_after, first_name, hint, news, offered, reminder};
 use ticketboard::rules::ClosedNames;
 
 /// Строка таблицы: что за случай, что вышло, чего ждали.
@@ -506,4 +506,73 @@ fn the_hint_is_what_the_answer_page_says_to_tell() {
         // по краям — ни пустых строк, ни пробелов
         (what.to_string(), (lines, hint.trim().len() == hint.len()), (want.iter().map(|l| l.to_string()).collect(), true))
     }));
+}
+
+// ---------- «Напомнить» (1.17.0, решение 10, проверки 23–25) ----------
+
+fn names(rows: &[(&str, Option<&str>)]) {
+    check(rows.iter().map(|&(full, want)| (format!("«{full}»"), first_name(full), want.map(String::from))));
+}
+
+#[test]
+fn a_person_is_called_by_the_name_from_surname_name_patronymic() {
+    names(&[
+        // мужские отчества: «вич», «ьич»
+        ("Заявкин Пётр Петрович", Some("Пётр")),
+        ("Заявкин Олег Сергеевич", Some("Олег")),
+        ("Заявкин Пётр Ильич", Some("Пётр")),
+        // женские: «вна», «чна», «шна»
+        ("Заявкина Анна Петровна", Some("Анна")),
+        ("Заявкина Вера Сергеевна", Some("Вера")),
+        ("Заявкина Мария Ильинична", Some("Мария")),
+        ("Заявкина Мария Саввишна", Some("Мария")),
+        // «оглы» и «кызы» — в последнем из трёх слов
+        ("Мамедов Али Гасан-оглы", Some("Али")),
+        ("Мамедова Лейла Гасан-кызы", Some("Лейла")),
+        // лишние пробелы — не лишние слова
+        ("  Заявкина \u{a0} Анна\tПетровна ", Some("Анна")),
+        ("Петрова-Водкина Анна-Мария Петровна", Some("Анна-Мария")),
+        // как написано, так и зовём
+        ("заявкина анна петровна", Some("анна")),
+    ]);
+}
+
+#[test]
+fn anything_but_surname_name_patronymic_gives_no_name() {
+    names(&[
+        // проверка сама: три слова с отчеством имя дают
+        ("Заявкина Анна Петровна", Some("Анна")),
+        ("", None),
+        ("   ", None),
+        ("Заявкина", None),
+        ("Заявкина Анна", None),
+        ("Заявкина А.П.", None),
+        ("Заявкина А. П.", None),
+        ("Анна Петровна", None),
+        // четыре слова
+        ("Мамедов Али Гасан оглы", None),
+        ("Заявкина Анна Петровна (склад)", None),
+        ("Отдел продаж второго склада", None),
+        // три слова без отчества
+        ("ООО Ромашка Сервис", None),
+        ("Служба технической поддержки", None),
+        ("Иванов Иван Иванов", None),
+        // латиница
+        ("Zayavkina Anna Petrovna", None),
+        // окончаний из списка нет
+        ("Заявкин Лука Лукич", None),
+    ]);
+}
+
+#[test]
+fn the_reminder_is_a_short_polite_phrase() {
+    const PLEASE: &str = "пожалуйста, есть ли новости по заявке?";
+    let rows = [
+        (Some("Анна"), false, format!("Добрый день, Анна! Подскажите, {PLEASE}")),
+        (None, false, format!("Добрый день! Подскажите, {PLEASE}")),
+        // сегодня уже писали — без приветствия
+        (Some("Анна"), true, format!("Анна, подскажите, {PLEASE}")),
+        (None, true, format!("Подскажите, {PLEASE}")),
+    ];
+    check(rows.map(|(name, today, want)| (format!("имя {name:?}, сегодня писали: {today}"), reminder(name, today), want)));
 }
