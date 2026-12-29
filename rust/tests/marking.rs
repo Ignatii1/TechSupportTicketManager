@@ -980,7 +980,7 @@ fn deeper_than_sixty_four_is_an_error() {
         for depth in [65, 66, 100, 127, 128, 129, 200, 5_000, 300_000] {
             let got = within(Duration::from_secs(30), "глубокий ответ", move || answer(deep(depth, list).as_bytes()));
             let why = got.expect_err(&format!("глубина {depth}, списки: {list}"));
-            assert!(!why.trim().is_empty(), "глубина {depth}: ошибка сказана словами");
+            assert_eq!(why, "ответ вложен глубже 64 уровней — не читаю", "глубина {depth}, списки: {list}");
         }
     }
 }
@@ -1085,6 +1085,21 @@ fn words_inside_json_are_words_of_the_server() {
     // заказ есть, а товаров в нём нет — это данные, а не слова
     let got = read(&json!({"OrderNo": ORDER, "Type": "in", "goods": []}));
     assert_eq!((got.said.as_str(), got.order.as_deref(), got.goods), ("", Some(ORDER), 0));
+}
+
+/// Угловая скобка ещё не страница, а слово о теге — тем более.
+#[test]
+fn words_with_brackets_are_not_a_page() {
+    assert_eq!(said("<номер> не найден"), "<номер> не найден");
+    assert_eq!(said("Нет тега </goods> в ответе"), "Нет тега </goods> в ответе");
+    assert_eq!(said("<b>Нет</b> такого документа"), "Нет такого документа", "а это страница");
+}
+
+/// Строки, отступы и нечитаемые знаки сервера — один пробел.
+#[test]
+fn words_come_in_one_line() {
+    assert_eq!(said("Нет   такого\r\n\tдокумента"), "Нет такого документа", "пробелы и переводы строки");
+    assert_eq!(said("Нет\u{1}такого\u{a0}\u{a0}документа"), "Нет такого документа", "управляющий знак и неразрывные пробелы");
 }
 
 #[test]
