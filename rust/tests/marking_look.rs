@@ -26,7 +26,7 @@ use look::{Rect, Role, place};
 use marks::{LOGIN, Marks, NO_SUCH, ORDER, OTHER, PASSWORD, code, data, locked, maker, pack, question};
 use slint::language::ColorScheme;
 use slint::platform::{Key, WindowEvent};
-use slint::{ComponentHandle, Global, LogicalPosition, PhysicalSize};
+use slint::{ComponentHandle, Global, LogicalPosition, Model, PhysicalSize};
 use std::cell::RefCell;
 use std::time::Duration;
 use ticketboard::MainWindow;
@@ -291,7 +291,8 @@ fn what_changes_is_repainted_where_it_stands(jobs: &Jobs) {
             pass_time(1_000);
             runs.iter().for_each(|r| step(&r.app.window));
             update();
-            let busy = |w: &MainWindow| !look::texts_with(w, ASKING).is_empty();
+            // по строкам, а не по надписи: спрошенная бывает прокручена за край, и надписи на экране нет
+            let busy = |w: &MainWindow| w.get_marking_rows().iter().any(|row| !row.asking.is_empty());
             wait_for(jobs, "ответы пришли", Duration::from_secs(6), || !runs.iter().any(|r| busy(&r.app.window)));
             update();
             let at = format!("масштаб {scale}, {what}");
