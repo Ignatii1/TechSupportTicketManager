@@ -3,6 +3,7 @@
 
 use crate::board;
 use crate::intraservice::{Change, Event, Said, Status};
+use crate::knowledge::short_name;
 use crate::pages::Page;
 use crate::rules::{ClosedNames, fold, same_name};
 
@@ -163,4 +164,40 @@ pub fn offered(column: board::Status, on_move: Option<(i32, &str)>, choices: &[S
 pub fn hint(answer: &Page) -> String {
     let told = answer.sections.iter().filter(|s| s.head.starts_with("Что сказать") && !s.text.is_empty());
     told.map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n\n").trim().to_string()
+}
+
+/// Кого спросить: `named` — кого назвала отметка («Фамилия И.О.» или фамилия; пусто — никого, тогда заявителя), `others` — исполнители и те,
+/// кто писал. Подходят двое разных или никто — None: чужим именем не называем. `me` — моё имя: себя по имени не зовут.
+pub fn whom<'a>(named: &str, requester: &'a str, others: &[&'a str], me: &str) -> Option<&'a str> {
+    let asked = |full: &str| {
+        let surname = full.split_whitespace().next().unwrap_or("");
+        named.is_empty() || same_name(&short_name(full), named) || same_name(surname, named)
+    };
+    let others = if named.is_empty() { &[] } else { others };
+    let mut found = std::iter::once(requester).chain(others.iter().copied()).filter(|full| !same_name(me, full) && asked(full));
+    let first = found.next()?;
+    found.all(|next| same_name(first, next)).then_some(first)
+}
+
+/// Имя для обращения: только из «Фамилия Имя Отчество»; иначе — None.
+pub fn first_name(full: &str) -> Option<String> {
+    let words: Vec<&str> = full.split_whitespace().collect();
+    let ends = |word: &str, any: &[&str]| any.iter().any(|end| fold(word).ends_with(&fold(end)));
+    let name = match words.as_slice() {
+        [_, name, last] if ends(last, &["ич", "вна", "чна", "шна", "-оглы", "-кызы"]) => name,
+        [_, name, _, last] if ["оглы", "кызы"].iter().any(|w| fold(last) == fold(w)) => name,
+        _ => return None,
+    };
+    (!name.contains('.')).then(|| name.to_string())
+}
+
+/// Фраза «Напомнить»: `spoke_today` — пользователь сегодня уже писал в заявке, здороваться второй раз незачем.
+pub fn reminder(name: Option<&str>, spoke_today: bool) -> String {
+    const ASK: &str = "пожалуйста, есть ли новости по заявке?";
+    match (spoke_today, name) {
+        (false, Some(name)) => format!("Добрый день, {name}! Подскажите, {ASK}"),
+        (false, None) => format!("Добрый день! Подскажите, {ASK}"),
+        (true, Some(name)) => format!("{name}, подскажите, {ASK}"),
+        (true, None) => format!("Подскажите, {ASK}"),
+    }
 }

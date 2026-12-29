@@ -7,8 +7,11 @@
 use super::*;
 use crate::conversation::{Row, to_rows};
 use crate::intraservice::{Client, Event, LifetimePage, Outcome};
+use crate::knowledge::Mark;
 use crate::pages;
-use crate::reply::{Form, News, arrived, choices, column_after, hint, news, offered};
+use crate::reply::{Form, News, arrived, choices, column_after, first_name, hint, news, offered, reminder, whom};
+use crate::rules::same_name;
+use crate::turns::Side;
 use crate::{ReplyData, ReplyRecord};
 
 /// Столько выход ждёт ответа на запись, что уже ушла.
@@ -133,6 +136,8 @@ struct Open {
     problem: bool,
     /// None — форму открыли кнопкой, а не переносом.
     offer: Option<Offer>,
+    /// Фраза, что вписала «Напомнить».
+    phrase: Option<String>,
 }
 
 impl Open {
@@ -168,9 +173,17 @@ impl Open {
         true
     }
 
+    /// Фраза, которую никто не менял, — не набранное: в черновик не идёт.
+    fn drop_phrase(&mut self) {
+        if self.phrase.as_ref() == Some(&self.form.text) {
+            self.form.text.clear();
+        }
+    }
+
     /// Что из закрытой формы станет черновиком. После переноса: не трогали — черновик, каким был; трогали — слова и кто их увидит, но не
     /// предложенный статус: его выбрал не человек.
-    fn into_draft(self) -> Form {
+    fn into_draft(mut self) -> Form {
+        self.drop_phrase();
         match self.offer {
             None => self.form,
             Some(offer) if !offer.touched => offer.draft,
@@ -351,9 +364,16 @@ impl App {
 
     // ---------- на экране ----------
 
-    /// Кнопка «Ответить…» у выбранной карточки.
+    /// Кнопки «Ответить…» и «Напомнить» у выбранной карточки; вторая — пока карточка ждёт, по тому же судье, что рисует отметку.
     pub(super) fn show_reply_button(w: &MainWindow, st: &State) {
-        let number = st.board.find(&w.get_selected_key()).filter(|t| App::can_reply(st, t)).and_then(|t| t.intraservice_id);
+        let ticket = st.board.find(&w.get_selected_key()).filter(|t| App::can_reply(st, t));
+        let number = ticket.and_then(|t| t.intraservice_id);
+        let waits = ticket.is_some_and(|t| {
+            let place = st.silence.place(t, now().date_naive(), &st.settings);
+            matches!(place.side, Side::Waiting | Side::Silent) || place.mark == Some(Mark::Due)
+        });
+        let remind = number.filter(|_| waits).map(|n| format!("Напомнить: #{n}"));
+        w.set_remind(remind.unwrap_or_default().into());
         w.set_can_reply(number.is_some());
         w.set_reply_draft(number.is_some_and(|n| st.replies.drafts.contains_key(&n)));
     }
@@ -368,8 +388,8 @@ impl App {
         w.set_reply_open(st.replies.on_screen().is_some());
     }
 
-    /// «Ответить…» или R: форма заявки выбранной карточки — сразу, с тем, что о ней известно; остальное дочитывается.
-    fn open_reply(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
+    /// «Ответить…», R или «Напомнить» (`remind`): форма заявки выбранной карточки — сразу, с тем, что о ней известно; остальное дочитывается.
+    fn open_reply(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, remind: bool) {
         let mut guard = state.borrow_mut();
         let st = &mut *guard;
         let Some(to) = App::reply_to(st, &w.get_selected_key()) else { return };
@@ -380,7 +400,7 @@ impl App {
         // её ответ ещё в пути — та же форма, запертая
         match st.replies.forms.iter().find(|f| f.to.same(&to)).map(|f| f.id) {
             Some(id) => st.replies.shown = Some(id),
-            None => App::new_reply(w, st, inbox, to, None),
+            None => App::new_reply(w, st, inbox, to, None, remind),
         }
         App::show_opened(w, st);
     }
@@ -396,7 +416,7 @@ impl App {
         // пишут ответ или он ещё в пути — с ним и разберутся
         let to = App::reply_to(st, key).filter(|to| st.replies.on_screen().is_none() && !st.replies.forms.iter().any(|f| f.to.same(to)));
         if let (Some(to), Some(offer)) = (to, App::offer_for(st, column)) {
-            App::new_reply(w, st, inbox, to, Some(offer));
+            App::new_reply(w, st, inbox, to, Some(offer), false);
         }
         App::show_opened(w, st);
     }
@@ -422,7 +442,7 @@ impl App {
     }
 
     /// Новая форма на экране; заявка читается.
-    fn new_reply(w: &MainWindow, st: &mut State, inbox: &Arc<Mutex<Vec<Message>>>, to: To, mut offer: Option<Offer>) {
+    fn new_reply(w: &MainWindow, st: &mut State, inbox: &Arc<Mutex<Vec<Message>>>, to: To, mut offer: Option<Offer>, remind: bool) {
         let Some(t) = st.board.find(&to.key) else { return };
         let (title, status) = (one_line(&t.title), t.external_status.clone().unwrap_or_default());
         let known = st.conversations.life_of(&to.key).and_then(|life| life.as_ref().ok()).or(st.conversations.fresh(&to.key));
@@ -431,6 +451,15 @@ impl App {
         if let Some(offer) = &mut offer {
             offer.draft = form.clone();
             form.status = None; // выберется статус колонки
+        }
+        // черновик со словами не заменяется; без слов — пустой, его статус остаётся
+        let phrase = (remind && form.words().is_empty()).then(|| {
+            // и в день возврата: отметка «пора вернуться» имени уже не говорит, а ждали его
+            let awaited = st.silence.named(t).map(|named| named.who).unwrap_or_default();
+            reminder_for(t, &page, st.silence.me(), &awaited)
+        });
+        if let Some(phrase) = &phrase {
+            form.text = phrase.clone();
         }
         st.replies.last_id += 1;
         let id = st.replies.last_id;
@@ -451,6 +480,7 @@ impl App {
             note: String::new(),
             problem: false,
             offer,
+            phrase,
         });
         st.replies.shown = Some(id);
         App::read_reply(st, id, w, inbox);
@@ -724,6 +754,7 @@ impl App {
         } else {
             App::reply_report(w, st, &f.to, &why);
             if f.to.ours(st) {
+                f.drop_phrase();
                 st.replies.keep(f.to.number, f.form);
             }
         }
@@ -888,7 +919,9 @@ impl App {
             w.set_reply_statuses(ModelRc::from(st.replies.statuses.clone()));
         }
         let (weak, state, inbox) = (w.as_weak(), self.state.clone(), self.inbox.clone());
-        w.on_open_reply(move || weak.upgrade().into_iter().for_each(|w| App::open_reply(&w, &state, &inbox)));
+        w.on_open_reply(move || weak.upgrade().into_iter().for_each(|w| App::open_reply(&w, &state, &inbox, false)));
+        let (weak, state, inbox) = (w.as_weak(), self.state.clone(), self.inbox.clone());
+        w.on_open_reminder(move || weak.upgrade().into_iter().for_each(|w| App::open_reply(&w, &state, &inbox, true)));
         let (weak, state, inbox) = (w.as_weak(), self.state.clone(), self.inbox.clone());
         w.on_reply_send(move || weak.upgrade().into_iter().for_each(|w| App::send_reply(&w, &state, &inbox)));
         let (weak, state) = (w.as_weak(), self.state.clone());
@@ -918,6 +951,18 @@ impl App {
             });
         });
     }
+}
+
+/// Фраза «Напомнить»: кого спросить и писал ли пользователь сегодня — по карточке и прочитанной переписке. `me` не известно — здороваемся.
+fn reminder_for(t: &Ticket, page: &LifetimePage, me: Option<&str>, awaited: &str) -> String {
+    let me = me.unwrap_or("");
+    let executors = t.executors.as_deref().unwrap_or("").split(',');
+    let others: Vec<&str> = executors.chain(page.events.iter().map(|e| e.author.as_str())).collect();
+    let name = whom(awaited, t.creator.as_deref().unwrap_or(""), &others, me).and_then(first_name);
+    let today = now().date_naive();
+    let mine = |e: &Event| !me.is_empty() && same_name(me, &e.author) && silence::has_words(e);
+    let spoke = page.events.iter().any(|e| mine(e) && e.date.is_some_and(|d| d.with_timezone(&Local).date_naive() == today));
+    reminder(name.as_deref(), spoke)
 }
 
 /// Причина и, если выбранного статуса больше нет, — что он снят.

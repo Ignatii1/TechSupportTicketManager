@@ -62,9 +62,9 @@ impl Silence {
         self.judged(t, |t, base| turns::said(t, base, &settings.closed_names(), today, settings.silent_days))
     }
 
-    /// Ход, названный рукой, пока он в счёт.
-    pub fn by_hand(&self, t: &Ticket) -> Option<Named> {
-        self.judged(t, turns::by_hand)
+    /// Ход, названный рукой или разбором, пока он в счёт.
+    pub fn named(&self, t: &Ticket) -> Option<Named> {
+        self.judged(t, turns::named)
     }
 
     /// Спросить о карточке по тому, что известно сейчас; чей ход, не сказать — остаётся она сама, без хода рукой.
@@ -73,6 +73,11 @@ impl Silence {
             Some(base) => ask(t, Some(&base)),
             None => ask(&Ticket { hand_turn: None, ..t.clone() }, None),
         }
+    }
+
+    /// Моё имя на сервере; до первого захода — None.
+    pub fn me(&self) -> Option<&str> {
+        self.me.as_deref()
     }
 
     /// Что о заявке известно сейчас, со словами, что слышало окно, но без хода рукой: он — на самой карточке. None — кто я, ещё не известно, а
@@ -91,8 +96,13 @@ impl Silence {
 
 /// Открытое слово человека — то же, что ищет в файле `knowledge::last_word`.
 fn by_person(e: &Event) -> bool {
+    e.is_public != Some(false) && has_words(e)
+}
+
+/// В записи слова человека — не пусто и не автоматическое; открытые они или внутренние.
+pub(super) fn has_words(e: &Event) -> bool {
     let record = Comment { author: e.author.clone(), text: e.comment.clone().unwrap_or_default(), ..Comment::default() };
-    e.is_public != Some(false) && !record.text.trim().is_empty() && !record.automatic()
+    !record.text.trim().is_empty() && !record.automatic()
 }
 
 impl App {
@@ -118,6 +128,8 @@ impl App {
             && let Some(t) = st.board.find(&w.get_selected_key())
         {
             w.global::<CardTurn>().set_now(st.turn_row(t, now.date_naive()));
+            // «Напомнить» — вслед за отметкой
+            App::show_reply_button(&w, st);
         }
     }
 

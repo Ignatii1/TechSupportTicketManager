@@ -128,7 +128,7 @@ impl State {
 
     /// Строка «Ход» панели: чей ход, что о нём сказано и что рукой уже названо; у «Готово» её нет.
     pub(super) fn turn_row(&self, t: &Ticket, today: NaiveDate) -> TurnData {
-        let hand = self.silence.by_hand(t);
+        let hand = self.silence.named(t).filter(|named| named.hand);
         let until = hand.as_ref().and_then(|named| named.until);
         TurnData {
             there: t.status != Status::Done,
@@ -228,7 +228,7 @@ impl App {
             if st.store.is_none() {
                 return;
             }
-            let day = |t: &Ticket| st.silence.by_hand(t)?.until.filter(|day| *day <= today && st.reminded.get(&t.id) != Some(day));
+            let day = |t: &Ticket| st.silence.named(t)?.until.filter(|day| *day <= today && st.reminded.get(&t.id) != Some(day));
             let due: Vec<(&Ticket, NaiveDate)> = st.board.all().filter_map(|t| Some((t, day(t)?))).collect();
             if due.is_empty() {
                 return;

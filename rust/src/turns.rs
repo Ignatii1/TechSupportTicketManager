@@ -137,9 +137,9 @@ pub fn stepped(from: Side, delta: i32) -> Option<Side> {
     }
 }
 
-/// Ход, названный рукой, пока он в счёт: его можно снять, а день в нём — тот, до которого ждут или ждали.
-pub(crate) fn by_hand(t: &Ticket, base: Option<&InBase>) -> Option<Named> {
-    known(t, base).turned().filter(|named| named.hand).cloned()
+/// Названный ход, пока он в счёт: рукой — его можно снять, а день в нём — тот, до которого ждут или ждали.
+pub(crate) fn named(t: &Ticket, base: Option<&InBase>) -> Option<Named> {
+    known(t, base).turned().cloned()
 }
 
 /// Строка «Ход» карточки — та же отметка полными словами: чей ход, с каких пор и кто это сказал. Пусто — сказать нечего.

@@ -1871,6 +1871,576 @@ fn a_question_over_the_form_takes_the_keys(jobs: &Jobs) {
     e.puts(0, "клавиши взял вопрос");
 }
 
+// =====================================================================================================================
+// «Напомнить» (1.17.0, решение 10, проверки 23–25): та же форма с короткой фразой; отправляет её только человек, своей кнопкой
+// =====================================================================================================================
+
+/// Фраза целиком: с именем и без, с приветствием и без (сегодня уже писали).
+const ASK_ANNA: &str = "Добрый день, Анна! Подскажите, пожалуйста, есть ли новости по заявке?";
+const ASK: &str = "Добрый день! Подскажите, пожалуйста, есть ли новости по заявке?";
+const AGAIN_ANNA: &str = "Анна, подскажите, пожалуйста, есть ли новости по заявке?";
+const AGAIN: &str = "Подскажите, пожалуйста, есть ли новости по заявке?";
+
+/// Заявитель по умолчанию в этих сценариях.
+const ANNA: &str = "Заявкина Анна Петровна";
+const OLGA: &str = "Кузнецова Ольга Петровна";
+
+/// Открытая или внутренняя запись переписки: `ago` дней назад в `time`.
+fn word(ago: u64, time: &str, who: &str, text: &str, public: bool) -> Value {
+    let day = chrono::Local::now().date_naive() - chrono::Days::new(ago);
+    let mut e = json!({"Date": format!("{day}T{time}"), "Editor": who, "EditorId": if who == ME { 7 } else { 9 },
+        "StatusId": WORK, "IsPublic": public});
+    if !text.is_empty() {
+        e["Comments"] = text.into();
+    }
+    e
+}
+
+/// Переписка заявки на сервере; `events` — свежие первыми.
+fn talk(e: &Env, events: Vec<Value>) {
+    e.world.edit(A, |t| t.life = events);
+}
+
+/// Программа, где карточку `A` поправил `patch`; `me` — имя пользователя. Заход берёт и открытые заявки.
+fn board_of(name: &str, jobs: &Jobs, me: &str, patch: impl Fn(&mut Value)) -> Env {
+    let settings = json!({"KnowledgeOpenTickets": true});
+    let e = boot_cards(name, jobs, settings, true, Duration::from_secs(20), me, &|cards| patch(&mut cards[0]));
+    talk(&e, vec![word(12, "10:05:00", me, "Проверьте, пожалуйста", true)]);
+    e
+}
+
+/// Карточка `A` ждёт по своей колонке, заявитель — `creator`.
+fn waiting(name: &str, jobs: &Jobs, creator: &str) -> Env {
+    board_of(name, jobs, ME, |c| {
+        c["Status"] = "Waiting".into();
+        c["Creator"] = creator.into();
+    })
+}
+
+/// Ход рукой: «ждём», а `until` — дней от сегодня.
+fn hand(ours: bool, until: Option<i64>) -> Value {
+    let now = chrono::Local::now();
+    let mut turn = json!({"Ours": ours, "At": (now - chrono::Duration::days(3)).to_rfc3339()});
+    if let Some(days) = until {
+        turn["Until"] = (now.date_naive() + chrono::Duration::days(days)).to_string().into();
+    }
+    turn
+}
+
+/// Разбор заявки `A` в папке базы.
+fn analysis(e: &Env, turn: &str) {
+    let dir = e.base.join("answers");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{A}.md")), format!("# {A}\n\n**Суть.** Выдуманная.\n\n**Ход:** {turn}\n")).unwrap();
+}
+
+/// Заход выгрузки от начала до конца: он читает файлы заявок и разборы и узнаёт, как меня зовут.
+#[track_caller]
+fn pass(e: &Env) {
+    assert!(e.app.auto_export_now(), "проверка сама: заход начат");
+    e.wait("конец захода", || !e.app.auto_sync_running() && !e.app.auto_export_running());
+    e.wait("присланное разобрано", || true);
+}
+
+fn reminders(e: &Env, n: i32) -> Vec<i_slint_backend_testing::ElementHandle> {
+    e.turn();
+    look::named(e.w(), &format!("Напомнить: #{n}"))
+}
+
+/// Есть ли «Напомнить» у выбранной карточки `n`.
+fn offers(e: &Env, n: i32) -> bool {
+    !reminders(e, n).is_empty()
+}
+
+/// Нажать «Напомнить» (панель уже показывает карточку): форма на экране сразу.
+#[track_caller]
+fn press_reminder(e: &Env, n: i32) {
+    let buttons = reminders(e, n);
+    assert_eq!(buttons.len(), 1, "у ждущей карточки #{n} одна кнопка «Напомнить: #{n}»{}", e.dump());
+    buttons[0].invoke_accessible_default_action();
+    e.turn();
+    assert!(e.is_open(), "«Напомнить» открывает форму сразу, не дожидаясь сервера{}", e.dump());
+    // обход элементов создаёт форму и отдаёт ей клавиши, как первый кадр на экране
+    let _ = look::inputs(e.w());
+    e.turn();
+}
+
+#[track_caller]
+fn remind(e: &Env, n: i32) {
+    e.select(n);
+    press_reminder(e, n);
+}
+
+fn text(e: &Env) -> String {
+    e.w().get_reply_text().to_string()
+}
+
+fn the_reminder_is_there_only_for_a_card_that_waits(jobs: &Jobs) {
+    type Patch = fn(&mut Value);
+    let cases: [(&str, Patch, bool); 10] = [
+        ("колонка «Ждёт ответа»", |c| c["Status"] = "Waiting".into(), true),
+        ("ждём по статусу в Интрасервисе", |c| c["ExternalStatus"] = WAITS_NAME.into(), true),
+        ("«ждём», отмечено рукой", |c| c["HandTurn"] = hand(false, None), true),
+        ("ждём до дня впереди", |c| c["HandTurn"] = hand(false, Some(5)), true),
+        ("день настал: пора вернуться («Мой ход»)", |c| c["HandTurn"] = hand(false, Some(0)), true),
+        ("день прошёл", |c| c["HandTurn"] = hand(false, Some(-1)), true),
+        ("в работе, о ходе ничего не известно («Мой ход»)", |_| {}, false),
+        (
+            "«мой ход» рукой поверх колонки «Ждёт ответа»",
+            |c| {
+                c["Status"] = "Waiting".into();
+                c["HandTurn"] = hand(true, None);
+            },
+            false,
+        ),
+        ("«Готово»", |c| c["Status"] = "Done".into(), false),
+        (
+            "«Готово», а раньше рукой отмечали «ждём»",
+            |c| {
+                c["Status"] = "Done".into();
+                c["HandTurn"] = hand(false, Some(-1));
+            },
+            false,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (what, patch, want) in cases {
+        let e = board_of("rem-there", jobs, ME, patch);
+        e.select(A);
+        assert!(e.w().get_can_reply(), "{what}: проверка сама: «Ответить…» есть");
+        if offers(&e, A) != want {
+            wrong.push(format!("{what}: кнопка {}", if want { "пропала" } else { "лишняя" }));
+        }
+        e.puts(0, what);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+fn no_reminder_where_answers_are_not_allowed(jobs: &Jobs) {
+    let e = waiting("rem-locked", jobs, ANNA);
+    e.select(A);
+    assert!(offers(&e, A), "у ждущей карточки «Напомнить» есть{}", e.dump());
+    apply(&e, |s| allow(s, false));
+    e.select(A);
+    assert!(!offers(&e, A), "отвечать из программы выключили — нет и «Напомнить»");
+    apply(&e, |s| allow(s, true));
+    assert!(offers(&e, A), "включили — кнопка сразу, без щелчка по карточке");
+    e.app.use_client(None);
+    e.select(B);
+    e.select(A);
+    assert!(!offers(&e, A), "пароля нет");
+    let foreign = boot_cards("rem-foreign", jobs, json!({}), false, Duration::from_secs(20), ME, &|c| c[0]["Status"] = "Waiting".into());
+    foreign.select(A);
+    assert!(!offers(&foreign, A), "доска только для чтения");
+    let plain = boot_cards("rem-plain", jobs, json!({}), true, Duration::from_secs(20), ME, &|c| c[2]["Status"] = "Waiting".into());
+    plain.w().invoke_select(key(PLAIN).into());
+    plain.turn();
+    assert_eq!(look::texts_starting(plain.w(), "Напомнить"), Vec::<String>::new(), "у карточки без номера напоминать некому");
+}
+
+fn the_reminder_comes_and_goes_with_the_hand_turn(jobs: &Jobs) {
+    let e = boot("rem-hand", jobs, json!({"BoardByTurn": true}));
+    e.select(A);
+    assert!(!offers(&e, A), "проверка сама: ход мой — кнопки нет");
+    e.w().invoke_shift(1); // в «Ждём»
+    e.turn();
+    assert!(offers(&e, A), "назвали «ждём» — кнопка сразу, без щелчка по карточке{}", e.dump());
+    e.w().invoke_shift(-1);
+    e.turn();
+    assert!(!offers(&e, A), "вернули в «Мой ход» — кнопки нет");
+    e.puts(0, "переносы по ходу");
+}
+
+fn the_reminder_follows_what_a_pass_and_the_panel_learn(jobs: &Jobs) {
+    let e = board_of("rem-follows", jobs, ME, |c| c["Creator"] = ANNA.into());
+    e.select(A);
+    assert!(!offers(&e, A), "проверка сама: до захода о ходе ничего не известно");
+    pass(&e);
+    assert_eq!(e.card(A).mark.as_str(), "молчат 12 д", "проверка сама: заход поставил отметку");
+    assert!(offers(&e, A), "заход узнал, что молчат, — кнопка у выбранной карточки сразу{}", e.dump());
+    // заявитель ответил — это видит панель
+    talk(&e, vec![word(0, "00:00:01", ANNA, "Уже печатает", true), word(12, "10:05:00", ME, "Проверьте", true)]);
+    e.read_panel();
+    e.wait("проверка сама: панель услышала ответ", || e.card(A).mark.as_str() == "ваш ход");
+    assert!(!offers(&e, A), "ход стал моим — кнопки нет{}", e.dump());
+}
+
+/// Фраза в форме — сразу, курсор в конце, остальное — как у новой формы; прочитанная заявка ничего из этого не меняет.
+fn the_reminder_opens_the_form_with_the_phrase_and_the_caret_at_its_end(jobs: &Jobs) {
+    let e = waiting("rem-open", jobs, ANNA);
+    e.select(A);
+    e.world.hold("GET");
+    press_reminder(&e, A);
+    assert_eq!(text(&e), ASK_ANNA, "фраза в форме, пока заявка ещё читается{}", e.dump());
+    press(e.w().window(), "!", false);
+    assert_eq!(text(&e), format!("{ASK_ANNA}!"), "курсор — в конце фразы");
+    e.world.release();
+    e.loaded();
+    press(e.w().window(), "!", false);
+    assert_eq!(text(&e), format!("{ASK_ANNA}!!"), "прочитали — ни текст, ни курсор не тронуты");
+    let r = e.r();
+    assert_eq!((r.heading.as_str(), r.internal, r.chosen), ("Ответ в заявку #702180", false, -1), "заявителю, статус не меняется");
+    assert_eq!((r.button.as_str(), r.enabled), ("Отправить заявителю", true));
+    e.puts(0, "фразу вписала программа — отправляет только человек");
+}
+
+fn the_reminder_asks_the_server_what_reply_asks(jobs: &Jobs) {
+    let asked = |name: &str, reminder: bool| -> Vec<String> {
+        let e = waiting(name, jobs, ANNA);
+        e.select(A);
+        assert!(offers(&e, A), "у ждущей карточки «Напомнить» есть{}", e.dump());
+        let before = e.paths().len();
+        if reminder {
+            press_reminder(&e, A);
+        } else {
+            e.press_reply(A);
+        }
+        e.loaded();
+        e.puts(0, name); // и круг до сервера: всё отправленное дошло
+        let mut paths = e.paths()[before..].to_vec();
+        paths.retain(|p| !p.starts_with("/api/fence"));
+        paths.sort();
+        paths
+    };
+    assert_eq!(asked("rem-asks", true), asked("rem-asks-reply", false), "«Напомнить» спрашивает то же, что «Ответить…», и не больше");
+}
+
+fn the_reminder_goes_only_by_the_button_of_the_form(jobs: &Jobs) {
+    let e = waiting("rem-send", jobs, ANNA);
+    e.select(A);
+    press_reminder(&e, A);
+    e.loaded();
+    e.puts(0, "открыли — ничего не ушло");
+    let stamp = changed(&e, A);
+    e.send();
+    e.sent();
+    assert_eq!(e.puts(1, "нажали кнопку формы"), [(path(A), words(ASK_ANNA, &stamp))], "уходит фраза заявителю, без статуса");
+}
+
+/// К кому обращаться, когда разбор никого не назвал: заявитель по «Фамилия Имя Отчество», кроме самого пользователя.
+fn the_requester_is_addressed_by_name(jobs: &Jobs) {
+    let cases: [(&str, &str, &str, Option<Value>); 5] = [
+        ("заявитель с отчеством", ANNA, ASK_ANNA, None),
+        ("заявитель двумя словами", "Заявкина Анна", ASK, None),
+        ("заявителя на карточке нет", "", ASK, None),
+        ("«ждём» рукой: имени в отметке нет", ANNA, ASK_ANNA, Some(hand(false, Some(5)))),
+        ("пора вернуться: имени в отметке нет", ANNA, ASK_ANNA, Some(hand(false, Some(-1)))),
+    ];
+    let mut wrong = Vec::new();
+    for (what, creator, want, turn) in cases {
+        let e = board_of("rem-requester", jobs, ME, |c| {
+            c["Status"] = "Waiting".into();
+            if !creator.is_empty() {
+                c["Creator"] = creator.into();
+            }
+            if let Some(turn) = &turn {
+                c["HandTurn"] = turn.clone();
+            }
+        });
+        remind(&e, A);
+        same(&mut wrong, what, text(&e), want);
+    }
+    // отметка «молчат» — от захода
+    let e = waiting("rem-silent", jobs, ANNA);
+    pass(&e);
+    assert_eq!(e.card(A).mark.as_str(), "молчат 12 д", "проверка сама: молчат");
+    remind(&e, A);
+    same(&mut wrong, "молчат", text(&e), ASK_ANNA);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+fn same(wrong: &mut Vec<String>, what: &str, got: String, want: &str) {
+    if got != want {
+        wrong.push(format!("{what}: вышло «{got}», ждали «{want}»"));
+    }
+}
+
+fn the_user_is_not_addressed_as_the_requester(jobs: &Jobs) {
+    const SELF: &str = "Новиков Пётр Ильич";
+    let e = board_of("rem-self", jobs, SELF, |c| {
+        c["Status"] = "Waiting".into();
+        c["Creator"] = "новиков  пётр ильич".into(); // тот же человек, записанный иначе
+        c["Executors"] = OLGA.into();
+    });
+    pass(&e);
+    remind(&e, A);
+    assert_eq!(text(&e), ASK, "сам себе по имени не пишет");
+}
+
+/// Случай: что, кого назвал разбор, исполнители, кто писал, читала ли панель, чего ждали.
+type Named = (&'static str, &'static str, &'static str, &'static [&'static str], bool, &'static str);
+
+/// Разбор назвал, кого ждём: ищем среди заявителя, исполнителей и тех, кто писал в прочитанной переписке, — по «Фамилия И.О.» или
+/// по фамилии. Нет такого, нашлись двое или имя не по форме — без имени: чужим именем не называем.
+fn the_one_the_mark_names_is_addressed(jobs: &Jobs) {
+    const INNA: &str = "Кузнецова Инна Олеговна";
+    const OKSANA: &str = "Кузнецова Оксана Павловна";
+    const ASK_OLGA: &str = "Добрый день, Ольга! Подскажите, пожалуйста, есть ли новости по заявке?";
+    // (что, кого назвал разбор, исполнители, кто писал в переписке, читала ли её панель, ждали)
+    let cases: [Named; 11] = [
+        ("исполнитель по «Фамилия И.О.»", "Кузнецова О.П.", OLGA, &[], false, ASK_OLGA),
+        ("исполнитель по фамилии", "Кузнецова", OLGA, &[], false, ASK_OLGA),
+        ("второй из исполнителей", "Кузнецова О.П.", "Сидоров Семён Ильич, Кузнецова Ольга Петровна", &[], false, ASK_OLGA),
+        ("заявитель", "Заявкина А.П.", OLGA, &[], false, ASK_ANNA),
+        ("писал в прочитанной переписке", "Кузнецова О.П.", ME, &[OLGA], true, ASK_OLGA),
+        ("писал, да переписку не читали", "Кузнецова О.П.", ME, &[OLGA], false, ASK),
+        ("исполнитель и писал — один человек", "Кузнецова", OLGA, &[OLGA], true, ASK_OLGA),
+        ("две фамилии одинаковы", "Кузнецова", OLGA, &[INNA], true, ASK),
+        ("и «Фамилия И.О.» одинаковы", "Кузнецова О.П.", OLGA, &[OKSANA], true, ASK),
+        ("такого в заявке нет", "Травина Т.А.", OLGA, &[], false, ASK),
+        ("найден, да имя не по форме", "Сидоров С.", "Сидоров Семён", &[], false, ASK),
+    ];
+    let mut wrong = Vec::new();
+    for (what, who, executors, wrote, read, want) in cases {
+        let e = board_of("rem-named", jobs, ME, |c| {
+            c["Creator"] = ANNA.into();
+            c["Executors"] = executors.into();
+        });
+        let mut life: Vec<Value> = wrote.iter().map(|w| word(13, "09:00:00", w, "Смотрю", false)).collect();
+        life.push(word(12, "10:05:00", ME, "Проверьте", true));
+        talk(&e, life);
+        analysis(&e, &format!("{who} — проверить лоток"));
+        pass(&e);
+        e.select(A);
+        assert!(e.card(A).mark.contains(who), "{what}: проверка сама: отметка называет «{who}», а на карточке «{}»", e.card(A).mark);
+        if read {
+            e.read_panel();
+        }
+        remind(&e, A);
+        same(&mut wrong, what, text(&e), want);
+        e.puts(0, what);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Кого назвал разбор, ждали до дня, и он настал: в отметке «пора вернуться» имени нет, а ждали его — его и спросить.
+fn on_the_day_the_one_we_waited_for_is_addressed(jobs: &Jobs) {
+    let e = board_of("rem-due", jobs, ME, |c| {
+        c["Creator"] = ANNA.into();
+        c["Executors"] = OLGA.into();
+        c["HandTurn"] = hand(false, Some(-1));
+    });
+    let life = vec![word(12, "10:05:00", ME, "Проверьте", true), word(13, "09:00:00", ANNA, "Не печатает", true)];
+    talk(&e, life);
+    let named = (chrono::Local::now().date_naive() - chrono::Days::new(10)).format("%d.%m.%Y");
+    analysis(&e, &format!("Кузнецова О.П. — проверить лоток ({named})"));
+    pass(&e);
+    assert_eq!(e.card(A).mark.as_str(), "пора вернуться", "проверка сама: день настал");
+    remind(&e, A);
+    assert_eq!(text(&e), "Добрый день, Ольга! Подскажите, пожалуйста, есть ли новости по заявке?");
+}
+
+/// Случай: что, заявитель, переписка, был ли заход, читала ли панель, чего ждали.
+type Today = (&'static str, &'static str, Vec<Value>, bool, bool, &'static str);
+
+/// Сегодня пользователь уже писал в заявке (открыто или внутренне) — без приветствия.
+fn no_second_hello_on_the_same_day(jobs: &Jobs) {
+    let earlier = || word(12, "10:05:00", ME, "Проверьте", true);
+    let today = |who: &str, text: &str, public: bool| word(0, "00:00:01", who, text, public);
+    // (что, заявитель, переписка свежими вперёд, заход был, панель читала, ждали)
+    let cases: [Today; 9] = [
+        ("открыто писал сегодня", ANNA, vec![today(ME, "Жду", true), earlier()], true, true, AGAIN_ANNA),
+        ("внутренне писал сегодня", ANNA, vec![today(ME, "Жду", false), earlier()], true, true, AGAIN_ANNA),
+        ("сегодня и без имени", "Заявкина Анна", vec![today(ME, "Жду", true), earlier()], true, true, AGAIN),
+        ("писал вчера под полночь", ANNA, vec![word(1, "23:59:59", ME, "Жду", true), earlier()], true, true, ASK_ANNA),
+        ("сегодня писал исполнитель", ANNA, vec![today(OLGA, "Смотрю", true), earlier()], true, true, ASK_ANNA),
+        ("сегодня только смена статуса", ANNA, vec![today(ME, "", true), earlier()], true, true, ASK_ANNA),
+        ("переписку не читали", ANNA, vec![today(ME, "Жду", true), earlier()], true, false, ASK_ANNA),
+        ("как меня зовут, неизвестно", ANNA, vec![today(ME, "Жду", true), earlier()], false, true, ASK_ANNA),
+        ("переписка пуста", ANNA, Vec::new(), true, false, ASK_ANNA),
+    ];
+    let mut wrong = Vec::new();
+    for (what, creator, life, passed, read, want) in cases {
+        let e = board_of("rem-today", jobs, ME, |c| {
+            c["Status"] = "Waiting".into();
+            c["Creator"] = creator.into();
+            c["Executors"] = OLGA.into();
+        });
+        talk(&e, life);
+        if passed {
+            pass(&e);
+        }
+        e.select(A);
+        if read {
+            e.read_panel();
+        }
+        remind(&e, A);
+        same(&mut wrong, what, text(&e), want);
+        e.loaded();
+        same(&mut wrong, &format!("{what}, заявка прочитана"), text(&e), want);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+fn a_draft_with_words_is_not_replaced(jobs: &Jobs) {
+    let e = waiting("rem-draft", jobs, ANNA);
+    written(&e, A, WORDS);
+    e.w().invoke_reply_internal(true);
+    e.choose("Выполнена");
+    e.w().invoke_reply_close();
+    remind(&e, A);
+    assert_eq!(text(&e), WORDS, "черновик не тронут");
+    e.loaded();
+    assert_eq!((text(&e).as_str(), e.r().internal), (WORDS, true));
+    assert_eq!(e.r().button, "Отправить сотрудникам и сменить статус на «Выполнена»", "черновик — весь, как у «Ответить…»");
+    e.puts(0, "черновик");
+}
+
+fn an_open_form_is_left_as_it_is(jobs: &Jobs) {
+    let e = waiting("rem-opened", jobs, ANNA);
+    e.open(A);
+    press_reminder(&e, A);
+    assert_eq!(text(&e), "", "форма этой заявки уже открыта, пустая, — фраза в неё не вписывается");
+    e.write(WORDS);
+    press_reminder(&e, A);
+    assert_eq!(text(&e), WORDS, "и набранное не тронуто");
+    e.puts(0, "форма открыта");
+}
+
+fn an_answer_on_its_way_is_shown_locked_not_replaced(jobs: &Jobs) {
+    let e = waiting("rem-way", jobs, ANNA);
+    written(&e, A, WORDS);
+    sending(&e);
+    e.w().invoke_reply_close();
+    remind(&e, A);
+    assert_eq!((text(&e).as_str(), e.r().busy), (WORDS, true), "та же запертая форма с тем, что уходит{}", e.dump());
+    e.world.release();
+    e.sent();
+    e.puts(1, "одна запись");
+}
+
+/// Фразу, которую никто не менял, программа черновиком не считает, как бы форму ни закрыли.
+fn the_untouched_phrase_is_not_a_draft(jobs: &Jobs) {
+    type Close = fn(&Env);
+    let ways: [(&str, Close); 5] = [
+        ("«Закрыть»", |e| e.w().invoke_reply_close()),
+        ("Esc", |e| press(e.w().window(), Key::Escape, false)),
+        ("другая карточка", |e| e.select(B)),
+        ("отвечать выключили", |e| {
+            apply(e, |s| allow(s, false));
+            apply(e, |s| allow(s, true));
+        }),
+        ("закрыли, пока заявка сверялась", |e| {
+            checking(e);
+            e.w().invoke_reply_close();
+            e.world.release();
+        }),
+    ];
+    let mut wrong = Vec::new();
+    for (what, close) in ways {
+        let e = waiting("rem-kept", jobs, ANNA);
+        remind(&e, A);
+        e.loaded();
+        same(&mut wrong, what, text(&e), ASK_ANNA);
+        close(&e);
+        e.turn();
+        assert!(!e.is_open(), "{what}: проверка сама: форма закрылась");
+        e.select(A);
+        if e.w().get_reply_draft() {
+            wrong.push(format!("{what}: у «Ответить…» отметка «черновик»"));
+        }
+        e.open(A);
+        same(&mut wrong, &format!("{what}, потом «Ответить…»"), text(&e), "");
+        e.w().invoke_reply_close();
+        remind(&e, A);
+        same(&mut wrong, &format!("{what}, потом снова «Напомнить»"), text(&e), ASK_ANNA);
+        e.puts(0, what);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Фразу отправляли и не вышло, когда форму уже закрыли: сказано вопросом, а черновиком фраза всё равно не становится.
+fn the_untouched_phrase_refused_after_closing_is_not_a_draft(jobs: &Jobs) {
+    let e = waiting("rem-refused", jobs, ANNA);
+    remind(&e, A);
+    e.loaded();
+    e.world.answers(Put::Refuse(403, "Нет прав"));
+    sending(&e);
+    e.w().invoke_reply_close();
+    e.world.release();
+    e.told("Не отправлено");
+    close_dialog(&e);
+    e.open(A);
+    assert_eq!(text(&e), "", "следующее «Ответить…» — пустое");
+    e.puts(1, "одна попытка");
+}
+
+fn a_changed_phrase_is_a_draft(jobs: &Jobs) {
+    let e = waiting("rem-changed", jobs, ANNA);
+    remind(&e, A);
+    e.loaded();
+    press(e.w().window(), "!", false);
+    let mine = format!("{ASK_ANNA}!");
+    assert_eq!(text(&e), mine, "проверка сама: дописали в конец");
+    e.w().invoke_reply_close();
+    e.select(A);
+    assert!(e.w().get_reply_draft(), "поправленная фраза — черновик");
+    e.open(A);
+    assert_eq!(text(&e), mine, "и «Ответить…» открывает его");
+    e.w().invoke_reply_close();
+    remind(&e, A);
+    assert_eq!(text(&e), mine, "и «Напомнить» фразой его не заменяет");
+    // стёрли всё — черновика нет, фраза снова своя
+    e.write("");
+    e.w().invoke_reply_close();
+    remind(&e, A);
+    assert_eq!(text(&e), ASK_ANNA, "стёртый черновик — пустой");
+    e.puts(0, "черновики");
+}
+
+/// Статус, выбранный человеком, — черновик, как и без фразы; сама нетронутая фраза в него не идёт. Черновик из одного статуса слов не
+/// держит: «Напомнить» вписывает фразу, а статус оставляет.
+fn a_chosen_status_is_kept_without_the_untouched_phrase(jobs: &Jobs) {
+    let e = waiting("rem-status", jobs, ANNA);
+    remind(&e, A);
+    e.loaded();
+    e.choose("Выполнена");
+    e.w().invoke_reply_close();
+    e.open(A);
+    assert_eq!((text(&e).as_str(), e.r().button.as_str()), ("", "Сменить статус на «Выполнена»"), "статус цел, фразы нет");
+    e.w().invoke_reply_close();
+    remind(&e, A);
+    e.loaded();
+    assert_eq!(text(&e), ASK_ANNA, "черновик без слов — пустой: фраза вписана");
+    assert_eq!(e.r().button, "Отправить заявителю и сменить статус на «Выполнена»", "а выбранный статус не потерян");
+    e.puts(0, "черновик со статусом");
+}
+
+/// В самом узком окне (панель 380) с самым длинным «Ответить… · черновик» и глазом: «Напомнить» в панели, ни на что не налезает и
+/// нажимается мышью.
+fn the_reminder_fits_the_narrowest_panel(jobs: &Jobs) {
+    let e = waiting("rem-narrow", jobs, ANNA);
+    talk(&e, vec![word(12, "10:05:00", ME, "Проверьте", true), word(13, "10:05:00", ANNA, "", true)]);
+    written(&e, A, WORDS);
+    e.w().invoke_reply_close();
+    for (width, height) in [(960, 1400), (1280, 1400), (1920, 1400)] {
+        e.w().window().set_size(slint::PhysicalSize::new(width, height));
+        e.select(B);
+        e.select(A);
+        e.read_panel();
+        let w = e.w();
+        let panel = look::place(w, "Заявка", look::Role::Complementary);
+        let button = look::place(w, "Напомнить: #702180", look::Role::Button);
+        let head = look::place(w, "Переписка", look::Role::Text);
+        assert!(button.x >= panel.x && button.right() <= panel.right() + 0.5, "{width}: внутри панели: {button:?}, {panel:?}");
+        assert!(button.w >= 60.0 && button.h >= 20.0, "{width}: кнопка читается: {button:?}");
+        assert!(button.y >= head.y - 8.0 && button.y <= head.bottom() + 36.0, "{width}: в строке «Переписки» или под ней: {button:?}");
+        let near = ["Ответить… · черновик", "Обновить переписку", "Показать все события (1)"];
+        for other in near {
+            let o = look::place(w, other, look::Role::Button);
+            assert!(!button.overlaps(&o), "{width}: «Напомнить» {button:?} налезла на «{other}» {o:?}");
+            assert!(o.right() <= panel.right() + 0.5, "{width}: «{other}» выехала из панели: {o:?}");
+        }
+        assert!(!button.overlaps(&head), "{width}: и на заголовок: {button:?}, {head:?}");
+    }
+    let (x, y) = look::place(e.w(), "Напомнить: #702180", look::Role::Button).centre();
+    look::click_at(e.w().window(), x, y);
+    e.turn();
+    assert!(e.is_open(), "щелчок мышью открывает форму");
+    assert_eq!(text(&e), WORDS, "с черновиком");
+    e.puts(0, "щелчки");
+}
+
 #[test]
 fn reply_app() {
     run(&[
@@ -1955,5 +2525,25 @@ fn reply_app() {
         ("держат Enter или пробел на кнопке", holding_enter_on_the_button_sends_once),
         ("клавиши, пока уходит", keys_while_it_is_being_sent),
         ("вопрос поверх формы", a_question_over_the_form_takes_the_keys),
+        ("напомнить: где кнопка", the_reminder_is_there_only_for_a_card_that_waits),
+        ("напомнить: где отвечать нельзя", no_reminder_where_answers_are_not_allowed),
+        ("напомнить: ход рукой", the_reminder_comes_and_goes_with_the_hand_turn),
+        ("напомнить: заход и переписка", the_reminder_follows_what_a_pass_and_the_panel_learn),
+        ("напомнить: фраза и курсор", the_reminder_opens_the_form_with_the_phrase_and_the_caret_at_its_end),
+        ("напомнить: запросы те же", the_reminder_asks_the_server_what_reply_asks),
+        ("напомнить: отправка", the_reminder_goes_only_by_the_button_of_the_form),
+        ("напомнить: заявитель", the_requester_is_addressed_by_name),
+        ("напомнить: сам себе", the_user_is_not_addressed_as_the_requester),
+        ("напомнить: кого назвал разбор", the_one_the_mark_names_is_addressed),
+        ("напомнить: кого ждали до дня", on_the_day_the_one_we_waited_for_is_addressed),
+        ("напомнить: сегодня уже писали", no_second_hello_on_the_same_day),
+        ("напомнить: черновик со словами", a_draft_with_words_is_not_replaced),
+        ("напомнить: форма уже открыта", an_open_form_is_left_as_it_is),
+        ("напомнить: ответ в пути", an_answer_on_its_way_is_shown_locked_not_replaced),
+        ("напомнить: нетронутая фраза", the_untouched_phrase_is_not_a_draft),
+        ("напомнить: отказ после закрытия", the_untouched_phrase_refused_after_closing_is_not_a_draft),
+        ("напомнить: поправленная фраза", a_changed_phrase_is_a_draft),
+        ("напомнить: выбранный статус", a_chosen_status_is_kept_without_the_untouched_phrase),
+        ("напомнить: узкая панель", the_reminder_fits_the_narrowest_panel),
     ]);
 }
