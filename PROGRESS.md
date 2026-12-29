@@ -5,9 +5,9 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-29)
 
-- **1.15.0 — screenshots, files and letters onto a card: `v1.15.0`** (full release). `Ctrl+V` or a drop from Explorer on the open card puts a picture or files into the base next to the ticket's attachments, as a note; the note field grows and keeps the lines of a pasted
+- **1.15.0 — screenshots, files and letters onto a card: `v1.15.0`** (full release, exe 20 238 848 bytes, +300 544 to 1.14.0). `Ctrl+V` or a drop from Explorer on the open card puts a picture or files into the base next to the ticket's attachments, as a note; the note field grows and keeps the lines of a pasted
   letter. The words of `.msg`/`.eml` — also of those already in the base — go into `texts/` for `Ctrl+K` and the agent. `src/app/attach_note.rs`, `src/export/notes.rs`, `src/mail.rs`, `src/clipboard.rs` (`docs/map/rust.md` § 1.15.0). On a copy of the user's base: 31 letters of 31
-  read, no former text changed. Not verified by hand on Windows: a real drop, a picture from a real program, the hint while dragging. **Next:** reading data from the marking system (asks the user first).
+  read, no former text changed. The clipboard (a screenshot as `CF_DIB`, PNG, files, text) is checked on Windows by CI. Not verified by hand: a real drop from Explorer, a picture from a real program, the hint while dragging. **Next:** reading data from the marking system (asks the user first).
 - **1.14.0 — answers to Intraservice from the card: `v1.14.0`** (full release, exe 19 938 304 bytes, +844 800 to 1.13.0). «Ответить…» (or `R`): the last records, the agent's hint, the words, a new status, who will see it — one `PUT` by the button that names what will happen, after a fresh look at the ticket; never
   repeated. A hand move into «Ждёт ответа» or «Готово» may offer the same form. **Both switches are off by default.** `src/reply.rs`, `src/app/reply.rs`, `src/intraservice/write.rs`, `ui/reply.slint` (`docs/map/rust.md` § 1.14.0). **Not verified on the live
   server at all**: the first answer is to be sent together with the user into a test ticket (1д below).
