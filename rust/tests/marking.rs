@@ -1095,6 +1095,13 @@ fn words_with_brackets_are_not_a_page() {
     assert_eq!(said("<b>Нет</b> такого документа"), "Нет такого документа", "а это страница");
 }
 
+/// У страницы слова начинаются далеко: сперва оформление.
+#[test]
+fn words_of_a_page_stand_after_its_styles() {
+    let page = format!("<html><head><style>{}</style></head><body>Нет такого документа</body></html>", "p{color:red}".repeat(5_000));
+    assert_eq!(said(&page), "Нет такого документа");
+}
+
 /// Строки, отступы и нечитаемые знаки сервера — один пробел.
 #[test]
 fn words_come_in_one_line() {
@@ -1920,6 +1927,27 @@ fn a_broken_server_is_an_error_with_its_words() {
             }
         }
     }
+}
+
+/// Первая строка — что случилось, вторая — слова сервера; слов нет — нет и строки.
+#[test]
+fn a_refusal_names_what_happened() {
+    let page = "<html><body><h1>Страница не найдена</h1></body></html>";
+    for (code, headers, body, expected) in [
+        (404, HTML, page, "по этому адресу нет такого запроса (HTTP 404):\nСтраница не найдена"),
+        (404, PLAIN, "", "по этому адресу нет такого запроса (HTTP 404)"),
+        (405, PLAIN, "Method Not Allowed", "по этому адресу нет такого запроса (HTTP 405):\nMethod Not Allowed"),
+        (500, PLAIN, "Сбой базы", "ошибка сервера (HTTP 500):\nСбой базы"),
+        (500, PLAIN, "", "ошибка сервера (HTTP 500)"),
+        (500, PLAIN, r#"{"goods":[]}"#, "ошибка сервера (HTTP 500)"),
+    ] {
+        for why in both_refuse(&reply(code, headers, body.as_bytes()), &format!("HTTP {code} {body:?}")) {
+            assert_eq!(why, expected);
+        }
+    }
+    let server = Server::saying(reply(429, PLAIN, "Слишком часто".as_bytes()));
+    assert_eq!(server.client().ask(&order(ORDER)), Err("сервер не принял запрос (HTTP 429):\nСлишком часто".into()));
+    server.only();
 }
 
 #[test]
