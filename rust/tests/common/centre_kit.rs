@@ -194,9 +194,12 @@ pub fn no_pass(e: &Env, what: &str) {
 /// Конец захода: ни автообновления, ни выгрузки, что они прислали — разобрано, и окно не занято.
 #[track_caller]
 pub fn pass_over(e: &Env) {
-    e.wait("конец захода: окно не занято", || {
-        !e.app.auto_sync_running() && !e.app.auto_export_running() && !e.app.centre.get_busy()
-    });
+    // второй раз — чтобы разобрать итог: поток отдаёт его и тут же снимает «занято», и первое ожидание могло кончиться между ними
+    for _ in 0..2 {
+        e.wait("конец захода: окно не занято", || {
+            !e.app.auto_sync_running() && !e.app.auto_export_running() && !e.app.centre.get_busy()
+        });
+    }
 }
 
 /// Выполнять ответы потоков до условия, не падая: true — дождались.
