@@ -680,7 +680,7 @@ fn a_read_only_board_shows_nothing_and_asks_nothing(jobs: &Jobs) {
     assert_eq!(e.paths()[before..], [] as [String; 0], "ни одного запроса");
 }
 
-// ---------- 8. переписка, которую окно видело позже файла ----------
+// ---------- 8. переписка, которую окно видело позже файла: отметка меняется сразу (1.17.0, решение 9) ----------
 
 const NEWS: &str = "Не помогло";
 
@@ -689,8 +689,8 @@ fn answered(e: &Env, n: i32) {
     whisper(e, n, &[mine(n, 12), said(REQUESTER, 1, NEWS)]);
 }
 
-/// Доска, где 901 и 902 с отметками; новое слово в 901 окно видит на пути `path` — отметка уходит сразу, у соседней — на месте.
-fn seen_on(name: &str, jobs: &Jobs, path: fn(&Env)) {
+/// Доска, где 901 и 902 с отметками; новое слово в 901 окно видит на пути `path` — отметка сразу `after`, у соседней — прежняя.
+fn seen_on(name: &str, jobs: &Jobs, after: Option<i64>, path: fn(&Env)) {
     let e = board(name, jobs, &[(901, Some(12)), (902, Some(12))]);
     e.app.auto_sync_now(); // первая встреча автообновления с карточками: переписку оно читает со второй
     landed(&e);
@@ -698,19 +698,19 @@ fn seen_on(name: &str, jobs: &Jobs, path: fn(&Env)) {
     check(&e, "проверка сама: заход", &[(901, Some(12)), (902, Some(12))]);
     let passes = e.count("/api/task/902?");
     path(&e);
-    check(&e, "новое слово окно видело", &[(901, None), (902, Some(12))]);
+    check(&e, "новое слово окно видело", &[(901, after), (902, Some(12))]);
     assert!(!e.app.auto_export_running() && e.count("/api/task/902?") <= passes + 1, "проверка сама: заход выгрузки для этого не нужен");
 }
 
-fn an_answer_seen_in_the_panel_takes_the_mark_away(jobs: &Jobs) {
-    seen_on("sb-panel", jobs, |e| {
+fn an_answer_seen_in_the_panel_makes_it_my_turn(jobs: &Jobs) {
+    seen_on("sb-panel", jobs, MINE, |e| {
         answered(e, 901);
         read(e, 901, NEWS);
     });
 }
 
-fn an_answer_seen_by_refresh_conversation_takes_the_mark_away(jobs: &Jobs) {
-    seen_on("sb-comments", jobs, |e| {
+fn an_answer_seen_by_refresh_conversation_makes_it_my_turn(jobs: &Jobs) {
+    seen_on("sb-comments", jobs, MINE, |e| {
         read(e, 901, "");
         check(e, "открыли — новостей нет", &[(901, Some(12)), (902, Some(12))]);
         answered(e, 901);
@@ -720,8 +720,8 @@ fn an_answer_seen_by_refresh_conversation_takes_the_mark_away(jobs: &Jobs) {
 }
 
 /// Ответ пришёл, когда выбрана уже другая карточка: «прочитано» не ставится, поля не меняются — менять на карточке, кроме отметки, нечего.
-fn an_answer_that_came_after_another_card_was_chosen_takes_the_mark_away(jobs: &Jobs) {
-    seen_on("sb-left", jobs, |e| {
+fn an_answer_that_came_after_another_card_was_chosen_makes_it_my_turn(jobs: &Jobs) {
+    seen_on("sb-left", jobs, MINE, |e| {
         read(e, 901, "");
         check(e, "открыли — новостей нет", &[(901, Some(12)), (902, Some(12))]);
         answered(e, 901);
@@ -734,12 +734,12 @@ fn an_answer_that_came_after_another_card_was_chosen_takes_the_mark_away(jobs: &
         select(e, 902);
         check(e, "ответа ещё нет", &[(901, Some(12)), (902, Some(12))]);
         release(e);
-        e.wait("переписка 901 пришла — отметка ушла", || wrong(e, &[(901, None)]).is_empty());
+        e.wait("переписка 901 пришла — ход мой", || wrong(e, &[(901, MINE)]).is_empty());
     });
 }
 
-fn an_answer_seen_by_the_card_refresh_takes_the_mark_away(jobs: &Jobs) {
-    seen_on("sb-sync", jobs, |e| {
+fn an_answer_seen_by_the_card_refresh_makes_it_my_turn(jobs: &Jobs) {
+    seen_on("sb-sync", jobs, MINE, |e| {
         read(e, 901, "");
         check(e, "открыли — новостей нет", &[(901, Some(12)), (902, Some(12))]);
         answered(e, 901);
@@ -748,8 +748,8 @@ fn an_answer_seen_by_the_card_refresh_takes_the_mark_away(jobs: &Jobs) {
     });
 }
 
-fn an_answer_seen_by_f5_takes_the_mark_away(jobs: &Jobs) {
-    seen_on("sb-f5", jobs, |e| {
+fn an_answer_seen_by_f5_makes_it_my_turn(jobs: &Jobs) {
+    seen_on("sb-f5", jobs, MINE, |e| {
         read(e, 901, "");
         check(e, "открыли — новостей нет", &[(901, Some(12)), (902, Some(12))]);
         answered(e, 901);
@@ -758,8 +758,8 @@ fn an_answer_seen_by_f5_takes_the_mark_away(jobs: &Jobs) {
     });
 }
 
-fn an_answer_seen_by_auto_sync_takes_the_mark_away(jobs: &Jobs) {
-    seen_on("sb-auto", jobs, |e| {
+fn an_answer_seen_by_auto_sync_makes_it_my_turn(jobs: &Jobs) {
+    seen_on("sb-auto", jobs, MINE, |e| {
         answered(e, 901);
         touch(e, 901);
         assert!(e.app.auto_sync_now(), "проверка сама: автообновление начато");
@@ -773,9 +773,9 @@ fn an_answer_seen_by_auto_sync_takes_the_mark_away(jobs: &Jobs) {
     });
 }
 
-/// Моё напоминание непрочитанных не прибавляет — на карточке меняется одна отметка.
+/// Моё напоминание непрочитанных не прибавляет — на карточке меняется одна отметка: молчат уже не двенадцать дней, а день.
 fn my_own_word_seen_by_auto_sync_takes_the_mark_away(jobs: &Jobs) {
-    seen_on("sb-auto-mine", jobs, |e| {
+    seen_on("sb-auto-mine", jobs, Some(1), |e| {
         talk(e, 901, &[mine(901, 12), said(ME, 1, "Напоминаю")]);
         assert!(e.app.auto_sync_now(), "проверка сама: автообновление начато");
         landed(e);
@@ -795,35 +795,60 @@ fn a_tick_that_reads_the_conversation_and_writes_the_file_keeps_the_mark(jobs: &
     check(&e, "второй тик: я напомнил, во второй ответили", &[(901, Some(6)), (902, MINE)]);
 }
 
-/// Что пришло после моего слова и как это назвать.
-type Case = (&'static str, Vec<Value>);
+/// Второй исполнитель заявки 904 — и только её.
+fn second_executor(e: &Env) {
+    e.world.fields.lock().unwrap().insert(904, json!({"Executors": format!("{ME}, {EXECUTOR}"), "ExecutorIds": "7,9"}));
+}
 
-/// Открыть по очереди все заявки, чья переписка — `cases`, и сверить отметки: `gone` — ушла, иначе на месте.
-fn after_reading(name: &str, jobs: &Jobs, cases: Vec<Case>, gone: bool) {
+/// Что пришло после моего слова, как это назвать и что на карточке после.
+type Case = (&'static str, Vec<Value>, &'static str);
+
+/// Открыть по очереди все заявки, чья переписка — `cases`, и сверить отметки: сразу и после захода по прежним файлам.
+fn after_reading(name: &str, jobs: &Jobs, cases: Vec<Case>) {
     let numbers: Vec<i32> = (0..cases.len() as i32).map(|i| 901 + i).collect();
     let e = board(name, jobs, &numbers.iter().map(|&n| (n, Some(12))).collect::<Vec<_>>());
+    second_executor(&e);
     pass(&e);
     check(&e, "проверка сама: заход", &numbers.iter().map(|&n| (n, Some(12))).collect::<Vec<_>>());
     let mut out = Vec::new();
-    for (&n, (what, more)) in numbers.iter().zip(&cases) {
+    for (&n, (_, more, _)) in numbers.iter().zip(&cases) {
         let mut events = vec![mine(n, 12)];
         events.extend(more.iter().cloned());
         whisper(&e, n, &events);
         read(&e, n, "");
-        note(&mut out, &e, what, &[(n, (!gone).then_some(12))]);
+    }
+    let gone = (Local::now().date_naive() - t0()).num_days(); // прогон через полночь: молчат на день дольше
+    for when in ["сразу", "после захода"] {
+        for (&n, (what, _, want)) in numbers.iter().zip(&cases) {
+            let want = [6, 12].iter().fold(want.to_string(), |w, d| w.replace(&format!("{d} д"), &format!("{} д", d + gone)));
+            let got = mark(&e, n);
+            if got != want {
+                out.push(format!("{what}, {when} — #{n}: «{got}» вместо «{want}»"));
+            }
+        }
+        pass(&e);
     }
     none_of(out);
 }
 
-fn any_newer_public_word_of_a_person_takes_the_mark_away(jobs: &Jobs) {
+/// Кто написал, тот и решает — сразу: в файле этого слова ещё нет.
+fn any_newer_public_word_of_a_person_decides_at_once(jobs: &Jobs) {
     let news = || said(REQUESTER, 1, NEWS);
     let cases = vec![
-        ("заявитель", vec![news()]),
-        ("участник", vec![said(COLLEAGUE, 1, "Посмотрю")]),
-        ("исполнитель", vec![said(EXECUTOR, 1, "Забрал")]),
-        ("я сам", vec![said(ME, 1, "Напоминаю")]),
-        ("сервер не сказал, открытая ли запись", vec![without(news(), "IsPublic")]),
-        ("о согласовании пишет человек, не тот, кто согласовал", vec![said(COLLEAGUE, 1, "Пользователь Петров Пётр согласовал заявку.")]),
+        ("заявитель", vec![news()], "ваш ход"),
+        ("участник", vec![said(COLLEAGUE, 1, "Посмотрю")], "пишет: Кузнецова О."),
+        ("не исполнитель этой заявки", vec![said(EXECUTOR, 1, "Забрал")], "пишет: Сидоров С."),
+        // заявка 904: он в ней исполнитель (`second_executor`)
+        ("исполнитель", vec![said(EXECUTOR, 1, "Забрал")], ""),
+        ("я сам, вчера", vec![said(ME, 1, "Напоминаю")], ""),
+        ("я сам, шесть дней назад", vec![said(ME, 6, "Напоминаю")], "молчат 6 д"),
+        ("заявитель, и я ответил", vec![said(REQUESTER, 2, NEWS), said(ME, 1, "Проверьте")], ""),
+        ("сервер не сказал, открытая ли запись", vec![without(news(), "IsPublic")], "ваш ход"),
+        (
+            "о согласовании пишет человек, не тот, кто согласовал",
+            vec![said(COLLEAGUE, 1, "Пользователь Петров Пётр согласовал заявку.")],
+            "пишет: Кузнецова О.",
+        ),
         (
             "после ответа — внутренняя, робот и пустая",
             vec![
@@ -832,10 +857,11 @@ fn any_newer_public_word_of_a_person_takes_the_mark_away(jobs: &Jobs) {
                 said(ROBOT, 0, "Эскалирована"),
                 said(COLLEAGUE, 0, "  "),
             ],
+            "ваш ход",
         ),
-        ("минутой позже", vec![said_at(REQUESTER, 12, "10:06:00", NEWS)]),
+        ("минутой позже", vec![said_at(REQUESTER, 12, "10:06:00", NEWS)], "ваш ход"),
     ];
-    after_reading("sb-goes", jobs, cases, true);
+    after_reading("sb-goes", jobs, cases);
 }
 
 fn other_records_and_old_words_leave_the_mark(jobs: &Jobs) {
@@ -851,7 +877,7 @@ fn other_records_and_old_words_leave_the_mark(jobs: &Jobs) {
         ("слово до моего", vec![said_at(REQUESTER, 12, "10:04:59", "Не печатает")]),
         ("моё же слово под конец той же минуты", vec![said_at(ME, 12, "10:05:59.9", "И ещё")]),
     ];
-    after_reading("sb-stays", jobs, cases, false);
+    after_reading("sb-stays", jobs, cases.into_iter().map(|(what, more)| (what, more, "молчат 12 д")).collect());
 }
 
 /// Файл хранит время по часам самой записи, а не этого компьютера: и сравнивать надо так же.
@@ -866,14 +892,14 @@ fn words_are_compared_by_their_own_clock(jobs: &Jobs) {
     whisper(&e, 902, &[east, said_at(REQUESTER, 12, "12:00:00+05:00", NEWS)]);
     read(&e, 901, "");
     read(&e, 902, NEWS);
-    check(&e, "в 901 новостей нет, в 902 ответили через два часа", &[(901, Some(12)), (902, None)]);
+    check(&e, "в 901 новостей нет, в 902 ответили через два часа", &[(901, Some(12)), (902, MINE)]);
 }
 
-fn a_pass_over_the_old_file_does_not_bring_the_mark_back(jobs: &Jobs) {
+fn a_pass_over_the_old_file_does_not_take_the_answer_back(jobs: &Jobs) {
     let e = board("sb-old-file", jobs, &[(901, Some(12)), (902, Some(12))]);
     pass(&e);
     check(&e, "проверка сама: заход", &[(901, Some(12)), (902, Some(12))]);
-    let want = [(901, None), (902, Some(12))];
+    let want = [(901, MINE), (902, Some(12))];
     stuck_on(&e, 902);
     answered(&e, 901);
     read(&e, 901, NEWS);
@@ -894,8 +920,10 @@ fn an_answer_seen_before_the_first_pass_counts_too(jobs: &Jobs) {
     check(&e, "открыли заново, захода ещё не было", &[(901, None), (902, None)]);
     answered(&e, 901);
     read(&e, 901, NEWS);
+    // кто я, ещё не знаем, и файла окно не видело: сказать нечего
+    check(&e, "переписку прочли до захода", &[(901, None), (902, None)]);
     pass(&e);
-    check(&e, "первый заход", &[(901, None), (902, Some(12))]);
+    check(&e, "первый заход", &[(901, MINE), (902, Some(12))]);
 }
 
 fn a_pass_over_the_new_file_decides_again(jobs: &Jobs) {
@@ -906,11 +934,11 @@ fn a_pass_over_the_new_file_decides_again(jobs: &Jobs) {
     answered(&e, 902);
     read(&e, 901, "Напоминаю");
     read(&e, 902, NEWS);
-    check(&e, "обе прочитаны", &[(901, None), (902, None)]);
+    check(&e, "обе прочитаны", &[(901, Some(6)), (902, MINE)]);
     touch(&e, 901);
-    touch(&e, 902);
+    talk(&e, 902, &[mine(902, 12), said(REQUESTER, 1, NEWS), said(ME, 0, "Исправил")]);
     pass(&e);
-    check(&e, "в файле 901 — моё напоминание, в 902 — ответ", &[(901, Some(6)), (902, MINE)]);
+    check(&e, "в файле 901 — моё напоминание, в 902 я уже ответил", &[(901, Some(6)), (902, Some(0))]);
 }
 
 fn words_heard_on_another_server_are_about_another_ticket(jobs: &Jobs) {
@@ -919,7 +947,7 @@ fn words_heard_on_another_server_are_about_another_ticket(jobs: &Jobs) {
     check(&e, "проверка сама: заход", &[(901, Some(12))]);
     answered(&e, 901);
     read(&e, 901, NEWS);
-    check(&e, "ответ прочитан", &[(901, None)]);
+    check(&e, "ответ прочитан", &[(901, MINE)]);
     e.app.window.invoke_select("".into());
     talk(&e, 901, &[mine(901, 12)]); // у другой учётной записи под этим номером — другая заявка
     apply(&e, |s| s.login = "other".into());
@@ -946,16 +974,16 @@ fn a_late_conversation_of_the_former_server_is_not_heard(jobs: &Jobs) {
 }
 
 /// Страница, прочитанная до ответа, пришла после него: что окно уже слышало, она не отменяет.
-fn an_older_page_does_not_bring_the_mark_back(jobs: &Jobs) {
+fn an_older_page_does_not_take_the_answer_back(jobs: &Jobs) {
     let e = board("sb-older", jobs, &[(901, Some(12))]);
     pass(&e);
     answered(&e, 901);
     read(&e, 901, NEWS);
-    check(&e, "проверка сама: ответ прочитан", &[(901, None)]);
+    check(&e, "проверка сама: ответ прочитан", &[(901, MINE)]);
     whisper(&e, 901, &[mine(901, 12)]);
     e.app.window.invoke_refresh_comments();
     e.wait("в панели страница без ответа", || !conversation_text(&e.app.window).contains(NEWS));
-    check(&e, "страница без ответа", &[(901, None)]);
+    check(&e, "страница без ответа", &[(901, MINE)]);
 }
 
 /// ⟳ и F5 ушли, а настройки сохранили раньше ответа: другая учётная запись — слова не о той заявке, другое поле — о той же.
@@ -988,7 +1016,7 @@ fn an_answer_that_outlived_the_settings_is_heard_only_from_the_same_account(jobs
                 note(&mut out, &e, &format!("{what}: другая учётная запись, её заход"), &[(901, Some(12))]);
             } else {
                 heard(&e, 901, NEWS);
-                note(&mut out, &e, &format!("{what}: сменили лимит"), &[(901, None)]);
+                note(&mut out, &e, &format!("{what}: сменили лимит"), &[(901, MINE)]);
             }
         }
     }
@@ -1193,23 +1221,23 @@ fn silent_board() {
         ("5: отметка — номера, не карточки", the_mark_belongs_to_the_number_not_to_the_card),
         ("6: дни идут без захода", the_days_go_on_without_a_pass),
         ("7: только для чтения", a_read_only_board_shows_nothing_and_asks_nothing),
-        ("8: ответ виден в панели", an_answer_seen_in_the_panel_takes_the_mark_away),
-        ("8: ответ виден по «Обновить переписку»", an_answer_seen_by_refresh_conversation_takes_the_mark_away),
-        ("8: ответ пришёл, когда выбрана другая", an_answer_that_came_after_another_card_was_chosen_takes_the_mark_away),
-        ("8: ответ виден по ⟳", an_answer_seen_by_the_card_refresh_takes_the_mark_away),
-        ("8: ответ виден по F5", an_answer_seen_by_f5_takes_the_mark_away),
-        ("8: ответ видит автообновление", an_answer_seen_by_auto_sync_takes_the_mark_away),
+        ("8: ответ виден в панели", an_answer_seen_in_the_panel_makes_it_my_turn),
+        ("8: ответ виден по «Обновить переписку»", an_answer_seen_by_refresh_conversation_makes_it_my_turn),
+        ("8: ответ пришёл, когда выбрана другая", an_answer_that_came_after_another_card_was_chosen_makes_it_my_turn),
+        ("8: ответ виден по ⟳", an_answer_seen_by_the_card_refresh_makes_it_my_turn),
+        ("8: ответ виден по F5", an_answer_seen_by_f5_makes_it_my_turn),
+        ("8: ответ видит автообновление", an_answer_seen_by_auto_sync_makes_it_my_turn),
         ("8: автообновление видит моё слово", my_own_word_seen_by_auto_sync_takes_the_mark_away),
         ("8: тик читает и переписку, и файл", a_tick_that_reads_the_conversation_and_writes_the_file_keeps_the_mark),
-        ("8: чьё слово снимает", any_newer_public_word_of_a_person_takes_the_mark_away),
-        ("8: что не снимает", other_records_and_old_words_leave_the_mark),
+        ("8: чьё слово что решает", any_newer_public_word_of_a_person_decides_at_once),
+        ("8: что не решает", other_records_and_old_words_leave_the_mark),
         ("8: часы самой записи", words_are_compared_by_their_own_clock),
-        ("8: заход по старому файлу", a_pass_over_the_old_file_does_not_bring_the_mark_back),
+        ("8: заход по старому файлу", a_pass_over_the_old_file_does_not_take_the_answer_back),
         ("8: переписка раньше первого захода", an_answer_seen_before_the_first_pass_counts_too),
         ("8: заход по новому файлу", a_pass_over_the_new_file_decides_again),
         ("8: слова с другого сервера", words_heard_on_another_server_are_about_another_ticket),
         ("8: поздняя переписка прежнего сервера", a_late_conversation_of_the_former_server_is_not_heard),
-        ("8: страница старше услышанного", an_older_page_does_not_bring_the_mark_back),
+        ("8: страница старше услышанного", an_older_page_does_not_take_the_answer_back),
         ("8: ответ пережил сохранение настроек", an_answer_that_outlived_the_settings_is_heard_only_from_the_same_account),
         ("9: перерисованы только изменившиеся", a_pass_redraws_only_the_cards_whose_mark_changed),
         ("9: карточка под курсором", a_card_under_the_mouse_survives_the_end_of_a_pass),

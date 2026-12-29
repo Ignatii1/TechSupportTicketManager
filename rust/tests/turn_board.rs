@@ -448,7 +448,7 @@ fn a_pass_updates_the_turn_in_the_open_panel(jobs: &Jobs) {
 
 // ---------- 4. услышанное окном ----------
 
-fn a_word_heard_takes_the_mark_and_the_next_pass_brings_the_right_one(jobs: &Jobs) {
+fn a_word_heard_judges_the_turn_again_and_the_next_pass_agrees(jobs: &Jobs) {
     let e = board("tb-heard", jobs, vec![mine_turn(901), silent(902, 12), silent(903, 12), silent(904, 20)], json!({}));
     answer(&e, 902, &format!("Петрова {}", dated(6)));
     answer(&e, 903, &format!("мы {}", dated(3)));
@@ -458,24 +458,33 @@ fn a_word_heard_takes_the_mark_and_the_next_pass_brings_the_right_one(jobs: &Job
     let asked = [said(REQUESTER, 12, "Не печатает"), said(ME, 7, "Проверьте тонер")];
     let reminded = [said(ME, 12, "Проверьте"), said(ME, 1, "Напоминаю про акт")];
     let done = [said(ME, 12, "Проверьте"), said(ME, 1, "Журнал проверил")];
-    for (n, events, words) in [(901, &asked, "тонер"), (902, &reminded, "про акт"), (903, &done, "Журнал проверил")]
+    let petrova = format!("Петрова {}", dated(6));
+    // своё после слова заявителя — ждём с него; своё после «ждём» сдвигает дни, а ход в силе; своё после «мы» — ход сделан
+    let want = [quiet(901, 7), waits(902, PETROV), none(903), quiet(904, 20)];
+    for (i, (n, events, words, row)) in
+        [(901, &asked, "тонер", ""), (902, &reminded, "про акт", petrova.as_str()), (903, &done, "Журнал проверил", "")]
+            .into_iter()
+            .enumerate()
     {
         whisper(&e, n, events);
         read(&e, n, words);
-        check(&e, &format!("#{n}: окно услышало новое — отметки нет сразу"), &[none(n)]);
-        assert_eq!(turn_row(&e), "", "#{n}: и строки «Ход» в панели");
+        check(&e, &format!("#{n}: окно услышало новое — сразу"), &want[i..=i]);
+        assert_eq!(turn_row(&e), row, "#{n}: строка «Ход» в панели");
     }
     check(&e, "у соседней на месте", &[quiet(904, 20)]);
     assert_eq!(toggles(&e, "Мой ход"), [""; 0], "кнопка считает оставшиеся");
-    assert_eq!(toggles(&e, "Молчат"), ["Молчат · 1"]);
+    assert_eq!(toggles(&e, "Молчат"), ["Молчат · 2"]);
+    pass(&e);
+    check(&e, "заход по прежним файлам", &want);
     talk(&e, 901, &asked);
     talk(&e, 902, &reminded);
     talk(&e, 903, &done);
+    let heard = Heard::of(&e);
     pass(&e);
-    // своё после «ждём» сдвигает дни; своё после «мы» — ход сделан
-    check(&e, "заход по новым файлам", &[quiet(901, 7), waits(902, PETROV), none(903), quiet(904, 20)]);
+    check(&e, "заход по новым файлам", &want);
+    assert_eq!(heard.take(), [] as [String; 0], "в них то же, что окно уже слышало");
     select(&e, 902);
-    assert_eq!(turn_row(&e), format!("Петрова {}", dated(6)), "названный ход в силе");
+    assert_eq!(turn_row(&e), petrova, "названный ход в силе");
     select(&e, 903);
     assert_eq!(turn_row(&e), "");
 }
@@ -511,7 +520,7 @@ fn a_word_without_a_date_gives_way_to_anything_heard(jobs: &Jobs) {
     // в переписке есть слово с датой: с какой минуты верна отметка, не сказать — и она уступает
     whisper(&e, 901, &[said(COLLEAGUE, 12, "Посмотрю"), undated]);
     read(&e, 901, "Посмотрю");
-    check(&e, "услышанное снимает", &[none(901)]);
+    check(&e, "последнее слово теперь — услышанное", &[wrote(901)]);
 }
 
 // ---------- 5. заметки ----------
@@ -706,7 +715,7 @@ fn turn_board() {
         ("21: строка «Ход»", the_panel_shows_the_named_turn_under_intraservice),
         ("21: закрытая — без хода", a_closed_ticket_has_no_turn_row),
         ("21: заход меняет открытую панель", a_pass_updates_the_turn_in_the_open_panel),
-        ("22: услышанное снимает", a_word_heard_takes_the_mark_and_the_next_pass_brings_the_right_one),
+        ("22: услышанное решает сразу", a_word_heard_judges_the_turn_again_and_the_next_pass_agrees),
         ("22: то же слово не снимает", what_the_file_already_has_keeps_the_mark),
         ("22: то же слово коллеги не снимает", a_colleagues_word_already_in_the_file_keeps_its_mark),
         ("22: слово без даты", a_word_without_a_date_gives_way_to_anything_heard),

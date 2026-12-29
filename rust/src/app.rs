@@ -1029,6 +1029,9 @@ impl App {
         App::save_in(&self.window, &mut self.state.borrow_mut());
     }
 
+    // заглушка 1.17-X2
+    pub fn set_by_turn(&self, _on: bool) {}
+
     /// Есть незаписанные правки.
     pub fn dirty(&self) -> bool {
         self.state.borrow().dirty

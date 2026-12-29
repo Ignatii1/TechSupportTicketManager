@@ -121,14 +121,18 @@ pub fn texts_starting(root: &impl ElementRoot, start: &str) -> Vec<String> {
 
 /// Тексты с центром внутри прямоугольника, слева направо.
 pub fn texts_in(root: &impl ElementRoot, place: Rect) -> Vec<String> {
-    let mut found: Vec<(f32, String)> = distinct(ElementQuery::from_root(root).match_accessible_role(Role::Text).find_all())
+    placed_in(root, place).into_iter().map(|(text, _)| text).collect()
+}
+
+/// Те же тексты и где они стоят.
+pub fn placed_in(root: &impl ElementRoot, place: Rect) -> Vec<(String, Rect)> {
+    let mut found: Vec<(String, Rect)> = distinct(ElementQuery::from_root(root).match_accessible_role(Role::Text).find_all())
         .iter()
-        .map(|e| (rect(e), e.accessible_label().unwrap_or_default().to_string()))
-        .filter(|(r, _)| place.holds(r.centre().0, r.centre().1))
-        .map(|(r, text)| (r.x, text))
+        .map(|e| (e.accessible_label().unwrap_or_default().to_string(), rect(e)))
+        .filter(|(_, r)| place.holds(r.centre().0, r.centre().1))
         .collect();
-    found.sort_by(|a, b| a.0.total_cmp(&b.0));
-    found.into_iter().map(|(_, text)| text).collect()
+    found.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    found
 }
 
 /// Подписи и значения элементов, в которых есть `part`.

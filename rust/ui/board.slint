@@ -2373,6 +2373,11 @@ export component MainWindow inherits Window {
     in property <int> mine-count;
     in property <bool> mine-only;
     callback filter-mine(bool);
+    // доска по ходу (1.17.0): вид включён; его можно включить (свой режим — нет)
+    // заглушка 1.17-X2: ни кнопки, ни клавиши ещё нет
+    in property <bool> by-turn;
+    in property <bool> can-by-turn;
+    callback toggle-by-turn();
     // форма «Ответить…» (1.14.0): можно ли отвечать в выбранную заявку, ждёт ли черновик
     in property <bool> can-reply;
     in property <bool> reply-draft;
