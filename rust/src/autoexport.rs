@@ -422,6 +422,8 @@ pub struct Report {
     pub rows: Vec<Found>,
     /// Номер заявки → что о ней знает база: только те, чей файл этот заход прочёл (по нему и `OPEN.md`).
     pub known: HashMap<i32, InBase>,
+    /// Как пользователя зовут на сервере: по имени доска узнаёт его слова в переписке; None — заход его не узнал.
+    pub me: Option<String>,
     /// Снимки базы: сколько прочитано; None — этот заход их не читал.
     pub texts: Option<texts_queue::Outcome>,
 }
@@ -648,7 +650,8 @@ impl AutoExport {
 
     /// Что сделал последний заход (`pass` и `open_pass`); отданное забывается.
     pub fn take_report(&mut self) -> Report {
-        std::mem::take(&mut self.report)
+        let me = self.me.as_ref().map(|me| me.name.clone()).filter(|name| !name.trim().is_empty());
+        Report { me, ..std::mem::take(&mut self.report) }
     }
 
     /// Отправка по кнопке: только git, и когда «отправлять сами» выключено; доска только для чтения — None.

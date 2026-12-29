@@ -4,7 +4,9 @@
 //! забирает их в своём потоке (`deliver`) — состояние доски живёт только там.
 
 use crate::autoexport::{self, AutoExport, OpenWork};
-use crate::board::{AgeState, Board, Columns, Date, Filter, Priority, Status, Step, Ticket, delete_question, now, one_line, plural};
+use crate::board::{
+    AgeState, Board, Columns, Date, Filter, Priority, Status, Step, Ticket, delete_question, neighbour_in, now, one_line, plural,
+};
 use crate::capture::{self, Capture};
 use crate::keys;
 use crate::knowledge::Mark as Turn;
@@ -36,6 +38,7 @@ mod reply;
 mod settings;
 mod silence;
 mod similar;
+mod turns;
 mod update;
 use chrono::Local;
 use dialog::{Ask, Dialog};
@@ -52,6 +55,7 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
+use turns::Hand;
 
 /// Сколько ждать ответа Интрасервиса — как обычный запрос C#-клиента.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -59,7 +63,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 pub const SAVE_DELAY: Duration = Duration::from_millis(600);
 /// Пауза после выбора карточки перед тихим чтением: стрелками пролистывают — читать каждую незачем (`LookupPanel`).
 pub const PANEL_PAUSE: Duration = Duration::from_millis(400);
-/// Через столько после последней правки заметок начинается заход базы; занят — ещё через столько же.
+/// Через столько после последней правки, что меняет базу (заметка, названный ход), начинается её заход; занят — ещё через столько же.
 const NOTES_PAUSE: Duration = Duration::from_secs(5);
 /// Сколько карточка считается свежей после чтения (⟳, F5, тихое чтение) — `CardFresh`.
 pub const CARD_FRESH: Duration = Duration::from_secs(120);
@@ -496,7 +500,7 @@ fn number_shown(t: &Ticket, settings: &Settings) -> SharedString {
 }
 
 fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings, silence: &silence::Silence) -> CardData {
-    let mark = silence.mark(t, today, settings);
+    let mark = silence.place(t, today, settings).mark;
     // имя — отдельно от слов перед ним: на карточке обрезается только оно
     let (head, who) = match &mark {
         Some(Turn::Waits { who, .. } | Turn::Wrote { who }) => {
@@ -763,6 +767,7 @@ impl App {
         app.wire_reply();
         app.wire_attach_note();
         app.wire_marking();
+        app.wire_turns();
         Ok(app)
     }
 
@@ -1029,9 +1034,6 @@ impl App {
         App::save_in(&self.window, &mut self.state.borrow_mut());
     }
 
-    // заглушка 1.17-X2
-    pub fn set_by_turn(&self, _on: bool) {}
-
     /// Есть незаписанные правки.
     pub fn dirty(&self) -> bool {
         self.state.borrow().dirty
@@ -1241,16 +1243,16 @@ impl App {
             let Some(w) = weak.upgrade() else { return };
             let key = w.get_selected_key().to_string();
             if let Some(to) = Status::from_index(index as usize) {
-                App::move_by_hand(&w, &state, &inbox, &timer, &key, to);
+                App::move_by_hand(&w, &state, &inbox, &timer, &key, Hand { to: Some(to), ours: None });
             }
         });
         let (weak, state, timer, inbox) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone(), self.inbox.clone());
         self.window.on_shift(move |delta| {
             let Some(w) = weak.upgrade() else { return };
             let key = w.get_selected_key().to_string();
-            let to = state.borrow().board.find(&key).and_then(|t| Board::shifted(t.status, delta));
-            if let Some(to) = to {
-                App::move_by_hand(&w, &state, &inbox, &timer, &key, to);
+            let hand = state.borrow().shifted(&key, delta);
+            if let Some(hand) = hand {
+                App::move_by_hand(&w, &state, &inbox, &timer, &key, hand);
                 w.set_reveal(true);
             }
         });
@@ -1260,10 +1262,7 @@ impl App {
         self.window.on_walk(move |step| {
             let Some(w) = weak.upgrade() else { return };
             let step = [Step::Up, Step::Down, Step::First, Step::Last][step.clamp(0, 3) as usize];
-            let to = {
-                let st = state.borrow();
-                st.board.neighbour(&w.get_selected_key(), step, now(), st.settings.rules(), &st.filter)
-            };
+            let to = neighbour_in(&state.borrow().shown(now()), &w.get_selected_key(), step);
             if let Some(key) = to {
                 w.invoke_select(key.as_str().into());
                 w.set_reveal(true);
@@ -1279,20 +1278,7 @@ impl App {
         self.window.on_drop_card(move |data, column, place| {
             let Some(w) = weak.upgrade() else { return };
             let Some(key) = data.user_data().and_then(|d| d.downcast::<String>().ok()) else { return };
-            let Some(to) = Status::from_index(column as usize) else { return };
-            let from = state.borrow().board.find(&key).map(|t| t.status);
-            let moved = {
-                let mut guard = state.borrow_mut();
-                let st = &mut *guard;
-                st.store.is_some() && st.board.place(&key, to, place.max(0) as usize, now(), st.settings.rules(), &st.filter)
-            };
-            if moved {
-                App::changed(&w, &state, &timer, Scope::Board, &key);
-                // переставили внутри колонки — предлагать нечего
-                if from != Some(to) {
-                    App::offer_status(&w, &state, &inbox, &key, to);
-                }
-            }
+            App::dropped(&w, &state, &inbox, &timer, &key, column as usize, place.max(0) as usize);
         });
 
         let (weak, state) = (self.window.as_weak(), self.state.clone());
@@ -1554,7 +1540,8 @@ impl App {
                     // что записано и отправлено — то сделано, даже если заход остановили (переключили галочку посреди него)
                     report.cut = stop.load(Ordering::SeqCst);
                     let known = std::mem::take(&mut report.known);
-                    App::change_silence(&mut st, |silence| silence.learn(known, started.silence));
+                    let me = report.me.take();
+                    App::change_silence(&mut st, |silence| silence.learn(known, me, started.silence));
                     st.centre.passed(*report);
                     if stop.load(Ordering::SeqCst) || !export_can_run(&st) {
                         drop(st);
@@ -1618,23 +1605,33 @@ impl App {
         }
     }
 
-    /// Перенос рукой («Статус» в панели, меню карточки, ←/→; мышью — `on_drop_card`): только своя доска; перенеслась — доска заново, запись через
-    /// паузу, и форма предлагает тот же шаг в Интрасервисе (`MoveByHand`/`OnDropped` у C#). F5, автообновление и перенос после ответа сюда не
-    /// ходят — они двигают `Board::move_card` сами.
+    /// Перенос рукой («Статус» в панели, меню карточки, ←/→ и мышью — `App::dropped`): только своя доска; изменилось — доска заново, запись через
+    /// паузу, и на новую колонку форма предлагает тот же шаг в Интрасервисе (`MoveByHand`/`OnDropped` у C#), а названный ход уходит в базу, как
+    /// заметка. F5, автообновление и перенос после ответа сюда не ходят — они двигают `Board::move_card` сами.
     fn move_by_hand(
         w: &MainWindow,
         state: &Rc<RefCell<State>>,
         inbox: &Arc<Mutex<Vec<Message>>>,
         timer: &Rc<Timer>,
         key: &str,
-        to: Status,
+        Hand { to, ours }: Hand,
     ) {
-        let moved = {
+        let (moved, named) = {
             let mut st = state.borrow_mut();
-            st.store.is_some() && st.board.move_card(key, to, now()).is_some()
+            if st.store.is_none() {
+                return;
+            }
+            let moved = to.filter(|to| st.board.move_card(key, *to, now()).is_some());
+            let named = ours.is_some_and(|ours| st.board.name_turn(key, ours, None, now()));
+            if named && open_can_run(&st) && st.board.find(key).is_some_and(|t| t.intraservice_id.is_some()) {
+                App::pass_after_notes(&st, Rc::downgrade(state), inbox.clone());
+            }
+            (moved, named)
         };
-        if moved {
+        if moved.is_some() || named {
             App::changed(w, state, timer, Scope::Board, key);
+        }
+        if let Some(to) = moved {
             App::offer_status(w, state, inbox, key, to);
         }
     }
@@ -1720,7 +1717,7 @@ impl App {
             st.dirty = true;
             match scope {
                 Scope::Nothing => {}
-                Scope::Card => keys.iter().for_each(|key| App::refresh_card(&st, key.as_ref(), now())),
+                Scope::Card => keys.iter().for_each(|key| App::refresh_card(&mut st, key.as_ref(), now())),
                 Scope::Board => App::refresh_in(&mut st, now()),
             }
         }
@@ -1738,12 +1735,18 @@ impl App {
     }
 
     /// Одна карточка на доске заново (название, приоритет, заметки, поля с сервера): остальные модели не трогаются — под
-    /// курсором может быть перенос.
-    fn refresh_card(st: &State, key: &str, now: Date) {
+    /// курсором может быть перенос. По ходу правка могла её и переставить, а отметка — это и числа в шапке: тогда заново колонки.
+    fn refresh_card(st: &mut State, key: &str, now: Date) {
         let Some(t) = st.board.find(key) else { return };
-        let model = &st.cards[t.status.index()];
-        if let Some(row) = (0..model.row_count()).find(|&i| model.row_data(i).is_some_and(|c| c.key == key)) {
-            model.set_row_data(row, card_data(t, now.date_naive(), &st.settings, &st.silence));
+        let on_screen = |(i, cards): (usize, &Rc<VecModel<CardData>>)| Some((i, cards.iter().position(|c| c.key == key)?));
+        let Some((column, row)) = st.cards.iter().enumerate().find_map(on_screen) else { return };
+        let card = card_data(t, now.date_naive(), &st.settings, &st.silence);
+        let was = st.cards[column].row_data(row).unwrap_or_default();
+        if st.by_turn() && (was.mark != card.mark || st.strayed(key, (column, row), now)) {
+            return App::refresh_in(st, now);
+        }
+        if was != card {
+            st.cards[column].set_row_data(row, card);
         }
     }
 
@@ -1799,34 +1802,18 @@ impl App {
     fn refresh_in(st: &mut State, now: Date) {
         let today = now.date_naive();
         st.refreshed_on = today;
-        let rules = st.settings.rules();
         st.filter.alone = st.alone();
         App::sync_marked(st, today);
-        // «Входящих нет»: во «Входящих» карточек нет совсем (отбор их не прячет), а на доске они есть
-        let inbox_empty = st.board.all().all(|t| t.status != Status::Inbox) && !st.board.is_empty();
         if let Some(w) = st.main.upgrade() {
             w.set_board_empty(st.board.is_empty());
+            w.set_can_by_turn(!st.alone());
+            w.set_by_turn(st.by_turn());
         }
-        let titles = st.settings.columns();
-        for status in Status::ALL {
-            let cards: Vec<CardData> =
-                st.board.visible(status, now, rules, &st.filter).iter().map(|t| card_data(t, today, &st.settings, &st.silence)).collect();
-            let count = cards.len() as i32;
-            put(&st.cards[status.index()], cards);
-            let column = ColumnData {
-                title: titles.title(status).into(),
-                count,
-                hint: Board::hint(status, rules, &st.filter).into(),
-                overloaded: st.board.overloaded(status, now, rules, &st.filter),
-                empty_hint: status == Status::Inbox && inbox_empty,
-                cards: ModelRc::from(st.cards[status.index()].clone()),
-            };
-            if status.index() < st.columns.row_count() {
-                st.columns.set_row_data(status.index(), column);
-            } else {
-                st.columns.push(column);
-            }
-        }
+        let columns = st.shown(now).into_iter().enumerate().map(|(i, shown)| {
+            put(&st.cards[i], shown.iter().map(|t| card_data(t, today, &st.settings, &st.silence)).collect());
+            ColumnData { cards: ModelRc::from(st.cards[i].clone()), ..st.head(i, &shown, now) }
+        });
+        put(&st.columns, columns.collect());
         st.feed_tray();
     }
 }
