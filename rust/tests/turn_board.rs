@@ -13,6 +13,7 @@ mod turn;
 #[path = "common/finder_world.rs"]
 mod world;
 
+use chrono::Days;
 use common::window::{Jobs, conversation_text};
 use i_slint_backend_testing::ElementQuery;
 use kit::{apply, reopen};
@@ -122,8 +123,14 @@ fn select(e: &Env, n: i32) {
     update();
 }
 
-fn turn_row(e: &Env) -> String {
-    e.app.window.get_panel().turn.into()
+/// Строка под отрезками «Ход» — что на экране.
+fn turn_line(e: &Env) -> String {
+    shown(&e.app.window).line
+}
+
+/// «последнее слово — ваше, 26.12», `ago` дней назад.
+fn my_word(ago: u64) -> String {
+    format!("последнее слово — ваше, {}", (t0() - Days::new(ago)).format("%d.%m"))
 }
 
 // ---------- 1. три отметки ----------
@@ -392,57 +399,58 @@ fn tops(e: &Env, text: &str) -> Vec<f32> {
         .collect()
 }
 
-fn the_panel_shows_the_named_turn_under_intraservice(jobs: &Jobs) {
+/// С 1.17.0 слова разбора — в строке под отрезками «Ход», сразу под «Приоритет»; прежней строки «Ход» под «Интрасервис» нет.
+fn the_panel_shows_the_named_turn_under_the_priority(jobs: &Jobs) {
     let e = seven("tb-panel", jobs);
     let words = format!("Иванов И.И., звонок {}", dated(0));
     answer(&e, 902, &format!("Иванов И.И., **звонок** {}", dated(0)));
     pass(&e);
     select(&e, 902);
-    assert_eq!(turn_row(&e), words, "слова строки «Ход» без разметки");
+    assert_eq!(turn_line(&e), format!("ждём — из разбора: {words}"), "слова разбора без разметки");
     let label = tops(&e, "Ход");
-    assert_eq!(label.len(), 1, "в панели есть строка «Ход»");
-    assert!(!tops(&e, &words).is_empty(), "и её значение на экране");
-    let above = tops(&e, "Интрасервис");
-    let below = tops(&e, "В базу знаний");
-    assert!(above[0] < label[0] && label[0] < below[0], "после «Интрасервис»: {above:?} {label:?} {below:?}");
+    assert_eq!(label.len(), 1, "в панели одна строка «Ход»");
+    let above = tops(&e, "Приоритет");
+    let below = tops(&e, "Добавлена");
+    assert!(above[0] < label[0] && label[0] < below[0], "между «Приоритет» и «Добавлена»: {above:?} {label:?} {below:?}");
     select(&e, 905);
-    assert_eq!(turn_row(&e), "мы", "наш ход по разбору — тоже назван");
-    // ход не назван разбором — строки нет
-    for n in [901, 904, 907] {
+    assert_eq!(turn_line(&e), "мой ход — из разбора: мы", "наш ход по разбору — тоже назван");
+    // ход не назван разбором — строка о последнем слове
+    let asked = format!("заявитель ждёт ответа с {}", (t0() - Days::new(12)).format("%d.%m"));
+    let wrote = format!("пишет: Кузнецова О., {}", (t0() - Days::new(12)).format("%d.%m"));
+    for (n, line) in [(901, asked), (904, format!("молчат {} дней", days(12))), (907, wrote)] {
         select(&e, n);
-        assert_eq!(turn_row(&e), "", "#{n}: разбора нет");
-        assert_eq!(tops(&e, "Ход"), [0f32; 0], "#{n}: и строки нет");
+        assert_eq!(turn_line(&e), line, "#{n}: разбора нет");
     }
 }
 
-fn a_closed_ticket_has_no_turn_row(jobs: &Jobs) {
+fn a_closed_ticket_has_no_turn_line(jobs: &Jobs) {
     let e = board("tb-closed", jobs, vec![silent(901, 12), silent(902, 12)], json!({}));
-    answer(&e, 901, "Петрова");
-    answer(&e, 902, "Петрова");
+    answer(&e, 901, &format!("Петрова {}", dated(1)));
+    answer(&e, 902, &format!("Петрова {}", dated(1)));
     e.world.cards.lock().unwrap().iter_mut().filter(|r| r.id == 902).for_each(|r| r.status = 28);
     pass(&e);
     select(&e, 901);
-    assert_eq!(turn_row(&e), "Петрова", "открытая");
+    assert_eq!(turn_line(&e), format!("ждём — из разбора: Петрова {}", dated(1)), "открытая");
     select(&e, 902);
-    assert_eq!(turn_row(&e), "", "закрытая в Интрасервисе — хода нет");
+    assert_eq!(shown(&e.app.window).line, "", "закрытая в Интрасервисе — хода нет");
 }
 
 fn a_pass_updates_the_turn_in_the_open_panel(jobs: &Jobs) {
     let e = board("tb-panel-pass", jobs, vec![silent(901, 12)], json!({}));
     pass(&e);
     select(&e, 901);
-    assert_eq!(turn_row(&e), "", "разбора ещё нет");
+    let silent = format!("молчат {} дней", days(12));
+    assert_eq!(turn_line(&e), silent, "разбора ещё нет");
     for line in ["Петрова, акт", "Иванов И.И., звонок"] {
         answer(&e, 901, line);
         pass(&e);
         update();
-        assert_eq!(turn_row(&e), line, "заход принёс другой ход — панель открыта");
-        assert!(!tops(&e, line).is_empty(), "и он на экране");
+        assert_eq!(turn_line(&e), format!("ждём — из разбора: {line}"), "заход принёс другой ход — панель открыта");
     }
     std::fs::remove_file(e.base.join("answers/901.md")).unwrap();
     pass(&e);
     update();
-    assert_eq!(turn_row(&e), "", "разбор убрали — строки нет");
+    assert_eq!(turn_line(&e), silent, "разбор убрали — строка о последнем слове");
 }
 
 // ---------- 4. услышанное окном ----------
@@ -457,18 +465,19 @@ fn a_word_heard_judges_the_turn_again_and_the_next_pass_agrees(jobs: &Jobs) {
     let asked = [said(REQUESTER, 12, "Не печатает"), said(ME, 7, "Проверьте тонер")];
     let reminded = [said(ME, 12, "Проверьте"), said(ME, 1, "Напоминаю про акт")];
     let done = [said(ME, 12, "Проверьте"), said(ME, 1, "Журнал проверил")];
-    let petrova = format!("Петрова {}", dated(6));
+    let petrova = format!("ждём — из разбора: Петрова {}", dated(6));
+    let (seven, yesterday) = (format!("молчат {} дней", days(7)), my_word(1));
     // своё после слова заявителя — ждём с него; своё после «ждём» сдвигает дни, а ход в силе; своё после «мы» — ход сделан
     let want = [quiet(901, 7), waits(902, PETROV), none(903), quiet(904, 20)];
     for (i, (n, events, words, row)) in
-        [(901, &asked, "тонер", ""), (902, &reminded, "про акт", petrova.as_str()), (903, &done, "Журнал проверил", "")]
+        [(901, &asked, "тонер", &seven), (902, &reminded, "про акт", &petrova), (903, &done, "Журнал проверил", &yesterday)]
             .into_iter()
             .enumerate()
     {
         whisper(&e, n, events);
         read(&e, n, words);
         check(&e, &format!("#{n}: окно услышало новое — сразу"), &want[i..=i]);
-        assert_eq!(turn_row(&e), row, "#{n}: строка «Ход» в панели");
+        assert_eq!(turn_line(&e), *row, "#{n}: строка «Ход» в панели");
     }
     check(&e, "у соседней на месте", &[quiet(904, 20)]);
     assert_eq!(toggles(&e, "Мой ход"), [""; 0], "кнопка считает оставшиеся");
@@ -483,9 +492,9 @@ fn a_word_heard_judges_the_turn_again_and_the_next_pass_agrees(jobs: &Jobs) {
     check(&e, "заход по новым файлам", &want);
     assert_eq!(heard.take(), [] as [String; 0], "в них то же, что окно уже слышало");
     select(&e, 902);
-    assert_eq!(turn_row(&e), petrova, "названный ход в силе");
+    assert_eq!(turn_line(&e), petrova, "названный ход в силе");
     select(&e, 903);
-    assert_eq!(turn_row(&e), "");
+    assert_eq!(turn_line(&e), yesterday);
 }
 
 fn what_the_file_already_has_keeps_the_mark(jobs: &Jobs) {
@@ -498,7 +507,7 @@ fn what_the_file_already_has_keeps_the_mark(jobs: &Jobs) {
     check(&e, "открыли и прочли то же самое", &want);
     read(&e, 902, "Проверьте");
     check(&e, "слово старше названного хода его не снимает", &want);
-    assert_eq!(turn_row(&e), format!("Петрова {}", dated(6)));
+    assert_eq!(turn_line(&e), format!("ждём {} дней — из разбора: Петрова {}", days(6), dated(6)));
 }
 
 /// «Пишет: Имя» — с минуты его слова: окно слышит то же слово, что в файле, и отметка на месте.
@@ -711,8 +720,8 @@ fn turn_board() {
         ("20: ноль и фокус", the_button_leaves_with_its_last_card_and_gives_the_keyboard_back),
         ("20: перенос под отбором", moving_and_dragging_work_under_my_turn),
         ("20: свой режим и только чтение", the_own_mode_and_a_read_only_board_have_neither_button),
-        ("21: строка «Ход»", the_panel_shows_the_named_turn_under_intraservice),
-        ("21: закрытая — без хода", a_closed_ticket_has_no_turn_row),
+        ("21: строка «Ход»", the_panel_shows_the_named_turn_under_the_priority),
+        ("21: закрытая — без хода", a_closed_ticket_has_no_turn_line),
         ("21: заход меняет открытую панель", a_pass_updates_the_turn_in_the_open_panel),
         ("22: услышанное решает сразу", a_word_heard_judges_the_turn_again_and_the_next_pass_agrees),
         ("22: то же слово не снимает", what_the_file_already_has_keeps_the_mark),

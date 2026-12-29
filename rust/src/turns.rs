@@ -116,3 +116,32 @@ pub fn stepped(from: Side, delta: i32) -> Option<Side> {
         _ => None,
     }
 }
+
+// ---------- ход в карточке (1.17-X3): заглушки ----------
+
+/// День, до которого можно отложить: как он назван на кнопке.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Day {
+    pub label: String,
+    pub day: NaiveDate,
+}
+
+// заглушка 1.17-X3
+pub fn days_ahead(_today: NaiveDate) -> Vec<Day> {
+    Vec::new()
+}
+
+// заглушка 1.17-X3
+pub fn typed_day(_text: &str, _today: NaiveDate) -> Result<NaiveDate, String> {
+    Err("заглушка".into())
+}
+
+// заглушка 1.17-X3
+pub fn said(_t: &Ticket, _base: Option<&InBase>, _closed: &ClosedNames, _today: NaiveDate, _after: i64) -> String {
+    "заглушка".into()
+}
+
+// заглушка 1.17-X3
+pub fn spoken(_day: NaiveDate) -> String {
+    "заглушка".into()
+}

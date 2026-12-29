@@ -1,6 +1,6 @@
 //! «Чей ход» на доске (1.13.0) для проверок `turn_board` и `turn_look`: переписка на поддельном сервере, разбор заявки в папке
-//! базы (`answers/<номер>.md`), заход выгрузки и что о ходе сказано на карточке. Подключается `#[path = "common/turn_kit.rs"]`
-//! рядом с `mod common;`, `mod kit;`, `mod look;` и `mod world;`. Имена и заявки придуманы.
+//! базы (`answers/<номер>.md`), заход выгрузки и что о ходе сказано на карточке и в строке «Ход» её панели (1.17.0). Подключается
+//! `#[path = "common/turn_kit.rs"]` рядом с `mod common;`, `mod kit;`, `mod look;` и `mod world;`. Имена и заявки придуманы.
 
 #![allow(dead_code)]
 
@@ -15,6 +15,7 @@ use slint::Model;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
 use std::time::Duration;
+use ticketboard::MainWindow;
 
 pub const ME: &str = "Я Сам";
 pub const REQUESTER: &str = "Петрова Анна";
@@ -147,8 +148,71 @@ pub fn on_screen(e: &Env, all: &[i32]) -> Vec<i32> {
 
 /// Имена видимых кнопок, начинающиеся с `start` («Мой ход», «Молчат»).
 pub fn toggles(e: &Env, start: &str) -> Vec<String> {
+    buttons(&e.app.window, start)
+}
+
+pub fn update() {
+    slint::platform::update_timers_and_animations();
+}
+
+// ---------- строка «Ход» в панели (1.17.0) ----------
+
+pub const MINE_SEGMENT: &str = "Ход: Мой ход";
+pub const WAIT_SEGMENT: &str = "Ход: Ждём";
+pub const BACK: &str = "Вернуться…";
+pub const TAKE_OFF: &str = "Снять отметку";
+/// Подсказка поля для своего дня.
+pub const DAY_FIELD: &str = "дд.мм";
+
+/// Что видно в строке «Ход» открытой панели; строки нет — всё пусто.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shown {
+    /// Какой отрезок нажат: «мой» или «ждём».
+    pub side: &'static str,
+    /// Строка под отрезками: чей ход, словами, и кто это сказал.
+    pub line: String,
+    /// Что написано на кнопке дня: «Вернуться…» или «до 12.01».
+    pub back: String,
+    /// Есть ли «×» — снять отметку.
+    pub off: bool,
+}
+
+/// Ход по словам в заявке или по самой карточке: снимать нечего, день не назван.
+pub fn row(side: &'static str, line: impl Into<String>) -> Shown {
+    Shown { side, line: line.into(), back: BACK.into(), off: false }
+}
+
+/// Ход, названный рукой.
+pub fn row_by_hand(side: &'static str, line: impl Into<String>) -> Shown {
+    Shown { off: true, ..row(side, line) }
+}
+
+pub fn shown(w: &MainWindow) -> Shown {
+    let segment = |name| look::find(w, name, Role::RadioButton).pop();
+    let on = |name| segment(name).map(|s| s.accessible_checked() == Some(true));
+    let side = match (on(MINE_SEGMENT), on(WAIT_SEGMENT)) {
+        (None, None) => "",
+        (Some(true), Some(false)) => "мой",
+        (Some(false), Some(true)) => "ждём",
+        _ => "не понять",
+    };
+    let back = [BACK, "до "].iter().flat_map(|start| buttons(w, start)).collect::<Vec<_>>().join(" и ");
+    // выделяемые тексты между отрезками и следующей строкой панели; поле дня — не строка
+    let next = look::find(w, "Добавлена", Role::Text).first().map_or(f32::MAX, |label| look::rect(label).y);
+    let top = segment(MINE_SEGMENT).map_or(f32::MAX, |s| look::rect(&s).bottom());
+    let field = day_field(w);
+    let lines: Vec<String> = look::inputs(w)
+        .into_iter()
+        .filter(|(_, r)| r.y > top - 1.0 && r.bottom() < next + 1.0 && Some(*r) != field)
+        .map(|(text, _)| text)
+        .collect();
+    Shown { side, line: lines.join(" / "), back, off: !look::find(w, TAKE_OFF, Role::Button).is_empty() }
+}
+
+/// Имена видимых кнопок окна, начинающиеся с `start`.
+fn buttons(w: &MainWindow, start: &str) -> Vec<String> {
     let start = start.to_string();
-    let mut out: Vec<String> = ElementQuery::from_root(&e.app.window)
+    let mut out: Vec<String> = ElementQuery::from_root(w)
         .match_predicate(move |el| {
             el.accessible_role() == Some(Role::Button) && el.accessible_label().is_some_and(|l| l.starts_with(start.as_str()))
         })
@@ -161,6 +225,28 @@ pub fn toggles(e: &Env, start: &str) -> Vec<String> {
     out
 }
 
-pub fn update() {
-    slint::platform::update_timers_and_animations();
+/// Предложенные дни — как написаны на кнопках; линия дней закрыта — ничего.
+pub fn days_shown(w: &MainWindow) -> Vec<String> {
+    buttons(w, "Вернуться: ").iter().map(|name| name.trim_start_matches("Вернуться: ").to_string()).collect()
+}
+
+/// Поле для своего дня; линия дней закрыта — None.
+pub fn day_field(w: &MainWindow) -> Option<look::Rect> {
+    let field = ElementQuery::from_root(w)
+        .match_predicate(|el| el.accessible_placeholder_text().is_some_and(|hint| hint == DAY_FIELD))
+        .find_all()
+        .into_iter()
+        .map(|el| look::rect(&el));
+    field.into_iter().find(|r| r.w > 0.0 && r.h > 0.0)
+}
+
+/// Где на экране сказаны эти слова, чем бы их ни нарисовали; нет их — None.
+pub fn words_at(w: &MainWindow, words: &str) -> Option<look::Rect> {
+    let words = words.to_string();
+    ElementQuery::from_root(w)
+        .match_predicate(move |el| [el.accessible_label(), el.accessible_value()].iter().flatten().any(|t| t.contains(words.as_str())))
+        .find_all()
+        .iter()
+        .map(look::rect)
+        .find(|r| r.w > 0.0 && r.h > 0.0)
 }

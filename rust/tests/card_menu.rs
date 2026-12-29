@@ -52,7 +52,10 @@ fn close_of(text: &str, at: usize) -> usize {
     panic!("нет закрывающей скобки");
 }
 
-/// Меню карточки из разметки: (заголовок, вызов в `activated`); разделитель — (`---`, ``).
+/// Пункты хода (1.17.0): у C# их нет. Стоят ли они, где надо, и что делают, видно по открытому меню — `tests/turn_card.rs`.
+const TURN_ITEMS: [&str; 5] = ["Мой ход", "Ждём", "Вернуться", "Снять отметку", ""];
+
+/// Меню карточки из разметки: (заголовок, вызов в `activated`); разделитель — (`---`, ``); пунктов хода здесь нет.
 fn drawn_card_menu() -> Vec<(String, String)> {
     let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
     let mut from = 0;
@@ -82,8 +85,9 @@ fn drawn_card_menu() -> Vec<(String, String)> {
                 // «свой режим или название ? … : "обычный текст"» (1.7.0): обычный — последним в кавычках
                 let title = body
                     .split_once("title:")
-                    .and_then(|(_, t)| t.split_once(';')?.0.rsplit('"').nth(1).map(str::to_string))
-                    .expect("у пункта есть title в кавычках");
+                    // у дней в «Вернуться» кавычек нет: подпись — из Rust
+                    .and_then(|(_, t)| Some(t.split_once(';')?.0.rsplit('"').nth(1).unwrap_or_default().to_string()))
+                    .expect("у пункта есть title");
                 let call = body
                     .split_once("activated")
                     .map(|(_, a)| {
@@ -92,11 +96,16 @@ fn drawn_card_menu() -> Vec<(String, String)> {
                         inner.trim().trim_end_matches(';').replace(' ', "").replace("root.", "").replace("self.", "")
                     })
                     .unwrap_or_default();
-                items.push((title, call));
+                if !TURN_ITEMS.contains(&title.as_str()) {
+                    items.push((title, call));
+                }
                 at = end + 1;
             }
             (_, Some(s)) => {
-                items.push(("---".to_string(), String::new()));
+                // пункты хода могут стоять за своей чертой: две подряд — одна
+                if items.last().is_some_and(|(title, _)| title != "---") {
+                    items.push(("---".to_string(), String::new()));
+                }
                 at = s + "MenuSeparator".len();
             }
             _ => break,
