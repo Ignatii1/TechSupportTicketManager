@@ -5,9 +5,12 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-29)
 
+- **1.15.0 — screenshots, files and letters onto a card: `v1.15.0`** (full release). `Ctrl+V` or a drop from Explorer on the open card puts a picture or files into the base next to the ticket's attachments, as a note; the note field grows and keeps the lines of a pasted
+  letter. The words of `.msg`/`.eml` — also of those already in the base — go into `texts/` for `Ctrl+K` and the agent. `src/app/attach_note.rs`, `src/export/notes.rs`, `src/mail.rs`, `src/clipboard.rs` (`docs/map/rust.md` § 1.15.0). On a copy of the user's base: 31 letters of 31
+  read, no former text changed. Not verified by hand on Windows: a real drop, a picture from a real program, the hint while dragging. **Next:** reading data from the marking system (asks the user first).
 - **1.14.0 — answers to Intraservice from the card: `v1.14.0`** (full release, exe 19 938 304 bytes, +844 800 to 1.13.0). «Ответить…» (or `R`): the last records, the agent's hint, the words, a new status, who will see it — one `PUT` by the button that names what will happen, after a fresh look at the ticket; never
   repeated. A hand move into «Ждёт ответа» or «Готово» may offer the same form. **Both switches are off by default.** `src/reply.rs`, `src/app/reply.rs`, `src/intraservice/write.rs`, `ui/reply.slint` (`docs/map/rust.md` § 1.14.0). **Not verified on the live
-  server at all**: the first answer is to be sent together with the user into a test ticket (1д below). **Next:** 1.15.0 — screenshots and mail into a card; then reading data from the marking system.
+  server at all**: the first answer is to be sent together with the user into a test ticket (1д below).
 - **1.13.0 — whose turn on the board, notes in the ticket's file: `v1.13.0`** (full release). A card says «ваш ход», «ждём: Имя» or «молчат 12 д»; whom we wait for comes from the line `**Ход:** …` of the agent's
   answer and holds until somebody else writes in the ticket. «Мой ход · N» next to «Молчат · N». The card's notes go into the ticket's own file («Мои заметки», only when there are any), every export carries them over.
   Small: «скриншоты» instead of «снимки», the real state on the GitHub tile when another program sends the base, one git failure said once, `Tab` stays inside a question.
@@ -524,6 +527,8 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Open work
 
+- [ ] **1.15.0 на рабочем ПК** — 1е, пять минут. (1) `Win+Shift+S`, открыть карточку, `Ctrl+V`: над полем «скриншот … — в заметках», щелчок по нему открывает картинку. (2) Перетащить из Проводника `.msg` и ещё файл: подсказка с номером заявки, одна заметка с двумя именами. (3) Через несколько секунд в файле заявки
+  (`tickets/…`, «Мои заметки») — картинка и ссылки; после автообновления `Ctrl+K` находит заявку по слову из письма. (4) Удалить заметку: спросит, файлы из `files/…` уйдут. (5) Скопировать текст письма в Outlook и вставить в поле: строки целы. **Прислать:** что не так и `errors.log`.
 - [ ] **1.14.0 на рабочем ПК — первая настоящая запись, вместе с пользователем** — 1д. Тестовая заявка, где видят только свои. (1) «Настройки» → «Запись в Интрасервис» → «Отвечать в заявки из программы». (2) «Ответить…»: название, статус и записи — как в Интрасервисе; в списке
   статусов — те, что даёт сам Интрасервис (права `usertaskrights` живьём не видели). (3) Ответ «только сотрудники», без статуса: в заявке одна запись, помечена внутренней, переводы строк на месте. (4) Ответ заявителю со статусом: одна запись, статус сменился, карточка встала в колонку. (5) Пока форма
   открыта, написать в заявку из браузера и нажать «Отправить»: не ушло, новое показано. **Прислать:** снимок заявки в Интрасервисе и `errors.log`.
