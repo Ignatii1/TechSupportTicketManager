@@ -261,7 +261,7 @@ fn settings() -> Settings {
 }
 
 fn card(id: i32, status: Status) -> OpenCard {
-    OpenCard { id, title: format!("Заявка {id}"), status, priority: Priority::Mid, unread: 0 }
+    OpenCard { id, title: format!("Заявка {id}"), status, priority: Priority::Mid, unread: 0, hand: None }
 }
 
 fn path(id: i32) -> String {

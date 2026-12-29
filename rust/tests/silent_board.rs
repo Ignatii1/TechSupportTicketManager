@@ -131,7 +131,10 @@ fn mark(e: &Env, n: i32) -> String {
 /// Вместо дней: последним писал заявитель или не писал никто — на карточке «ваш ход» (1.13.0).
 const MINE: Option<i64> = Some(-1);
 
-/// Чем отметки не такие. Ждём: заявка → сколько дней к `t0` молчат после нас (None — отметке не с чего быть; `MINE` — «ваш ход»);
+/// Вместо дней: последним писал коллега, не исполнитель — на карточке его имя (1.17.0).
+const WROTE: Option<i64> = Some(-2);
+
+/// Чем отметки не такие. Ждём: заявка → сколько дней к `t0` молчат после нас (None — отметке не с чего быть; `MINE` — «ваш ход», `WROTE` — «пишет: …»);
 /// «молчат» — от порога настроек (`SilentDays`, по умолчанию 5).
 fn wrong(e: &Env, want: &[(i32, Option<i64>)]) -> Vec<String> {
     let day = Local::now().date_naive();
@@ -140,8 +143,11 @@ fn wrong(e: &Env, want: &[(i32, Option<i64>)]) -> Vec<String> {
     let shown = |days: i64| if days >= threshold { format!("молчат {days} д") } else { String::new() };
     want.iter()
         .filter_map(|&(n, days)| {
-            let want =
-                if days == MINE { "ваш ход".into() } else { days.map_or(String::new(), |d| shown(d + (day - t0()).num_days())) };
+            let want = match days {
+                MINE => "ваш ход".into(),
+                WROTE => "пишет: Кузнецова О.".into(),
+                days => days.map_or(String::new(), |d| shown(d + (day - t0()).num_days())),
+            };
             let got = mark(e, n);
             (got != want).then(|| format!("#{n}: «{got}» вместо «{want}»"))
         })
@@ -292,7 +298,7 @@ fn the_mark_says_how_long_they_are_silent_after_us(jobs: &Jobs) {
             (902, Some(5)),  // ровно порог
             (903, Some(4)),  // день до порога
             (904, MINE),     // заявитель
-            (905, None),     // участник
+            (905, WROTE),    // участник
             (906, MINE),     // не писал никто
             (907, Some(12)), // исполнитель, не я
             (908, None),     // закрыта
@@ -1058,12 +1064,12 @@ fn a_pass_redraws_only_the_cards_whose_mark_changed(jobs: &Jobs) {
     let cards = vec![card(901, "InProgress"), card(902, "InProgress"), card(903, "InProgress"), card(904, "Inbox"), card(905, "Waiting")];
     let e = boot("sb-redraw", jobs, Setup { cards, ..Setup::default() });
     [901, 903, 905].iter().for_each(|&n| whisper(&e, n, &[mine(n, 12)]));
-    // в этих последним писал участник: чей ход, не сказать — отметки нет
-    [902, 904].iter().for_each(|&n| whisper(&e, n, &[said(COLLEAGUE, 12, "Посмотрю")]));
+    // в этих я ответил вчера: ждать ещё недолго — отметки нет
+    [902, 904].iter().for_each(|&n| whisper(&e, n, &[mine(n, 1)]));
     let heard = Heard::of(&e);
     pass(&e);
     assert_eq!(heard.take(), ["#901", "#903", "#905"], "первый заход: только карточки с новой отметкой");
-    check(&e, "первый заход", &[(901, Some(12)), (902, None), (903, Some(12)), (904, None), (905, Some(12))]);
+    check(&e, "первый заход", &[(901, Some(12)), (902, Some(1)), (903, Some(12)), (904, Some(1)), (905, Some(12))]);
     heard.take();
     pass(&e);
     assert_eq!(heard.take(), [] as [String; 0], "второй заход без новостей");

@@ -135,6 +135,8 @@ pub struct Settings {
     pub marking_login: String,
     /// Зашифрован так же, как пароль Интрасервиса.
     pub marking_password_protected: String,
+    /// Доска стоит по ходу, а не по колонкам (`BoardByTurn`, своё); по умолчанию — нет.
+    pub board_by_turn: bool,
     /// Всё, что прототип не понимает, как прочитано: `ClaudeRelayEnabled`, `AllowIntraserviceWrite`,
     /// `AllowStatusWrite`, `StatusOnMove`, незнакомые поля; и null у `ClosedStatusNames`. Не трогать: пишется назад как есть.
     // ponytail: поля открытые, не приватные — `Settings { .., ..Settings::default() }` снаружи крейта иначе не собрать
@@ -179,6 +181,7 @@ impl Default for Settings {
             marking_url: String::new(),
             marking_login: String::new(),
             marking_password_protected: String::new(),
+            board_by_turn: false,
             kept: BTreeMap::new(),
             unread: Unread::default(),
         }
@@ -657,6 +660,7 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         marking_url: words(f.marking_url),
         marking_login: words(f.marking_login),
         marking_password_protected: words(f.marking_password_protected),
+        board_by_turn: false, // заглушка 1.17-X1
         kept,
         unread: Unread::default(),
     })

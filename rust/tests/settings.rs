@@ -169,3 +169,31 @@ fn the_autosync_fields_are_read_as_net_reads_them() {
     });
     assert!(wrong.is_empty(), "поля автообновления читаются не как у C#:\n{}", wrong.join("\n"));
 }
+
+#[test]
+fn the_board_stands_by_turn_only_when_the_field_says_true() {
+    let read = |value: &str| {
+        let s = parse_settings(&format!(r#"{{"IntraserviceLogin": "me", "BoardByTurn": {value}}}"#)).unwrap();
+        (s.board_by_turn, s.login, s.kept.contains_key("BoardByTurn"))
+    };
+    let wrong: Vec<String> =
+        [("true", true), ("false", false), ("null", false), (r#""true""#, false), ("1", false), ("[true]", false), ("{}", false)]
+            .into_iter()
+            .filter(|(value, on)| read(value) != (*on, "me".to_string(), false))
+            .map(|(value, _)| format!("BoardByTurn = {value}: {:?}", read(value)))
+            .collect();
+    assert!(wrong.is_empty(), "по ходу ли доска; файл цел; своё поле — не «чужое»:\n  {}", wrong.join("\n  "));
+    assert!(!parse_settings("{}").unwrap().board_by_turn && !Settings::default().board_by_turn, "нет поля — доска по колонкам");
+}
+
+#[test]
+fn the_view_of_the_board_is_written_after_the_marking_fields_only_when_by_turn() {
+    let off = settings_json(&Settings::default());
+    assert!(!off.contains("BoardByTurn"), "по колонкам — поля в файле нет: {off}");
+    let s = parse_settings(r#"{"BoardByTurn": true, "Appendix": 7, "MarkingPasswordProtected": "AQAA"}"#).unwrap();
+    let json = settings_json(&s);
+    let text: String = json.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(text.ends_with(r#""MarkingPasswordProtected":"AQAA","BoardByTurn":true,"Appendix":7}"#), "{json}");
+    let back = parse_settings(&json).unwrap();
+    assert_eq!((back.board_by_turn, back.kept.get("Appendix")), (true, Some(&serde_json::json!(7))), "прочитанное назад — то же");
+}

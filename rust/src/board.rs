@@ -295,6 +295,19 @@ pub struct TicketFile {
     pub other: Map<String, Value>,
 }
 
+/// Ход, названный рукой на карточке (1.17.0): «мой ход», «ждём» и «ждём до дня». Своё поле `tickets.json`: C# читает мимо.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct HandTurn {
+    pub ours: bool,
+    #[serde(with = "date")]
+    pub at: Date,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<NaiveDate>,
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
+}
+
 /// Карточка — все поля C# `Ticket` в том порядке, в каком их пишет `System.Text.Json` (сверено с `TicketStore.Save`);
 /// `null` не пишется
 /// (`WhenWritingNull`), строки, приоритет, статус, даты в колонке, счётчик и заметки — всегда. `other` — поля, которых
@@ -364,6 +377,9 @@ pub struct Ticket {
     pub unread_comments: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_to_me: Option<bool>,
+    // заглушка 1.17-X1: не читается и не пишется
+    #[serde(skip)]
+    pub hand_turn: Option<HandTurn>,
     /// `Changed` заявки, который видела доска (`ServerChanged`, `[JsonIgnore]`): только в памяти — ставит синхронизация
     /// (`sync::apply`) и новая карточка из списка; по нему автообновление решает, перечитывать ли переписку.
     #[serde(skip)]
@@ -439,6 +455,7 @@ impl Ticket {
             comments_seen_at: None,
             unread_comments: 0,
             assigned_to_me: None,
+            hand_turn: None,
             server_changed: None,
             notes: Vec::new(),
             other: Map::new(),
@@ -764,6 +781,16 @@ impl Board {
         self.columns[Status::Inbox.index()].push(t);
     }
 
+    // заглушка 1.17-X1
+    pub fn name_turn(&mut self, _key: &str, _ours: bool, _until: Option<NaiveDate>, _now: Date) -> bool {
+        false
+    }
+
+    // заглушка 1.17-X1
+    pub fn forget_turn(&mut self, _key: &str) -> bool {
+        false
+    }
+
     /// Убрать с доски (`DeleteSelected`).
     pub fn remove(&mut self, key: &str) -> Option<Ticket> {
         let column = self.columns.iter_mut().find(|c| c.iter().any(|t| t.id == key))?;
@@ -792,6 +819,11 @@ impl Board {
             _ => String::new(),
         }
     }
+}
+
+// заглушка 1.17-X1
+pub fn neighbour_in(_columns: &[Vec<&Ticket>; 4], _key: &str, _step: Step) -> Option<String> {
+    None
 }
 
 /// Текст для быстрого поиска: строчными, «ё» — «е», «№» — «#», как у номера карточки.

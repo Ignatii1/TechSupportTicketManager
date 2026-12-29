@@ -2,7 +2,7 @@
 //! Агент над базой (Claude Code на её репозитории) по нему видит, что сейчас в работе и что требует внимания. Файлы самих
 //! заявок пишет выгрузка (`export::run::export_rows`) в заходе автовыгрузки (`autoexport.rs`).
 
-use crate::board::{Board, Columns, Priority, Status, plural};
+use crate::board::{Board, Columns, HandTurn, Priority, Status, plural};
 use crate::export::{cut_at_word, escape, mask, notes, one_line, read};
 use crate::pages;
 use crate::rules::{ClosedNames, same_name};
@@ -21,6 +21,8 @@ pub struct OpenCard {
     pub priority: Priority,
     /// Непрочитанных комментариев (`Ticket::unread_comments`).
     pub unread: i32,
+    /// Ход, названный рукой на карточке.
+    pub hand: Option<HandTurn>,
 }
 
 /// Карточки с номером Интрасервиса не в «Готово», в порядке доски: колонки слева направо, в колонке — сверху вниз. Карточка
@@ -36,6 +38,7 @@ pub fn open_cards(board: &Board) -> Vec<OpenCard> {
                 status: t.status,
                 priority: t.priority,
                 unread: t.unread_comments,
+                hand: None, // заглушка 1.17-X1
             })
         })
         .collect()
@@ -86,14 +89,21 @@ pub struct Named {
     pub who: String,
     pub words: String,
     pub ours: bool,
+    /// Когда назван: из хода рукой и хода из разбора верен тот, что назван позже. `since` своё слово сдвигает, это — нет.
+    pub said: NaiveDateTime,
     pub since: NaiveDateTime,
+    /// До какого дня ждём — его называет только рука.
+    pub until: Option<NaiveDate>,
+    /// Назван рукой на карточке, а не разбором.
+    pub hand: bool,
 }
 
 impl Named {
     /// `written` — время файла разбора: позже, чем строка написана, но не раньше; верна она не позже конца названного в ней дня.
     pub fn of(turn: pages::Turn, written: NaiveDateTime) -> Named {
         let end = turn.date.and_then(|day| day.and_hms_opt(23, 59, 59));
-        Named { who: turn.who, words: turn.words, ours: turn.ours, since: end.map_or(written, |end| written.min(end)) }
+        let since = end.map_or(written, |end| written.min(end));
+        Named { who: turn.who, words: turn.words, ours: turn.ours, said: since, since, until: None, hand: false }
     }
 }
 
@@ -110,13 +120,20 @@ pub struct LastNote {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mark {
     Ours,
-    /// Ждём того, кого назвал разбор; дни — если их не меньше порога «молчат».
+    /// Настал день, до которого ждали.
+    Due,
+    /// Ждём того, кого назвал разбор; дни — если их не меньше порога «молчат»; `until` — до какого дня.
     Waits {
         who: String,
         days: Option<i64>,
+        until: Option<NaiveDate>,
     },
     Silent {
         days: i64,
+    },
+    /// Последним написал третий: не заявитель и не исполнитель.
+    Wrote {
+        who: String,
     },
 }
 
@@ -125,8 +142,9 @@ impl Mark {
     pub fn text(&self) -> String {
         match self {
             Mark::Ours => "ваш ход".into(),
-            Mark::Waits { who, days: None } => format!("ждём: {who}"),
-            Mark::Waits { who, days: Some(days) } => format!("ждём {days} д: {who}"),
+            Mark::Waits { who, days: None, .. } => format!("ждём: {who}"),
+            Mark::Waits { who, days: Some(days), .. } => format!("ждём {days} д: {who}"),
+            Mark::Due | Mark::Wrote { .. } => String::new(), // заглушка 1.17-X1
             Mark::Silent { days } => format!("молчат {days} д"),
         }
     }
@@ -137,6 +155,7 @@ impl Mark {
             Mark::Ours => "ход".into(),
             Mark::Waits { days: None, .. } => "ждём".into(),
             Mark::Waits { days: Some(days), .. } | Mark::Silent { days } => format!("{days} д"),
+            Mark::Due | Mark::Wrote { .. } => String::new(), // заглушка 1.17-X1
         }
     }
 
@@ -144,6 +163,18 @@ impl Mark {
     pub fn silent(&self) -> bool {
         matches!(self, Mark::Silent { .. } | Mark::Waits { days: Some(_), .. })
     }
+}
+
+// заглушка 1.17-X1
+pub fn short_name(_full: &str) -> String {
+    String::new()
+}
+
+/// Самое новое открытое слово одного человека в переписке, которую прочло окно (1.17.0).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heard {
+    pub at: NaiveDateTime,
+    pub author: String,
 }
 
 /// Что о заявке есть в базе.
@@ -184,6 +215,16 @@ impl InBase {
         InBase { named, ..self }
     }
 
+    // заглушка 1.17-X1
+    pub fn with_hand(self, _hand: Option<&HandTurn>) -> InBase {
+        self
+    }
+
+    // заглушка 1.17-X1
+    pub fn with_heard(self, _words: &[Heard], _me: &str, _creator: &str, _executors: &str) -> InBase {
+        self
+    }
+
     /// Ход по разбору, если он в счёт: у закрытой заявки и по отставшему файлу — нет. Исполнитель тут ни при чём: разбор сказал прямо.
     pub(crate) fn turned(&self) -> Option<&Named> {
         self.named.as_ref().filter(|_| !self.over && !self.outdated)
@@ -194,7 +235,7 @@ impl InBase {
         let days = self.silent_days(today).filter(|days| *days >= after);
         match self.turned() {
             _ if self.ours().is_some() => Some(Mark::Ours),
-            Some(named) => Some(Mark::Waits { who: named.who.clone(), days }),
+            Some(named) => Some(Mark::Waits { who: named.who.clone(), days, until: None }),
             None => days.map(|days| Mark::Silent { days }),
         }
     }

@@ -277,6 +277,7 @@ impl Env {
             status: *status,
             priority: Priority::Mid,
             unread: 0,
+            hand: None,
         };
         let ids: Vec<i32> = cards.iter().map(|c| c.0).collect();
         OpenWork {
@@ -862,7 +863,7 @@ fn the_last_note_is_read_from_the_file_as_one_line_of_plain_words() {
 
 #[test]
 fn open_md_shows_the_note_last_under_its_ticket_and_nowhere_else() {
-    let card = |id, status| OpenCard { id, title: format!("Заявка {id}"), status, priority: Priority::Mid, unread: 0 };
+    let card = |id, status| OpenCard { id, title: format!("Заявка {id}"), status, priority: Priority::Mid, unread: 0, hand: None };
     let cards = [
         card(901, Status::Inbox),
         card(902, Status::Inbox),

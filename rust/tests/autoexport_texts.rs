@@ -130,10 +130,14 @@ impl Env {
     }
 
     fn pass_until(&self, ax: &mut AutoExport, board: &[i32], eyes: &Eyes, stop: &AtomicBool) -> (Option<String>, Report) {
-        let card =
-            |id: &i32| OpenCard {
-                id: *id, title: format!("Заявка {id}"), status: Status::InProgress, priority: Priority::Mid, unread: 0
-            };
+        let card = |id: &i32| OpenCard {
+            id: *id,
+            title: format!("Заявка {id}"),
+            status: Status::InProgress,
+            priority: Priority::Mid,
+            unread: 0,
+            hand: None,
+        };
         let work = OpenWork { cards: board.iter().map(card).collect(), rows: vec![], ..OpenWork::default() };
         let client = Client::new(&self.settings.base_url, "u", "p", Duration::from_secs(10));
         let options = Options {

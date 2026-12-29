@@ -78,7 +78,7 @@ fn set_kind(e: &Env, n: i32, text: &str, kind: i32) {
     update();
 }
 
-/// 901 — «ваш ход», 902 — «ждём: Петрова», 903 — «ждём 6 д: Петрова», 904 — «молчат 12 д»; 905 — без отметки, для панели.
+/// 901 — «ваш ход», 902 — «ждём: Петрова», 903 — «ждём 6 д: Петрова», 904 — «молчат 12 д»; 905 — «пишет: …», для панели.
 fn kinds(name: &str, jobs: &Jobs, extra: Value) -> Env {
     let with = |t: Ticket| Ticket { extra: extra.clone(), ..t };
     let e = board(

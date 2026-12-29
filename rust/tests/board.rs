@@ -683,3 +683,232 @@ fn arrows_walk_the_silent_cards_only() {
         assert_eq!(b.neighbour(&key, step, now, rules(), &f).map(|n| letter(&n)), expected, "{key:?} {step:?}");
     }
 }
+
+// ---------- ход, названный рукой (1.17.0, решения 5–7, проверка 7) ----------
+
+fn day(text: &str) -> NaiveDate {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
+}
+
+/// Карточка файла с таким полем «HandTurn» — как она есть в JSON; пусто — поля нет.
+fn with_turn(value: &str) -> String {
+    let field = if value.is_empty() { String::new() } else { format!(r#", "HandTurn": {value}"#) };
+    format!(r#"[{{"Id": "{}", "Title": "Принтер"{field}}}, {{"Id": "{}", "Title": "Сканер"}}]"#, g(1), g(2))
+}
+
+/// Как карточка записана в `tickets.json`: все поля, что пишутся всегда, ход рукой — `turn` — и незнакомое поле после него.
+fn stored(n: u32, turn: &str) -> String {
+    format!(
+        r#"  {{
+    "Id": "{}",
+    "CreatedAt": "2026-12-01T10:00:00+03:00",
+    "Notes": [],
+    "Title": "Принтер",
+    "Url": "",
+    "Description": "",
+    "Priority": "Mid",
+    "Status": "Inbox",
+    "StatusChangedAt": "2026-12-01T10:00:00+03:00",
+    "UnreadComments": 0,
+    "AssignedToMe": true{turn},
+    "Appendix": {{
+      "x": 1
+    }}
+  }}"#,
+        g(n)
+    )
+}
+
+#[test]
+fn a_hand_turn_stands_in_the_file_after_assigned_to_me_and_only_when_named() {
+    let turn = r#",
+    "HandTurn": {
+      "Ours": false,
+      "At": "2026-12-28T10:00:30.1234567+03:00",
+      "Until": "2027-01-12",
+      "Color": "red"
+    }"#;
+    let without_day = r#",
+    "HandTurn": {
+      "Ours": true,
+      "At": "2026-12-28T10:00:00+03:00"
+    }"#;
+    // «Appendix» и «Color» программа не знает: что пишет версия новее, цело и на своём месте
+    let file = format!("[\n{},\n{},\n{}\n]", stored(1, turn), stored(2, ""), stored(3, without_day));
+    let board = Board::new(parse_tickets(&file).unwrap());
+    let turns: Vec<_> = board.all().map(|t| t.hand_turn.as_ref().map(|h| (h.ours, h.at, h.until, h.other.len()))).collect();
+    let want = [
+        Some((false, at("2026-12-28T10:00:30.1234567+03:00"), Some(day("2027-01-12")), 1)),
+        None,
+        Some((true, at("2026-12-28T10:00:00+03:00"), None, 0)),
+    ];
+    assert_eq!(turns, want);
+    assert_eq!(tickets_json(&board).unwrap(), file, "прочитан и записан — тот же файл, байт в байт");
+}
+
+#[test]
+fn a_file_without_hand_turns_stays_byte_for_byte() {
+    // поле новое: файл прежней версии от одного чтения и записи не меняется
+    let file = format!("[\n{},\n{}\n]", stored(1, ""), stored(2, ""));
+    let mut board = Board::new(parse_tickets(&file).unwrap());
+    assert_eq!(tickets_json(&board).unwrap(), file);
+    // назвали и сняли — тоже как было
+    let now = at("2026-12-28T10:00:00+03:00");
+    assert!(board.name_turn(&g(1), true, None, now), "ход назван");
+    assert!(tickets_json(&board).unwrap().contains("HandTurn"), "и записан");
+    assert!(board.forget_turn(&g(1)), "ход снят");
+    assert_eq!(tickets_json(&board).unwrap(), file);
+}
+
+#[test]
+fn garbage_in_the_hand_turn_does_not_break_the_board() {
+    let good = r#"{"Ours": false, "At": "2026-12-28T10:00:00+03:00", "Until": "2027-01-12"}"#;
+    let read = |value: &str| parse_tickets(&with_turn(value)).map(|cards| (cards.len(), cards[0].hand_turn.is_some()));
+    assert_eq!(read(good), Ok((2, true)), "для сравнения: верный ход читается");
+    let wrong: Vec<String> = [
+        "null",
+        r#""мой ход""#,
+        "7",
+        "true",
+        "[]",
+        r#"[true, "2026-12-28T10:00:00+03:00"]"#,
+        "{}",
+        r#"{"Ours": true}"#,
+        r#"{"Ours": true, "At": null}"#,
+        r#"{"Ours": true, "At": ""}"#,
+        r#"{"Ours": true, "At": "вчера"}"#,
+        r#"{"Ours": true, "At": "2026-02-31T10:00:00+03:00"}"#,
+        r#"{"Ours": true, "At": 5}"#,
+        r#"{"At": "2026-12-28T10:00:00+03:00"}"#,
+        r#"{"Ours": "да", "At": "2026-12-28T10:00:00+03:00"}"#,
+        r#"{"Ours": false, "At": "2026-12-28T10:00:00+03:00", "Until": "31.02.2027"}"#,
+        r#"{"Ours": false, "At": "2026-12-28T10:00:00+03:00", "Until": "2027-02-31"}"#,
+    ]
+    .into_iter()
+    .filter(|value| read(value) != Ok((2, false)))
+    .map(|value| format!("{value}: {:?}", read(value)))
+    .collect();
+    assert!(wrong.is_empty(), "доска читается, а хода нет:\n  {}", wrong.join("\n  "));
+}
+
+#[test]
+fn a_turn_named_over_garbage_is_written_once() {
+    let mut board = Board::new(parse_tickets(&with_turn(r#""мой ход""#)).unwrap());
+    assert!(!tickets_json(&board).unwrap().contains("HandTurn"), "непонятное не хранится");
+    assert!(board.name_turn(&g(1), true, None, at("2026-12-28T10:00:00+03:00")));
+    let json = tickets_json(&board).unwrap();
+    assert_eq!(json.matches("\"HandTurn\"").count(), 1, "{json}");
+    assert!(parse_tickets(&json).unwrap()[0].hand_turn.as_ref().is_some_and(|t| t.ours), "и читается назад");
+}
+
+/// Ход рукой у карточки: наш ли, когда назван, до какого дня.
+fn turn_of(board: &Board, key: &str) -> Option<(bool, Date, Option<NaiveDate>)> {
+    board.find(key).and_then(|t| t.hand_turn.as_ref()).map(|h| (h.ours, h.at, h.until))
+}
+
+#[test]
+fn naming_a_turn_remembers_when_and_the_same_turn_again_is_a_new_one() {
+    // прежний мог уже кончиться: ответили — и снова «ждём»
+    let mut board = lettered(["a", "b", "c", "d"]);
+    let hour = |h: u32| at(&format!("2026-12-28T{h:02}:00:00+03:00"));
+    let (january, february) = (Some(day("2027-01-12")), Some(day("2027-02-12")));
+    let mut wrong = Vec::new();
+    // (что назвали, в котором часу, изменилось ли, что теперь)
+    for (what, ours, until, h, changed, now) in [
+        ("мой ход", true, None, 1, true, (true, hour(1), None)),
+        ("он же", true, None, 2, true, (true, hour(2), None)),
+        ("ждём", false, None, 3, true, (false, hour(3), None)),
+        ("ждём ещё раз", false, None, 4, true, (false, hour(4), None)),
+        ("ждём до дня", false, january, 5, true, (false, hour(5), january)),
+        ("до того же дня", false, january, 6, true, (false, hour(6), january)),
+        ("до другого", false, february, 7, true, (false, hour(7), february)),
+        ("просто ждём — день снят", false, None, 8, true, (false, hour(8), None)),
+        ("снова мой", true, None, 9, true, (true, hour(9), None)),
+    ] {
+        let got = (board.name_turn(&k('a'), ours, until, hour(h)), turn_of(&board, &k('a')));
+        if got != (changed, Some(now)) {
+            wrong.push(format!("{what}: {got:?} вместо {:?}", (changed, Some(now))));
+        }
+    }
+    assert!(wrong.is_empty(), "\n  {}", wrong.join("\n  "));
+    assert!(board.name_turn(&k('b'), true, None, hour(1)) && board.name_turn(&k('c'), false, None, hour(1)), "в любой открытой колонке");
+}
+
+#[test]
+fn a_turn_is_not_named_for_a_done_or_unknown_card() {
+    let mut board = lettered(["a", "", "", "d"]);
+    let now = at("2026-12-28T10:00:00+03:00");
+    assert!(board.name_turn(&k('a'), true, None, now), "для сравнения: открытая");
+    assert!(!board.name_turn(&k('d'), true, None, now) && !board.name_turn(&k('d'), false, None, now), "«Готово»: хода нет");
+    assert!(!board.name_turn("нет такой", true, None, now));
+    assert_eq!((turn_of(&board, &k('a')), turn_of(&board, &k('d'))), (Some((true, now, None)), None));
+}
+
+#[test]
+fn naming_and_forgetting_a_turn_move_nothing() {
+    let mut board = lettered(["ab", "cd", "", ""]);
+    let now = at("2026-12-28T10:00:00+03:00");
+    let look = |b: &Board| b.all().map(|t| (letter(&t.id), t.status, t.status_changed_at)).collect::<Vec<_>>();
+    let before = look(&board);
+    assert!(board.name_turn(&k('d'), false, None, now));
+    assert_eq!(look(&board), before, "колонка, место и возраст прежние");
+    assert_eq!(turn_of(&board, &k('c')), None, "соседней не касается");
+    assert!(board.forget_turn(&k('d')), "снят");
+    assert_eq!((turn_of(&board, &k('d')), look(&board)), (None, before));
+    assert!(!board.forget_turn(&k('d')), "снимать уже нечего");
+    assert!(!board.forget_turn("нет такой"));
+}
+
+#[test]
+fn done_clears_the_hand_turn_and_other_columns_keep_it() {
+    let (now, later) = (at("2026-12-28T10:00:00+03:00"), at("2026-12-29T10:00:00+03:00"));
+    let mut board = lettered(["abc", "", "", ""]);
+    let named = Some((false, now, Some(day("2027-01-12"))));
+    for c in ['a', 'b', 'c'] {
+        assert!(board.name_turn(&k(c), false, Some(day("2027-01-12")), now));
+    }
+    board.move_card(&k('a'), Status::InProgress, later);
+    assert_eq!(turn_of(&board, &k('a')), named, "«В работе»");
+    board.shift(&k('a'), 1, later);
+    assert_eq!(turn_of(&board, &k('a')), named, "«Ждёт ответа»");
+    board.move_card(&k('a'), Status::Inbox, later);
+    assert_eq!(turn_of(&board, &k('a')), named, "назад во «Входящие»");
+    board.move_card(&k('a'), Status::Done, later);
+    assert!(board.place(&k('b'), Status::Done, 0, later, rules(), &Filter::default()), "мышью");
+    let mut own = board.find(&k('c')).unwrap().clone();
+    own.move_to(Status::Done, later);
+    assert_eq!((turn_of(&board, &k('a')), turn_of(&board, &k('b')), own.hand_turn), (None, None, None), "«Готово»: ждать нечего");
+    board.move_card(&k('a'), Status::Inbox, later);
+    assert_eq!(turn_of(&board, &k('a')), None, "и вернули — ход не ожил");
+}
+
+/// ↑/↓ по данным колонкам: порядок в них свой, не доски.
+#[test]
+fn arrows_walk_the_given_columns() {
+    let board = lettered(["abcd", "e", "", ""]);
+    let column = |letters: &str| letters.chars().map(|c| board.find(&k(c)).unwrap()).collect::<Vec<_>>();
+    let columns = [column(""), column("cae"), column("b"), column("")];
+    let mut wrong = Vec::new();
+    for (key, step, expected) in [
+        (k('c'), Step::Down, Some('a')),
+        (k('a'), Step::Down, Some('e')),
+        (k('e'), Step::Down, None),
+        (k('e'), Step::Up, Some('a')),
+        (k('c'), Step::Up, None),
+        (k('e'), Step::First, Some('c')),
+        (k('c'), Step::First, None),
+        (k('c'), Step::Last, Some('e')),
+        (k('e'), Step::Last, None),
+        (k('b'), Step::Down, None),
+        // выбора нет, или карточки нет в этих колонках — первая из них
+        (String::new(), Step::Up, Some('c')),
+        (k('d'), Step::Down, Some('c')),
+    ] {
+        let got = neighbour_in(&columns, &key, step).map(|n| letter(&n));
+        if got != expected {
+            wrong.push(format!("{key:?} {step:?}: {got:?} вместо {expected:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n  {}", wrong.join("\n  "));
+    assert_eq!(neighbour_in(&[vec![], vec![], vec![], vec![]], "", Step::Down), None, "карточек нет");
+}

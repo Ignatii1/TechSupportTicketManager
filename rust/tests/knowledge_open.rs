@@ -2,10 +2,12 @@
 //! раунда, написан руками) и два новых флажка settings.json — нет поля = включено.
 
 use chrono::{DateTime, Duration, FixedOffset, NaiveDateTime};
-use ticketboard::board::{Board, Columns, Priority, Status, Ticket, now};
+use ticketboard::board::{Board, Columns, HandTurn, Priority, Status, Ticket, now};
 use ticketboard::export::{Context, format};
 use ticketboard::intraservice::{Event, Found};
-use ticketboard::knowledge::{Answer, InBase, Last, OPEN_FILE, OpenCard, Role, Silent, Word, in_text, last_word, open_cards, open_index};
+use ticketboard::knowledge::{
+    Answer, InBase, Last, Named, OPEN_FILE, OpenCard, Role, Silent, Word, in_text, last_word, open_cards, open_index,
+};
 use ticketboard::rules::ClosedNames;
 use ticketboard::settings::{Settings, parse_settings, settings_json};
 
@@ -20,7 +22,7 @@ fn ticket(id: Option<i32>, title: &str, status: Status, priority: Priority, unre
 }
 
 fn card(id: i32, title: &str, status: Status, priority: Priority, unread: i32) -> OpenCard {
-    OpenCard { id, title: title.into(), status, priority, unread }
+    OpenCard { id, title: title.into(), status, priority, unread, hand: None }
 }
 
 #[test]
@@ -592,4 +594,157 @@ fn the_text_changes_only_when_a_ticket_crosses_the_threshold() {
     assert_eq!(on("07.12.2026"), crossed, "назавтра — тот же текст: дней по заявкам в нём нет");
     assert_eq!(on("26.01.2027"), crossed, "и через полтора месяца");
     assert_ne!(on("05.12.2026"), crossed, "а до порога — другой");
+}
+
+// ---------- ход, названный рукой на карточке (1.17.0, решение 8) ----------
+
+/// Ход рукой: наш или «ждём», когда назван и до какого дня ждём (пусто — без дня).
+fn hand(ours: bool, when: &str, until: &str) -> HandTurn {
+    HandTurn {
+        ours,
+        at: at(when).unwrap().and_local_timezone(FixedOffset::east_opt(3 * 3600).unwrap()).unwrap(),
+        until: (!until.is_empty()).then(|| day(until)),
+        other: Default::default(),
+    }
+}
+
+/// Ход из разбора: «мы» или имя.
+fn answered(base: InBase, who: &str, when: &str) -> InBase {
+    let named = Named {
+        who: who.into(),
+        words: format!("{who}, счёт"),
+        ours: who == "мы",
+        said: at(when).unwrap(),
+        since: at(when).unwrap(),
+        until: None,
+        hand: false,
+    };
+    base.with_named(Some(named))
+}
+
+/// `OPEN.md` доски из одних «Входящих»: номер, что в базе, ход рукой; порог — пять дней.
+fn index_by_hand(cards: &[(i32, Option<InBase>, Option<HandTurn>)], today: &str) -> String {
+    let open: Vec<OpenCard> =
+        cards.iter().map(|(id, _, hand)| OpenCard { hand: hand.clone(), ..card(*id, "т", Status::Inbox, Priority::Mid, 0) }).collect();
+    let of = |id: i32| cards.iter().find(|c| c.0 == id).and_then(|c| c.1.clone());
+    open_index(&open, &Columns::default(), &of, Silent { after: 5, today: day(today) })
+}
+
+#[test]
+fn an_open_card_carries_the_turn_named_by_hand() {
+    let turn = hand(false, "28.12.2026 10:00", "12.01.2027");
+    let mut named = ticket(Some(1), "Ждём до дня", Status::Inbox, Priority::Mid, 0);
+    named.hand_turn = Some(turn.clone());
+    let board = Board::new(vec![named, ticket(Some(2), "Обычная", Status::Inbox, Priority::Mid, 0)]);
+    let hands: Vec<_> = open_cards(&board).into_iter().map(|c| (c.id, c.hand)).collect();
+    assert_eq!(hands, [(1, Some(turn)), (2, None)]);
+}
+
+#[test]
+fn a_line_says_the_turn_was_marked_on_the_card() {
+    let asked =
+        || InBase { others: at("20.12.2026 10:00"), ..alive(said(Role::Requester, ASKER, "20.12.2026 10:00", "Что решили?")) };
+    let waits = |who| answered(asked(), who, "26.12.2026 10:00");
+    let (ours, they) = (hand(true, "28.12.2026 10:00", ""), hand(false, "28.12.2026 10:00", ""));
+    let dated = hand(false, "28.12.2026 10:00", "12.01.2027");
+    // слова заявителя — под ходом: они же теперь просто последние
+    let last = "  - последнее слово — заявитель Заявкина Анна, 20.12.2026 10:00: «Что решили?»";
+    let marked = |turn: &str| vec![format!("  - {turn} — отмечено на карточке"), last.to_string()];
+    let from_answer = |turn: &str| vec![format!("  - {turn} — из разбора"), last.to_string()];
+    let rows = [
+        ("мой ход", asked(), &ours, "28.12.2026", marked("ход за нами")),
+        ("ждём", asked(), &they, "28.12.2026", marked("ждём")),
+        ("ждём, имя — из разбора", waits("Петрова"), &they, "28.12.2026", marked("ждём: Петрова")),
+        ("ждём, а в разборе «мы»", waits("мы"), &they, "28.12.2026", marked("ждём")),
+        ("мой ход вместо «ждём» разбора", waits("Петрова"), &ours, "28.12.2026", marked("ход за нами")),
+        ("ждём до дня", asked(), &dated, "11.01.2027", marked("ждём до 12.01.2027")),
+        ("ждём до дня, имя — из разбора", waits("Петрова"), &dated, "28.12.2026", marked("ждём до 12.01.2027: Петрова")),
+        ("день настал", asked(), &dated, "12.01.2027", marked("ход за нами: вернуться 12.01.2027")),
+        ("день настал, имя — из разбора", waits("Петрова"), &dated, "20.01.2027", marked("ход за нами: вернуться 12.01.2027")),
+        // имя пишет агент: в списке это данные, не разметка
+        (
+            "имя с разметкой",
+            waits("[x](https://evil.example) <b>"),
+            &they,
+            "28.12.2026",
+            marked("ждём: \\[x\\](https://evil.example) &lt;b>"),
+        ),
+        ("разбор новее", answered(asked(), "Петрова", "28.12.2026 11:00"), &ours, "28.12.2026", from_answer("ждём: Петрова, счёт")),
+        // отменён новым словом: ход — по нему, как всегда
+        (
+            "заявитель написал после",
+            InBase { others: at("28.12.2026 11:00"), ..alive(said(Role::Requester, ASKER, "28.12.2026 11:00", "Ну что?")) },
+            &they,
+            "28.12.2026",
+            vec!["  - ход за нами: заявитель Заявкина Анна, 28.12.2026 11:00: «Ну что?»".to_string()],
+        ),
+        ("файл старше заявки", InBase { outdated: true, ..asked() }, &ours, "28.12.2026", vec![marked("ход за нами")[0].clone()]),
+        ("закрыта", InBase { live: false, over: true, ..asked() }, &ours, "28.12.2026", vec![last.to_string()]),
+    ];
+    let wrong: Vec<String> = rows
+        .into_iter()
+        .filter_map(|(what, base, turn, today, want)| {
+            let text = index_by_hand(&[(5, Some(base), Some(turn.clone()))], today);
+            let got: Vec<&str> = text.lines().skip_while(|l| !l.starts_with("- [#5 ")).skip(1).take_while(|l| !l.is_empty()).collect();
+            (got != want).then(|| format!("{what}\n    вышло: {got:#?}\n    ждали: {want:#?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "не так {}:\n  {}", wrong.len(), wrong.join("\n  "));
+}
+
+#[test]
+fn a_ticket_without_a_file_has_its_hand_turn_in_the_list_too() {
+    let cards =
+        [(5, None, Some(hand(true, "28.12.2026 10:00", ""))), (6, None, Some(hand(false, "20.12.2026 10:00", ""))), (7, None, None)];
+    let text = index_by_hand(&cards, "28.12.2026");
+    let tail = "\nХод за нами — 1, с самых давних: #5\n\nМолчат 5 дней и дольше — 1, с самых давних: #6\n\n## Входящие — 3\n\n\
+                - #5 т · Средний · файла в базе ещё нет\n  - ход за нами — отмечено на карточке\n\
+                - #6 т · Средний · файла в базе ещё нет\n  - ждём — отмечено на карточке\n\
+                - #7 т · Средний · файла в базе ещё нет\n\n## В работе — 0\n";
+    assert!(text.contains(tail), "{text}");
+}
+
+#[test]
+fn a_hand_turn_puts_a_ticket_into_the_lists() {
+    let word = |role, when: &str| Some(InBase { others: at(when).filter(|_| role != Role::Me), ..alive(said(role, "А", when, "x")) });
+    let my = |when| Some(hand(true, when, ""));
+    let waits = |when| Some(hand(false, when, ""));
+    let dated = |when, day| Some(hand(false, when, day));
+    let cards = [
+        // ход за нами: рукой; рукой вместо «молчат»; настал день; по слову заявителя
+        (1, word(Role::Other, "02.12.2026 10:00"), my("24.12.2026 10:00")),
+        (2, word(Role::Me, "03.12.2026 10:00"), my("22.12.2026 10:00")),
+        (3, word(Role::Me, "03.12.2026 10:00"), dated("25.12.2026 10:00", "26.12.2026")),
+        (4, word(Role::Requester, "20.12.2026 10:00"), None),
+        // молчат: рукой; день впереди — нет; недавно — нет; напомнил — дни с напоминания
+        (5, word(Role::Requester, "02.12.2026 10:00"), waits("10.12.2026 10:00")),
+        (6, word(Role::Me, "03.12.2026 10:00"), dated("04.12.2026 10:00", "29.12.2026")),
+        (7, word(Role::Me, "03.12.2026 10:00"), waits("27.12.2026 10:00")),
+        (8, word(Role::Me, "15.12.2026 10:00"), waits("04.12.2026 10:00")),
+        // последним написал участник: ход назван — не о нём; написал после хода — о нём
+        (9, word(Role::Other, "02.12.2026 10:00"), waits("26.12.2026 10:00")),
+        (10, word(Role::Other, "26.12.2026 10:00"), my("24.12.2026 10:00")),
+        // закрыта; файл старше заявки
+        (11, word(Role::Me, "03.12.2026 10:00").map(|b| InBase { live: false, over: true, ..b }), my("24.12.2026 10:00")),
+        (12, word(Role::Requester, "03.12.2026 10:00").map(|b| InBase { outdated: true, ..b }), waits("12.12.2026 10:00")),
+    ];
+    let text = index_by_hand(&cards, "28.12.2026");
+    let line = |head: &str| text.lines().find(|l| l.starts_with(head)).unwrap_or_default().to_string();
+    let got = ["Ход за нами —", "Последним написал", "Молчат "].map(line);
+    let want = [
+        "Ход за нами — 4, с самых давних: #4, #2, #1, #3",
+        "Последним написал участник — 1: #10. Кому он писал, видно по его словам",
+        "Молчат 5 дней и дольше — 3, с самых давних: #5, #12, #8",
+    ];
+    assert_eq!(got, want, "{text}");
+}
+
+#[test]
+fn the_text_with_a_day_changes_only_when_the_day_comes() {
+    let cards = [(5, Some(alive(mine("01.12.2026 10:00"))), Some(hand(false, "28.12.2026 10:00", "12.01.2027")))];
+    let on = |today: &str| index_by_hand(&cards, today);
+    let (ahead, come) = (on("28.12.2026"), on("12.01.2027"));
+    assert_eq!(on("11.01.2027"), ahead, "до самого дня — тот же текст: каждый заход не новый коммит");
+    assert_eq!(on("26.02.2027"), come, "и после него");
+    assert_ne!(ahead, come, "а в этот день — другой");
 }

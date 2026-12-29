@@ -1075,7 +1075,9 @@ impl Env {
     /// Открытая часть захода и снимки с письмами.
     fn pass(&self, ax: &mut AutoExport, board: &Board, options: &Options) -> Report {
         let card =
-            OpenCard { id: 901, title: "Не печатает".into(), status: Status::InProgress, priority: Priority::Mid, unread: 0 };
+            OpenCard {
+                id: 901, title: "Не печатает".into(), status: Status::InProgress, priority: Priority::Mid, unread: 0, hand: None
+            };
         let work = OpenWork { cards: vec![card], rows: vec![self.row()], notes: of_board(board) };
         ax.open_pass(&self.client(), &work, day(26, 12), &AtomicBool::new(false), options);
         ax.take_report()

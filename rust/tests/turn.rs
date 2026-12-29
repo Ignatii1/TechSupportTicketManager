@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ticketboard::board::{Columns, Priority, Status};
 use ticketboard::export::{Context, format};
 use ticketboard::intraservice::{Event, Found};
-use ticketboard::knowledge::{Answer, InBase, Last, Mark, Named, OpenCard, Role, Silent, Word, in_text, open_index};
+use ticketboard::knowledge::{Answer, InBase, Last, Mark, Named, OpenCard, Role, Silent, Word, in_text, open_index, short_name};
 use ticketboard::pages::{Turn, turn};
 use ticketboard::rules::ClosedNames;
 
@@ -246,7 +246,15 @@ fn the_turn_stands_since_the_file_was_written_but_not_after_the_named_day() {
     ];
     check(rows.map(|(what, date, written, since)| {
         let turn = Turn { who: "Петрова".into(), words: "Петрова, счёт".into(), ours: true, date: date.map(day) };
-        let want = Named { who: "Петрова".into(), words: "Петрова, счёт".into(), ours: true, since: at(since) };
+        let want = Named {
+            who: "Петрова".into(),
+            words: "Петрова, счёт".into(),
+            ours: true,
+            said: at(since),
+            since: at(since),
+            until: None,
+            hand: false,
+        };
         (what.to_string(), Named::of(turn, at(written)), want)
     }));
 }
@@ -264,12 +272,27 @@ fn alive(word: Word) -> InBase {
 
 /// Ход назван разбором: ждём Петрову.
 fn waits(since: &str) -> Named {
-    Named { who: "Петрова Анна".into(), words: "Петрова Анна, счёт".into(), ours: false, since: at(since) }
+    Named {
+        who: "Петрова Анна".into(),
+        words: "Петрова Анна, счёт".into(),
+        ours: false,
+        said: at(since),
+        since: at(since),
+        until: None,
+        hand: false,
+    }
+}
+
+/// Он же, назван 28.12 в 10:00:30, а дни считаются с моего слова.
+fn moved(since: &str) -> Named {
+    Named { said: at("28.12.2026 10:00:30"), ..waits(since) }
 }
 
 /// Ход назван разбором: наш.
 fn ours(since: &str) -> Named {
-    Named { who: "мы".into(), words: "мы, позвонить".into(), ours: true, since: at(since) }
+    Named {
+        who: "мы".into(), words: "мы, позвонить".into(), ours: true, said: at(since), since: at(since), until: None, hand: false
+    }
 }
 
 #[test]
@@ -290,7 +313,7 @@ fn a_new_word_in_the_ticket_cancels_the_turn_and_my_own_moves_or_ends_it() {
         }
     }
     for when in ["28.12.2026 10:01", "29.12.2026 00:00"] {
-        row("напомнили — ждём с напоминания", said(Role::Me, when), &they, Some(waits(when)));
+        row("напомнили — ждём с напоминания", said(Role::Me, when), &they, Some(moved(when)));
         row("ответили — ход сделан", said(Role::Me, when), &we, None);
     }
     // минута та же — не новее, и секунды тут ни при чём; следующая — новее, хоть до неё секунда
@@ -308,7 +331,7 @@ fn a_new_word_in_the_ticket_cancels_the_turn_and_my_own_moves_or_ends_it() {
     }
     // ему ответили, и последнее слово моё: чужое новее разбора — ждать нечего, той же минуты — ещё ждём
     let reminded = |others: &str| InBase { others: Some(at(others)), ..alive(said(Role::Me, "28.12.2026 12:00")) };
-    let moved = Some(waits("28.12.2026 12:00"));
+    let moved = Some(moved("28.12.2026 12:00"));
     for (others, want) in [("28.12.2026 10:01", None), ("28.12.2026 10:00", moved.clone()), ("27.12.2026 10:00", moved)] {
         let base = reminded(others);
         rows.push((
@@ -325,7 +348,7 @@ fn a_new_word_in_the_ticket_cancels_the_turn_and_my_own_moves_or_ends_it() {
 // ---------- отметка ----------
 
 fn waits_for(days: Option<i64>) -> Option<Mark> {
-    Some(Mark::Waits { who: "Петрова Анна".into(), days })
+    Some(Mark::Waits { who: "Петрова Анна".into(), days, until: None })
 }
 
 /// Отметка на 28.12.2026 при пороге в пять дней и сколько дней молчат.
@@ -346,7 +369,6 @@ fn without_a_named_turn_the_mark_goes_by_the_last_word_as_before() {
         ("исполнитель", alive(said(Role::Executor, "16.12.2026 10:00")), (silent(12), Some(12))),
         ("я, без даты", alive(said(Role::Me, "без даты")), (None, None)),
         ("я, завтра", alive(said(Role::Me, "29.12.2026 10:00")), (None, None)),
-        ("участник", alive(said(Role::Other, "16.12.2026 10:00")), (None, None)),
         ("завёл я сам", alive(Word::Nobody(Role::Me, since("01.12.2026 10:00"))), (None, None)),
         ("файл не наш", alive(Word::Unknown), (None, None)),
         ("не исполнитель", InBase { live: false, ..alive(said(Role::Requester, "27.12.2026 10:00")) }, (None, None)),
@@ -413,7 +435,7 @@ fn the_mark_stands_since_the_named_turn_or_the_last_word() {
 
 #[test]
 fn the_mark_has_a_full_and_a_short_text() {
-    let waits = |days| Mark::Waits { who: "Иванов И.И.".into(), days };
+    let waits = |days| Mark::Waits { who: "Иванов И.И.".into(), days, until: None };
     let rows = [
         (Mark::Ours, "ваш ход", "ход", false),
         (waits(None), "ждём: Иванов И.И.", "ждём", false),
@@ -423,6 +445,71 @@ fn the_mark_has_a_full_and_a_short_text() {
     check(rows.map(|(mark, text, short, silent)| {
         (format!("{mark:?}"), (mark.text(), mark.short(), mark.silent()), (text.to_string(), short.to_string(), silent))
     }));
+}
+
+#[test]
+fn the_marks_of_the_hand_turn_and_of_a_third_person_have_their_texts() {
+    let nobody = |days, until: &str| Mark::Waits { who: String::new(), days, until: (!until.is_empty()).then(|| day(until)) };
+    let ivanov = Mark::Waits { who: "Иванов И.И.".into(), days: None, until: Some(day("12.01.2027")) };
+    let wrote = |who: &str| Mark::Wrote { who: who.into() };
+    let rows = [
+        (Mark::Due, "пора вернуться", "ход", false),
+        (nobody(None, ""), "ждём", "ждём", false),
+        (nobody(Some(6), ""), "ждём 6 д", "6 д", true),
+        (nobody(None, "12.01.2027"), "ждём до 12.01", "до 12.01", false),
+        (nobody(None, "03.02.2027"), "ждём до 03.02", "до 03.02", false),
+        (ivanov, "ждём до 12.01: Иванов И.И.", "до 12.01", false),
+        (wrote("Травина Т.А."), "пишет: Травина Т.А.", "пишет", false),
+        (wrote(""), "пишет участник", "пишет", false),
+    ];
+    check(rows.map(|(mark, text, short, silent)| {
+        (format!("{mark:?}"), (mark.text(), mark.short(), mark.silent()), (text.to_string(), short.to_string(), silent))
+    }));
+}
+
+#[test]
+fn a_third_persons_word_is_a_mark_of_its_own_with_a_short_name() {
+    let wrote = |author: &str, when: &str| {
+        let Word::Said(last) = said(Role::Other, when) else { unreachable!() };
+        alive(Word::Said(Last { author: author.into(), ..last }))
+    };
+    let known = wrote("Травина Тамара Андреевна", "16.12.2026 10:00");
+    let text = |base: &InBase| base.mark(day("28.12.2026"), 5).map(|mark| mark.text());
+    let named = |text: &str| Some(text.to_string());
+    check([
+        ("давно — и не «молчат»".to_string(), text(&known), named("пишет: Травина Т.А.")),
+        ("вчера".into(), text(&wrote("Травина Т.А.", "27.12.2026 10:00")), named("пишет: Травина Т.А.")),
+        ("без даты".into(), text(&wrote("Травина Татьяна", "без даты")), named("пишет: Травина Т.")),
+        ("имени нет".into(), text(&wrote("", "27.12.2026 10:00")), named("пишет участник")),
+        ("имя из пробелов".into(), text(&wrote("  ", "27.12.2026 10:00")), named("пишет участник")),
+        // ход назван — решает он
+        ("после «ждём»".into(), text(&known.clone().with_named(Some(waits("26.12.2026 10:00")))), named("ждём: Петрова Анна")),
+        ("исполнитель другой".into(), text(&InBase { live: false, ..known.clone() }), None),
+        ("файл старше заявки".into(), text(&InBase { outdated: true, ..known.clone() }), None),
+        ("закрыта".into(), text(&InBase { live: false, over: true, ..known.clone() }), None),
+    ]);
+    assert_eq!(known.silent_days(day("28.12.2026")), None, "дней у такой отметки нет");
+    assert_eq!(known.marked_since(), Some(at("16.12.2026 10:00")), "верна с минуты его слова: то же слово в окне её не снимет");
+}
+
+#[test]
+fn a_full_name_becomes_a_surname_with_initials() {
+    let rows = [
+        ("Травина Тамара Андреевна", "Травина Т.А."),
+        ("Иванов Иван", "Иванов И."),
+        ("  Иванов   Иван ", "Иванов И."),
+        ("Бок-Полевая Анна-Мария Олеговна", "Бок-Полевая А.О."),
+        // одно слово, четыре и больше, уже с точками, пусто — как есть
+        ("Травина", "Травина"),
+        (" Травина ", "Травина"),
+        ("Отдел закупок и снабжения", "Отдел закупок и снабжения"),
+        ("Травина Т.А.", "Травина Т.А."),
+        ("Травина Т. А.", "Травина Т. А."),
+        ("Травина Татьяна А.", "Травина Татьяна А."),
+        ("", ""),
+        ("  ", ""),
+    ];
+    check(rows.map(|(full, want)| (format!("«{full}»"), short_name(full), want.to_string())));
 }
 
 // ---------- файл заявки и папка базы ----------
@@ -601,7 +688,9 @@ fn an_absent_foreign_or_unreadable_answer_leaves_the_turn_to_the_last_word() {
 fn index(bases: &[(i32, InBase)]) -> String {
     let cards: Vec<OpenCard> = bases
         .iter()
-        .map(|(id, _)| OpenCard { id: *id, title: "Тема".into(), status: Status::Inbox, priority: Priority::Mid, unread: 0 })
+        .map(|(id, _)| OpenCard {
+            id: *id, title: "Тема".into(), status: Status::Inbox, priority: Priority::Mid, unread: 0, hand: None
+        })
         .collect();
     let of = |id: i32| bases.iter().find(|b| b.0 == id).map(|b| b.1.clone());
     open_index(&cards, &Columns::default(), &of, Silent { after: 5, today: day("28.12.2026") })

@@ -120,7 +120,7 @@ fn words(d: i64) -> String {
 
 // ---------- доска ----------
 
-/// Заявка `n`: колонка, сколько дней я жду ответа (None — последним писал участник: ни «молчат», ни «ваш ход»), прочие поля
+/// Заявка `n`: колонка, сколько дней я жду ответа (None — последним писал участник: «пишет: …», а не «молчат» и не «ваш ход»), прочие поля
 /// карточки.
 type Ticket = (i32, &'static str, Option<u64>, Value);
 
@@ -246,7 +246,7 @@ fn notes(n: u32) -> Value {
 
 fn a_mark_stands_after_priority_and_unread_and_before_the_counters(jobs: &Jobs) {
     let extra = json!({"Notes": notes(3), "UnreadComments": 2, "Url": "https://hd.example/1"});
-    let e = board("sl-place", jobs, &[(901, "InProgress", Some(12), extra.clone()), (902, "InProgress", None, extra)], json!({}));
+    let e = board("sl-place", jobs, &[(901, "InProgress", Some(12), extra.clone()), (902, "InProgress", Some(0), extra)], json!({}));
     // где что стоит в карточке: от её левого края
     let off = |n: i32, name: &str| only(&e, n, name).x - card_at(&e, n).x;
     let before = [off(901, "3"), off(902, "3")];
@@ -266,10 +266,10 @@ fn a_mark_stands_after_priority_and_unread_and_before_the_counters(jobs: &Jobs) 
     assert!((off(902, "3") - before[1]).abs() <= 0.5, "без отметки и пустого места нет: {} и {}", off(902, "3"), before[1]);
     assert!(off(901, "3") >= before[0] + mark.w, "счётчики уступили место отметке: {} и {}", off(901, "3"), before[0]);
 
-    // написал участник: чей ход, не сказать — отметки нет вовсе (ответ заявителя дал бы «ваш ход»)
-    talk(&e, 901, &[mine(12), said(COLLEAGUE, 1, "Посмотрю")]);
+    // напомнил вчера: молчат ещё недолго — отметки нет вовсе (ответ заявителя дал бы «ваш ход», коллеги — «пишет»)
+    talk(&e, 901, &[mine(12), mine(1)]);
     pass(&e);
-    assert!(inside(&e, 901, &words(12)).is_empty(), "написали — отметки нет");
+    assert!(inside(&e, 901, &words(12)).is_empty(), "напомнил — отметки нет");
     assert!((off(901, "3") - before[0]).abs() <= 0.5, "и пустого места на её месте нет: {} и {}", off(901, "3"), before[0]);
     assert_eq!(model_days(&e, 901), Some(0), "и дней нет");
 }

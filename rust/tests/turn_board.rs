@@ -52,6 +52,11 @@ fn quiet(n: i32, ago: i64) -> Want {
     (n, format!("молчат {d} д"), format!("{d} д"), 3)
 }
 
+/// Последним писал коллега (`nobodys`): прочесть его больше некому.
+fn wrote(n: i32) -> Want {
+    (n, "пишет: Кузнецова О.".into(), "пишет".into(), 4)
+}
+
 fn none(n: i32) -> Want {
     (n, String::new(), String::new(), 0)
 }
@@ -144,7 +149,7 @@ fn the_card_says_whose_turn_it_is(jobs: &Jobs) {
     let e = kinds("tb-kinds", jobs);
     check(&e, "до первого захода отметок нет", &[none(901), none(902), none(903), none(904), none(905), none(906)]);
     pass(&e);
-    check(&e, "после захода", &[ours(901), waits(902, IVANOV), waits_long(903, PETROV, 6), quiet(904, 12), ours(905), none(906)]);
+    check(&e, "после захода", &[ours(901), waits(902, IVANOV), waits_long(903, PETROV, 6), quiet(904, 12), ours(905), wrote(906)]);
 }
 
 fn the_threshold_splits_waiting_with_and_without_days(jobs: &Jobs) {
@@ -488,6 +493,15 @@ fn what_the_file_already_has_keeps_the_mark(jobs: &Jobs) {
     assert_eq!(turn_row(&e), format!("Петрова {}", dated(6)));
 }
 
+/// «Пишет: Имя» — с минуты его слова: окно слышит то же слово, что в файле, и отметка на месте.
+fn a_colleagues_word_already_in_the_file_keeps_its_mark(jobs: &Jobs) {
+    let e = board("tb-wrote", jobs, vec![nobodys(901)], json!({}));
+    pass(&e);
+    check(&e, "проверка сама: заход", &[wrote(901)]);
+    read(&e, 901, "Посмотрю");
+    check(&e, "открыли и прочли то же самое", &[wrote(901)]);
+}
+
 fn a_word_without_a_date_gives_way_to_anything_heard(jobs: &Jobs) {
     let mut undated = said(REQUESTER, 1, "Не помогло");
     undated.as_object_mut().unwrap().remove("Date");
@@ -649,11 +663,11 @@ impl Heard<'_> {
 }
 
 fn a_pass_redraws_only_the_cards_whose_mark_changed(jobs: &Jobs) {
-    let e = board("tb-redraw", jobs, vec![mine_turn(901), silent(902, 12), silent(903, 12), nobodys(904)], json!({}));
+    let e = board("tb-redraw", jobs, vec![mine_turn(901), silent(902, 12), silent(903, 12), silent(904, 1)], json!({}));
     answer(&e, 902, "Иванов И.И.");
     let heard = Heard::of(&e);
     pass(&e);
-    assert_eq!(heard.take(), ["#901", "#902", "#903"], "первый заход: только с новой отметкой");
+    assert_eq!(heard.take(), ["#901", "#902", "#903"], "первый заход: только с новой отметкой, а в 904 я ответил вчера");
     pass(&e);
     assert_eq!(heard.take(), [] as [String; 0], "без новостей");
     // вид и короткая форма те же — другое только имя
@@ -694,6 +708,7 @@ fn turn_board() {
         ("21: заход меняет открытую панель", a_pass_updates_the_turn_in_the_open_panel),
         ("22: услышанное снимает", a_word_heard_takes_the_mark_and_the_next_pass_brings_the_right_one),
         ("22: то же слово не снимает", what_the_file_already_has_keeps_the_mark),
+        ("22: то же слово коллеги не снимает", a_colleagues_word_already_in_the_file_keeps_its_mark),
         ("22: слово без даты", a_word_without_a_date_gives_way_to_anything_heard),
         ("23: подпись у заметок", the_notes_say_where_they_go),
         ("23: только чтение", a_read_only_board_does_not_promise_the_base),

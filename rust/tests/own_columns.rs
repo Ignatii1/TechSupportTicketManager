@@ -96,7 +96,7 @@ fn the_tray_tip_names_the_overloaded_column() {
 
 #[test]
 fn the_open_list_of_the_base_has_the_own_headings() {
-    let card = |status| OpenCard { id: 5, title: "Принтер".into(), status, priority: Priority::Mid, unread: 0 };
+    let card = |status| OpenCard { id: 5, title: "Принтер".into(), status, priority: Priority::Mid, unread: 0, hand: None };
     let cards = [card(Status::InProgress)];
     let text = open_index(&cards, &own_names(), &|_| None, Silent { after: 5, today: ticketboard::board::now().date_naive() });
     for head in ["## Стол — 0", "## Дела — 1", "## Жду — 0"] {

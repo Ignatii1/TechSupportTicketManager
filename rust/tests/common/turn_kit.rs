@@ -95,7 +95,7 @@ pub fn silent(n: i32, ago: u64) -> Ticket {
     ticket(n, "InProgress", vec![said(ME, ago, "Проверьте")])
 }
 
-/// Последним писал кто-то третий: чей ход, не сказать — отметки нет.
+/// Последним писал кто-то третий: «пишет: Кузнецова О.», ни «ваш ход», ни «молчат».
 pub fn nobodys(n: i32) -> Ticket {
     ticket(n, "InProgress", vec![said(COLLEAGUE, 12, "Посмотрю")])
 }
@@ -120,7 +120,7 @@ pub fn board(name: &str, jobs: &Jobs, tickets: Vec<Ticket>, settings: Value) -> 
     e
 }
 
-/// Что сказано о ходе на карточке: полные слова, короткие и вид (0 нет, 1 наш, 2 ждём названного, 3 молчат).
+/// Что сказано о ходе на карточке: полные слова, короткие и вид (0 нет, 1 наш, 2 ждём названного, 3 молчат, 4 пишет третий).
 pub fn mark(e: &Env, n: i32) -> (String, String, i32) {
     let number = format!("#{n}");
     let columns = e.app.window.get_columns();
