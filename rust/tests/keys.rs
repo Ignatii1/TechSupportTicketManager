@@ -53,6 +53,8 @@ fn russian_layout_shortcuts_work_in_every_window() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("tickets.json"), "[]").unwrap();
     let app = App::open(&dir, true).unwrap();
+    // не настоящий буфер: на Windows в нём бывает картинка соседней проверки или человека
+    app.use_pasted(|| ticketboard::clipboard::Pasted::Text);
     app.window.show().unwrap();
     let board = windows.borrow()[0].clone();
     let w = board.window();

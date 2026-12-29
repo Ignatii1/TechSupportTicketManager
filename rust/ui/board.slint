@@ -1377,7 +1377,7 @@ component NoteField inherits Rectangle {
     callback edited(string);
     callback entered();
     // поля `TextEdit` — по 12px со всех сторон
-    height: min(6 * line.preferred-height, words.preferred-height) + 24px;
+    height: min(six.preferred-height, words.preferred-height) + 24px;
     changed text => {
         // очистили не клавишами — прокрутка осталась бы у последней строки
         if root.text == "" {
@@ -1397,9 +1397,10 @@ component NoteField inherits Rectangle {
         }
     }
     // высота — по этим двум, их не видно: своей `TextEdit` не считает
-    line := Text {
+    // шесть строк — одной надписью: у шрифтов Windows они ниже, чем шесть раз по одной, и снизу выглядывала бы седьмая
+    six := Text {
         visible: false;
-        text: "Щ";
+        text: "Щ\nЩ\nЩ\nЩ\nЩ\nЩ";
         font-size: 14px;
         accessible-role: none;
     }

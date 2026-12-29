@@ -57,6 +57,8 @@ pub fn boot(name: &str, jobs: &Jobs, s: Setup) -> Env {
     }
     std::fs::write(e.dir.join("tickets.json"), Value::from(s.cards).to_string()).unwrap();
     e.app = App::open(&e.dir, s.owner).unwrap();
+    // не настоящий буфер: на Windows в нём бывает картинка соседней проверки или человека
+    e.app.use_pasted(|| ticketboard::clipboard::Pasted::Text);
     e.app.use_client(Some(Client::new(&e.url, "me", "p", Duration::from_secs(20))));
     e.app.use_export_options(Options { vanish_wait: Duration::ZERO, turn: Turn::private(), ..Options::default() });
     let clip = e.clip.clone();

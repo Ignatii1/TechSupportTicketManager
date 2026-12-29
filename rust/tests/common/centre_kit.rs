@@ -65,6 +65,8 @@ pub fn boot(name: &str, jobs: &Jobs, s: Setup) -> Env {
 #[track_caller]
 pub fn reopen(e: &mut Env, owner: bool) {
     e.app = App::open(&e.dir, owner).unwrap();
+    // не настоящий буфер: на Windows в нём бывает картинка соседней проверки или человека
+    e.app.use_pasted(|| ticketboard::clipboard::Pasted::Text);
     let url = e.url.clone();
     e.app.use_client_maker(move |s: &Settings| (!s.base_url.trim().is_empty()).then(|| client(&url, &s.login)));
     let text = fs::read_to_string(e.dir.join("settings.json")).unwrap_or_default();

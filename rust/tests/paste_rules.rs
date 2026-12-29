@@ -510,6 +510,7 @@ mod native {
                 let before = sequence();
                 let got = pasted_by_a_window();
                 if got != Pasted::Busy && sequence() == before {
+                    put(&[]); // буфер — общий с человеком и с другими проверками
                     return got;
                 }
             }

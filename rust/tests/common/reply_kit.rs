@@ -498,6 +498,8 @@ pub fn boot_with(name: &str, jobs: &Jobs, settings: Value, owner: bool, within: 
     app.use_client(Some(client(&url, "me")));
     app.use_export_options(Options { vanish_wait: Duration::ZERO, turn: Turn::private(), ..Options::default() });
     app.use_clipboard(|_| true);
+    // не настоящий буфер: на Windows в нём бывает картинка соседней проверки или человека
+    app.use_pasted(|| ticketboard::clipboard::Pasted::Text);
     // панель сама ничего не читает: запросы — только формы и того, что попросит проверка
     app.use_panel_pause(Duration::from_secs(1_000_000_000));
     app.use_preview_delay(Duration::ZERO);
