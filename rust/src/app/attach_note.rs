@@ -344,7 +344,8 @@ impl App {
             Pasted::Files(files) => files.into_iter().map(NoteFile::File).collect(),
             Pasted::Picture(png) => vec![NoteFile::Picture(png)],
             // у формы ответа строка своя, и поле попробует само
-            Pasted::Busy | Pasted::Unread if matches!(place, Place::Reply) => return false,
+            Pasted::Busy if matches!(place, Place::Reply) => return false,
+            Pasted::Unread if matches!(place, Place::Reply) => Vec::new(),
             Pasted::Busy | Pasted::Unread => {
                 let why = if pasted == Pasted::Busy { BUSY } else { UNREAD };
                 st.pastes.said = (w.get_selected_key().into(), why.into());

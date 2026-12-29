@@ -578,6 +578,18 @@ fn files_do_not_go_with_a_reply(jobs: &Jobs) {
             wrong.push(format!("{what}: форма закрылась"));
         }
     }
+    // картинка есть, да не читается — форме это всё равно: картинок она не берёт
+    form(&d);
+    d.paste(Unread);
+    if d.w().get_reply().note != NOT_WITH_REPLY || !d.said().is_empty() {
+        wrong.push(format!("картинка не читается: форма говорит «{}», у поля заметки «{}»", d.w().get_reply().note, d.said()));
+    }
+    // занятый буфер поле ответа попробует само, а у заметок, закрытых формой, о нём не говорят
+    form(&d);
+    d.paste(Busy);
+    if d.w().get_reply().note == NOT_WITH_REPLY || !d.said().is_empty() {
+        wrong.push(format!("буфер занят: форма говорит «{}», у поля заметки «{}»", d.w().get_reply().note, d.said()));
+    }
     // а слова — в ответ, как всегда
     form(&d);
     d.copy_text("Добрый день");

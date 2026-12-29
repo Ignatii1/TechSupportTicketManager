@@ -74,7 +74,7 @@ fn lines(letter: Letter) -> Vec<String> {
             end -= 1;
         }
         out.push(line[..end].to_string());
-        left -= if end < line.len() { left } else { end + 1 };
+        left -= end + 1;
     }
     while out.last().is_some_and(|line| line.trim().is_empty()) {
         out.pop();
