@@ -52,7 +52,7 @@ Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every fi
   Its other methods change stock — a second question is the user's decision first. The raw answer, whole codes and the password stay out of files, logs and notes; the repository is public: no address, method name or real number of it here.
 - Credentials: the password stays DPAPI-encrypted; anything that can carry server text, a header or a URL goes through
   `Redact` / `redact` before it reaches a message, a log or a file. Contacts are never exported.
-- Committed samples are anonymized: no real logins, passwords, names or server addresses.
+- Committed samples are anonymized: no real logins, passwords, names or server addresses. Before a release `python3 tools/names.py <the base>` finds nobody.
 - `tickets.json` and `settings.json` are read by both apps and by old versions: a persisted name is never renamed.
 
 ## How a round runs

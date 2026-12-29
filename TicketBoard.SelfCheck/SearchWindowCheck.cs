@@ -38,7 +38,7 @@ internal static class SearchWindowCheck
         var changedAt = "2026-08-27T15:54:43";   // дата изменения заявок в списке: сдвинуть — «заявку изменили»
         string Row(int id, string name, bool changed = true) =>
             $"{{\"Id\":{id},\"Name\":\"{name}\",\"StatusId\":30,\"ServiceId\":844,\"Type\":\"Запрос\",\"Created\":\"2026-08-07T10:15:08\","
-            + (changed ? $"\"Changed\":\"{changedAt}\"," : "") + "\"Creator\":\"Петрова А.\",\"Executors\":\"Максимов М. С.\",\"ObserverIds\":\"5\"}";
+            + (changed ? $"\"Changed\":\"{changedAt}\"," : "") + "\"Creator\":\"Петрова А.\",\"Executors\":\"Романов Р. С.\",\"ObserverIds\":\"5\"}";
         const string Tail = "\"Statuses\":[{\"Id\":30,\"Name\":\"Закрыта\"}],\"Services\":[{\"Id\":844,\"Name\":\"Приложение на ТСД\"}]";
 
         (int, string) Respond(string target)
@@ -57,8 +57,8 @@ internal static class SearchWindowCheck
                     Thread.Sleep(300);
                     return (200, """{"Users":[{"Id":9,"Name":"Медленный М."}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}""");
                 }
-                return (200, q.Contains("search=максимов")
-                    ? """{"Users":[{"Id":38472,"Name":"Максимов М. С."}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}"""
+                return (200, q.Contains("search=романов")
+                    ? """{"Users":[{"Id":38472,"Name":"Романов Р. С."}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}"""
                     : """{"Users":[],"Paginator":{"Count":0,"Page":1,"PageCount":1}}""");
             }
             if (target.StartsWith("/api/taskstatus"))
@@ -178,13 +178,13 @@ internal static class SearchWindowCheck
             // 2. поиск: условия уходят серверу, имена находятся и показаны, страницы, просмотр списка
             vm.ClearCommand.Execute(null);
             vm.Mine = true;
-            vm.Executor = "максимов";
+            vm.Executor = "романов";
             vm.Words = "принтер";
             await vm.SearchCommand.ExecuteAsync(null);
             var list = Last("/api/task?");
-            Check("в запросе я и Максимов, слова, include=service, без count (count=all живой сервер не принимает)", list.Contains("ExecutorIds=7,38472&") && list.Contains("search=%D0%BF") && !list.Contains("count=") && list.Contains("include=status,service"));
+            Check("в запросе я и Романов, слова, include=service, без count (count=all живой сервер не принимает)", list.Contains("ExecutorIds=7,38472&") && list.Contains("search=%D0%BF") && !list.Contains("count=") && list.Contains("include=status,service"));
             Check("первая страница: 2 из 3, есть «ещё»", vm.Results.Count == 2 && vm.Total == 3 && vm.HasMore && vm.Message == "Найдено: 3 · показано 2");
-            Check("кто нашёлся по имени — над списком", vm.Matched == "Исполнитель: Максимов М. С.");
+            Check("кто нашёлся по имени — над списком", vm.Matched == "Исполнитель: Романов Р. С.");
             Check("у строки есть сервис (из блока Services) и тип", vm.Results[0].Service == "Приложение на ТСД · Запрос");
             Check("после поиска список не «устарел», выгрузка найденного доступна", !vm.IsStale && vm.ExportFoundCommand.CanExecute(null) && vm.StaleHint == "");
             await vm.ShowMoreCommand.ExecuteAsync(null);
@@ -202,23 +202,23 @@ internal static class SearchWindowCheck
             var vmO = Watched(new SearchViewModel(Board(), sO, NewClient(sO)));
             vmO.ClearCommand.Execute(null);
             vmO.ObserverMine = true;
-            vmO.Observer = "максимов";
+            vmO.Observer = "романов";
             await vmO.SearchCommand.ExecuteAsync(null);
-            Check("наблюдатель — я и Максимов: в запросе ObserverIds, исполнителя нет", Last("/api/task?").Contains("ObserverIds=7,38472&")
+            Check("наблюдатель — я и Романов: в запросе ObserverIds, исполнителя нет", Last("/api/task?").Contains("ObserverIds=7,38472&")
                 && !Last("/api/task?").Contains("ExecutorIds="), () => Last("/api/task?"));
-            Check("…кто нашёлся — над списком", vmO.Matched == "Наблюдатель: Максимов М. С.", () => vmO.Matched);
-            Check("…и запомнен", sO.LastSearch is { ObserverMine: true, Observer: "максимов", Mine: false });
+            Check("…кто нашёлся — над списком", vmO.Matched == "Наблюдатель: Романов Р. С.", () => vmO.Matched);
+            Check("…и запомнен", sO.LastSearch is { ObserverMine: true, Observer: "романов", Mine: false });
             // у заявок списка наблюдатель другой — сервер условие, похоже, не применил: предупреждение называет наблюдателя
             Check("…у заявок наблюдатель другой — предупреждение о наблюдателе", vmO.Warning.StartsWith(
                 "Сервер вернул заявки без выбранного наблюдателя (2 из 2 загруженных): условие по наблюдателю он, похоже, не применил"), () => vmO.Warning);
             vmO.Observer = "иванов";
             Check("правка наблюдателя — список устарел", vmO.IsStale);
-            vmO.Observer = "максимов";
+            vmO.Observer = "романов";
             await vmO.SearchCommand.ExecuteAsync(null);   // список снова свежий — иначе следующая проверка прошла бы впустую
             vmO.ObserverMine = false;
             Check("и «я» в наблюдателе — тоже", vmO.IsStale);
             var vmO2 = Watched(new SearchViewModel(Board(), sO, NewClient(sO)));
-            Check("запомненное возвращается в форму", vmO2 is { ObserverMine: true, Observer: "максимов", Mine: false });
+            Check("запомненное возвращается в форму", vmO2 is { ObserverMine: true, Observer: "романов", Mine: false });
             // у исполнителя «Я» стоит по умолчанию, а условия — по «И»: «Я» у наблюдателя его снимает; оба «Я» — только руками
             var vmO3 = Watched(new SearchViewModel(Board(), NewSettings(), NewClient(NewSettings())));
             var defaultMine = vmO3.Mine;

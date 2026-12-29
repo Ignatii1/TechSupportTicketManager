@@ -92,8 +92,8 @@ fn the_search_window() {
         // справочники окна (3.3): пустые типы и фильтры — без строки «не загрузились» над условиями (щелчки ниже — по месту)
         p if p.starts_with("/api/tasktype?") => common::Reply::json(r#"{"TaskTypeList":{"TaskTypes":[]}}"#),
         p if p.starts_with("/api/filter?") => common::Reply::json("[]"),
-        p if p.starts_with("/api/user?") && p.contains("search=%D0%BC%D0%B0%D0%BA%D1%81%D0%B8%D0%BC%D0%BE%D0%B2&") => {
-            common::Reply::json(r#"{"Users":[{"Id":38472,"Name":"Максимов М. С."}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}"#)
+        p if p.starts_with("/api/user?") && p.contains("search=%D1%80%D0%BE%D0%BC%D0%B0%D0%BD%D0%BE%D0%B2&") => {
+            common::Reply::json(r#"{"Users":[{"Id":38472,"Name":"Романов Р. С."}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}"#)
         }
         p if p.starts_with("/api/user?") && p.contains("search=%D0%B8%D0%B2%D0%B0%D0%BD%D0%BE%D0%B2&") => common::Reply::json(
             r#"{"Users":[{"Id":5,"Name":"Иванов А."},{"Id":6,"Name":"Иванов Б."}],"Paginator":{"Count":2,"Page":1,"PageCount":1}}"#,
@@ -247,7 +247,7 @@ fn the_search_window() {
     // 7а. все поля формы доходят до сервера (ревью «проверки» 3.2); пояснения и предупреждение — над списком
     app.finder.set_words("все условия".into());
     app.finder.set_mine(true);
-    app.finder.set_executor("максимов".into());
+    app.finder.set_executor("романов".into());
     app.finder.set_creator("иванов".into());
     app.finder.set_observer_mine(true);
     app.finder.set_observer("сидоров".into());
@@ -276,7 +276,7 @@ fn the_search_window() {
     assert!(!sent.contains("archive=true"), "без архивных: {sent}");
     let notes = app.finder.get_notes().to_string();
     for note in [
-        "Исполнитель: Максимов М. С.",
+        "Исполнитель: Романов Р. С.",
         "Заявитель «иванов»: подошли 2 — Иванов А., Иванов Б.",
         "Наблюдатель: Сидоров С.",
         "«Я» и у исполнителя, и у наблюдателя",

@@ -318,8 +318,8 @@ public static class TicketSearch
             (ResolvedSearch? Resolved, string Error) Resolve(SearchFilter f) =>
                 ResolveAsync(client, f, statuses, tree, closedNames, CancellationToken.None).GetAwaiter().GetResult();
 
-            // всё сразу: я и ещё Максимов — исполнители (я не задваиваюсь), заявитель по двум Ивановым, закрытые, сервис с вложенными
-            var all = Resolve(new(Words: " принтер ", Mine: true, Executor: "максимов", Creator: "иванов", Status: SearchStatus.Closed,
+            // всё сразу: я и ещё Романов — исполнители (я не задваиваюсь), заявитель по двум Ивановым, закрытые, сервис с вложенными
+            var all = Resolve(new(Words: " принтер ", Mine: true, Executor: "романов", Creator: "иванов", Status: SearchStatus.Closed,
                 ServiceId: 840, TypeId: 1009, CreatedFrom: "01.01.2026", ChangedTo: "31.12.2026", SavedFilterId: 45, Limit: 100));
             Debug.Assert(all.Error == "" && all.Resolved is not null);
             var r = all.Resolved!;
@@ -327,16 +327,16 @@ public static class TicketSearch
                 && r.Query.StatusIds!.SequenceEqual(new[] { 29, 30 }) && r.Query.ServiceIds!.SequenceEqual(new[] { 840, 844, 850 })
                 && r.Query.TypeIds!.SequenceEqual(new[] { 1009 }) && r.Query.Search == "принтер" && r.Query.FilterId == 45
                 && r.Query.Created.From == new DateTime(2026, 1, 1) && r.Query.Changed.To == new DateTime(2027, 1, 1));
-            Debug.Assert(r.Notes.SequenceEqual(new[] { "Исполнитель: Максимов М. С.", "Заявитель «иванов»: подошли 2 — Иванов А., Иванов Б." }));
+            Debug.Assert(r.Notes.SequenceEqual(new[] { "Исполнитель: Романов Р. С.", "Заявитель «иванов»: подошли 2 — Иванов А., Иванов Б." }));
             // и это уходит серверу как есть: списком заявок через тот же адрес, что и у окна поиска
             client.GetTasksAsync(r.Query, 1, detailed: true).GetAwaiter().GetResult();
             Debug.Assert(asked[^1].Contains("ExecutorIds=7,38472&StatusIds=29,30&CreatorIds=5,6&ServiceIds=840,844,850&TypeIds=1009&search=")
                 && asked[^1].Contains("&CreatedMoreThan=2026-01-01%2000%3A00&ChangedLessThan=2027-01-01%2000%3A00&filterid=45&")
                 && asked[^1].Contains("&include=status,service&sort=") && !asked[^1].Contains("count="));   // count=all живой сервер не принимает
             // 0.21.0: наблюдатель — «я» и часть фамилии, как у исполнителя; уходит серверу фильтром ObserverIds
-            var watch = Resolve(new(ObserverMine: true, Observer: "максимов"));
+            var watch = Resolve(new(ObserverMine: true, Observer: "романов"));
             Debug.Assert(watch is { Error: "", Resolved.Query: { ExecutorIds: null, ObserverIds: { } watchers } } && watchers.SequenceEqual(new[] { 7, 38472 })
-                && watch.Resolved!.Notes.SequenceEqual(new[] { "Наблюдатель: Максимов М. С." }), watch.Error);
+                && watch.Resolved!.Notes.SequenceEqual(new[] { "Наблюдатель: Романов Р. С." }), watch.Error);
             Debug.Assert(Resolve(new(ObserverMine: true)).Resolved!.Query.ObserverIds!.SequenceEqual(new[] { 7 })
                 && Resolve(new(Mine: true, ObserverMine: true)).Resolved!.Query is { ExecutorIds: { } both, ObserverIds: { } meToo }
                 && both.SequenceEqual(new[] { 7 }) && meToo.SequenceEqual(new[] { 7 }));
@@ -345,10 +345,10 @@ public static class TicketSearch
             Debug.Assert(Resolve(new(Mine: true, ObserverMine: true)).Resolved!.Notes.Any(n => n.StartsWith("«Я» и у исполнителя, и у наблюдателя"))
                 && Resolve(new(ObserverMine: true)).Resolved!.Notes.Count == 0 && Resolve(new(Mine: true)).Resolved!.Notes.Count == 0);
             // «Я» у исполнителя и наблюдатель по фамилии — тоже «И»: только мои заявки с этим наблюдателем (ревью 0.22.0, круг 2)
-            Debug.Assert(Resolve(new(Mine: true, Observer: "максимов")).Resolved!.Notes.Any(n => n.StartsWith("«Я» у исполнителя и наблюдатель «максимов»"))
-                && !Resolve(new(Observer: "максимов")).Resolved!.Notes.Any(n => n.StartsWith("«Я» у исполнителя"))
-                && Resolve(new(Mine: true, ObserverMine: true, Observer: "максимов")).Resolved!.Notes.Count(n => n.StartsWith("«Я»")) == 1,
-                string.Join(" | ", Resolve(new(Mine: true, Observer: "максимов")).Resolved!.Notes));
+            Debug.Assert(Resolve(new(Mine: true, Observer: "романов")).Resolved!.Notes.Any(n => n.StartsWith("«Я» у исполнителя и наблюдатель «романов»"))
+                && !Resolve(new(Observer: "романов")).Resolved!.Notes.Any(n => n.StartsWith("«Я» у исполнителя"))
+                && Resolve(new(Mine: true, ObserverMine: true, Observer: "романов")).Resolved!.Notes.Count(n => n.StartsWith("«Я»")) == 1,
+                string.Join(" | ", Resolve(new(Mine: true, Observer: "романов")).Resolved!.Notes));
             client.GetTasksAsync(watch.Resolved!.Query, 1).GetAwaiter().GetResult();
             Debug.Assert(asked[^1].Contains("ObserverIds=7,38472&"), asked[^1]);
             // без условий — запрос без условий (последние заявки), «я» и сотрудников не ищем
@@ -459,34 +459,34 @@ public static class TicketSearch
         var f = new Fails("сравнение имени");
         void Yes(string typed, string name) => f.Ok(NameMatches(typed, name), $"«{typed}» ~ «{name}» должно подойти");
         void No(string typed, string name) => f.Ok(!NameMatches(typed, name), $"«{typed}» ~ «{name}» не должно подойти");
-        Yes("Максимов Максим Сергеевич", "Максимов М. С.");
-        Yes("макс", "Максимов М. С.");
-        Yes("Максимов М", "Максимов Максим Сергеевич");
+        Yes("Романов Роман Сергеевич", "Романов Р. С.");
+        Yes("рома", "Романов Р. С.");
+        Yes("Романов Р", "Романов Роман Сергеевич");
         Yes("Иванов И", "Иванов И.И.");
         Yes("ИВАНОВ иван", "иванов и.");
         Yes("Семён", "Семен С.");
         Yes("Ёж", "еж");
-        Yes("Макс", "Максим");
+        Yes("Рома", "Роман");
         Yes("и", "Иванов");
         Yes("Иванов", "Иванов И. И.");   // запрос короче имени: остальные слова имени не нужны
-        No("аксимов", "Максимов М. С.");   // середина слова — нет
+        No("оманов", "Романов Р. С.");   // середина слова — нет
         No("", "Иванов");
         No("  . ", "Иванов");
         No("Иванов И. И. И.", "Иванов И.");   // слов больше, чем в имени
-        No("Максимов Максим", "Максимов");
+        No("Романов Роман", "Романов");
         No("Иванов П", "Иванов И.");   // у имени одна буква — но другая
         No("Иванов", "И. Петров");   // инициал на месте фамилии — не фамилия (итоговая проверка раунда)
         Yes("И", "И. Петров");   // буква запроса — начало слова имени, и на первом месте
         No("Иванов Иван", "Иванов Игорь");   // слово имени длиннее одной буквы и с «иван» не начинается
-        No("Максимовы", "Максимов");   // слово запроса длиннее слова имени
+        No("Романовы", "Романов");   // слово запроса длиннее слова имени
         No("Петров", "Иванов Петров");   // слова — по местам, не как попало
         // F2 (0.26-F): полное слово запроса — не начало чужой фамилии; «начинается с» — только у последнего слова запроса
         No("Иванов Иван Иванович", "Иванова И. И.");
         Yes("Иванов", "Иванова И. И.");   // последнее (оно же единственное) слово — начало
         No("Иванов И", "Иванова И. И.");   // «Иванов» — не последнее слово: не «Иванова»
-        No("Макс Максим", "Максимов М. С.");
-        Yes("Максимов М С", "Максимов Максим Сергеевич");   // запрос из одной буквы — начало слова имени
-        Yes("Максимов М Сергеевич", "Максимов Максим Сергеевич");   // не последнее слово — равно: «Сергеевич»
+        No("Рома Роман", "Романов Р. С.");
+        Yes("Романов Р С", "Романов Роман Сергеевич");   // запрос из одной буквы — начало слова имени
+        Yes("Романов Р Сергеевич", "Романов Роман Сергеевич");   // не последнее слово — равно: «Сергеевич»
         No("Иван Иванов", "Иванов Иванов");   // «Иван» первым словом — не «Иванов»
         Yes("Иванов Иван", "Иванов Иван Иванович");
         // одна буква — это одна единица UTF-16 с обеих сторон: «𝐀» (U+1D400) — две единицы, не инициал и не одна буква запроса
@@ -508,8 +508,8 @@ public static class TicketSearch
             f.Ok(got == expected, name, () => $"получено «{got}», нужно «{expected}»");
         }
         Case("инициатор, исполнители, наблюдатели — в этом порядке, списки — по месту",
-            """{"Tasks":[{"Id":1,"Name":"A","Creator":"Петрова А.","CreatorId":11,"Executors":"Максимов М. С., Иванов И.","ExecutorIds":"38472, 5","Observers":"Сидоров С.","ObserverIds":[21]}]}""",
-            "11:Петрова А. ‖ 38472:Максимов М. С. ‖ 5:Иванов И. ‖ 21:Сидоров С.");
+            """{"Tasks":[{"Id":1,"Name":"A","Creator":"Петрова А.","CreatorId":11,"Executors":"Романов Р. С., Иванов И.","ExecutorIds":"38472, 5","Observers":"Сидоров С.","ObserverIds":[21]}]}""",
+            "11:Петрова А. ‖ 38472:Романов Р. С. ‖ 5:Иванов И. ‖ 21:Сидоров С.");
         Case("списки разной длины — эта роль строки не в счёт; без номера или без имени — нет пары",
             """{"Tasks":[{"Id":1,"Name":"A","Executors":"Один О., Два Д.","ExecutorIds":"1","Creator":"Без Номера","Observers":"Наблюдатель Н.","ObserverIds":"7"},{"Id":2,"Name":"B","CreatorId":9,"Executors":"Нет Номеров","ExecutorIds":"","ObserverIds":"8"}]}""",
             "7:Наблюдатель Н.");
@@ -568,17 +568,17 @@ public static class TicketSearch
 
             // 5-6. справочник отказал (401 — живой текст, 403, 500): запрос по остальным условиям, без людей; имя — самое полное
             var page = Page(
-                Row(1, "Петрова А.", 11, "Максимов М. С., Иванов И.", "38472, 5", "Сидоров С.", "21"),
-                Row(2, "Максимов М.", 38472, "Максимов Максим Сергеевич", "38472"));
+                Row(1, "Петрова А.", 11, "Романов Р. С., Иванов И.", "38472, 5", "Сидоров С.", "21"),
+                Row(2, "Романов Р.", 38472, "Романов Роман Сергеевич", "38472"));
             tickets = _ => (200, page);
-            special["максимов"] = (401, Denied);
-            var all = Resolve(new(Words: "принтер", Mine: true, Executor: "максимов", Creator: "иванов", Status: SearchStatus.One, StatusId: 31,
+            special["романов"] = (401, Denied);
+            var all = Resolve(new(Words: "принтер", Mine: true, Executor: "романов", Creator: "иванов", Status: SearchStatus.One, StatusId: 31,
                 ServiceId: 844, TypeId: 1009, CreatedFrom: "01.01.2026"));
             f.Ok(all.Error == "" && all.Resolved is not null, "401: поиск собрался", () => all.Error);
             f.Ok(all.Resolved is { } r1 && Joined(r1.Query.ExecutorIds) == "7,38472" && Joined(r1.Query.CreatorIds) == "5,6",
                 "401: исполнители — я и найденный по заявкам; заявитель — из справочника, как раньше",
                 () => $"{Joined(all.Resolved?.Query.ExecutorIds)} / {Joined(all.Resolved?.Query.CreatorIds)}");
-            f.Ok(Shown(all.Resolved) == $"Исполнитель: Максимов Максим Сергеевич {Closed} | Заявитель «иванов»: подошли 2 — Иванов А., Иванов Б.",
+            f.Ok(Shown(all.Resolved) == $"Исполнитель: Романов Роман Сергеевич {Closed} | Заявитель «иванов»: подошли 2 — Иванов А., Иванов Б.",
                 "401: пояснение — самое полное имя и «справочник закрыт»; у заявителя из справочника — как раньше", () => Shown(all.Resolved));
             f.Ok(TaskRequests() is [var one] && one == "/api/task?StatusIds=31&ServiceIds=844,850&TypeIds=1009&search=" + Uri.EscapeDataString("принтер")
                     + "&CreatedMoreThan=2026-01-01%2000%3A00" + Tail + PeopleFields,
@@ -587,22 +587,22 @@ public static class TicketSearch
 
             foreach (var code in new[] { 403 })
             {
-                special["максимов"] = (code, """{"Message":"x"}""");
-                var r = Resolve(new(Executor: "максимов"));
-                f.Ok(r.Error == "" && Shown(r.Resolved) == $"Исполнитель: Максимов Максим Сергеевич {Closed}" && TaskRequests().Count == 1,
+                special["романов"] = (code, """{"Message":"x"}""");
+                var r = Resolve(new(Executor: "романов"));
+                f.Ok(r.Error == "" && Shown(r.Resolved) == $"Исполнитель: Романов Роман Сергеевич {Closed}" && TaskRequests().Count == 1,
                     $"{code}: тоже ищет по заявкам", () => r.Error + " | " + Shown(r.Resolved) + " | запросов заявок " + TaskRequests().Count);
             }
-            special["максимов"] = (401, Denied);
+            special["романов"] = (401, Denied);
 
             // T1 (0.26-F): периоды «Изменена», «Закрыта» и «архивные» доходят до запроса заявок: даты — со временем, «по» — до конца дня,
             // без архива нет archive=true&inactive=true
-            var periods = Resolve(new(Executor: "максимов", ChangedFrom: "03.02.2026", ChangedTo: "05.02.2026", ClosedFrom: "10.03.2026", IncludeArchived: false));
+            var periods = Resolve(new(Executor: "романов", ChangedFrom: "03.02.2026", ChangedTo: "05.02.2026", ClosedFrom: "10.03.2026", IncludeArchived: false));
             f.Ok(periods.Error == "" && TaskRequests() is [var byPeriods] && byPeriods == "/api/task?ChangedMoreThan=2026-02-03%2000%3A00&ChangedLessThan=2026-02-06%2000%3A00"
                     + "&ClosedMoreThan=2026-03-10%2000%3A00&include=status&count=false&sort=Changed%20desc&pagesize=1000&page=1" + PeopleFields,
                 "периоды Изменена и Закрыта, без архива: точный адрес заявок", () => string.Join("\n", TaskRequests()) + " / " + periods.Error);
 
             // сохранённый фильтр: поля ему задаёт ToUrl (RowFields), свои не добавляются; запрос — по фильтру
-            var withFilter = Resolve(new(Executor: "максимов", SavedFilterId: 45));
+            var withFilter = Resolve(new(Executor: "романов", SavedFilterId: 45));
             f.Ok(withFilter.Error == "" && TaskRequests() is [var saved] && saved.StartsWith("/api/task?filterid=45&fields=Id,Name,")
                     && saved.Split("fields=").Length == 2 && saved.EndsWith(Tail) && saved.Contains("ObserverIds"),
                 "сохранённый фильтр: filterid и его поля, без второго fields", () => string.Join("\n", TaskRequests()) + " / " + withFilter.Error);
@@ -610,7 +610,7 @@ public static class TicketSearch
             // 400 на count=false: ещё раз со счётом, как сервисы из заявок
             var n400 = 0;
             tickets = t => t.Contains("count=false") ? (400, """{"errors":{"count":["The value 'false' is not valid."]},"status":400}""") : (200, page);
-            var counted = Resolve(new(Executor: "максимов"));
+            var counted = Resolve(new(Executor: "романов"));
             n400 = TaskRequests().Count;
             f.Ok(counted.Error == "" && n400 == 2 && TaskRequests()[0] == "/api/task?" + Tail[1..] + PeopleFields
                     && TaskRequests()[1] == "/api/task?" + Tail[1..].Replace("count=false&", "") + PeopleFields,
@@ -618,11 +618,11 @@ public static class TicketSearch
             tickets = _ => (200, page);
 
             // справочник ответил — как раньше: заявок не читаем
-            special.Remove("максимов");
-            var viaDirectory = Resolve(new(Executor: "максимов"));
-            f.Ok(viaDirectory.Error == "" && Shown(viaDirectory.Resolved) == "Исполнитель: Максимов М. С." && TaskRequests().Count == 0,
+            special.Remove("романов");
+            var viaDirectory = Resolve(new(Executor: "романов"));
+            f.Ok(viaDirectory.Error == "" && Shown(viaDirectory.Resolved) == "Исполнитель: Романов Р. С." && TaskRequests().Count == 0,
                 "справочник ответил: пояснение как раньше, заявки не читаются", () => Shown(viaDirectory.Resolved) + " / " + viaDirectory.Error);
-            special["максимов"] = (401, Denied);
+            special["романов"] = (401, Denied);
 
             // 6. несколько: порядок номеров по первому появлению, имя номера — самое длинное, при равных — первое; граница 10
             special["иванов"] = (403, Denied);
@@ -673,7 +673,7 @@ public static class TicketSearch
                 var r = Resolve(new(Observer: "никто"));
                 f.Ok(r.Resolved is null && r.Error == expected && !r.Error.Contains('\n'), name, () => r.Error + "\n   нужно: " + expected);
             }
-            var two = new[] { Row(1, "Петрова А.", 11), Row(2, "Максимов М.", 38472) };
+            var two = new[] { Row(1, "Петрова А.", 11), Row(2, "Романов Р.", 38472) };
             tickets = _ => (200, Page(two));
             Told("все заявки прочитаны (HasNextPage false): «во всех заявках (их 2)… проверьте фамилию», одна строка", Whole(2));
             tickets = _ => (200, PageMore(two));
@@ -699,22 +699,22 @@ public static class TicketSearch
             // код в первой строке — тот, что отдал справочник (403, не зашитый 401)
             tickets = _ => (200, """{"Foo":1}""");
             var unparsedError = client.GetTaskPeopleAsync(new TaskQuery()).GetAwaiter().GetResult().Error;
-            special["максимов"] = (403, Denied);
-            var unparsed = Resolve(new(Executor: "максимов"));
+            special["романов"] = (403, Denied);
+            var unparsed = Resolve(new(Executor: "романов"));
             f.Ok(unparsedError.StartsWith("непонятный ответ сервера") && unparsed.Resolved is null && !unparsed.Error.Contains("просмотрено")
-                    && unparsed.Error == "Исполнитель «максимов»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP 403), а заявки не прочитались:\n" + unparsedError,
+                    && unparsed.Error == "Исполнитель «романов»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP 403), а заявки не прочитались:\n" + unparsedError,
                 "заявки 200, но не разобраны: «заявки не прочитались» + текст непонятного ответа, код — справочника (403)", () => unparsed.Error + " / клиент: " + unparsedError);
             // и тело — вовсе не JSON (страница входа, обрыв): тоже «непонятный ответ», а не пустая страница (мутант 0.26-F)
             tickets = _ => (200, "<html>вход</html>");
             var notJson = client.GetTaskPeopleAsync(new TaskQuery()).GetAwaiter().GetResult();
             f.Ok(notJson.Error.StartsWith("непонятный ответ сервера") && notJson.Rows.Count == 0,
                 "заявки 200, тело не JSON: непонятный ответ, не пустая страница", () => notJson.Error);
-            special["максимов"] = (401, Denied);
+            special["романов"] = (401, Denied);
             tickets = _ => (404, "{}");
             var ticketsError = client.GetTaskPeopleAsync(new TaskQuery()).GetAwaiter().GetResult().Error;
-            var failed = Resolve(new(Executor: "максимов"));
+            var failed = Resolve(new(Executor: "романов"));
             f.Ok(ticketsError.Contains("(HTTP 404)") && failed.Resolved is null
-                    && failed.Error == "Исполнитель «максимов»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP 401), а заявки не прочитались:\n" + ticketsError,
+                    && failed.Error == "Исполнитель «романов»: не удалось найти сотрудника — справочник сотрудников не отдали (HTTP 401), а заявки не прочитались:\n" + ticketsError,
                 "заявки не прочитались: справочник не отдали (код) + ошибка заявок", () => failed.Error + " / клиент: " + ticketsError);
 
             // 10. другие сбои справочника — как раньше, без заявок; 500 — тоже: это сбой, а не отказ (итоговая проверка раунда:
@@ -722,21 +722,21 @@ public static class TicketSearch
             tickets = _ => (200, page);
             foreach (var (name, answer) in new[] { ("404", (404, "{}")), ("500", (500, """{"Message":"x"}""")), ("непонятный ответ", (200, """{"Foo":1}""")) })
             {
-                special["максимов"] = answer;
-                var r = Resolve(new(Executor: "максимов"));
-                f.Ok(r.Resolved is null && r.Error.StartsWith("Исполнитель «максимов»: не удалось найти сотрудника\n") && !r.Error.Contains("справочник сотрудников")
+                special["романов"] = answer;
+                var r = Resolve(new(Executor: "романов"));
+                f.Ok(r.Resolved is null && r.Error.StartsWith("Исполнитель «романов»: не удалось найти сотрудника\n") && !r.Error.Contains("справочник сотрудников")
                         && TaskRequests().Count == 0, $"сбой справочника ({name}): как раньше, заявки не читаются", () => r.Error + " | запросов заявок " + TaskRequests().Count);
             }
-            special["максимов"] = (401, Denied);
+            special["романов"] = (401, Denied);
 
             // 11. исполнитель, заявитель и наблюдатель — каждый со своей подписью и своим списком номеров
             special["иванов"] = (401, Denied);
             special["сидоров"] = (403, Denied);
-            tickets = _ => (200, Page(Row(1, "Иванов И. И.", 5, "Максимов М. С.", "38472", "Сидоров С.", "21")));
-            var three = Resolve(new(Executor: "максимов", Creator: "иванов", Observer: "сидоров"));
+            tickets = _ => (200, Page(Row(1, "Иванов И. И.", 5, "Романов Р. С.", "38472", "Сидоров С.", "21")));
+            var three = Resolve(new(Executor: "романов", Creator: "иванов", Observer: "сидоров"));
             f.Ok(three.Error == "" && Joined(three.Resolved?.Query.ExecutorIds) == "38472" && Joined(three.Resolved?.Query.CreatorIds) == "5"
                     && Joined(three.Resolved?.Query.ObserverIds) == "21"
-                    && Shown(three.Resolved) == $"Исполнитель: Максимов М. С. {Closed} | Заявитель: Иванов И. И. {Closed} | Наблюдатель: Сидоров С. {Closed}"
+                    && Shown(three.Resolved) == $"Исполнитель: Романов Р. С. {Closed} | Заявитель: Иванов И. И. {Closed} | Наблюдатель: Сидоров С. {Closed}"
                     && TaskRequests().Count == 3,
                 "три роли: свои подписи, свои номера, по запросу заявок на каждого", () => three.Error + " | " + Shown(three.Resolved) + " | " + TaskRequests().Count);
             // T2 (0.26-F): найденные раньше номера не просачиваются в следующий поиск — три запроса заявок один и тот же, без людей
@@ -744,15 +744,15 @@ public static class TicketSearch
                     && !same[0].Contains("ObserverIds="),
                 "три роли: все три запроса заявок одинаковы, номера найденных в них нет", () => string.Join("\n", TaskRequests()));
             // человек, который в заявках только наблюдатель, находится и как исполнитель: роли не различаем
-            tickets = _ => (200, Page(Row(1, null, null, null, null, "Максимов М. С.", "38472")));
-            var anyRole = Resolve(new(Executor: "максимов"));
+            tickets = _ => (200, Page(Row(1, null, null, null, null, "Романов Р. С.", "38472")));
+            var anyRole = Resolve(new(Executor: "романов"));
             f.Ok(anyRole.Error == "" && Joined(anyRole.Resolved?.Query.ExecutorIds) == "38472", "человек найден в любой роли заявки", () => anyRole.Error);
         }
         finally { listener.Stop(); }
         f.Done();
     }
 
-    /// <summary>Сотрудники поддельного сервера: по «максимов» один, по «иванов» два, по «много» одиннадцать, по другому — никого.</summary>
+    /// <summary>Сотрудники поддельного сервера: по «романов» один, по «иванов» два, по «много» одиннадцать, по другому — никого.</summary>
     private static (int Code, string Json) FakeUsers(string target)
     {
         static string Page(IEnumerable<(int Id, string Name)> users) =>
@@ -761,7 +761,7 @@ public static class TicketSearch
         var search = Uri.UnescapeDataString(target.Split("search=")[1].Split('&')[0]);
         return (200, search switch
         {
-            "максимов" => Page(new[] { (38472, "Максимов М. С.") }),
+            "романов" => Page(new[] { (38472, "Романов Р. С.") }),
             "иванов" => Page(new[] { (5, "Иванов А."), (6, "Иванов Б.") }),
             "много" => Page(Enumerable.Range(100, 11).Select(i => (i, $"Сотрудник {i}"))),
             _ => Page(Array.Empty<(int, string)>()),

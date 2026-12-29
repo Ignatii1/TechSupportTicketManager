@@ -74,7 +74,7 @@ whatever a script can decide is decided by a script before any model spends toke
    yourself on the final tree (no `--quick`). Go down the check list: each item has a check that was
    seen red. For a port, compare the two or three riskiest rules with the C# yourself. Name what stays unverified
    (Windows, the live server, the look).
-9. **Close.** Docs (`AGENTS.md` → «Docs to keep in sync»), commit, CI, merge and release as `AGENTS.md` says. Add the
+9. **Close.** `python3 tools/names.py <the base>` (people of the base in a public repository: it happened twice), docs (`AGENTS.md` → «Docs to keep in sync»), commit, CI, merge and release as `AGENTS.md` says. Add the
    retro to the round's HISTORY entry: per role — cards, returns, findings accepted and rejected, what you redid
    yourself. That line is how this process is tuned: cards too big, a lens that never finds anything, a role that needs
    a stronger or a cheaper model.

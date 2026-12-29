@@ -172,7 +172,7 @@ add a short entry there when you finish; don't read it unless you need the why.
   2026-12-06).
 - **Search: a service by part of its name, a person without the user directory — `v0.26.0` (released) and `rust-0.14.0`
   (pre-release, exe 13 251 072 bytes, +33 KB)** (the
-  user, preparing a workload report: the executor «Максимов Максим Сергеевич» gave «неверный логин или пароль (HTTP
+  user, preparing a workload report: the executor «Романов Роман Сергеевич» gave «неверный логин или пароль (HTTP
   401)» — the server refuses his account the user directory, tickets are readable; «почему нет поля чтобы ввести часть
   названия сервиса?»). Both apps: a «часть названия» field narrows the service list (words in the name or its parents,
   ё = е; the chosen one stays; nothing is chosen by typing); a name whose directory lookup is refused (401/403) is
@@ -602,8 +602,8 @@ add a short entry there when you finish; don't read it unless you need the why.
   `HttpRequestException`, `IOException` и отмена), и она уходит выше `DownloadAsync`. Живой сервер так не отвечает;
   починить отдельной правкой: ловить и её — «сервер переадресовал запрос файла на непонятный адрес».
 - [ ] **0.26.0 на рабочем ПК (TicketBoard.exe)** — 0м. Окно поиска: «часть названия» над «Сервис» — набрать «солярис»
-  или «маркировка»: в списке он и его родители, выбрать щелчком; «Исполнитель» — «Максимов Максим Сергеевич» (или
-  «Максимов»): над списком «… (по заявкам — справочник сотрудников закрыт)», поиск идёт. Не нашёлся — текст скажет,
+  или «маркировка»: в списке он и его родители, выбрать щелчком; «Исполнитель» — «Романов Роман Сергеевич» (или
+  «Романов»): над списком «… (по заявкам — справочник сотрудников закрыт)», поиск идёт. Не нашёлся — текст скажет,
   сколько заявок просмотрено и что сделать. **Прислать:** текст над списком; если что-то не так — строки errors.log.
   Нигде не проверено: принимает ли живой сервер `fields=Id,Creator,CreatorId,Executors,ExecutorIds,Observers,
   ObserverIds` (не примет — текст «заявки не прочитались» с ответом сервера); порядок имён и номеров у двух исполнителей.

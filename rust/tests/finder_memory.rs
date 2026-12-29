@@ -145,7 +145,7 @@ fn account_change_forgets_the_ids_of_the_old_server() {
     let mut f = SearchFilter {
         words: "vpn".into(),
         mine: true,
-        executor: "макс".into(),
+        executor: "рома".into(),
         created_from: "01.10.2026".into(),
         status: SearchStatus::One,
         status_id: 29,
@@ -160,7 +160,7 @@ fn account_change_forgets_the_ids_of_the_old_server() {
     let want = SearchFilter {
         words: "vpn".into(),
         mine: true,
-        executor: "макс".into(),
+        executor: "рома".into(),
         created_from: "01.10.2026".into(),
         with_children: false,
         limit: 120,
@@ -232,7 +232,7 @@ fn env(name: &str, jobs: &Jobs, owner: bool, extra: Value) -> Env {
             };
         }
         if p.starts_with("/api/user?") && p.contains("search=") {
-            return Reply::json(r#"{"Users":[{"Id":38472,"Name":"Максимов М. С."}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}"#);
+            return Reply::json(r#"{"Users":[{"Id":38472,"Name":"Романов Р. С."}],"Paginator":{"Count":1,"Page":1,"PageCount":1}}"#);
         }
         if let Some(rest) = p.strip_prefix("/api/task/") {
             return Reply::json(&card(rest.split('?').next().unwrap_or("").parse().unwrap_or(0)));
@@ -351,7 +351,7 @@ type Scenario<'a> = (&'a str, fn(&Jobs));
 /// 1. Окно открыто с условиями из settings.json: каждое поле формы, статус числом по порядку C#, «Не больше» — текстом.
 fn restored_at_start(jobs: &Jobs) {
     let stored = last(json!({
-        "Words": "принтер", "Mine": true, "Executor": "макс", "Creator": "иван", "Status": 2, "ServiceId": 844, "WithChildren": false,
+        "Words": "принтер", "Mine": true, "Executor": "рома", "Creator": "иван", "Status": 2, "ServiceId": 844, "WithChildren": false,
         "TypeId": 3, "CreatedFrom": "01.10.2026", "CreatedTo": "31.10.2026", "ChangedFrom": "02.10.2026", "ChangedTo": "03.10.2026",
         "ClosedFrom": "04.10.2026", "ClosedTo": "05.10.2026", "SavedFilterId": 9, "IncludeArchived": false, "Limit": 120,
         "ObserverMine": true, "Observer": "петр"
@@ -370,7 +370,7 @@ fn restored_at_start(jobs: &Jobs) {
         (f.get_closed_from().to_string(), f.get_closed_to().to_string(), f.get_limit().to_string()),
     );
     let want = (
-        ("принтер".to_string(), true, "макс".to_string(), "иван".to_string()),
+        ("принтер".to_string(), true, "рома".to_string(), "иван".to_string()),
         (true, "петр".to_string(), 2, false, false),
         ("01.10.2026".to_string(), "31.10.2026".to_string(), "02.10.2026".to_string(), "03.10.2026".to_string()),
         ("04.10.2026".to_string(), "05.10.2026".to_string(), "120".to_string()),
@@ -441,8 +441,8 @@ fn user_search_is_saved(jobs: &Jobs) {
     let f = &e.app.finder;
     f.set_words("vpn".into());
     f.set_mine(false);
-    f.set_executor("макс".into());
-    f.set_creator("макс".into());
+    f.set_executor("рома".into());
+    f.set_creator("рома".into());
     f.set_status_index(0);
     f.set_created_from("01.10.2026".into());
     f.set_created_to("31.10.2026".into());
@@ -450,7 +450,7 @@ fn user_search_is_saved(jobs: &Jobs) {
     f.set_archived(false);
     f.set_limit("77".into());
     e.search();
-    let want = last(json!({"Words": "vpn", "Executor": "макс", "Creator": "макс", "CreatedFrom": "01.10.2026", "CreatedTo": "31.10.2026",
+    let want = last(json!({"Words": "vpn", "Executor": "рома", "Creator": "рома", "CreatedFrom": "01.10.2026", "CreatedTo": "31.10.2026",
         "WithChildren": false, "IncludeArchived": false, "Limit": 77}));
     assert_eq!(e.saved(), want, "условия поиска человека — в LastSearch");
     assert_eq!(e.settings()["HideDoneOlderThanDays"], json!(11), "остальные настройки не потеряны");

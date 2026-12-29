@@ -269,7 +269,7 @@ public sealed class AppSettings
             // запись через временный файл: читается обратно, временного не остаётся
             s.IntraserviceBaseUrl = "https://hd";
             s.AutoSyncSkipIds = new[] { 5 };
-            s.LastSearch = new SearchFilter(Words: "принтер", Executor: "максимов", Status: SearchStatus.One, StatusId: 29, ServiceId: 844,
+            s.LastSearch = new SearchFilter(Words: "принтер", Executor: "романов", Status: SearchStatus.One, StatusId: 29, ServiceId: 844,
                 ChangedFrom: "01.01.2026", SavedFilterId: 45, IncludeArchived: false, Limit: 50, ObserverMine: true, Observer: "петров");
             s.KnowledgeDir = @"D:\База\Заявки";
             s.KnowledgeAttachments = AttachmentScope.All;
