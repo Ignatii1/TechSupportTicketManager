@@ -1616,7 +1616,10 @@ component Panel inherits Rectangle {
     // отвечать можно — кнопка у заголовка переписки; ждёт ли черновик
     in property <bool> can-reply;
     in property <bool> reply-draft;
+    // доступное имя «Напомнить»; пусто — кнопки нет
+    in property <string> remind;
     callback reply();
+    callback reminder();
     // две кнопки базы знаний (карточка Б2-3): каждая недоступна, пока идёт её команда
     callback export-to-base();
     callback ask-base();
@@ -2247,6 +2250,19 @@ component Panel inherits Rectangle {
                         }
                     }
 
+                    // в самом узком окне рядом с «Ответить…» ей не встать — своя строка под ним
+                    if root.remind != "": HorizontalLayout {
+                        alignment: end;
+                        SmallButton {
+                            height: 24px;
+                            text: "Напомнить";
+                            accessible-label: root.remind;
+                            clicked => {
+                                root.reminder();
+                            }
+                        }
+                    }
+
                     if root.comments-message != "": Selectable {
                         text: root.comments-message;
                         font-size: 12px;
@@ -2425,6 +2441,7 @@ export component MainWindow inherits Window {
     // форма «Ответить…» (1.14.0): можно ли отвечать в выбранную заявку, ждёт ли черновик
     in property <bool> can-reply;
     in property <bool> reply-draft;
+    in property <string> remind;
     in-out property <bool> reply-open;
     in-out property <string> reply-text;
     in property <ReplyData> reply;
@@ -2433,6 +2450,7 @@ export component MainWindow inherits Window {
     // куда перевести: частые — первыми
     in property <[string]> reply-statuses;
     callback open-reply();
+    callback open-reminder();
     callback reply-edited(string);
     callback reply-internal(bool);
     // место в reply-statuses, -1 — не менять
@@ -3241,6 +3259,10 @@ export component MainWindow inherits Window {
                         reply-draft: root.reply-draft;
                         reply => {
                             root.open-reply();
+                        }
+                        remind: root.remind;
+                        reminder => {
+                            root.open-reminder();
                         }
                         toggle-all-events => {
                             root.toggle-all-events();

@@ -67,6 +67,17 @@ impl Silence {
         base.and_then(|base| Some(base.turned()?.words.clone())).unwrap_or_default()
     }
 
+    /// Моё имя на сервере; до первого захода — None.
+    pub fn me(&self) -> Option<&str> {
+        self.me.as_deref()
+    }
+
+    /// Кого ждём по названному ходу; не назван — пусто. И когда день настал: отметка «пора вернуться» имени уже не говорит.
+    pub fn awaited(&self, t: &Ticket) -> String {
+        let base = self.current(t).map(|base| base.with_hand(t.hand_turn.as_ref()));
+        base.and_then(|base| Some(base.turned()?.who.clone())).unwrap_or_default()
+    }
+
     /// Что о заявке известно сейчас, со словами, что слышало окно, но без хода рукой: он — на самой карточке. None — кто я, ещё не известно, а
     /// слышали слово новее всего названного: чей теперь ход, не сказать.
     fn current(&self, t: &Ticket) -> Option<InBase> {
@@ -83,8 +94,13 @@ impl Silence {
 
 /// Открытое слово человека — то же, что ищет в файле `knowledge::last_word`.
 fn by_person(e: &Event) -> bool {
+    e.is_public != Some(false) && has_words(e)
+}
+
+/// В записи слова человека — не пусто и не автоматическое; открытые они или внутренние.
+pub(super) fn has_words(e: &Event) -> bool {
     let record = Comment { author: e.author.clone(), text: e.comment.clone().unwrap_or_default(), ..Comment::default() };
-    e.is_public != Some(false) && !record.text.trim().is_empty() && !record.automatic()
+    !record.text.trim().is_empty() && !record.automatic()
 }
 
 impl App {
@@ -112,6 +128,8 @@ impl App {
             let mut panel = w.get_panel();
             panel.turn = st.silence.turn(t).into();
             w.set_panel(panel);
+            // «Напомнить» — вслед за отметкой
+            App::show_reply_button(&w, st);
         }
     }
 

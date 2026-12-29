@@ -321,6 +321,7 @@ fn main() {
 
     palette_shots(&app, &window, out, size);
     reply_shots(&app, &window, out, size);
+    remind_shots(&app, &window, out, size);
     note_shots(&app, &window, out, size);
     marking_shots(&app, &window, out, size);
 
@@ -845,6 +846,24 @@ fn marking_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size
     }
     w.global::<ticketboard::Palette>().set_color_scheme(ColorScheme::Light);
     w.set_marking_there(false);
+    window.set_size(size);
+}
+
+/// «Напомнить» (1.17.0): обе кнопки в панели — в самом узком окне и в обычном, с самой длинной надписью «Ответить…».
+fn remind_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size: PhysicalSize) {
+    let w = &app.window;
+    w.set_can_reply(true);
+    w.set_reply_draft(true);
+    w.set_remind("Напомнить: #702180".into());
+    for width in [960, 1280] {
+        let tall = PhysicalSize::new(width * 2, 1900 * 2);
+        window.set_size(tall);
+        settle();
+        save(window, tall, &out.join(format!("remind-{width}.png")));
+    }
+    w.set_remind("".into());
+    w.set_reply_draft(false);
+    w.set_can_reply(false);
     window.set_size(size);
 }
 
