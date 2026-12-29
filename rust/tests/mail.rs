@@ -1670,3 +1670,15 @@ fn what_is_not_a_mail_is_refused_in_russian() {
         .collect();
     assert!(wrong.is_empty(), "не письмо — отказ по-русски: {}", wrong.join("; "));
 }
+
+/// Невидимые знаки (нулевой ширины, смена направления) письму не нужны: «пароль», разрезанный таким знаком, прошёл бы мимо маски, а строка с RLO
+/// читалась бы не так, как показана.
+#[test]
+fn invisible_signs_do_not_leave_the_letter() {
+    let raw = "Subject: Счёт@{202E}xcod.exe\nFrom: anna@example.ru\nContent-Type: text/plain; charset=utf-8\n\nпар@{200B}оль: Qwerty@{FEFF}12345\n"
+        .replace("@{202E}", &char::from_u32(0x202E).unwrap().to_string())
+        .replace("@{200B}", &char::from_u32(0x200B).unwrap().to_string())
+        .replace("@{FEFF}", &char::from_u32(0xFEFF).unwrap().to_string());
+    let words = ticketboard::mail::words("письмо.eml", raw.as_bytes()).unwrap();
+    assert_eq!(words, ["Тема: Счётxcod.exe", "От: anna@example.ru", "", "пароль: Qwerty12345"]);
+}

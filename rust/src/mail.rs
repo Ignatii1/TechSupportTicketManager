@@ -1,6 +1,7 @@
 //! Слова письма (1.15.0): `.msg` Outlook и `.eml` — тема, от кого, кому, текст. Своё чтение, без новых пакетов: письмо приходит от чужих
 //! людей, поэтому каждая граница проверена, а битый файл — ошибка словами, не паника.
 
+use crate::export::visible;
 use crate::intraservice::charset;
 use crate::intraservice::html::html_to_text;
 use base64::Engine;
@@ -60,7 +61,7 @@ fn lines(letter: Letter) -> Vec<String> {
     .map(|(label, value)| format!("{label}: {value}"))
     .collect();
 
-    let body = letter.body.replace("\r\n", "\n");
+    let body = visible(&letter.body).replace("\r\n", "\n");
     let gap = (!head.is_empty()).then_some("");
     let all = head.iter().map(String::as_str).chain(gap).chain(body.split(['\n', '\r']));
     let (mut out, mut left) = (Vec::new(), TEXT_LIMIT);
@@ -83,7 +84,7 @@ fn lines(letter: Letter) -> Vec<String> {
 
 /// Значение заголовка — одной строкой: перенос внутри темы не должен притвориться строкой «От: …».
 fn one_line(value: &str) -> String {
-    value.trim_end_matches('\0').replace(char::is_control, " ").trim().to_string()
+    visible(value).trim_end_matches('\0').replace(char::is_control, " ").trim().to_string()
 }
 
 fn date<Tz: TimeZone>(at: DateTime<Tz>) -> String {
