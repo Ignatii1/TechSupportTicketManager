@@ -43,25 +43,56 @@ fn run(text: &[char], at: usize, fits: impl Fn(char) -> bool) -> usize {
     text[at.min(text.len())..].iter().take_while(|&&c| fits(c)).count()
 }
 
-/// Код: «01», GTIN с верной контрольной цифрой, «21» и 13 печатных знаков ASCII; «(01)…(21)…» — то же.
-fn code_at(text: &[char], mut at: usize) -> Option<(Number, usize)> {
+/// Серийный номер в коде — 20 знаков, изредка 13.
+const SERIAL: usize = 20;
+const SHORT_SERIAL: usize = 13;
+/// Код без серийного номера: «01», GTIN, «21».
+const HEAD: usize = 18;
+
+/// Начало кода: «01», GTIN с верной контрольной цифрой и «21»; «(01)…(21)» — то же. GTIN и где начинается серийный номер.
+fn head_at(text: &[char], at: usize) -> Option<(String, usize)> {
     let brackets = text.get(at) == Some(&'(');
-    let mut take = |mark: &str, len: usize, fits: fn(&char) -> bool| {
-        if !mark.is_empty() {
-            let mark = if brackets { format!("({mark})") } else { mark.to_string() };
-            let end = at + mark.len();
-            text.get(at..end)?.iter().copied().eq(mark.chars()).then_some(())?;
-            at = end;
-        }
-        let part = text.get(at..at + len).filter(|part| part.iter().all(fits))?;
-        at += len;
-        Some(part.iter().collect::<String>())
+    let mark = |mark: &str, at: usize| {
+        let mark = if brackets { format!("({mark})") } else { mark.to_string() };
+        text.get(at..)?.iter().copied().take(mark.len()).eq(mark.chars()).then_some(at + mark.len())
     };
-    let gtin = take("01", 14, char::is_ascii_digit)?;
-    let tail = take("21", 13, char::is_ascii_graphic)?;
-    let sum: u32 = gtin.bytes().take(13).enumerate().map(|(i, b)| u32::from(b - b'0') * if i % 2 == 0 { 3 } else { 1 }).sum();
-    (u32::from(gtin.as_bytes()[13] - b'0') == (10 - sum % 10) % 10).then(|| (Number::Code(format!("01{gtin}21{tail}")), at))
+    let from = mark("01", at)?;
+    let gtin = text.get(from..from + 14).filter(|part| part.iter().all(char::is_ascii_digit))?;
+    let serial = mark("21", from + 14)?;
+    let digit = |i: usize| gtin[i] as u32 - '0' as u32;
+    let sum: u32 = (0..13).map(|i| digit(i) * if i % 2 == 0 { 3 } else { 1 }).sum();
+    (digit(13) == (10 - sum % 10) % 10).then(|| (gtin.iter().collect(), serial))
 }
+
+/// Код и где он кончился. За ним вплотную пишут кавычки, запятые и следующий код, а в нём самом бывают любые печатные знаки — поэтому длина
+/// серийного номера известна заранее, а не ищется.
+fn code_at(text: &[char], at: usize) -> Option<(Number, usize)> {
+    let (gtin, from) = head_at(text, at)?;
+    let signs = run(&text[..text.len().min(from + SERIAL)], from, |c| c.is_ascii_graphic());
+    let len = match signs {
+        SERIAL if !(SHORT_SERIAL..SERIAL).any(|k| head_at(text, from + k).is_some()) => SERIAL,
+        SHORT_SERIAL.. => SHORT_SERIAL,
+        _ => return None,
+    };
+    let serial: String = text[from..from + len].iter().collect();
+    Some((Number::Code(format!("01{gtin}21{serial}")), from + len))
+}
+
+/// Код из ответа — таким, каким его пишут в заявке: без разделителя впереди (GS) и без криптохвоста.
+fn bare(sent: &str) -> &str {
+    let code = sent.trim_start_matches(GS);
+    let start: Vec<char> = code.chars().take(HEAD).collect();
+    if head_at(&start, 0) != Some((start.iter().skip(2).take(14).collect(), HEAD)) {
+        return sent;
+    }
+    match code.split(GS).next() {
+        Some(part) if part.len() >= HEAD + SHORT_SERIAL => part.char_indices().nth(HEAD + SERIAL).map_or(part, |(end, _)| &part[..end]),
+        _ => sent,
+    }
+}
+
+/// Разделитель полей GS1.
+const GS: char = '\u{1d}';
 
 /// Упаковка: «00», ещё 20 цифр и 2–3 латинские буквы или цифры; регистр — как написан.
 fn package_at(text: &[char], at: usize) -> Option<(Number, usize)> {
@@ -267,16 +298,10 @@ impl Walk {
     fn code(&mut self, sent: &str) {
         self.passed.codes += 1;
         let read = base64::engine::general_purpose::STANDARD.decode(sent).ok().and_then(|bytes| String::from_utf8(bytes).ok());
-        let Some(mut code) = read else {
-            self.answer.unread += 1;
-            return;
-        };
-        // за кодом бывает криптохвост, а в заявке его нет
-        let start: Vec<char> = code.chars().take(31).collect();
-        if code.len() > 31 && matches!(code_at(&start, 0), Some((_, 31))) {
-            code.truncate(31);
+        match read {
+            Some(code) => drop(self.answer.codes.insert(bare(&code).to_string())),
+            None => self.answer.unread += 1,
         }
-        self.answer.codes.insert(code);
     }
 }
 
@@ -328,6 +353,15 @@ fn said(text: &str, hide: &dyn Fn(&str) -> String) -> String {
     }
 }
 
+/// Что с упаковкой или кодом заявки в ответе.
+#[derive(Clone, Copy, PartialEq)]
+enum Here {
+    Yes,
+    /// Начинается так же, а целиком не совпал: за кодом в заявке стояли чужие знаки — или это соседний код.
+    Similar,
+    No,
+}
+
 /// Сводка: что в ответе и есть ли в нём упаковки и коды заявки.
 pub fn summary(asked: &Number, answer: &Answer, ticket: &[Number]) -> String {
     let count = |n: usize| thousands(i32::try_from(n).unwrap_or(i32::MAX));
@@ -348,32 +382,41 @@ pub fn summary(asked: &Number, answer: &Answer, ticket: &[Number]) -> String {
     // сперва упаковки, потом коды, внутри — как в заявке
     let packages = ticket.iter().filter_map(|number| match number {
         Number::Package(p) if number != asked => Some(match answer.packages.get(p) {
-            Some(&i) => (true, format!("Упаковка {p} — есть, внутри {}", inside(i))),
-            None => (false, format!("Упаковка {p} — нет")),
+            Some(&i) => (Here::Yes, format!("Упаковка {p} — есть, внутри {}", inside(i))),
+            None => (Here::No, format!("Упаковка {p} — нет")),
         }),
         _ => None,
     });
+    // ложное «нет» хуже всего: по нему пойдут искать пропажу. Код в заявке бывает и не целиком — тогда хватает начала
+    let start = |code: &str| code.get(..HEAD + SHORT_SERIAL).unwrap_or(code).to_string();
+    let starts: HashSet<String> = answer.codes.iter().map(|code| start(code)).collect();
     let codes = ticket.iter().filter_map(|number| match number {
         Number::Code(c) => {
-            let here = answer.codes.contains(c);
-            Some((here, format!("{} — {}", short(c), if here { "есть" } else { "нет" })))
+            let whole = answer.codes.contains(c) || answer.codes.contains(&start(c));
+            let (here, word) = match starts.contains(&start(c)) {
+                true if whole || c.len() == HEAD + SHORT_SERIAL => (Here::Yes, "есть"),
+                true => (Here::Similar, "похожий есть, сверьте"),
+                false => (Here::No, "нет"),
+            };
+            Some((here, format!("{} — {word}", short(c))))
         }
         _ => None,
     });
-    let looked: Vec<(bool, String)> = packages.chain(codes).collect();
+    let looked: Vec<(Here, String)> = packages.chain(codes).collect();
     let (named, rest) = looked.split_at(looked.len().min(20));
     let mut lines = vec![first];
     lines.extend(named.iter().map(|(_, line)| line.clone()));
     if !rest.is_empty() {
-        let here = rest.iter().filter(|(here, _)| *here).count();
-        lines.push(format!("и ещё {}: есть {}, нет {}", count(rest.len()), count(here), count(rest.len() - here)));
+        let of = |what: Here| rest.iter().filter(|(here, _)| *here == what).count();
+        let similar = Some(of(Here::Similar)).filter(|&n| n > 0).map_or(String::new(), |n| format!("похожих {}, ", count(n)));
+        lines.push(format!("и ещё {}: есть {}, {similar}нет {}", count(rest.len()), count(of(Here::Yes)), count(of(Here::No))));
     }
     lines.join("\n")
 }
 
 /// Код коротко: GTIN и четыре последних знака.
 fn short(code: &str) -> String {
-    match (code.get(2..16), code.get(27..)) {
+    match (code.get(2..16), code.len().checked_sub(4).and_then(|end| code.get(end..))) {
         (Some(gtin), Some(end)) => format!("Код {gtin}…{end}"),
         _ => format!("Код {code}"),
     }

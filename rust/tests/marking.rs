@@ -1297,7 +1297,8 @@ fn is_here(ticket: &str, answered: &[&str]) -> bool {
     let text = summary(&order(ORDER), &having(&[], inside(0, 0), answered), &[code(ticket)]);
     match text.lines().nth(1).and_then(|line| line.rsplit_once(" — ")).map(|(_, end)| end) {
         Some("есть") => true,
-        Some("нет") => false,
+        // похожий — ещё не этот
+        Some("нет" | "похожий есть, сверьте") => false,
         _ => panic!("ни «есть», ни «нет»: {text}"),
     }
 }
@@ -1348,7 +1349,38 @@ fn a_code_that_only_looks_alike_is_not_here() {
     assert!(wrong.is_empty(), "кода в ответе нет, а сводка сказала «есть»:\n{}", wrong.join("\n"));
 }
 
-/// Весь путь: сервер прислал код так, человек записал его в заявке эдак — сводка говорит «есть», а о похожем соседнем — «нет».
+/// Начало (31 знак) то же, а целиком код не совпал: за кодом в заявке могли стоять чужие знаки. «Нет» здесь — догадка, поэтому и сказано
+/// иначе; «есть» — тоже: так начинается и соседний код.
+#[test]
+fn a_code_with_the_same_beginning_is_called_similar() {
+    let long = mark(1, SERIAL);
+    let said = |ticket: &str, sent: &str| {
+        let got = read(&json!({"markingCodes": [base64_of(sent)]}));
+        summary(&order(ORDER), &got, &numbers(ticket)).lines().last().unwrap_or_default().to_string()
+    };
+    let similar = "похожий есть, сверьте";
+    let glued = format!("{}\"],\"count\":1", mark(1, SHORT_SERIAL));
+    let line = said(&glued, &format!("{}{CRYPTO}", mark(1, SHORT_SERIAL)));
+    assert!(line.ends_with(similar) || line.ends_with("— есть"), "короткий код с чужими знаками за ним: {line}");
+    assert!(said(&format!("{}\"],\"n\":1", &long[..34]), &long).ends_with(similar), "часть кода и чужие знаки");
+    assert!(said(&format!("{}~", &long[..37]), &long).ends_with(similar), "другой последний знак");
+    assert!(said(&format!("{}~{}", &long[..30], &long[31..]), &long).ends_with("— нет"), "другой тридцать первый");
+    // и в числах за двадцатой строкой
+    let far = |n: u64| mark(100 + n, SERIAL);
+    let ticket: Vec<Number> =
+        (0..20).map(|n| code(&far(n))).chain([code(&long), code(&format!("{}~", &long[..37])), code(&mark(2, SERIAL))]).collect();
+    let told = summary(&order(ORDER), &having(&[], inside(0, 0), &[&long]), &ticket);
+    assert_eq!(told.lines().last(), Some("и ещё 3: есть 1, похожих 1, нет 1"));
+}
+
+/// FNC1 в начале (GS1 DataMatrix) сканер отдаёт знаком GS: код — после него.
+#[test]
+fn a_separator_before_the_code_is_not_a_part_of_it() {
+    let (gs, long) = (char::from(29), mark(1, SERIAL));
+    keeps(&[(format!("{gs}{long}"), long.clone()), (format!("{gs}{gs}{long}{gs}{CRYPTO}"), long)]);
+}
+
+/// Весь путь: сервер прислал код так, человек записал его в заявке эдак — сводка говорит «есть», а о соседнем так не говорит.
 #[test]
 fn a_code_is_found_however_the_ticket_and_the_server_write_it() {
     let around = |one: &str, serial: &str| {
@@ -1382,7 +1414,8 @@ fn a_code_is_found_however_the_ticket_and_the_server_write_it() {
     // сосед того же товара: первые тринадцать знаков серийного номера — те же, дальше — другие
     let foreign = mark(1, &format!("{}ZZZZZZZ", &SERIAL[..13]));
     let mut missed = Vec::new();
-    for (written, sent) in [(&written, &sent[..]), (&short_written, &short_sent[..])] {
+    // с длинным кодом у соседа одно начало — «похожий», с коротким — ничего общего
+    for (written, sent, neighbour) in [(&written, &sent[..], "сверьте"), (&short_written, &short_sent[..], "нет")] {
         for text in written {
             for sent in sent {
                 let got = read(&json!({"goods": [{"markingCodes": [base64_of(&mark(8, SERIAL)), base64_of(sent)]}]}));
@@ -1391,7 +1424,7 @@ fn a_code_is_found_however_the_ticket_and_the_server_write_it() {
                     ticket.into_iter().filter(|number| !matches!(number, Number::Code(c) if c[2..16] == good(7))).collect();
                 let told = summary(&order(ORDER), &got, &ticket);
                 let ends: Vec<&str> = told.lines().skip(1).filter_map(|line| line.rsplit(' ').next()).collect();
-                if ends != ["есть", "нет"] {
+                if ends != ["есть", neighbour] {
                     missed.push(format!("в заявке {text:?}, в ответе {sent:?}\n   {told}"));
                 }
             }
