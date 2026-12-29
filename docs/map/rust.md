@@ -522,6 +522,17 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 - **A hand move** (`offer_status` from `move_by_hand` and `on_drop_card` only) opens the form with the column's status when `AllowStatusWrite` is on; `StatusOnMove` of C# wins over the default rule. Nothing to offer → it closes by itself. After such a sending the card stays where it was put.
 - Slint traps: the std ComboBox changes under the wheel and picks the first item of a new model — the list «другой…» is ours; Tab selects the whole field, so the next letter would erase the answer; texts in a ScrollView need an explicit width.
 
+## 1.15.0: files of a note, letters (`src/export/notes.rs`, `src/mail.rs`, `src/export/texts_queue.rs`, `src/clipboard.rs`, `src/app/attach_note.rs`)
+
+- **A file is a note's** (`Note.files`, JSON `Files` after `Text`, written only when there are any): names only, a name that is not one plain name is dropped on reading — the board may come by git. It lies in `files/<month>/<ticket>/` as
+  «заметка 2026-12-29 14-05-12.png» or «заметка … — письмо.msg» (`OWN_STAMP`, `is_own`). No number in front: `prune_files` and `attachment_id` take a leading number for the server's file.
+- **`notes::store`** never replaces: a temporary, then the free name is claimed with `create_new`, then the rename. Over 50 MB, a folder, no base → words. **`drop_files`** removes only names with our exact stamp that no other note of the board names.
+- **In the ticket's file** (`Noted::in_file`): under the words, after an empty line (else a table or a quote would swallow the link), a line per file — the attachments' own link (`files::link`); a missing one is «<name> — файла нет», and the card isn't remembered as
+  checked, so the link appears with the file. `Noted::told` — what `OPEN.md` says: the words, else the names. The month is that of the ticket's creation, from the properties of its file.
+- **Letters** (`mail::words`): MS-CFB + MS-OXMSG and RFC 5322/2045/2047/2231 by hand, no crates. The bytes come from strangers: every read is bounded, a chain is no longer than the file, nesting ≤ 16, no allocation trusts a size from the file; invisible signs go away (they
+  would split «пароль» and pass the mask). `texts_queue` reads them without the recogniser, also when it is broken. **`FOR_LETTERS`**: a texts file over `read::LIMIT` (4 MB) is not read at all, so letters that don't fit are marked unread instead.
+  Real data (2026-12-29): 31 letters of 31 read in 0.8 s, none of 489 texts files lost or changed a section.
+
 ## Notes and gotchas
 
 - **A read-only text can go away with the focus** (1.8.1, `Reading` in `ui/board.slint`): Slint destroys the element and tells nobody, and then no one hears the keys.
