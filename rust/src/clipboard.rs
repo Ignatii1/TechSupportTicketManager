@@ -12,6 +12,8 @@ pub enum Pasted {
     /// Картинка — байты PNG.
     Picture(Vec<u8>),
     Nothing,
+    /// Картинка есть, а прочесть её не вышло.
+    Unread,
     /// Буфер держит другая программа.
     Busy,
 }
@@ -139,7 +141,7 @@ mod native {
                 }
                 let dib = open.bytes(CF_DIB);
                 drop(open); // дальше буфер не нужен, а другим программам — нужен
-                dib.and_then(|dib| bmp_of_dib(&dib)).and_then(png_of).map_or(Pasted::Nothing, Pasted::Picture)
+                dib.and_then(|dib| bmp_of_dib(&dib)).and_then(png_of).map_or(Pasted::Unread, Pasted::Picture)
             }
         }
     }

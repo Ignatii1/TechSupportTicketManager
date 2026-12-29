@@ -3,6 +3,7 @@
 //! Порядок один: файл — в потоке, и только потом заметка. Прервалось посередине — в базе лишний файл, а не заметка о том, чего нет. Слова из поля
 //! уходят в заметку вместе с файлом, а из поля — когда она уже есть.
 
+use super::attachments::NOT_RUN;
 use super::*;
 use crate::attachments::runs;
 use crate::board::Note;
@@ -20,6 +21,7 @@ const GATHER: Duration = Duration::from_millis(60);
 
 const STORING: &str = "кладу в базу…";
 const BUSY: &str = "Буфер обмена занят другой программой — нажмите ещё раз";
+const UNREAD: &str = "Картинку из буфера обмена не прочитать — сохраните её файлом и перетащите на окно";
 const NO_FOLDERS: &str = "папку не положить — только файлы";
 const MOVED: &str = "Папку базы знаний сменили, пока файл клался, — он не лёг: приложите его ещё раз";
 const NOT_WITH_REPLY: &str = "Файлы и скриншоты с ответом не уходят — положите их заметкой";
@@ -30,8 +32,6 @@ const ALONE: &str = "В своём режиме базы знаний нет —
 const NO_NUMBER: &str = "У карточки нет номера заявки — файл положить некуда";
 const NOT_IN_BASE: &str =
     "Файлы заметок лежат в базе знаний, а открытые заявки туда не идут — включите «Открытые заявки с доски — в базу знаний сами»";
-/// Как у вложений (`app/attachments.rs`).
-const NOT_RUN: &str = "такие файлы Windows запускает — TicketBoard их не открывает: файл показан в папке";
 
 /// Как файл заметки назван человеку: «скриншот 14:05» или своё имя, без «заметка … — ».
 pub fn shown_name(name: &str) -> String {
@@ -333,7 +333,7 @@ impl App {
         let pasted = read(); // состояние отпущено: занятый буфер ждут
         let mut guard = state.borrow_mut();
         let st = &mut *guard;
-        if st.pastes.said.1 == BUSY {
+        if [BUSY, UNREAD].contains(&st.pastes.said.1.as_str()) {
             st.pastes.said = Default::default();
             App::show_note_message(w, st);
         }
@@ -341,9 +341,10 @@ impl App {
             Pasted::Files(files) => files.into_iter().map(NoteFile::File).collect(),
             Pasted::Picture(png) => vec![NoteFile::Picture(png)],
             // у формы ответа строка своя, и поле попробует само
-            Pasted::Busy if matches!(place, Place::Reply) => return false,
-            Pasted::Busy => {
-                st.pastes.said = (w.get_selected_key().into(), BUSY.into());
+            Pasted::Busy | Pasted::Unread if matches!(place, Place::Reply) => return false,
+            Pasted::Busy | Pasted::Unread => {
+                let why = if pasted == Pasted::Busy { BUSY } else { UNREAD };
+                st.pastes.said = (w.get_selected_key().into(), why.into());
                 App::show_note_message(w, st);
                 return true;
             }

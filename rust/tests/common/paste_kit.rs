@@ -168,9 +168,11 @@ pub enum Press {
     /// Она же при Caps Lock.
     CtrlBigM,
     ShiftInsert,
+    /// Правый Shift: для Slint это другая клавиша.
+    RightShiftInsert,
 }
 
-pub const PRESSES: [Press; 4] = [Press::CtrlV, Press::CtrlM, Press::CtrlBigM, Press::ShiftInsert];
+pub const PRESSES: [Press; 5] = [Press::CtrlV, Press::CtrlM, Press::CtrlBigM, Press::ShiftInsert, Press::RightShiftInsert];
 
 /// Файл заявки, каким его пишет выгрузка; `created` — когда заявку создали.
 pub fn ticket_file(n: i32, created: Option<&str>) -> String {
@@ -441,6 +443,7 @@ impl Desk {
             Press::CtrlM => (Key::Control, "м".into()),
             Press::CtrlBigM => (Key::Control, "М".into()),
             Press::ShiftInsert => (Key::Shift, Key::Insert.into()),
+            Press::RightShiftInsert => (Key::ShiftR, Key::Insert.into()),
         };
         let send = |event| {
             self.window().dispatch_event(event);

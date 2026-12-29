@@ -34,7 +34,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use ticketboard::app::repaint::on_event;
 use ticketboard::board::{Note, now};
-use ticketboard::clipboard::Pasted::{Busy, Files, Nothing, Picture};
+use ticketboard::clipboard::Pasted::{Busy, Files, Nothing, Picture, Unread};
 use ticketboard::settings::Settings;
 use world::card_key;
 
@@ -834,6 +834,100 @@ fn two_pastes_in_a_row_are_two_notes(jobs: &Jobs) {
     assert!(d.notes(A).is_empty());
 }
 
+/// Из двух вставок подряд первая не легла, вторая легла: слова ушли с первой — они снова в поле, и ни одной заметки с ними ещё нет.
+fn words_of_the_paste_that_failed_come_back_and_are_not_doubled(jobs: &Jobs) {
+    let d = desk("pa-first-failed", jobs);
+    d.hold(B);
+    d.open(B);
+    d.write("слова");
+    d.paste(Files(vec![d.missing()]));
+    assert_eq!(d.said(), STORING, "проверка сама: первая кладётся");
+    d.paste(Picture(picture(1)));
+    let notes = finished(&d, 1);
+    d.settled();
+    let mut wrong = Vec::new();
+    if texts(&notes) != [""] || ends(&notes[0]) != [".png"] {
+        wrong.push(format!("вторая: {notes:?}"));
+    }
+    if d.field() != "слова" || !d.said().contains("пропал.txt") {
+        wrong.push(format!("в поле «{}», сказано «{}»", d.field(), d.said()));
+    }
+    d.click_field();
+    d.key(Key::Return);
+    let mut words = texts(&d.notes(B));
+    words.sort();
+    if words != ["", "слова"] || !d.field().is_empty() {
+        wrong.push(format!("Enter: заметки {words:?}, в поле «{}»", d.field()));
+    }
+    none_of(wrong);
+}
+
+/// Файл не лёг, а его карточка уже не на экране: человек узнаёт об этом всё равно — с номером и причиной.
+fn a_failure_finds_the_person_whatever_is_open(jobs: &Jobs) {
+    let mut wrong = Vec::new();
+    for how in ["открыли другую", "панель закрыли"] {
+        let d = desk("pa-failed-away", jobs);
+        d.hold(B);
+        d.open(B);
+        d.paste(Files(vec![d.missing()]));
+        if how == "открыли другую" {
+            d.open(A);
+        } else {
+            d.w().set_panel_open(false);
+            update();
+        }
+        d.release();
+        d.e.wait("сказано поверх доски", || d.w().get_dialog_open());
+        let said = format!("{} / {}", d.w().get_dialog_heading(), d.w().get_dialog_text());
+        if !said.contains("#902") || !said.contains("пропал.txt") {
+            wrong.push(format!("{how}: «{said}»"));
+        }
+        if !d.said().is_empty() || !d.notes(A).is_empty() || !d.notes(B).is_empty() {
+            wrong.push(format!("{how}: в панели «{}», заметок {} и {}", d.said(), d.notes(A).len(), d.notes(B).len()));
+        }
+    }
+    none_of(wrong);
+}
+
+/// Вышли, пока файл клался: выход его дождался — и заметка записана; не дождался — строка в журнале.
+fn leaving_waits_for_a_file_on_its_way(jobs: &Jobs) {
+    let d = begun("pa-leave", jobs, "слова");
+    let world = d.e.world.clone();
+    let soon = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        world.holds.lock().unwrap().clear();
+    });
+    d.e.app.finish();
+    soon.join().unwrap();
+    let kept = d.saved(B).map(|t| t.notes).unwrap_or_default();
+    assert_eq!((texts(&kept), kept[0].files.len()), (vec!["слова".to_string()], 1), "заметка — в tickets.json");
+    assert_eq!(d.files().len(), 1, "и файл в базе: {:?}", d.files().keys());
+
+    let d = begun("pa-left", jobs, "слова");
+    d.e.app.use_leave_wait(Duration::from_millis(100));
+    d.e.app.finish();
+    assert!(d.saved(B).is_none_or(|t| t.notes.is_empty()), "не лёг — и заметки нет");
+    assert!(d.journal().contains("#902"), "в журнале — чей файл: {}", d.journal());
+    d.release();
+}
+
+/// Картинка в буфере есть, а прочесть её не вышло: сказать, а не промолчать.
+fn a_picture_that_cannot_be_read_is_said(jobs: &Jobs) {
+    let d = desk("pa-unreadable", jobs);
+    d.open(A);
+    d.write("слова");
+    d.paste(Unread);
+    let mut wrong = untouched(&d, "картинка не прочиталась");
+    if !d.said().contains("не прочитать") || d.field() != "слова" {
+        wrong.push(format!("сказано «{}», в поле «{}»", d.said(), d.field()));
+    }
+    d.put(Picture(picture(1)));
+    if texts(&d.notes(A)) != ["слова"] || !d.said().is_empty() {
+        wrong.push(format!("вторая попытка: {:?}, сказано «{}»", texts(&d.notes(A)), d.said()));
+    }
+    none_of(wrong);
+}
+
 /// Нажали Enter, пока файл ещё кладётся: те же слова не становятся заметкой дважды.
 fn enter_while_a_file_is_being_stored_does_not_double_the_words(jobs: &Jobs) {
     let d = begun("pa-enter", jobs, "слова");
@@ -1328,6 +1422,10 @@ fn paste_app() {
         ("пока кладётся: другая карточка", a_note_goes_to_its_own_card_whatever_is_open_now),
         ("пока кладётся: пишут дальше", words_typed_meanwhile_stay_in_the_field),
         ("пока кладётся: вторая вставка", two_pastes_in_a_row_are_two_notes),
+        ("пока кладётся: первая из двух не легла", words_of_the_paste_that_failed_come_back_and_are_not_doubled),
+        ("не легло, а карточка не на экране", a_failure_finds_the_person_whatever_is_open),
+        ("вышли, пока клался", leaving_waits_for_a_file_on_its_way),
+        ("картинка не прочиталась", a_picture_that_cannot_be_read_is_said),
         ("пока кладётся: Enter", enter_while_a_file_is_being_stored_does_not_double_the_words),
         ("пока кладётся: карточку удалили", a_card_deleted_meanwhile_leaves_no_files),
         ("пока кладётся: другая папка базы", a_base_moved_meanwhile_keeps_nothing_and_says_so),
