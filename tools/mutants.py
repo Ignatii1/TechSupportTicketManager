@@ -135,11 +135,18 @@ def lines(path):
     return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.exists() else []
 
 
-def warm_copy(to):
+def warm_copy(to, needed):
     """Копия rust/ вместе с собранным target. Время файлов сохраняется - по нему cargo и видит, что зависимости собраны;
-    у самого cargo-mutants (--copy-target) оно теряется, и всё собирается заново."""
+    у самого cargo-mutants (--copy-target) оно теряется, и всё собирается заново. Проверок полторы сотни по 50 МБ, прогону нужны
+    единицы (`needed`): остальные собранные не копируются - две полные копии однажды чуть не съели диск."""
+    others = {t.stem for t in (RUST / "tests").glob("*.rs")} - needed
+    skip = shutil.ignore_patterns("incremental", "examples", "x86_64-pc-windows-gnu", "mutants.out*")
+
+    def ignore(folder, names):
+        unneeded = {n for n in names if n.rpartition("-")[0] in others} if folder.endswith("deps") else set()
+        return skip(folder, names) | unneeded
     shutil.rmtree(to, ignore_errors=True)
-    shutil.copytree(RUST, to, symlinks=True, ignore=shutil.ignore_patterns("incremental", "examples", "x86_64-pc-windows-gnu", "mutants.out*"))
+    shutil.copytree(RUST, to, symlinks=True, ignore=ignore)
     shutil.copytree(RUST / "examples", to / "examples")
     return to
 
@@ -185,7 +192,8 @@ def main():
     patch = out / "round.diff"
     patch.write_text(diff, encoding="utf-8")
 
-    trees = [] if a.list or not a.warm else [warm_copy(out / f"tree-{k}") for k in range(a.j)]
+    needed = {t for source in sources for t in checks_of(source, a.checks)}
+    trees = [] if a.list or not a.warm else [warm_copy(out / f"tree-{k}", needed) for k in range(a.j)]
     missed_total, rows = [], []
     for source in sources:
         if source in SKIPPED:
