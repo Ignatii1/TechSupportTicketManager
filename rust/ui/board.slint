@@ -35,14 +35,14 @@ export struct CardData {
     notes: int,
     // у карточки есть ссылка — ↗ справа
     has-link: bool,
-    // чей ход: «ваш ход», «ждём: Иванов И.И.», «молчат 12 д»; пусто — отметки нет
+    // чей ход: «ваш ход», «ждём: Иванов И.И.», «молчат 12 д», «пишет: Травина Т.А.»; пусто — отметки нет
     mark: string,
-    // она же в тесной карточке: «ход», «ждём», «12 д»
+    // она же в тесной карточке: «ход», «ждём», «до 12.01», «12 д», «пишет»
     mark-short: string,
     // «ждём: » и имя порознь — обрезается только имя; имени нет — оба пустые
     mark-head: string,
     mark-who: string,
-    // 0 — нет, 1 — наш ход, 2 — ждём названного, 3 — молчат
+    // 0 — нет, 1 — наш ход или пора вернуться, 2 — ждём названного, 3 — молчат, 4 — пишет третий
     mark-kind: int,
 }
 
@@ -112,6 +112,12 @@ export struct ColumnData {
     overloaded: bool,
     // «Входящих нет — всё в работе»: во «Входящих» карточек нет совсем, а на доске они есть
     empty-hint: bool,
+    // свои слова вместо этих: у доски по ходу («Ваших ходов нет…»); пусто — эти
+    empty-text: string,
+    // берёт несомую карточку: в «Молчат» рукой не кладут
+    accepts: bool,
+    // порядок в колонке — программы: места между карточками не выбирают
+    ordered: bool,
     cards: [CardData],
 }
 
@@ -124,6 +130,8 @@ component Card inherits Rectangle {
     in property <bool> cramped;
     // чуть шире: рядом с новыми комментариями «молчат» — только числом
     in property <bool> brief;
+    // место несомой карточке выбирает не рука (`ColumnData.ordered`): её берёт колонка целиком
+    in property <bool> ordered;
     property <bool> room: !root.cramped || root.card.unread == 0;
     // высота двух строк названия: её меряет колонка (высоту строки шрифта заранее не знаем)
     in property <length> two-lines;
@@ -145,12 +153,12 @@ component Card inherits Rectangle {
     // несут над этой карточкой: на какой высоте списка
     callback carried(length);
     out property <bool> has-drag: over.has-drag;
-    // выбрана клавишей — колонке подвести её под глаза: от какой высоты до какой. Таймером, а не сразу: после переноса карточка
-    // создаётся заново, и места у неё ещё нет
+    // колонке — подвести её под глаза: от какой высоты до какой. Таймером, а не сразу: после переноса карточка создаётся заново, и места у неё
+    // ещё нет
     in property <bool> reveal;
     callback revealed(length, length);
     Timer {
-        running: root.reveal && root.selected;
+        running: root.reveal;
         interval: 1ms;
         triggered => {
             root.revealed(root.y, root.y + root.height);
@@ -175,9 +183,15 @@ component Card inherits Rectangle {
     // место под мышью: верхняя половина — перед этой карточкой, нижняя — за ней; просвет между карточками — тоже их, пополам
     over := DropArea {
         property <int> after;
+        // мало отказать в `can-drop`: отказавшей Slint всё равно отдал бы отпущенную карточку, и колонка о ней не узнала бы. А вид сменили,
+        // пока над ней несли, — сперва она отпускает (`has-drag`), иначе осталась бы и линия места
+        enabled: !root.ordered || self.has-drag;
         y: -4px;
         height: parent.height + 8px;
         can-drop(event) => {
+            if root.ordered {
+                return DragAction.none;
+            }
             self.after = event.position.y < self.height / 2 ? 0 : 1;
             root.carried(root.y + self.y + event.position.y);
             return DragAction.move;
@@ -336,17 +350,18 @@ component Card inherits Rectangle {
             }
         }
 
-        // строка 3: приоритет · непрочитанные · «молчат» · заметки · вложения · ↗
+        // строка 3: приоритет · непрочитанные · чей ход · заметки · вложения · ↗
         HorizontalLayout {
             padding-top: 6px;
             height: 26px;
-            spacing: 8px;
+            // в самой узкой — теснее к ↗: иначе «пишет» рядом с приоритетом остался бы без последней буквы
+            spacing: root.cramped ? 4px : 8px;
             // левая группа занимает остаток и обрезается им (DockPanel у C#); ↗ — у правого края
             Rectangle {
                 clip: true;
                 min-width: 0px;
                 horizontal-stretch: 1;
-                HorizontalLayout {
+                facts := HorizontalLayout {
                     spacing: root.tight ? 6px : 8px;
                     Badge {
                         y: 1px;
@@ -386,8 +401,9 @@ component Card inherits Rectangle {
                         }
                     }
                     // чтец слышит полные слова и там, где на карточке только «12 д»; числу не поместиться — нет и отметки: обрезок «1» от
-                    // «14 д» соврал бы. Тесно — уступает имя, а не приоритет и непрочитанные
-                    if root.card.mark != "" && root.room: mk := Rectangle {
+                    // «14 д» соврал бы, а «до 12.01» длиннее чисел и в самую узкую не помещается никогда. Тесно — уступает имя, а не
+                    // приоритет и непрочитанные
+                    if root.card.mark != "" && root.room && !(root.cramped && root.card.mark-short.character-count > 6): mk := Rectangle {
                         property <bool> brief: root.tight || (root.brief && root.card.unread > 0);
                         property <bool> named: !self.brief && root.card.mark-who != "";
                         horizontal-stretch: 0;
@@ -400,7 +416,7 @@ component Card inherits Rectangle {
                         said := HorizontalLayout {
                             spacing: 3px;
                             if root.card.mark-kind != 1: Image {
-                                source: @image-url("icons/clock.svg");
+                                source: root.card.mark-kind == 4 ? @image-url("icons/comment.svg") : @image-url("icons/clock.svg");
                                 colorize: Theme.text-secondary;
                                 width: 12px;
                                 height: 12px;
@@ -428,14 +444,16 @@ component Card inherits Rectangle {
                         }
                     }
                     // заметки — и 0 (как у C#), а в тесной карточке — только когда есть
-                    // рядом с «молчат» ноль не нужен, а в тесной счётчикам места нет вовсе
+                    // рядом с «молчат» ноль не нужен, а в тесной счётчикам места нет вовсе; не поместился целиком — его нет, а не обрезок
                     if root.room && (root.card.mark == "" ? (root.card.notes > 0 || !root.tight) : (root.card.notes > 0 && !root.tight))
                         && !(root.brief && root.card.mark-who != ""): Counter {
+                        visible: self.x + self.width <= facts.width;
                         icon: @image-url("icons/note.svg");
                         count: root.card.notes;
                     }
                     if root.room && root.card.files > 0 && (root.card.mark == "" || !root.tight)
                         && !(root.brief && root.card.mark-who != ""): Counter {
+                        visible: self.x + self.width <= facts.width;
                         icon: @image-url("icons/attach.svg");
                         count: root.card.files;
                     }
@@ -478,6 +496,8 @@ component Column inherits Rectangle {
     in property <length> gap;
     // выбрали клавишей — карточку подвести под глаза; подвели — снять
     in-out property <bool> reveal;
+    // положили мышью эту — и её, хоть она и не выбрана
+    in-out property <string> dropped-key;
     pure callback payload(string) -> data-transfer;
     callback select(string);
     callback open-card(string);
@@ -494,6 +514,11 @@ component Column inherits Rectangle {
     property <bool> hint-hover;
     // над какой карточкой несут (-1 — ни над какой): подсветка — у всей колонки
     property <int> over: -1;
+    // вид сменили, пока несли: той карточки здесь может уже не быть, и сказать, что с неё ушли, некому
+    property <bool> ordered: root.column.ordered;
+    changed ordered => {
+        root.over = -1;
+    }
     // на какой высоте списка держат карточку: у его края длинная колонка едет сама (как у C#), пока её держат.
     // ponytail: линия вставки под неподвижной мышью стоит, где была, — место всё равно считает `dropped` по тому, что под курсором
     property <length> carried-at;
@@ -529,6 +554,9 @@ component Column inherits Rectangle {
     drop := DropArea {
         // над карточкой место назначает она сама (`Card.over`); мимо них — над списком первой, под ним — последней
         can-drop(event) => {
+            if !root.column.accepts {
+                return DragAction.none;
+            }
             root.carried-at = event.position.y - shelf.y;
             return DragAction.move;
         }
@@ -634,7 +662,7 @@ component Column inherits Rectangle {
                 }
             }
 
-            // «Входящих нет — всё в работе» (у C# рамка пунктирная — у Slint штриха нет, рамка сплошная)
+            // «Входящих нет — всё в работе» (у C# рамка пунктирная — у Slint штриха нет, рамка сплошная); по ходу — «Ваших ходов нет…»
             if root.column.empty-hint: VerticalLayout {
                 padding-bottom: 8px;
                 Rectangle {
@@ -648,14 +676,15 @@ component Column inherits Rectangle {
                         padding-bottom: 16px;
                         spacing: 4px;
                         Text {
-                            text: Mode.own[0] != "" ? "В «" + Mode.own[0] + "» пусто." : "Входящих нет — всё в работе.";
+                            text: root.column.empty-text != "" ? root.column.empty-text
+                                : Mode.own[0] != "" ? "В «" + Mode.own[0] + "» пусто." : "Входящих нет — всё в работе.";
                             font-size: 12px;
                             color: Theme.text-secondary;
                             horizontal-alignment: center;
                             wrap: word-wrap;
                         }
 
-                        HorizontalLayout {
+                        if root.column.empty-text == "": HorizontalLayout {
                             alignment: center;
                             spacing: 4px;
                             Text {
@@ -706,6 +735,7 @@ component Column inherits Rectangle {
                             tight: root.tight;
                             cramped: root.width < 190px;
                             brief: root.width < 270px;
+                            ordered: root.ordered;
                             payload(key) => {
                                 return root.payload(key);
                             }
@@ -748,9 +778,10 @@ component Column inherits Rectangle {
                                 }
                             }
                             // окно свёрнуто или ещё не показано — карточка в колонку не влезает, и место вышло бы неверным: подвести, когда влезет
-                            reveal: root.reveal && self.height <= cards.visible-height;
+                            reveal: ((root.reveal && self.selected) || card.key == root.dropped-key) && self.height <= cards.visible-height;
                             revealed(top, bottom) => {
                                 root.reveal = false;
+                                root.dropped-key = "";
                                 if top - 6px < -cards.content-y {
                                     cards.content-y = -(top - 6px);
                                 } else if bottom > cards.visible-height - cards.content-y {
@@ -910,13 +941,15 @@ component SectionHead inherits HorizontalLayout {
     }
 }
 
-// кнопка панели кнопок: главная — «+ Заявка» N; тихая (`quiet`) — «Найти везде» Ctrl+K и переключатель «Молчат» (`checkable`,
-// нажатый — как `IconButton.checked`); без слов или клавиши — без их места
+// кнопка панели кнопок: главная — «+ Заявка» N; тихая (`quiet`) — «Найти везде» Ctrl+K и переключатели «По ходу», «Молчат» (`checkable`,
+// нажатый — как `IconButton.checked`); без слов (`brief`) или клавиши — без их места
 component KeyButton inherits Rectangle {
     in property <image> icon: @image-url("icons/add.svg");
     in property <bool> quiet;
     property <color> fg: root.quiet ? Theme.text-primary : Theme.on-accent;
     in property <string> text;
+    // словам нет места: остались значок и клавиша
+    in property <bool> brief;
     in property <string> key;
     in property <string> label;
     in property <bool> enabled: true;
@@ -963,7 +996,7 @@ component KeyButton inherits Rectangle {
             }
         }
 
-        if root.text != "": Text {
+        if !root.brief: Text {
             text: root.text;
             font-size: 14px;
             font-weight: root.quiet ? 400 : 600;
@@ -2374,7 +2407,6 @@ export component MainWindow inherits Window {
     in property <bool> mine-only;
     callback filter-mine(bool);
     // доска по ходу (1.17.0): вид включён; его можно включить (свой режим — нет)
-    // заглушка 1.17-X2: ни кнопки, ни клавиши ещё нет
     in property <bool> by-turn;
     in property <bool> can-by-turn;
     callback toggle-by-turn();
@@ -2421,15 +2453,28 @@ export component MainWindow inherits Window {
             ? !event.modifiers.control && event.text == Key.Insert
             : event.modifiers.control && (event.text == "v" || event.text == "V" || event.text == "м" || event.text == "М"));
     }
-    // окно узкое, а переключатель показан: он — значок с числом, «Найти везде» — без слов
-    // не привязкой: от ширины окна зависели бы слова кнопок, а от них — ширина окна, и это кольцо
+    // Панель кнопок в узком окне: словам не хватает места — уступают по очереди: слова «Найти везде», слова переключателей отбора (остаются
+    // значок с числом), слова «По ходу», клавиша «Найти везде», слово «Заявка». Нет переключателей — сразу «По ходу», за ней клавиша.
+    // Не привязкой: от ширины окна зависели бы слова кнопок, а от них — ширина окна, и это кольцо
+    property <bool> brief-find;
     property <bool> squeeze;
-    // самое узкое окно с обоими переключателями: нет места и клавише у «Найти везде»
+    property <bool> brief-turn;
     property <bool> keyless;
+    property <bool> brief-new;
     function fit() {
-        root.keyless = root.silent-count > 0 && root.mine-count > 0 && root.width < 1000px;
-        root.squeeze = (root.silent-count > 0 && root.mine-count > 0 && root.width < 1260px)
-            || ((root.silent-count > 0 || root.mine-count > 0) && root.width < 1120px);
+        let toggles = (root.mine-count > 0 ? 1 : 0) + (root.silent-count > 0 ? 1 : 0);
+        // сколько не хватает, чтобы всё было со словами: 1083 px (с запасом на шрифт) и ещё 136 на каждый переключатель; в своём режиме
+        // кнопок меньше, и место есть всегда
+        let lack = root.can-by-turn ? 1083px + toggles * 136px - root.width : 0px;
+        root.brief-find = toggles > 0 && lack > 0px;
+        root.squeeze = lack > 92px;
+        let given = toggles > 0 ? 92px + toggles * 66px : 0px;
+        root.brief-turn = lack > given;
+        root.keyless = lack > given + 62px;
+        root.brief-new = toggles > 1 && lack > given + 110px;
+    }
+    changed can-by-turn => {
+        root.fit();
     }
     changed width => {
         root.fit();
@@ -2575,6 +2620,8 @@ export component MainWindow inherits Window {
     callback walk(int);
     // выбрали клавишей — карточку подвести под глаза
     in-out property <bool> reveal;
+    // положили мышью туда, где место ей выбрала программа, — подвести и её
+    in-out property <string> dropped-key;
     // отбор доски: слова, приоритет (0 — все, 1 — высокий, 2 — средний, 3 — низкий), старые «Готово»
     callback filter-text(string);
     callback filter-priority(int);
@@ -2822,6 +2869,13 @@ export component MainWindow inherits Window {
                     root.new-ticket();
                     return accept;
                 }
+                if root.can-by-turn && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                        && (event.text == "v" || event.text == "V" || event.text == "м" || event.text == "М") {
+                    if !event.repeat {
+                        root.toggle-by-turn();
+                    }
+                    return accept;
+                }
                 reject
             }
 
@@ -2875,6 +2929,19 @@ export component MainWindow inherits Window {
                             }
                         }
 
+                        if root.can-by-turn: KeyButton {
+                            quiet: true;
+                            checkable: true;
+                            icon: @image-url("icons/by-turn.svg");
+                            text: "По ходу";
+                            brief: root.brief-turn;
+                            label: "Доска по ходу (V)";
+                            checked: root.by-turn;
+                            clicked => {
+                                root.toggle-by-turn();
+                            }
+                        }
+
                         if root.mine-count > 0: CountButton {
                             icon: @image-url("icons/comment.svg");
                             name: "Мой ход";
@@ -2906,7 +2973,8 @@ export component MainWindow inherits Window {
                         KeyButton {
                             quiet: true;
                             icon: @image-url("icons/search.svg");
-                            text: root.squeeze ? "" : "Найти везде";
+                            text: "Найти везде";
+                            brief: root.brief-find;
                             key: root.keyless ? "" : "Ctrl+K";
                             label: "Найти везде (Ctrl+K)";
                             clicked => {
@@ -2920,6 +2988,7 @@ export component MainWindow inherits Window {
 
                         KeyButton {
                             text: Mode.alone ? "Задача" : "Заявка";
+                            brief: root.brief-new;
                             key: "N";
                             label: Mode.alone ? "Новая задача" : "Новая заявка";
                             enabled: root.writable;
@@ -2995,6 +3064,7 @@ export component MainWindow inherits Window {
                             opacity: root.board-empty ? 0.35 : 1.0;
                             gap: 12px;
                             reveal <=> root.reveal;
+                            dropped-key <=> root.dropped-key;
                             column: column;
                             hint-toggles: index == 3;
                             hint-clicked => {

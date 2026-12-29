@@ -1,5 +1,5 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, marking-light.png, board-empty.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, marking-light.png, board-empty.png, turns-1280-light.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -98,6 +98,13 @@ fn mouse(window: &slint::Window, x: f32, y: f32, press: Option<bool>) {
     slint::platform::update_timers_and_animations();
 }
 
+/// Отметка прямо на карточку: вид, слова, коротко, имя.
+fn put_mark(card: &mut ticketboard::CardData, kind: i32, text: &str, short: &str, who: &str) {
+    (card.mark, card.mark_short, card.mark_kind) = (text.into(), short.into(), kind);
+    card.mark_head = if who.is_empty() { "" } else { text.strip_suffix(who).unwrap().trim_end() }.into();
+    card.mark_who = who.into();
+}
+
 /// Отметки всех трёх видов и числа на переключателях — по кругу по карточкам, кроме «Готово» (люди выдуманы); ход по разбору — в панели.
 fn marks(app: &App) {
     use slint::Model;
@@ -116,9 +123,7 @@ fn marks(app: &App) {
             n += 1;
             mine += i32::from(kind == 1);
             quiet += i32::from(kind == 3);
-            (card.mark, card.mark_short, card.mark_kind) = (text.into(), short.into(), kind);
-            card.mark_head = if who.is_empty() { "" } else { text.strip_suffix(who).unwrap().trim_end() }.into();
-            card.mark_who = who.into();
+            put_mark(&mut card, kind, text, short, who);
             column.cards.set_row_data(i, card);
         }
     }
@@ -383,8 +388,152 @@ fn main() {
     save(&empty_window, size, &out.join("board-empty.png"));
     std::fs::remove_dir_all(&empty_dir).unwrap();
     own_shots(&windows, out, scale, size);
+    turn_shots(&windows, out, scale);
     std::fs::remove_dir_all(&dir).unwrap();
     tray_sheet(&out.join("tray.png"));
+}
+
+/// Доска по ходу (1.17.0): полная — в окнах от 960 до 1900, с панелью и без, светлая и тёмная; несомая карточка; прежний вид с кнопкой;
+/// ни одного моего хода. Ход назван рукой (`HandTurn`); слова, что приносит только заход, — «пишет», «молчат», имена — ставятся на карточки.
+fn turn_shots(windows: &std::cell::RefCell<Vec<Rc<MinimalSoftwareWindow>>>, out: &Path, scale: f32) {
+    use slint::Model;
+    use slint::language::ColorScheme::{Dark, Light};
+    // (номер, название, колонка доски, приоритет, сервис, организация; ход рукой: мой ли, сколько дней назад, через сколько вернуться)
+    type Row = (i32, &'static str, &'static str, &'static str, &'static str, &'static str, Option<(bool, i64, Option<i64>)>);
+    let rows: [Row; 27] = [
+        (701204, "Вернуть ноутбук со склада после ремонта", "Inbox", "Mid", "Рабочие места", "", Some((false, 9, Some(0)))),
+        (701377, "Не печатает принтер в бухгалтерии, 3 этаж", "InProgress", "High", "Печать", "ООО Ромашка", Some((true, 12, None))),
+        (701902, "Нет доступа к папке «Договоры 2026»", "Inbox", "Mid", "Файловые ресурсы", "ООО Лютик", Some((true, 6, None))),
+        (702011, "Настроить VPN на ноутбуке руководителя", "Waiting", "High", "Удалённый доступ", "", Some((true, 2, None))),
+        (702180, "Медленно открывается 1С", "Inbox", "Low", "1С", "ООО Ромашка", None),
+        (702191, "Новый сотрудник: учётная запись и почта", "Inbox", "Mid", "Учётные записи", "", None),
+        (702205, "Монитор мигает после перезагрузки", "Inbox", "Mid", "Рабочие места", "ООО Василёк", None),
+        (702214, "Поставить программу для сканера", "Inbox", "Low", "Печать", "", None),
+        (701455, "Не приходят письма с внешнего адреса", "Inbox", "High", "Почта", "", Some((false, 4, None))),
+        (701954, "Сканер в приёмной не сохраняет в папку", "InProgress", "Mid", "Печать", "", Some((false, 3, None))),
+        (701990, "Заменить картридж — жду номер модели", "Waiting", "Low", "Печать", "ООО Лютик", Some((false, 1, None))),
+        (702087, "Выдать права на отчёты", "Waiting", "Mid", "1С", "", None),
+        (701601, "Обновить сертификат на сайте", "Inbox", "Mid", "Сайт", "ООО Василёк", Some((false, 8, Some(4)))),
+        (701733, "Перенести телефон в другой кабинет", "Inbox", "Low", "Телефония", "", Some((false, 7, Some(15)))),
+        (698214, "Принтер на складе печатает полосы", "Inbox", "Mid", "Печать", "", Some((false, 96, None))),
+        (699120, "Доступ подрядчику к тестовой базе", "Inbox", "High", "1С", "ООО Василёк", Some((false, 61, None))),
+        (699877, "Учётная запись для практиканта", "Waiting", "Low", "Учётные записи", "", Some((false, 40, None))),
+        (700112, "Не открывается общий календарь", "Inbox", "Mid", "Почта", "ООО Ромашка", Some((false, 33, None))),
+        (700377, "Заменить клавиатуру на проходной", "Inbox", "Low", "Рабочие места", "", Some((false, 27, None))),
+        (700415, "Ошибка при проведении накладной", "InProgress", "High", "1С", "ООО Лютик", Some((false, 21, None))),
+        (700698, "Камера в переговорной не видна", "Inbox", "Mid", "Связь", "", Some((false, 14, None))),
+        (700833, "Восстановить удалённый файл", "Waiting", "Mid", "Файловые ресурсы", "", Some((false, 11, None))),
+        (701018, "Подключить принтер этикеток", "Inbox", "Low", "Печать", "ООО Ромашка", Some((false, 6, None))),
+        (701876, "Перенести ярлыки на новый ПК", "Done", "Low", "Рабочие места", "", None),
+        (701880, "Сбросить пароль в домене", "Done", "Mid", "Учётные записи", "", None),
+        (701893, "Не включается компьютер в архиве", "Done", "High", "Рабочие места", "ООО Лютик", None),
+        (701899, "Добавить адрес в рассылку", "Done", "Low", "Почта", "", None),
+    ];
+    // отметки захода: номер, вид, слова, коротко, имя
+    let from_pass = [
+        (702180, 4, "пишет: Кузнецова О.И.", "пишет", "Кузнецова О.И."),
+        (702191, 4, "пишет: Бок-Полевая З.", "пишет", "Бок-Полевая З."),
+        (701954, 2, "ждём: Петрова Анна", "ждём", "Петрова Анна"),
+        (698214, 3, "молчат 96 д", "96 д", ""),
+        (699120, 3, "ждём 61 д: Травина Т.А.", "61 д", "Травина Т.А."),
+        (700112, 3, "молчат 33 д", "33 д", ""),
+        (700698, 3, "молчат 14 д", "14 д", ""),
+    ];
+    let now = chrono::Local::now();
+    let ago = |days: i64| (now - chrono::Duration::days(days)).to_rfc3339();
+    let card = |i: usize, row: &Row, mine: bool| {
+        let (id, title, status, priority, service, company, turn) = row;
+        let mut extra = if *status == "Done" { format!(r#", "CompletedAt": "{}""#, ago(0)) } else { String::new() };
+        // ни одного моего хода: каждый — «ждём»
+        let turn = if mine || *status == "Done" { *turn } else { Some((false, i as i64 % 9, None)) };
+        if let Some((ours, days, until)) = turn {
+            let until = until.map(|d| format!(r#", "Until": "{}""#, now.date_naive() + chrono::Duration::days(d))).unwrap_or_default();
+            extra += &format!(r#", "HandTurn": {{"Ours": {ours}, "At": "{}"{until}}}"#, ago(days));
+        }
+        let files: Vec<String> = (0..i % 3).map(|f| format!(r#"{{"Id": {f}, "Name": "файл{f}.png"}}"#)).collect();
+        let notes = if i.is_multiple_of(4) { r#"{"Text": "позвонить"}"# } else { "" };
+        format!(
+            r#"{{"Id": "00000000-0000-4000-8000-{id:012}", "Title": "{title}", "Status": "{status}", "Priority": "{priority}", "IntraserviceId": {id}, "Url": "https://hd.example.ru/Task/View/{id}",
+               "CreatedAt": "{0}", "StatusChangedAt": "{0}", "Service": "{service}", "CreatorCompany": "{company}", "Creator": "Петрова А.",
+               "ExternalStatus": "В работе", "UnreadComments": {1}, "Files": [{2}], "Notes": [{notes}]{extra}}}"#,
+            ago(i as i64 % 4),
+            if i % 7 == 1 { 2 } else { 0 },
+            files.join(","),
+        )
+    };
+    let settings = r#"{"IntraserviceBaseUrl": "https://hd.example.ru", "IntraserviceLogin": "me", "BoardByTurn": true}"#;
+    for (name, mine) in [("turns", true), ("turns-none-mine", false)] {
+        let dir = std::env::temp_dir().join(format!("tb-rs-shot-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cards: Vec<String> = rows.iter().enumerate().map(|(i, row)| card(i, row, mine)).collect();
+        std::fs::write(dir.join("tickets.json"), format!("[{}]", cards.join(","))).unwrap();
+        std::fs::write(dir.join("settings.json"), settings).unwrap();
+        let at = windows.borrow().len();
+        let app = App::open(&dir, true).unwrap();
+        let window = windows.borrow()[at].clone();
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        window.set_size(PhysicalSize::new(1280 * 2, 720 * 2));
+        app.window.show().unwrap();
+        let marks = || {
+            for column in app.window.get_columns().iter() {
+                for (i, mut card) in column.cards.iter().enumerate().collect::<Vec<_>>() {
+                    if let Some((_, kind, text, short, who)) = from_pass.iter().find(|m| card.number == format!("#{}", m.0)) {
+                        put_mark(&mut card, *kind, text, short, who);
+                        column.cards.set_row_data(i, card);
+                    }
+                }
+            }
+        };
+        // снимок окна такой ширины: панель открыта у «Не печатает принтер…» или закрыта
+        let shot = |name: &str, width: u32, panel: bool, dark: bool| {
+            let size = PhysicalSize::new(width * 2, 720 * 2);
+            window.set_size(size);
+            app.window.global::<ticketboard::Palette>().set_color_scheme(if dark { Dark } else { Light });
+            app.window.invoke_select(if panel { "00000000-0000-4000-8000-000000701377" } else { "" }.into());
+            app.window.set_panel_open(panel);
+            settle();
+            save(&window, size, &out.join(format!("{name}.png")));
+        };
+        if !mine {
+            shot("turns-none-mine", 1280, false, false);
+            std::fs::remove_dir_all(&dir).unwrap();
+            continue;
+        }
+        marks();
+        let columns = app.window.get_columns();
+        let columns = columns.as_any().downcast_ref::<VecModel<ticketboard::ColumnData>>().unwrap();
+        let mut column = columns.row_data(0).unwrap();
+        column.hint = "посмотреть: 2".into();
+        columns.set_row_data(0, column);
+        for (theme, dark) in [("light", false), ("dark", true)] {
+            for width in [1280, 960] {
+                shot(&format!("turns-{width}-{theme}"), width, false, dark);
+                shot(&format!("turns-{width}-panel-{theme}"), width, true, dark);
+            }
+        }
+        shot("turns-1100-panel-light", 1100, true, false);
+        shot("turns-1900-light", 1900, true, false);
+        // карточку несут из «Мой ход»: над «Ждём» подсвечена вся колонка, над «Молчат» — ничего
+        shot("turns-1280-light", 1280, false, false);
+        let w = app.window.window();
+        mouse(w, 100.0, 130.0, Some(true));
+        for (name, x) in [("turns-drag", 500.0), ("turns-drag-silent", 800.0)] {
+            for x in [x - 60.0, x - 20.0, x, x] {
+                mouse(w, x, 260.0, None);
+            }
+            save(&window, PhysicalSize::new(1280 * 2, 720 * 2), &out.join(format!("{name}.png")));
+        }
+        mouse(w, 100.0, 130.0, None);
+        mouse(w, 100.0, 130.0, Some(false));
+        app.set_by_turn(false);
+        marks();
+        // «Молчат» и «Мой ход» — рядом с кнопкой вида
+        for width in [1900, 1280, 960] {
+            shot(&format!("turns-off-{width}"), width, false, false);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 /// Личный трекер (1.7.0): Интрасервис выключен, колонки названы по-своему — доска, панель своей задачи, Ctrl+K, быстрое добавление,
