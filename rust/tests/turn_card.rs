@@ -1054,7 +1054,7 @@ fn note(title: &str, text: &str) -> Vec<(String, String)> {
 
 /// Один раз за запуск: на первой минуте — о днях, что настали или прошли, после полуночи — о новых.
 fn the_day_is_said_once(jobs: &Jobs) {
-    let tickets = vec![
+    let tickets = [
         by_hand(901, "InProgress", false, 9, Some(0)),
         by_hand(902, "Inbox", false, 9, Some(1)),
         by_hand(903, "Waiting", false, 9, Some(3)),
@@ -1618,7 +1618,8 @@ fn a_card_named_from_the_panel_is_brought_into_view(jobs: &Jobs) {
     select(&e, 1001);
     same(&mut out, "проверка сама: до нажатия видна", (seen(1001), column_of(&e, 1001)), (true, Some(0)));
     let tomorrow = tomorrow_button();
-    let steps: [(&str, &dyn Fn(&mut Vec<String>), usize); 4] = [
+    type Step<'a> = (&'a str, &'a dyn Fn(&mut Vec<String>), usize);
+    let steps: [Step; 4] = [
         ("«Ждём»", &|out| click(out, &e, WAIT_SEGMENT), 1),
         ("«Мой ход»", &|out| click(out, &e, MINE_SEGMENT), 0),
         (
