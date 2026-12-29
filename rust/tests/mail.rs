@@ -683,6 +683,38 @@ fn eight_bit_strings_are_read_in_the_code_page_of_the_mail() {
     );
 }
 
+/// Западные письма: умляуты — не русские буквы.
+#[test]
+fn western_code_pages_are_not_read_as_russian() {
+    let bytes = || vec![narrow("0037", b"Pr\xFCfung".to_vec()), narrow("0C1A", b"Andr\xE9".to_vec())];
+    for page in [1252, 28591] {
+        reads(&format!("кодовая страница {page}"), "письмо.msg", &bare(&pages(page, 65001), bytes()), &["Тема: Prüfung", "От: André"]);
+    }
+}
+
+/// Вложенное письмо имени файла не имеет: названо по своей теме, а без темы — просто письмом.
+#[test]
+fn an_attached_mail_without_a_file_name_is_called_by_its_subject() {
+    let inner = |subject: &[Node]| -> Vec<u8> {
+        let nodes = subject.iter().map(|_| text("0037", "Акт сверки")).collect();
+        let mut all = sealed(LETTER, &[], vec![text("0037", "Пересылаю")]);
+        all.push(Node::Storage(
+            "__attach_version1.0_#00000000".into(),
+            sealed(PART, &[], vec![Node::Storage("__substg1.0_3701000D".into(), sealed(INNER, &[], nodes))]),
+        ));
+        compound(&all, 512, Tree::Balanced).bytes
+    };
+    reads("с темой", "письмо.msg", &inner(&[text("0037", "")]), &["Тема: Пересылаю", "Вложения: письмо «Акт сверки»"]);
+    reads("без темы", "письмо.msg", &inner(&[]), &["Тема: Пересылаю", "Вложения: письмо"]);
+    let eml = |head: &str| {
+        crlf(&format!(
+            "Subject: a\nContent-Type: multipart/mixed; boundary=x\n\n--x\nContent-Type: message/rfc822\n\n{head}From: anna@example.ru\n\nтекст\n--x--\n"
+        ))
+    };
+    reads("eml с темой", "письмо.eml", &eml("Subject: Act 5\n"), &["Тема: a", "Вложения: письмо «Act 5»"]);
+    reads("eml без темы", "письмо.eml", &eml(""), &["Тема: a", "Вложения: письмо"]);
+}
+
 #[test]
 fn a_mail_with_a_subject_only_is_one_line() {
     let empty = vec![text("0037", "Перезвоните"), text("0C1A", ""), text("0E04", ""), text("1000", "")];
