@@ -533,6 +533,21 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   would split «пароль» and pass the mask). `texts_queue` reads them without the recogniser, also when it is broken. **`FOR_LETTERS`**: a texts file over `read::LIMIT` (4 MB) is not read at all, so letters that don't fit are marked unread instead.
   Real data (2026-12-29): 31 letters of 31 read in 0.8 s, none of 489 texts files lost or changed a section.
 
+## 1.16.0: asking the marking system from the card (`src/marking.rs`, `src/app/marking.rs`, `src/app/settings.rs`)
+
+- **Rules without the window — `src/marking.rs`.** `numbers(text)`: an order «letters+digits-KIND-year» (Latin look-alikes become Cyrillic) or `WMS`+8–12 digits; a package `00`+20 digits+2–3 signs; a code `01`+GTIN with a right check digit+`21`+a serial of **20 signs, rarely 13** (3 247 of 3 259
+  real codes have 20; the rule of 13 would have said «нет» about every one). Digits of zeros only are a sample («проверьте номер (АБ000000-…)» in the server's own refusal, which becomes a note), not a number.
+- **`answer(bytes)`** takes a tree of any shape, no deeper than 64: it looks for the known fields wherever they stand, codes come in base64. No data → the server's words, 300 signs at most, the password masked before they are cut. **`summary`** — the lines of the panel and of the note:
+  a code of the ticket is «есть» (whole, or 13 signs of the serial when the ticket has no more), «похожий есть, сверьте» (the beginning alone), «нет». Never a false «нет».
+- **`Client`**: one `POST`, Basic in UTF-8, no pool, no redirect, no retry, 90 s, 32 MB. 4xx with words is an answer («нет такого»), 401/403 and a page are errors. `check()` — the same request without numbers. `tests/marking.rs` pins the body byte for byte and, by reading the sources, the one place that sends.
+- **The section — `src/app/marking.rs`.** `numbers_of` — title, description, notes, the read conversation, counted anew by every `show_panel`. One question in the whole program (`Marking.running`); 0.7 s after an answer the buttons are still off (`REST`: the second half of a double click). The answer goes to
+  the card it was asked from, under its number's row (`answers`, in memory till the exit), and into a note when it is a new text; the card is gone → dropped; address, login, password or the mode changed → `settings_changed` forgets the question at once, the late answer finds no owner.
+  Rows are updated in place (`put`): a replaced model would lose the focus and the window the keys.
+- **Packages** beyond five are «и ещё N», shown by «Показать все»; one with an answer is always shown. Without an order «найдутся в ответе о заказе» is not promised: 140 of the base's 206 tickets with packages name no order.
+- **Settings**: `MarkingUrl`, `MarkingLogin`, `MarkingPasswordProtected` after the other own fields, written only when set. The stored password goes only to the server it was typed for: another scheme, host or port → «введите пароль ещё раз»; an emptied address forgets it (else it would leak through the empty
+  one). The section is hidden with «Работать с Интрасервисом» off — then its fields are neither checked nor saved.
+- Seams of the checks: `App::use_marking`; `tests/common/marking_server.rs` counts connections and requests; `marking_kit.rs` — the board around it.
+
 ## Notes and gotchas
 
 - **A read-only text can go away with the focus** (1.8.1, `Reading` in `ui/board.slint`): Slint destroys the element and tells nobody, and then no one hears the keys.
