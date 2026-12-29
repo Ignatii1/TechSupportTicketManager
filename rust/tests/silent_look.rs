@@ -447,9 +447,8 @@ fn the_toggle_is_reached_by_tab_and_pressed_by_space_and_enter(jobs: &Jobs) {
     let e = four("sl-keys", jobs);
     pass(&e);
     look::click(e.app.window.window(), &e.app.window, "Поиск по доске", Role::TextInput);
-    // поиск → приоритет → переключатель
-    board_key(&e, Key::Tab);
-    board_key(&e, Key::Tab);
+    // поиск → приоритет → «По ходу» → переключатель
+    (0..3).for_each(|_| board_key(&e, Key::Tab));
     look::key(e.app.window.window(), " ", false);
     update();
     assert!(pressed(&e, 3), "пробел нажимает");
@@ -507,8 +506,7 @@ fn the_keyboard_returns_to_the_board_when_the_focused_toggle_goes(jobs: &Jobs) {
     let e = four("sl-focus", jobs);
     pass(&e);
     look::click(e.app.window.window(), &e.app.window, "Поиск по доске", Role::TextInput);
-    board_key(&e, Key::Tab);
-    board_key(&e, Key::Tab);
+    (0..3).for_each(|_| board_key(&e, Key::Tab));
     look::key(e.app.window.window(), " ", false);
     update();
     assert!(pressed(&e, 3), "проверка сама: фокус на переключателе");

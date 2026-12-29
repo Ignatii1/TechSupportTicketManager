@@ -527,7 +527,9 @@ fn the_toolbar_fits_with_the_new_button(jobs: &Jobs) {
             let all: Vec<(&str, Rect)> = toolbar.iter().map(|(n, r)| (*n, place(&e.app.window, n, *r))).collect();
             for (i, (name, r)) in all.iter().enumerate() {
                 assert!(inside(r, &nav), "{at}: «{name}» вне панели кнопок: {r:?}");
-                assert!((r.w - wide[i]).abs() <= 0.5 || *name == "Поиск по доске", "{at}: «{name}» сжата: {} вместо {}", r.w, wide[i]);
+                // в самом узком окне «Найти везде» — без подписи клавиши: рядом встала «По ходу» (1.17.0)
+                let gives = *name == "Поиск по доске" || width < 1000 && name.starts_with("Найти везде");
+                assert!((r.w - wide[i]).abs() <= 0.5 || gives, "{at}: «{name}» сжата: {} вместо {}", r.w, wide[i]);
                 for (other, o) in &all[i + 1..] {
                     assert!(!r.overlaps(o), "{at}: «{name}» {r:?} налез на «{other}» {o:?}");
                 }

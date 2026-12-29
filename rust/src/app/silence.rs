@@ -107,13 +107,13 @@ impl App {
     /// Числа на переключателях «Мой ход · N» и «Молчат · N» — по всей доске; нажатый отбирает тех, кто помечен сейчас, а без отметок
     /// отпускается. true — набор отобранных стал другим: колонки пора строить заново.
     pub(super) fn sync_marked(st: &mut State, today: NaiveDate) -> bool {
-        let marks: Vec<(i32, Mark)> =
-            st.board.all().filter_map(|t| Some((t.intraservice_id?, st.silence.mark(t, today, &st.settings)?))).collect();
+        let marks: Vec<(&str, Mark)> =
+            st.board.all().filter_map(|t| Some((t.id.as_str(), st.silence.mark(t, today, &st.settings)?))).collect();
         // (число, нажат, набор стал другим)
-        let pick = |filter: &mut Option<HashSet<i32>>, wanted: fn(&Mark) -> bool| {
-            let numbers: HashSet<i32> = marks.iter().filter(|(_, mark)| wanted(mark)).map(|(id, _)| *id).collect();
-            let count = numbers.len() as i32;
-            let picked = (filter.is_some() && count > 0).then_some(numbers);
+        let pick = |filter: &mut Option<HashSet<String>>, wanted: fn(&Mark) -> bool| {
+            let cards: HashSet<String> = marks.iter().filter(|(_, mark)| wanted(mark)).map(|(id, _)| id.to_string()).collect();
+            let count = cards.len() as i32;
+            let picked = (filter.is_some() && count > 0).then_some(cards);
             let changed = *filter != picked;
             *filter = picked;
             (count, filter.is_some(), changed)

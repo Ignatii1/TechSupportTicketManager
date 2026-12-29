@@ -416,10 +416,10 @@ pub struct Filter {
     pub hide_old_done: bool,
     /// Интрасервис выключен: «без номера» на карточках не написано — и не ищется.
     pub alone: bool,
-    /// Только молчащие — их номера в Интрасервисе; None — не отбирать.
-    pub silent: Option<std::collections::HashSet<i32>>,
-    /// Только эти номера: чей ход — наш («Мой ход · N»).
-    pub mine: Option<std::collections::HashSet<i32>>,
+    /// Только молчащие — сами карточки (`Ticket::id`): ждать можно и по карточке без номера; None — не отбирать.
+    pub silent: Option<std::collections::HashSet<String>>,
+    /// Только эти карточки: ход наш («Мой ход · N»).
+    pub mine: Option<std::collections::HashSet<String>>,
 }
 
 impl Default for Filter {
@@ -525,9 +525,7 @@ impl Ticket {
         if f.priority.is_some_and(|p| self.priority != p) {
             return false;
         }
-        let outside = |only: &Option<std::collections::HashSet<i32>>| {
-            only.as_ref().is_some_and(|numbers| !self.intraservice_id.is_some_and(|n| numbers.contains(&n)))
-        };
+        let outside = |only: &Option<std::collections::HashSet<String>>| only.as_ref().is_some_and(|cards| !cards.contains(&self.id));
         if outside(&f.silent) || outside(&f.mine) {
             return false;
         }

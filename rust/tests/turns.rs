@@ -895,7 +895,11 @@ fn the_board_filter_narrows_the_columns_of_the_turn_too() {
         let key = sample.board.all().find(|t| t.intraservice_id == Some(id)).unwrap().id.clone();
         change(sample.board.find_mut(&key).unwrap());
     }
-    let only = |ids: &[i32]| Some(ids.iter().copied().collect());
+    // отбирают сами карточки: ждать можно и по карточке без номера
+    let only = |ids: &[i32]| {
+        let picked = sample.board.all().filter(|t| t.intraservice_id.is_some_and(|id| ids.contains(&id)));
+        Some(picked.map(|t| t.id.clone()).collect())
+    };
     let bare = Filter::default;
     check([
         ("слово".to_string(), sample.columns(&Filter { text: "сканер".into(), ..bare() }), [vec![103], vec![], vec![302], vec![]]),

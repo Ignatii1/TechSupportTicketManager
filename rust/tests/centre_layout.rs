@@ -228,7 +228,9 @@ fn the_board_toolbar_fits_with_the_new_button(jobs: &Jobs) {
             for (i, (name, r)) in all.iter().enumerate() {
                 assert!(r.x >= nav.x - 0.5 && r.right() <= nav.right() + 0.5, "{at}: «{name}» вне панели кнопок: {r:?}");
                 assert!(r.y >= nav.y - 0.5 && r.bottom() <= nav.bottom() + 0.5, "{at}: «{name}» вне панели по высоте: {r:?}");
-                assert!((r.w - wide[i]).abs() <= 0.5 || *name == "Поиск по доске", "{at}: «{name}» сжата: {} вместо {}", r.w, wide[i]);
+                // в самом узком окне «Найти везде» — без подписи клавиши: рядом встала «По ходу» (1.17.0)
+                let gives = *name == "Поиск по доске" || width < 1000 && name.starts_with("Найти везде");
+                assert!((r.w - wide[i]).abs() <= 0.5 || gives, "{at}: «{name}» сжата: {} вместо {}", r.w, wide[i]);
                 for (other, o) in &all[i + 1..] {
                     assert!(!r.overlaps(o), "{at}: «{name}» {r:?} налез на «{other}» {o:?}");
                 }

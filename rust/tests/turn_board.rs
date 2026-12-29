@@ -311,12 +311,11 @@ fn the_button_leaves_with_its_last_card_and_gives_the_keyboard_back(jobs: &Jobs)
     let e = board("tb-zero", jobs, vec![mine_turn(901), silent(902, 12)], json!({}));
     pass(&e);
     look::click(e.app.window.window(), &e.app.window, "Поиск по доске", Role::TextInput);
-    // поиск → приоритет → «Мой ход»
-    board_key(&e, Key::Tab);
-    board_key(&e, Key::Tab);
+    // поиск → приоритет → «По ходу» → «Мой ход»
+    (0..3).for_each(|_| board_key(&e, Key::Tab));
     look::key(e.app.window.window(), " ", false);
     update();
-    assert!(pressed(&e, "Мой ход", 1), "пробел нажимает; в порядке Tab она сразу за приоритетом");
+    assert!(pressed(&e, "Мой ход", 1), "пробел нажимает; в порядке Tab она за приоритетом и видом доски");
     assert_eq!(on_screen(&e, &ALL), [901]);
     talk(&e, 901, &[said(REQUESTER, 12, "Не печатает"), said(ME, 0, "Сделал")]);
     pass(&e);

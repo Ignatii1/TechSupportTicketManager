@@ -402,8 +402,8 @@ fn tab_does_not_walk_through_the_cards(_: &Jobs) {
     click(k.w(), &k.app.window, "Поиск по доске", Role::TextInput);
     for n in 1..=12 {
         k.key(Key::Tab);
-        // первые семь — панель кнопок («Настройки» — седьмая), дальше Enter нажал бы ↗ карточки, стой на ней фокус
-        if n > 7 {
+        // первые восемь — панель кнопок («Настройки» — восьмая), дальше Enter нажал бы ↗ карточки, стой на ней фокус
+        if n > 8 {
             k.key(Key::Return);
         }
     }
@@ -708,7 +708,7 @@ fn icon_buttons_work_from_the_keyboard(_: &Jobs) {
     for press in [Key::Space, Key::Return] {
         let k = open("tab", &json(&[full("")]), None);
         click(k.w(), &k.app.window, "Поиск по доске", Role::TextInput);
-        for _ in 0..8 {
+        for _ in 0..9 {
             key(k.w(), Key::Tab, false);
         }
         assert!(!k.app.settings.window().is_visible());

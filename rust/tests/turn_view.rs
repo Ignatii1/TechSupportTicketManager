@@ -480,6 +480,9 @@ fn the_own_mode_has_only_the_former_view(jobs: &Jobs) {
         press(e, "v"); // нечётное число нажатий
         same(out, format!("{what}, нажали V"), (on(e), titles(e)), (false, FORMER.map(String::from).to_vec()));
         same(out, format!("{what}: выбор помнится"), e.settings()["BoardByTurn"].clone(), json!(true));
+        // ход рукой назван и здесь — отметка на карточке есть, а кнопок отбора в своём режиме нет
+        let shown = ["Мой ход", "Молчат"].map(|name| toggles(e, name).len());
+        same(out, format!("{what}: кнопки «Мой ход», «Молчат»"), (shown, w.get_mine_count(), w.get_silent_count()), ([0, 0], 0, 0));
     };
     apply(&e, |s| s.use_intraservice = false);
     update();
@@ -625,8 +628,7 @@ fn the_two_filter_buttons_belong_to_the_former_view(jobs: &Jobs) {
     }
     // кнопка в фокусе уходит вместе с ним: клавиши снова слышит доска
     click(&e, "Поиск по доске", Role::TextInput);
-    press(&e, Key::Tab);
-    press(&e, Key::Tab);
+    (0..3).for_each(|_| press(&e, Key::Tab));
     press(&e, " ");
     assert!(w.get_mine_only(), "проверка сама: Tab из поиска дошёл до «Мой ход», пробел её нажал");
     press(&e, "v");
@@ -1142,6 +1144,7 @@ fn moving_another_card_does_not_scroll_to_the_selected_one(jobs: &Jobs) {
     assert_eq!(ids(&e)[WAITING].last(), Some(&1002), "проверка сама: унесли другую");
     scrolled(&e);
     assert!(seen(&e, 1001) && !seen(&e, 1030), "«Мой ход» стоит, как стоял");
+    assert!(seen(&e, 1002), "унесённую видно там, куда она встала, хоть она и не выбрана: иначе карточка пропала из-под мыши");
     assert_eq!(e.app.window.get_selected_key(), card_key(1030).as_str());
 }
 

@@ -577,9 +577,9 @@ fn quick_search_finds_cards_by_all_their_words() {
 
 // ---------- отбор «Молчат» (карточка S3, 1.11.0) ----------
 
-/// Только молчащие: номера заявок в Интрасервисе.
-fn silent_of(numbers: &[i32]) -> Filter {
-    Filter { silent: Some(numbers.iter().copied().collect()), ..Filter::default() }
+/// Только молчащие: сами карточки, `n` — их номера в `silent_sample` (`g`).
+fn silent_of(n: &[u32]) -> Filter {
+    Filter { silent: Some(n.iter().map(|n| g(*n)).collect()), ..Filter::default() }
 }
 
 /// Четыре заявки с номерами и своя карточка без номера; во «В работе» — две из них.
@@ -605,12 +605,13 @@ fn titles(board: &Board, f: &Filter) -> Vec<String> {
 }
 
 #[test]
-fn the_silent_filter_keeps_the_tickets_with_these_numbers() {
+fn the_silent_filter_keeps_these_cards() {
     let b = silent_sample();
     assert_eq!(titles(&b, &Filter::default()).len(), 5, "не отбирать — вся доска");
-    assert_eq!(titles(&b, &silent_of(&[702180])), ["Принтер"], "по номеру заявки; своя с тем же числом в названии — нет");
-    assert_eq!(titles(&b, &silent_of(&[702183, 702181])), ["Сканер", "Почта"], "несколько");
-    assert_eq!(titles(&b, &silent_of(&[1])), [""; 0], "номеров таких нет");
+    assert_eq!(titles(&b, &silent_of(&[1])), ["Принтер"], "одна");
+    assert_eq!(titles(&b, &silent_of(&[5, 2])), ["Сканер", "Почта"], "несколько");
+    assert_eq!(titles(&b, &silent_of(&[4])), ["Своя 702180"], "и карточка без номера: ждать можно и по ней");
+    assert_eq!(titles(&b, &silent_of(&[9])), [""; 0], "таких нет");
 }
 
 #[test]
@@ -622,7 +623,7 @@ fn an_empty_silent_set_shows_nothing() {
 #[test]
 fn the_silent_filter_narrows_together_with_words_and_priority() {
     let b = silent_sample();
-    let set = silent_of(&[702180, 702182, 702183]);
+    let set = silent_of(&[1, 3, 5]);
     assert_eq!(titles(&b, &set), ["Принтер", "Склад", "Почта"], "проверка сама: только набор");
     let words = Filter { text: "скл".into(), ..set.clone() };
     assert_eq!(titles(&b, &words), ["Склад"], "и слова, и отметка");
@@ -640,21 +641,20 @@ fn the_overload_counts_what_the_silent_filter_leaves_visible() {
     let now = at("2026-10-10T12:00:00+03:00");
     let r = Rules { wip_limit: 1, ..rules() };
     assert!(b.overloaded(Status::InProgress, now, r, &Filter::default()), "проверка сама: 2 при лимите 1");
-    assert!(!b.overloaded(Status::InProgress, now, r, &silent_of(&[702181])), "видна одна");
+    assert!(!b.overloaded(Status::InProgress, now, r, &silent_of(&[2])), "видна одна");
 }
 
-/// Та же доска букв, что у отбора по словам: видимые — с номерами из набора, «!» — без отметки.
+/// Та же доска букв, что у отбора по словам: видимые — из набора, «!» — без отметки.
 fn marked(columns: [&str; 4]) -> (Board, Filter) {
     let mut b = lettered(columns);
-    let mut numbers = Vec::new();
+    let mut cards = std::collections::HashSet::new();
     for letter in columns.iter().flat_map(|c| c.chars()).filter(|c| *c != '!') {
         let t = b.find_mut(&k(letter)).unwrap();
-        t.intraservice_id = Some(letter as i32);
         if t.title == "дело" {
-            numbers.push(letter as i32);
+            cards.insert(t.id.clone());
         }
     }
-    (b, silent_of(&numbers))
+    (b, Filter { silent: Some(cards), ..Filter::default() })
 }
 
 #[test]
