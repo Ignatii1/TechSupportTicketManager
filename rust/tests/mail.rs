@@ -683,6 +683,39 @@ fn eight_bit_strings_are_read_in_the_code_page_of_the_mail() {
     );
 }
 
+/// Старая программа кодировку не назвала: UTF-8, если это он, а нет — windows-1251.
+#[test]
+fn a_letter_that_does_not_name_its_encoding_is_read_anyway() {
+    let head = "From: anna@example.ru\nContent-Type: text/plain";
+    let utf = eml(&format!("Subject: a\n{head}"), "Счёт за октябрь".as_bytes());
+    reads("UTF-8 без названия", "письмо.eml", &utf, &["Тема: a", "От: anna@example.ru", "", "Счёт за октябрь"]);
+    let old = eml(&format!("Subject: a\n{head}"), &cp1251("Счёт за октябрь"));
+    reads("windows-1251 без названия", "письмо.eml", &old, &["Тема: a", "От: anna@example.ru", "", "Счёт за октябрь"]);
+}
+
+/// Длинное имя вложения режут на части и без кодировки (RFC 2231): `name*0`, `name*1`.
+#[test]
+fn a_long_plain_name_in_pieces_is_one_name() {
+    let part = "Content-Type: application/pdf\nContent-Disposition: attachment; filename*0=\"act of reconciliation \"; filename*1=\"for the year.pdf\"";
+    let raw = crlf(&format!("Subject: a\nContent-Type: multipart/mixed; boundary=x\n\n--x\n{part}\n\nx\n--x--\n"));
+    reads("имя по частям", "письмо.eml", &raw, &["Тема: a", "Вложения: act of reconciliation for the year.pdf"]);
+}
+
+/// Письмо начинается с заголовка. Текст, где «Subject:» есть только дальше, и файл из неизвестных полей — не письма.
+#[test]
+fn what_does_not_begin_like_a_mail_is_not_one() {
+    for text in [
+        "просто заметка\nSubject: a\n\nтекст",
+        "два слова: да\nSubject: a\n\nтекст",
+        ": пусто\nSubject: a\n\nтекст",
+        "X-Key: 1\nY-Key: 2\n\nтекст",
+    ] {
+        assert!(words("письмо.eml", text.as_bytes()).is_err(), "{text:?} — не письмо");
+    }
+    assert!(words("письмо.eml", b"Received: from a\r\nSubject: a\r\n\r\nb").is_ok(), "а с «Received:» оно и начинается");
+    assert!(words("письмо.eml", b"X-Key: 1\r\nSubject: a\r\n\r\nb").is_ok(), "неизвестное поле первым — не беда");
+}
+
 /// Западные письма: умляуты — не русские буквы.
 #[test]
 fn western_code_pages_are_not_read_as_russian() {

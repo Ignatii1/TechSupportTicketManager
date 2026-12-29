@@ -540,6 +540,8 @@ fn decode_words(raw: &[u8]) -> String {
 fn parameters(raw: &[u8]) -> (String, Vec<(String, Vec<u8>)>) {
     let mut pieces = vec![Vec::new()];
     let (mut quoted, mut escaped) = (false, false);
+    // пробелы по краям — не часть значения, а внутри кавычек — часть: имя режут и по ним. До `kept` кусок уже не короче
+    let mut kept = 0;
     for &b in raw {
         if std::mem::take(&mut escaped) {
         } else if quoted && b == b'\\' {
@@ -549,19 +551,25 @@ fn parameters(raw: &[u8]) -> (String, Vec<(String, Vec<u8>)>) {
             quoted = !quoted;
             continue;
         } else if b == b';' && !quoted {
+            pieces.last_mut().into_iter().for_each(|piece| piece.truncate(kept));
             pieces.push(Vec::new());
+            kept = 0;
             continue;
         }
-        if let Some(piece) = pieces.last_mut() {
+        let Some(piece) = pieces.last_mut() else { break };
+        let outside = !quoted && b.is_ascii_whitespace();
+        if !(outside && piece.last().is_none_or(|&last| last == b'=')) {
             piece.push(b);
+            kept = if outside { kept } else { piece.len() };
         }
     }
+    pieces.last_mut().into_iter().for_each(|piece| piece.truncate(kept));
     let mut pieces = pieces.into_iter();
     let value = String::from_utf8_lossy(&pieces.next().unwrap_or_default()).trim().to_ascii_lowercase();
     let named = pieces.filter_map(|piece| {
         let equals = piece.iter().position(|&b| b == b'=')?;
         let name = String::from_utf8_lossy(&piece[..equals]).trim().to_ascii_lowercase();
-        Some((name, piece[equals + 1..].trim_ascii().to_vec()))
+        Some((name, piece[equals + 1..].to_vec()))
     });
     (value, named.collect())
 }
