@@ -343,7 +343,7 @@ fn check_marking(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mut
             return;
         }
     };
-    st.marking_gen += 1;
+    // второй проверки в этом открытии нет, пока идёт первая, — номера открытия хватает
     let gen_ = st.marking_gen;
     w.set_marking_check_result("Проверяю…".into());
     w.set_marking_checking(true);
