@@ -6,6 +6,11 @@ use super::*;
 pub(super) enum Ask {
     Nothing,
     Delete(String),
+    /// Заметку с файлами: чья она и её номер.
+    DeleteNote {
+        key: String,
+        id: String,
+    },
     MoveClosed(Vec<String>),
 }
 
@@ -57,7 +62,7 @@ impl App {
     }
 
     /// «Удалить» / «Перенести»: что спрошено, то и делается; потом — следующее окно из очереди.
-    pub(super) fn accept(w: &MainWindow, state: &Rc<RefCell<State>>, timer: &Rc<Timer>) {
+    pub(super) fn accept(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, timer: &Rc<Timer>) {
         w.set_dialog_open(false);
         let asked = std::mem::replace(&mut state.borrow_mut().asking, Ask::Nothing);
         match asked {
@@ -76,6 +81,7 @@ impl App {
                     App::changed(w, state, timer, Scope::Board, "");
                 }
             }
+            Ask::DeleteNote { key, id } => App::delete_note_with_files(w, state, inbox, timer, &key, &id),
             Ask::MoveClosed(keys) => {
                 let writable = state.borrow().store.is_some();
                 if writable {

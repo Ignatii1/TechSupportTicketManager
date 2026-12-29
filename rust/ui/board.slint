@@ -1307,6 +1307,137 @@ component PageRow inherits Rectangle {
     }
 }
 
+// файл заметки: щелчок открывает; длинное имя обрезается, чтец экрана говорит его целиком
+component NoteFile inherits Rectangle {
+    in property <string> name;
+    callback clicked();
+    height: 22px;
+    border-radius: 4px;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: Theme.text-primary;
+    background: touch.has-hover ? Theme.subtle-fill : transparent;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => {
+        root.clicked();
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("icons/attach.svg");
+                colorize: Theme.accent;
+                width: 14px;
+                height: 14px;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.name;
+            font-size: 14px;
+            color: Theme.accent;
+            overflow: elide;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    keys := FocusScope {
+        x: 0;
+        width: 0px;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                if !event.repeat {
+                    root.clicked();
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// поле новой заметки: растёт до шести строк, дальше прокручивается; Enter — заметка, Shift+Enter — новая строка
+component NoteField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    // вставили слова, а курсора не было ни в одном поле
+    in-out property <bool> words-coming;
+    callback edited(string);
+    callback entered();
+    // поля `TextEdit` — по 12px со всех сторон
+    height: min(6 * line.preferred-height, words.preferred-height) + 24px;
+    changed text => {
+        // очистили не клавишами — прокрутка осталась бы у последней строки
+        if root.text == "" {
+            input.content-y = 0px;
+        }
+    }
+    changed words-coming => {
+        if root.words-coming {
+            root.words-coming = false;
+            let before = root.text;
+            // в конец: начатое не затирается, даже выделенное
+            input.set-selection-offsets(1000000, 1000000);
+            input.paste();
+            if root.text != before {
+                input.focus();
+            }
+        }
+    }
+    // высота — по этим двум, их не видно: своей `TextEdit` не считает
+    line := Text {
+        visible: false;
+        text: "Щ";
+        font-size: 14px;
+        accessible-role: none;
+    }
+
+    words := Text {
+        visible: false;
+        width: root.width - 24px;
+        text: root.text;
+        font-size: 14px;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+
+    input := TextEdit {
+        width: 100%;
+        height: 100%;
+        text <=> root.text;
+        font-size: 14px;
+        placeholder-text: root.placeholder;
+        accessible-label: "Новая заметка";
+        changed has-focus => {
+            if self.has-focus {
+                Reading.last = false;
+            }
+        }
+        key-pressed(event) => {
+            if event.text == Key.Return && !event.modifiers.shift {
+                root.entered();
+                return accept;
+            }
+            reject
+        }
+        edited(text) => {
+            root.edited(text);
+        }
+    }
+}
+
 component Panel inherits Rectangle {
     // заметки уходят в базу знаний и у карточки есть номер: сказать это у их заголовка
     in property <bool> notes-in-base;
@@ -1373,6 +1504,12 @@ component Panel inherits Rectangle {
     callback set-priority(int);
     callback sync();
     callback open-link();
+    // строка под заголовком «Заметки»
+    in property <string> note-message;
+    in-out property <string> note-text;
+    in-out property <bool> words-coming;
+    callback note-edited(string);
+    callback open-note-file(string);
     callback add-note(string);
     callback delete-note(string);
     callback delete-card();
@@ -1834,6 +1971,13 @@ component Panel inherits Rectangle {
                         }
                     }
 
+                    if root.note-message != "": Text {
+                        text: root.note-message;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+
                     for n in root.notes: HorizontalLayout {
                         spacing: 8px;
                         VerticalLayout {
@@ -1848,9 +1992,27 @@ component Panel inherits Rectangle {
                             }
                         }
 
-                        Selectable {
+                        VerticalLayout {
                             horizontal-stretch: 1;
-                            text: n.text;
+                            alignment: start;
+                            if n.text != "": Selectable {
+                                text: n.text;
+                            }
+                            for f in n.files: VerticalLayout {
+                                NoteFile {
+                                    name: f.shown;
+                                    clicked => {
+                                        root.open-note-file(f.name);
+                                    }
+                                }
+
+                                if f.message != "": Text {
+                                    text: f.message;
+                                    font-size: 12px;
+                                    color: Theme.text-tertiary;
+                                    wrap: word-wrap;
+                                }
+                            }
                         }
 
                         if root.writable: VerticalLayout {
@@ -1968,19 +2130,16 @@ component Panel inherits Rectangle {
             padding-right: 16px;
             padding-top: 8px;
             padding-bottom: 16px;
-            LineEdit {
-                placeholder-text: root.notes-in-base ? "Заметка себе и агенту — Enter добавит"
+            NoteField {
+                text <=> root.note-text;
+                placeholder: root.notes-in-base ? "Заметка себе и агенту: слова, Ctrl+V — скриншот или файл"
                     : "Что сделано — Enter добавит запись";
-                accessible-label: "Новая заметка";
-                changed has-focus => {
-                    if self.has-focus {
-                        Reading.last = false;
-                    }
+                words-coming <=> root.words-coming;
+                edited(text) => {
+                    root.note-edited(text);
                 }
-                font-size: 14px;
-                accepted(text) => {
-                    root.add-note(text);
-                    self.text = "";
+                entered => {
+                    root.add-note(root.note-text);
                 }
             }
         }
@@ -2101,6 +2260,23 @@ export component MainWindow inherits Window {
     in property <string> note-message;
     // над окном файлы из Проводника: что с ними будет, если отпустить; пусто — подсказки нет
     in property <string> drop-hint;
+    // набранное в поле заметки: с файлом уходит и оно (src/app/attach_note.rs)
+    in-out property <string> note-text;
+    property <bool> words-coming;
+    callback note-edited(string);
+    callback open-note-file(string);
+    // Ctrl+V: взять файлы или картинку из буфера; false — слова: клавиша остаётся полю
+    callback paste() -> bool;
+    // подать вставку полю как Ctrl+«v»; какой Shift нажат, пусто — Ctrl
+    callback press-v(string);
+    property <string> shift-key: Key.Shift;
+    // файлы из Проводника — от фильтра событий окна (src/app/repaint.rs)
+    callback dragged(data-transfer);
+    pure function is-paste(event: KeyEvent) -> bool {
+        return !event.modifiers.alt && !event.modifiers.meta && (event.modifiers.shift
+            ? !event.modifiers.control && event.text == Key.Insert
+            : event.modifiers.control && (event.text == "v" || event.text == "V" || event.text == "м" || event.text == "М"));
+    }
     // окно узкое, а переключатель показан: он — значок с числом, «Найти везде» — без слов
     // не привязкой: от ширины окна зависели бы слова кнопок, а от них — ширина окна, и это кольцо
     property <bool> squeeze;
@@ -2343,6 +2519,20 @@ export component MainWindow inherits Window {
         focus-on-click: false;
         focus-on-tab-navigation: false;
         capture-key-pressed(event) => {
+            if event.text == Key.Shift || event.text == Key.ShiftR {
+                root.shift-key = event.text;
+            }
+            if root.is-paste(event) {
+                // клавишу держат — вставка одна
+                if event.repeat || root.paste() {
+                    return accept;
+                }
+                // слова — полю, а оно узнаёт только «v»; сама она сюда уже не придёт: обработчик, пока занят, второй раз не зовётся
+                if event.text != "v" {
+                    root.press-v(event.modifiers.shift ? root.shift-key : "");
+                    return accept;
+                }
+            }
             if event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && root.latin-key(event.text) {
                 return accept;
             }
@@ -2417,6 +2607,11 @@ export component MainWindow inherits Window {
                 // F5 — не символ: работает и из поля ввода; Ctrl+F5 и Shift+F5 — нет (их жмут по привычке из браузера)
                 if event.text == Key.F5 && !event.modifiers.control && !event.modifiers.shift && !event.modifiers.alt && !event.modifiers.meta {
                     root.refresh-all();
+                    return accept;
+                }
+                // слова из буфера, а курсора нет ни в одном поле — в поле заметки
+                if root.is-paste(event) && root.panel-shown && root.writable {
+                    root.words-coming = true;
                     return accept;
                 }
                 // `/` — в поле поиска, с выделением (в полях ввода это текст — сюда не доходит). У C# — клавиша, а не знак: на
@@ -2878,8 +3073,17 @@ export component MainWindow inherits Window {
                         open-link => {
                             root.open-link();
                         }
+                        note-message: root.note-message;
+                        note-text <=> root.note-text;
+                        words-coming <=> root.words-coming;
+                        note-edited(text) => {
+                            root.note-edited(text);
+                        }
                         add-note(text) => {
                             root.add-note(text);
+                        }
+                        open-note-file(name) => {
+                            root.open-note-file(name);
                         }
                         delete-note(id) => {
                             root.delete-note(id);
@@ -3058,6 +3262,29 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // над окном файлы из Проводника — поверх всего, что в нём есть
+    if root.drop-hint != "": Rectangle {
+        background: #000000b3;
+        // на своей плашке: под словами — чужие карточки
+        Rectangle {
+            width: min(hint.preferred-width + 48px, 720px, parent.width - 64px);
+            height: hint.preferred-height + 32px;
+            border-radius: 8px;
+            background: Theme.accent;
+            hint := Text {
+                width: parent.width - 48px;
+                text: root.drop-hint;
+                font-size: 20px;
+                font-weight: 600;
+                // не чистый белый: на белом окне вопроса такие точки не отличались бы от того, что под ними (tests/paste_look.rs)
+                color: Theme.on-accent.with-alpha(0.94);
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
             }
         }
     }

@@ -243,8 +243,7 @@ fn put_into(dir: &Path, path: &Path, card: &CardNotes) -> io::Result<Option<(boo
     if !back::ours(&text) {
         return Ok(None);
     }
-    // вложения заявки лежат по месяцу её создания — и когда сам файл не в папке месяца
-    let month = files::shard_of(parse::date(&back::prop(&text, "created")).as_ref());
+    let month = created_in(&text);
     let (notes, there): (Vec<Noted>, Vec<bool>) = card.notes.iter().map(|n| n.in_file(dir, &month, card.id)).unzip();
     let whole = !there.contains(&false);
     let new = put(&text, &merged(&read(&text), &CardNotes { notes, ..*card }));
@@ -258,12 +257,25 @@ fn put_into(dir: &Path, path: &Path, card: &CardNotes) -> io::Result<Option<(boo
     disk::write_atomic(path, &new).map(|()| Some((true, whole)))
 }
 
-/// Месяц, в папке которого лежат вложения заявки, — по её файлу в базе, как у `put_into`: по дате создания, а не по папке файла. None — файла
-/// заявки в базе нет.
-// ponytail: заготовка — всегда None
+/// Вложения заявки лежат по месяцу её создания — и когда сам файл не в папке месяца.
+fn created_in(text: &str) -> String {
+    files::shard_of(parse::date(&back::prop(text, "created")).as_ref())
+}
+
+/// Месяц, в папке которого лежат вложения заявки, — по её файлу в базе. None — файла заявки в базе нет.
 pub fn month_of(dir: &Path, ticket: i32) -> Option<String> {
-    let _ = (dir, ticket);
-    None
+    let tickets = dir.join(TICKETS_FOLDER);
+    let known = files::scan_names(&tickets, &HashSet::from([ticket]), &folders(&tickets)).remove(&ticket)?;
+    known.rel.iter().chain(&known.others).find_map(|rel| {
+        let bytes = fs::read(tickets.join(rel)).ok()?;
+        let text = String::from_utf8_lossy(&bytes);
+        back::ours(&text).then(|| created_in(&text))
+    })
+}
+
+/// Имя файла заметки по частям: когда приложен и что после времени («.png», « — письмо.msg»). None — такого имени программа не давала.
+pub fn stamped(name: &str) -> Option<(NaiveDateTime, &str)> {
+    NaiveDateTime::parse_and_remainder(name, files::OWN_STAMP).ok().filter(|_| files::is_own(name))
 }
 
 /// Что приложить к заметке (1.15.0).

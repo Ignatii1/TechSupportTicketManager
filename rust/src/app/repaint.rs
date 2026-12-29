@@ -17,18 +17,23 @@ use slint::winit_030::{EventResult, WinitWindowAccessor};
 pub trait Epoch: ComponentHandle + 'static {
     /// Следующий кадр — целиком.
     fn bump(&self);
+    /// События, которых ждёт не каждое окно: у окна один фильтр — второй заменил бы первый.
+    fn heard(&self, _event: &WindowEvent) {}
 }
 
 macro_rules! epoch {
-    ($($window:ty),*) => {$(
+    ($($window:ty $(=> $heard:path)?),*) => {$(
         impl Epoch for $window {
             fn bump(&self) {
                 self.set_repaint_epoch(self.get_repaint_epoch().wrapping_add(1));
             }
+            $(fn heard(&self, event: &WindowEvent) {
+                $heard(self, event);
+            })?
         }
     )*};
 }
-epoch!(MainWindow, CaptureWindow, SearchWindow, SettingsWindow, CentreWindow);
+epoch!(MainWindow => super::attach_note::heard, CaptureWindow, SearchWindow, SettingsWindow, CentreWindow);
 
 /// Окно — на экран: спрятанное показать, свёрнутое развернуть, нарисовать целиком.
 pub fn on_screen<W: Epoch>(window: &W) {
@@ -53,10 +58,11 @@ pub fn redraw_after_restore<W: Epoch>(window: &W) {
 /// Событие winit окна. ponytail: на любой `Resized`, не только на развёртывание: при перетаскивании края размер и так
 /// новый — кадр и так целиком, а лишний кадр в свёрнутое окно ничего не стоит. Событие идёт дальше, в Slint.
 pub fn on_event<W: Epoch>(weak: &slint::Weak<W>, event: &WindowEvent) -> EventResult {
-    if let WindowEvent::Resized(_) = event
-        && let Some(window) = weak.upgrade()
-    {
-        window.bump();
+    if let Some(window) = weak.upgrade() {
+        if let WindowEvent::Resized(_) = event {
+            window.bump();
+        }
+        window.heard(event);
     }
     EventResult::Propagate
 }

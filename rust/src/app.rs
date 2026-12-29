@@ -154,6 +154,8 @@ enum Message {
         job: attachments::Job,
         result: Result<Option<u64>, attachments::Failure>,
     },
+    /// Файлы заметки легли в базу или не легли (`app/attach_note.rs`).
+    Stored(attach_note::Stored),
 }
 
 /// Под чем начат заход автовыгрузки: учётная запись и папка из настроек (`StillExporting`).
@@ -309,6 +311,8 @@ struct State {
     clipboard: Rc<dyn Fn(&str) -> bool>,
     /// Счётчик буфера обмена: `clipboard::sequence`; проверки окна подменяют (`use_clipboard_sequence`).
     clipboard_sequence: Rc<dyn Fn() -> u32>,
+    /// Что в буфере, когда нажали Ctrl+V: `clipboard::pasted`; проверки окна подменяют (`use_pasted`).
+    pasted: Rc<dyn Fn() -> clipboard::Pasted>,
     /// Кто я на сервере — раз за запуск, пока не применили настройки; для «Спросить базу знаний» и «В базу знаний» (`_me`).
     me: Option<intraservice::User>,
     /// Выбор папки выгрузки («Выбрать…»): начало — папка из поля; `finder::pick_folder`, проверки окна подменяют (`use_folder_picker`).
@@ -323,6 +327,8 @@ struct State {
     panel_pause: Option<Duration>,
     /// Как часто смотреть, не приехал ли разбор открытой карточки; None — `ANSWER_WATCH`.
     answer_watch: Option<Duration>,
+    /// Файлы, что кладутся заметкой (`app/attach_note.rs`).
+    pastes: attach_note::Pastes,
     /// Чьи заметки и переписка сейчас в панели: у другой карточки строки — новые элементы, без чужого выделения.
     panel_of: RefCell<String>,
     /// Что спрошено в окне поверх доски.
@@ -677,6 +683,7 @@ impl App {
             centre: centre::Centre::default(),
             clipboard: Rc::new(clipboard::set_text),
             clipboard_sequence: Rc::new(clipboard::sequence),
+            pasted: Rc::new(clipboard::pasted),
             me: None,
             folder_picker: Rc::new(finder::pick_folder),
             dirty: false,
@@ -684,6 +691,7 @@ impl App {
             sync_message: Default::default(),
             panel_pause: None,
             answer_watch: None,
+            pastes: Default::default(),
             panel_of: Default::default(),
             similar: Default::default(),
             updates: Default::default(),
@@ -743,6 +751,7 @@ impl App {
         app.wire_similar();
         app.wire_pages();
         app.wire_reply();
+        app.wire_attach_note();
         Ok(app)
     }
 
@@ -833,13 +842,14 @@ impl App {
 
     /// Выход (после цикла событий): заход бросает работу; что потоки уже прислали окну, разобрано — в том числе отметка
     /// кончившегося захода автовыгрузки (`settings.json` пишет только окно, а цикла событий, что разобрал бы её, уже нет);
-    /// ответ в заявку, что ещё в пути, дождались; правки последних 600 мс записаны.
+    /// ответ в заявку, что ещё в пути, и файлы, что ещё кладутся, дождались; правки последних 600 мс записаны.
     pub fn finish(&self) {
         self.state.borrow_mut().replies.leaving = true;
         // сначала разбор пришедшего: остановленный заход итог бросает (`stop`), а выходу отметка кончившегося нужна
         self.window.invoke_deliver();
         self.stop_auto_export();
         self.finish_replies();
+        self.finish_storing();
         self.save_now();
     }
 
@@ -901,9 +911,8 @@ impl App {
     }
 
     /// Что лежит в буфере обмена, когда нажали Ctrl+V (`clipboard::pasted`; проверки окна подставляют своё).
-    // ponytail: заготовка — никто не спрашивает
     pub fn use_pasted(&self, read: impl Fn() -> clipboard::Pasted + 'static) {
-        let _ = read;
+        self.state.borrow_mut().pasted = Rc::new(read);
     }
 
     /// Вызовы Windows для вложений панели (открыть, показать в папке, окно «Сохранить», пометка): проверки подставляют свои;
@@ -1213,8 +1222,6 @@ impl App {
         self.window.on_edit_description(App::edit(self, Scope::Nothing, |st, key, text: SharedString| {
             st.board.find_mut(key).map(|t| t.description = text.into()).is_some()
         }));
-        self.window.on_add_note(self.edit_notes(|t, text| t.add_note(text, now())));
-        self.window.on_delete_note(self.edit_notes(|t, id| t.delete_note(id)));
         let (weak, state, timer, inbox) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone(), self.inbox.clone());
         self.window.on_move_to(move |index| {
             let Some(w) = weak.upgrade() else { return };
@@ -1287,10 +1294,10 @@ impl App {
         });
 
         // «Удалить» / «Перенести»
-        let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
+        let (weak, state, inbox, timer) = (self.window.as_weak(), self.state.clone(), self.inbox.clone(), self.save_timer.clone());
         self.window.on_dialog_accept(move || {
             if let Some(w) = weak.upgrade() {
-                App::accept(&w, &state, &timer);
+                App::accept(&w, &state, &inbox, &timer);
             }
         });
 
@@ -1589,6 +1596,7 @@ impl App {
             Message::Probed { row, generation, size } => App::probed(w, state, inbox, row, generation, size),
             Message::AttachmentStatus { row, text } => App::attachment_status(w, state, row, text),
             Message::Fetched { job, result } => App::fetched(w, state, job, result),
+            Message::Stored(done) => App::stored(w, state, inbox, timer, done),
         }
         if probe || files_before != files_of(&state.borrow()) {
             App::probe_next(w, state, inbox);
@@ -1668,6 +1676,7 @@ impl App {
         if changed {
             let mut st = state.borrow_mut();
             st.sync_message = Default::default();
+            st.pastes.hush();
             st.attachments.restart();
         }
         w.set_selected_key(key.into());

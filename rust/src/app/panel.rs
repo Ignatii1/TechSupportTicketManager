@@ -73,6 +73,7 @@ impl App {
         // заметки уходят в базу тем же заходом, что читает открытые заявки
         w.set_notes_in_base(open_can_run(st));
         App::show_reply_button(w, st);
+        App::show_note_message(w, st);
         let Some(t) = st.board.find(&key) else {
             st.notes.set_vec(Vec::new());
             st.comments.set_vec(Vec::new());
@@ -96,7 +97,7 @@ impl App {
             id: n.id.as_str().into(),
             when: n.created_at.with_timezone(&Local).format("%d.%m %H:%M").to_string().into(),
             text: n.text.as_str().into(),
-            files: ModelRc::default(), // ponytail: заготовка — файлов не показывает
+            files: attach_note::note_files(st, n),
         });
         put(&st.notes, notes.collect());
         let syncing = st.syncing.contains(&key);
