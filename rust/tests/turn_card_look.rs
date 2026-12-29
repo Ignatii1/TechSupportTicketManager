@@ -159,8 +159,8 @@ fn the_row_and_its_line_fit_the_panel(jobs: &Jobs) {
                     wrong.push(format!("{at}: в «×» не попасть: {cross:?}"));
                 }
             }
-            // длинные слова — строками, а не за край
-            if n == 903 && words.is_some_and(|r| r.h < 30.0) {
+            // длинные слова — строками, а не за край; строка — 14–16 точек, у Windows шрифт мельче и строк меньше
+            if n == 903 && words.is_some_and(|r| r.h < 24.0) {
                 wrong.push(format!("{at}: длинные слова разбора в одну строку: {words:?}"));
             }
         }
