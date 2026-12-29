@@ -5,9 +5,10 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-29)
 
-- **1.16.0 — asking the marking system from the card: `v1.16.0`** (full release). The orders and packages found in the ticket stand as rows with «Спросить»; one press is one `POST` that only reads (`"test": true`), the summary stands under the number and becomes a note. Settings: address, login, password, «Проверить».
+- **1.16.0 — asking the marking system from the card: `v1.16.0`** (full release, exe 20 564 480 bytes, +325 632 to 1.15.0). The orders and packages found in the ticket stand as rows with «Спросить»; one press is one `POST` that only reads (`"test": true`), the summary stands under the number and becomes a note. Settings: address, login, password, «Проверить».
   `src/marking.rs`, `src/app/marking.rs` (`docs/map/rust.md` § 1.16.0). On the user's own answer and a copy of the base: the codes are found (3 255 of 3 259 counted another way). **Not verified: no request has gone from the program to the live system yet** (1ж below); the read-only account is asked for by the user.
   **Next:** the second question (the state of codes) when the user has its request and answer.
+  **Proposed to the user 2026-12-29, not agreed yet:** 1.17.0 — the board by whose turn it is (the hand columns stay, a button switches) and a date to come back to a ticket with «Напомнить»; later — ready questions in «Ответить…». Looked at and dropped: linking tickets by the same order number (5% of them share one).
 - **1.15.0 — screenshots, files and letters onto a card: `v1.15.0`** (full release, exe 20 238 848 bytes, +300 544 to 1.14.0). `Ctrl+V` or a drop from Explorer on the open card puts a picture or files into the base next to the ticket's attachments, as a note; the note field grows and keeps the lines of a pasted
   letter. The words of `.msg`/`.eml` — also of those already in the base — go into `texts/` for `Ctrl+K` and the agent. `src/app/attach_note.rs`, `src/export/notes.rs`, `src/mail.rs`, `src/clipboard.rs` (`docs/map/rust.md` § 1.15.0). On a copy of the user's base: 31 letters of 31
   read, no former text changed. The clipboard (a screenshot as `CF_DIB`, PNG, files, text) is checked on Windows by CI. Not verified by hand: a real drop from Explorer, a picture from a real program, the hint while dragging. 
