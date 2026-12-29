@@ -1419,7 +1419,7 @@ fn no_day_is_offered_twice() {
     assert!(wrong.is_empty(), "не те дни — {}, первые: {:#?}", wrong.len(), &wrong[..wrong.len().min(3)]);
 }
 
-const NOT_A_DAY: &str = "Дата: 12.01";
+const NOT_A_DAY: &str = "Такого дня нет. Например: 12.01";
 const PAST: &str = "Нужен день позже сегодняшнего";
 const TOO_FAR: &str = "Не дальше года";
 

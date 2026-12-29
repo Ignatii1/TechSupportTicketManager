@@ -29,7 +29,7 @@ use world::{Env, board_picture, card_key, run};
 const WIDTHS: [u32; 7] = [960, 1090, 1100, 1240, 1280, 1366, 1920];
 const THEMES: [(ColorScheme, &str); 2] = [(ColorScheme::Light, "светлая"), (ColorScheme::Dark, "тёмная")];
 /// Дата, до которой ждут: на кнопке — «до 12.01», в строке — месяц словом.
-const NO_SUCH_DAY: &str = "Дата: 12.01";
+const NO_SUCH_DAY: &str = "Такого дня нет. Например: 12.01";
 
 type Rgb = (u8, u8, u8);
 

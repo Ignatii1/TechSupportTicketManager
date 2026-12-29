@@ -4,7 +4,7 @@
 // правила — в Rust (src/app.rs); здесь только вид и клавиши.
 
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, TextEdit, Palette } from "std-widgets.slint";
-import { AttachmentData, Badge, CommentData, CommentRow, Counter, HintText, IconButton, Kbd, Mode, Reading, SearchField, Segment, Selectable, SmallButton, Theme, Toggle } from "common.slint";
+import { AttachmentData, Badge, CommentData, CommentRow, Counter, HintText, IconButton, Kbd, LineInput, Mode, Reading, SearchField, Segment, Selectable, SmallButton, Theme, Toggle } from "common.slint";
 
 import { CentreWindow, JournalData, OpenRowData, TileData } from "centre.slint";
 import { PaletteData, PaletteRow, QuickSearch } from "palette.slint";
@@ -68,8 +68,6 @@ export struct PanelData {
     created: string,
     age: string,
     external-status: string,
-    // «Иванов И.И., звонок (28.12.2026)» — ход, названный разбором, его словами; пусто — не назван
-    turn: string,
     synced: string,
     creator: string,
     creator-role: string,
@@ -79,6 +77,42 @@ export struct PanelData {
     service: string,
     categories: string,
     assets: string,
+}
+
+// ход выбранной карточки
+export struct TurnData {
+    // «Готово» — хода нет
+    there: bool,
+    // ждём (и когда молчат); нет — ход мой
+    waits: bool,
+    // чей ход и кто это сказал: «заявитель ждёт ответа с 26.12», «ждём — отмечено вами 29.12»; пусто — сказать нечего
+    line: string,
+    // назван рукой: можно снять
+    by-hand: bool,
+    // «до 12.01»; пусто — день не назван
+    until: string,
+}
+
+// день, до которого отложить: «завтра, ср 30.12» и он сам, как его набрали бы, — «30.12.2026»
+export struct DayData {
+    label: string,
+    day: string,
+}
+
+// Ход выбранной карточки: строка «Ход» панели и меню карточки (правая кнопка её сначала выбирает) показывают и называют одно и то же;
+// правила — src/app/turns.rs
+export global CardTurn {
+    in property <TurnData> now;
+    // открыты ли под строкой дни
+    in-out property <bool> days-open;
+    in property <[DayData]> days;
+    // дни — от сегодня: перед тем как их показать
+    callback offer-days();
+    // мой ли
+    callback name(bool);
+    // отложить до дня; что с ним не так, пусто — отложено, и дни закрыты
+    callback put-off(string) -> string;
+    callback forget();
 }
 
 // Похожая решённая заявка из базы знаний: чем закрыли (`solution`), сколько ещё таких же, есть ли у неё ссылка.
@@ -212,19 +246,49 @@ component Card inherits Rectangle {
         // нажатие любой кнопки берёт TouchArea (и DragArea) — до самого меню правая кнопка не доходит: меню открывает она
         menu := ContextMenuArea {
             Menu {
-                MenuItem {
+                // по ходу «Мой ход» и «Ждём» возвращают и из «Готово»: это колонки
+                if CardTurn.now.there || root.ordered: MenuItem {
+                    title: "Мой ход";
+                    activated => {
+                        CardTurn.name(true);
+                    }
+                }
+                if CardTurn.now.there || root.ordered: MenuItem {
+                    title: "Ждём";
+                    activated => {
+                        CardTurn.name(false);
+                    }
+                }
+                if CardTurn.now.there: Menu {
+                    title: "Вернуться";
+                    for d in CardTurn.days: MenuItem {
+                        title: d.label;
+                        activated => {
+                            CardTurn.put-off(d.day);
+                        }
+                    }
+                }
+                if CardTurn.now.by-hand: MenuItem {
+                    title: "Снять отметку";
+                    activated => {
+                        CardTurn.forget();
+                    }
+                }
+                if CardTurn.now.there || root.ordered: MenuSeparator { }
+                // этих колонок по ходу на доске нет
+                if !root.ordered: MenuItem {
                     title: Mode.own[0] != "" ? Mode.own[0] : "Во входящие";
                     activated => {
                         root.move-to(0);
                     }
                 }
-                MenuItem {
+                if !root.ordered: MenuItem {
                     title: Mode.own[1] != "" ? Mode.own[1] : "В работу";
                     activated => {
                         root.move-to(1);
                     }
                 }
-                MenuItem {
+                if !root.ordered: MenuItem {
                     title: Mode.own[2] != "" ? Mode.own[2] : "Ждёт ответа";
                     activated => {
                         root.move-to(2);
@@ -274,6 +338,7 @@ component Card inherits Rectangle {
                 pointer-event(e) => {
                     if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                         root.clicked();
+                        CardTurn.offer-days();
                         menu.show({ x: self.mouse-x, y: self.mouse-y });
                     }
                 }
@@ -834,6 +899,135 @@ component Field inherits HorizontalLayout {
             text: root.note2;
             font-size: 12px;
             color: Theme.text-tertiary;
+        }
+    }
+}
+
+// строка «Ход»: чей ход — отрезками, как приоритет; под ними — с каких пор и кто это сказал, и дни, до которых отложить
+component TurnRow inherits VerticalLayout {
+    in property <bool> writable;
+    // кнопка уходит вместе с фокусом — клавиши должна слышать доска
+    callback leave-field();
+    // что не так с набранным днём
+    property <string> wrong;
+    spacing: 4px;
+    HorizontalLayout {
+        alignment: start;
+        RowLabel {
+            text: "Ход";
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            for name[i] in ["Мой ход", "Ждём"]: Segment {
+                text: name;
+                name: "Ход: " + name;
+                checked: CardTurn.now.waits == (i == 1);
+                fg: i == 0 ? Theme.accent-text : Theme.text-secondary;
+                bg: i == 0 ? Theme.accent-fill : Theme.subtle-fill;
+                enabled: root.writable;
+                tab-stop: true;
+                clicked => {
+                    CardTurn.name(i == 0);
+                }
+            }
+
+            SmallButton {
+                height: 26px;
+                text: CardTurn.now.until != "" ? CardTurn.now.until : "Вернуться…";
+                enabled: root.writable;
+                clicked => {
+                    if CardTurn.days-open {
+                        CardTurn.days-open = false;
+                        root.leave-field();
+                    } else {
+                        root.wrong = "";
+                        CardTurn.offer-days();
+                        CardTurn.days-open = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if CardTurn.now.line != "": HorizontalLayout {
+        padding-left: 96px;
+        alignment: start;
+        spacing: 4px;
+        Selectable {
+            text: CardTurn.now.line;
+            font-size: 12px;
+            color: Theme.text-tertiary;
+        }
+
+        // крестик выше строки: строка с ним — той же высоты, что без него
+        if CardTurn.now.by-hand && root.writable: Rectangle {
+            width: 20px;
+            IconButton {
+                y: -3px;
+                width: 20px;
+                height: 20px;
+                icon-size: 10px;
+                icon: @image-url("icons/dismiss.svg");
+                tint: Theme.text-tertiary;
+                hover-tint: Theme.text-primary;
+                label: "Снять отметку";
+                clicked => {
+                    root.leave-field();
+                    CardTurn.forget();
+                }
+            }
+        }
+    }
+
+    // во всю ширину панели: под отрезками дни встали бы в три ряда
+    if CardTurn.days-open: VerticalLayout {
+        padding-top: 4px;
+        spacing: 4px;
+        FlexboxLayout {
+            spacing: 4px;
+            for d in CardTurn.days: SmallButton {
+                height: 26px;
+                text: d.label;
+                accessible-label: "Вернуться: " + d.label;
+                clicked => {
+                    root.wrong = CardTurn.put-off(d.day);
+                }
+            }
+
+            Rectangle {
+                width: 72px;
+                height: 26px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: day.has-focus ? Theme.accent : Theme.control-stroke;
+                background: Theme.layer;
+                day := LineInput {
+                    x: 6px;
+                    width: parent.width - 12px;
+                    font-size: 12px;
+                    placeholder: "дд.мм";
+                    label: "Вернуться: свой день";
+                    changed has-focus => {
+                        if self.has-focus {
+                            Reading.last = false;
+                        }
+                    }
+                    edited => {
+                        root.wrong = "";
+                    }
+                    accepted(text) => {
+                        root.wrong = CardTurn.put-off(text);
+                    }
+                }
+            }
+        }
+
+        if root.wrong != "": Text {
+            text: root.wrong;
+            font-size: 12px;
+            color: Theme.critical-fg;
         }
     }
 }
@@ -1839,6 +2033,14 @@ component Panel inherits Rectangle {
                         }
                     }
 
+                    // у «Готово» хода нет
+                    if CardTurn.now.there: TurnRow {
+                        writable: root.writable;
+                        leave-field => {
+                            root.leave-field();
+                        }
+                    }
+
                     Field {
                         label: "Добавлена";
                         value: root.panel.created;
@@ -1904,12 +2106,6 @@ component Panel inherits Rectangle {
                                 color: Theme.text-tertiary;
                             }
                         }
-                    }
-
-                    // ход, названный разбором
-                    if root.panel.turn != "": Field {
-                        label: "Ход";
-                        value: root.panel.turn;
                     }
 
                     if root.panel.creator != "": Field {
@@ -2624,6 +2820,17 @@ export component MainWindow inherits Window {
     changed panel-open => {
         if self.panel-open {
             root.panel-opened();
+        } else {
+            root.close-days();
+        }
+    }
+    // дни под строкой «Ход» закрыты; их кнопка или поле могли держать фокус — клавиши снова слышит доска
+    public function close-days() {
+        if CardTurn.days-open {
+            CardTurn.days-open = false;
+            if !root.palette-open && !root.reply-open {
+                keys.focus();
+            }
         }
     }
     // карточку отпустили: колонка и место среди её видимых карточек
@@ -2825,6 +3032,10 @@ export component MainWindow inherits Window {
                     return accept;
                 }
                 if event.text == Key.Escape {
+                    if CardTurn.days-open {
+                        root.close-days();
+                        return accept;
+                    }
                     // из поля ввода (поле Esc не взяло): фокус — доске, панель остаётся
                     if !keys.has-focus {
                         keys.focus();

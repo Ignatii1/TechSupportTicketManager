@@ -260,7 +260,7 @@ for what the search asks and how it is exported; what changed on top:
 - Checks: `tests/finder_line.rs`, `finder_ticks.rs`, `finder_base.rs`, `finder_preview.rs`, `finder_keys.rs` (new) and the older `finder*.rs`. Pictures:
   `cargo run --example shot -- <dir>` (`search*.png`). Not verified here: rendering, focus and the folder dialog on Windows.
 
-## 1.3.0: the board as in C# (`ui/board.slint`, `ui/common.slint`, `Board::place`, `Board::neighbour`)
+## 1.3.0: the board as in C# (`ui/board.slint`, `ui/common.slint`, `Board::place`, `board::neighbour_in`)
 
 The oracle is the XAML (`MainWindow.xaml`, `TicketPanel.xaml`, `Themes/Styles.xaml`: sizes, gaps, colours); what departs from it on
 purpose is listed in `docs/HISTORY.md` 2026-12-22 1.3.0.
@@ -547,6 +547,23 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 - **Settings**: `MarkingUrl`, `MarkingLogin`, `MarkingPasswordProtected` after the other own fields, written only when set. The stored password goes only to the server it was typed for: another scheme, host or port → «введите пароль ещё раз»; an emptied address forgets it (else it would leak through the empty
   one). The section is hidden with «Работать с Интрасервисом» off — then its fields are neither checked nor saved.
 - Seams of the checks: `App::use_marking`; `tests/common/marking_server.rs` counts connections and requests; `marking_kit.rs` — the board around it.
+
+## 1.17.0: the board by whose turn it is, a day to come back (`src/turns.rs`, `src/app/turns.rs`, `src/knowledge.rs`, `src/app/silence.rs`)
+
+- **One judge**: `turns::place(ticket, base, closed, today, threshold)` → the side (`Mine`, `Waiting`, `Silent`, `Done`), the mark and the order. The card, the column, the counters, the panel's line and `OPEN.md` all read the same `InBase`; nobody decides it a second time.
+- **Four sources**, in `InBase`: the last word of the ticket's file; the answer's `**Ход:**` (`Named`); the turn named by hand (`Ticket::hand_turn` — `HandTurn` in `tickets.json`, ours, garbage in it → none; `with_hand`); the words the window has heard
+  since (`with_heard`, per author the newest). Of the hand and the answer the later `Named::said` wins (never moved), then the word is judged: a newer one of somebody else cancels, the user's own moves `since` or ends «мой ход» (`InBase::ended` keeps an
+  older hand turn from coming back).
+- **A day** (`until`): before it — «Ждём», never silent; on it — `Due`, first in «Мой ход», until the user writes or somebody else does. A word before the day cancels it.
+- **Nothing known** (no file, no number, outdated, another executor's) → the ticket's own status and column (`reply::column_after`); no mark.
+- **The window doesn't know the view**: `State::shown` says who stands where, for drawing, arrows and redraw; `State::by_turn` is asked only in `src/app/turns.rs` and `card_data`. Every naming goes through `App::move_by_hand(Hand { … })`: saving, redraw, the pass (as after a note) and the offer
+  of a status live there once.
+- **A heard word** changes the mark at once when the user's name is known (`Report::me` of the last pass); before the first pass it only takes the mark away, as in 1.11.0.
+- **The days in the card's corner** (`Place::age`) are of the turn in this view, and only «Мой ход» turns red. `Filter::{silent, mine}` hold card ids, not ticket numbers.
+- **The row «Ход»** (`TurnRow`, the global `CardTurn` — the panel and the card's menu show and name the same): `turns::said` starts from the mark that `place` returned, so the line and the mark can't disagree. Days are offered from today when they are opened (`offer-days`), typed ones go
+  through `turns::typed_day`.
+- **The day has come**: `App::remind` in the minute tick, by the notification auto-sync uses, once per card and day in a run; a day cancelled by a word is not announced.
+- **Slint traps**: a `DropArea` whose `can-drop` refuses still gets the drop — disable it; a text that depends on the window's width is a binding loop — count it in `fit()`; `Segment`/`SmallButton` widths are rounded to device pixels, or a partial repaint loses a border at 125 %.
 
 ## Notes and gotchas
 

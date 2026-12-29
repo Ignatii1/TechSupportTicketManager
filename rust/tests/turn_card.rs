@@ -397,6 +397,12 @@ fn column_of(e: &Env, n: i32) -> Option<usize> {
     columns.iter().position(|c| c.cards.iter().any(|c| c.key == card_key(n).as_str()))
 }
 
+/// Дни в углу карточки: на доске по ходу — сколько он длится (решение 11); уже сказала отметка — пусто.
+fn corner(e: &Env, n: i32) -> Option<String> {
+    let columns = e.app.window.get_columns();
+    columns.iter().flat_map(|c| c.cards.iter().collect::<Vec<_>>()).find(|c| c.key == card_key(n).as_str()).map(|c| c.age.to_string())
+}
+
 /// Нажали — что стало с ходом: `ours`, строка и место; прочее в карточке прежнее, другие карточки не тронуты.
 fn named(out: &mut Vec<String>, e: &Env, what: &str, n: i32, act: impl FnOnce(&mut Vec<String>), ours: bool, line: &str) {
     let others = |e: &Env| -> Vec<Value> {
@@ -418,6 +424,9 @@ fn named(out: &mut Vec<String>, e: &Env, what: &str, n: i32, act: impl FnOnce(&m
     same(out, format!("{what}: другие карточки целы"), others(e) == before, true);
     let stands = if e.app.window.get_by_turn() { Some(usize::from(!ours)) } else { column };
     same(out, format!("{what}: колонка"), column_of(e, n), stands);
+    if e.app.window.get_by_turn() {
+        same(out, format!("{what}: дни в углу — о названном сейчас"), corner(e, n), Some("сегодня".into()));
+    }
     same(out, format!("{what}: выбрана, панель открыта"), e.app.window.get_panel_open(), true);
 }
 
@@ -723,7 +732,8 @@ fn a_day_from_the_line_is_set(jobs: &Jobs) {
             same(&mut out, format!("{what}: отметка"), mark(&e, 901).0, format!("ждём до {}", d.day.format("%d.%m")));
             same(&mut out, format!("{what}: колонка в файле"), saved(&e, 901)["Status"].clone(), json!("InProgress"));
             if by_turn {
-                same(&mut out, format!("{what}: где стоит"), column_of(&e, 901), Some(1));
+                let got = (column_of(&e, 901), corner(&e, 901));
+                same(&mut out, format!("{what}: где стоит, и в углу дней нет: день — в отметке"), got, (Some(1), Some(String::new())));
             }
             board_hears(&mut out, &e, &what, 902);
         }
@@ -771,7 +781,7 @@ fn a_wrong_day_is_said_and_nothing_is_set(jobs: &Jobs) {
     let before = text(&e, "tickets.json");
     let w = &e.app.window;
     let now = Local::now().date_naive();
-    let messages = ["Дата: 12.01", "Нужен день позже сегодняшнего", "Не дальше года"];
+    let messages = ["Такого дня нет. Например: 12.01", "Нужен день позже сегодняшнего", "Не дальше года"];
     let said = || messages.map(|message| words_at(w, message).is_some());
     let mut out = Vec::new();
     for n in [901, 902] {

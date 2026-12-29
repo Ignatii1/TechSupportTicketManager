@@ -262,7 +262,8 @@ export component SmallButton inherits Rectangle {
     callback clicked;
     forward-focus: keys;
     height: 28px;
-    width: label.preferred-width + 20px;
+    // на целую точку экрана: рамку соседа справа, что стоял бы на дробной, стирает перерисовка этой (docs/map/rust.md → «Repaint in place»)
+    width: Math.ceil((label.preferred-width + 20px) / 1phx) * 1phx;
     border-radius: 4px;
     border-width: keys.has-focus ? 2px : 1px;
     border-color: keys.has-focus ? Theme.text-primary : Theme.control-stroke;
@@ -523,7 +524,8 @@ export component Segment inherits Rectangle {
     callback clicked;
     forward-focus: keys;
     height: 26px;
-    width: min(root.longest, label.preferred-width + 18px);
+    // на целую точку экрана — как у `SmallButton`
+    width: min(root.longest, Math.ceil((label.preferred-width + 18px) / 1phx) * 1phx);
     border-radius: 4px;
     border-width: keys.has-focus ? 2px : 1px;
     border-color: keys.has-focus ? Theme.text-primary : root.checked ? root.fg : Theme.control-stroke;

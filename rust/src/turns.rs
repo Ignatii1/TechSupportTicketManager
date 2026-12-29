@@ -1,11 +1,12 @@
 //! Доска по ходу (1.17.0): в какой колонке карточка — «Мой ход», «Ждём», «Молчат», «Готово», — в каком порядке, что говорит её отметка и что
-//! значит положить её в другую колонку. Чей ход — `knowledge::InBase`; колонку, отметку и порядок решает одна `place`.
+//! значит положить её в другую колонку. Чей ход — `knowledge::InBase`; колонку, отметку и порядок решает одна `place`, строка «Ход» карточки
+//! (`said`) говорит её отметку словами. И дни, до которых откладывают.
 
-use crate::board::{AgeState, Board, Date, Filter, Rules, Status, Ticket};
-use crate::knowledge::{InBase, Mark, Whose};
+use crate::board::{AgeState, Board, Date, Filter, Rules, Status, Ticket, plural};
+use crate::knowledge::{InBase, Last, Mark, Named, Role, Whose, Word, short_name};
 use crate::reply::column_after;
 use crate::rules::ClosedNames;
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime};
 
 /// Колонка доски по ходу.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,13 +60,18 @@ impl Place {
     }
 }
 
+/// По чему судят и `place`, и `said`: что о заявке в базе и ход, названный рукой на карточке; у «Готово» хода нет.
+fn known(t: &Ticket, base: Option<&InBase>) -> InBase {
+    if t.status == Status::Done { InBase::default() } else { base.cloned().unwrap_or_default().with_hand(t.hand_turn.as_ref()) }
+}
+
 /// `base` — что о заявке в базе, без хода, названного рукой: его `place` берёт с карточки. Кто ждёт дольше, тот выше, но сперва — те, кому
 /// обещан день, а в «Ждём» они последние: до него о них можно не думать.
 pub fn place(t: &Ticket, base: Option<&InBase>, closed: &ClosedNames, today: NaiveDate, after: i64) -> Place {
     if t.status == Status::Done {
         return Place { side: Side::Done, mark: None, order: (0, None) };
     }
-    let base = base.cloned().unwrap_or_default().with_hand(t.hand_turn.as_ref());
+    let base = known(t, base);
     let mark = base.mark(today, after);
     let since = base.marked_since();
     let (side, order) = match (base.whose(today), mark.as_ref()) {
@@ -131,7 +137,60 @@ pub fn stepped(from: Side, delta: i32) -> Option<Side> {
     }
 }
 
-// ---------- ход в карточке (1.17-X3): заглушки ----------
+/// Ход, названный рукой, пока он в счёт: его можно снять, а день в нём — тот, до которого ждут или ждали.
+pub(crate) fn by_hand(t: &Ticket, base: Option<&InBase>) -> Option<Named> {
+    known(t, base).turned().filter(|named| named.hand).cloned()
+}
+
+/// Строка «Ход» карточки — та же отметка полными словами: чей ход, с каких пор и кто это сказал. Пусто — сказать нечего.
+pub fn said(t: &Ticket, base: Option<&InBase>, closed: &ClosedNames, today: NaiveDate, after: i64) -> String {
+    let mark = place(t, base, closed, today, after).mark;
+    let base = known(t, base);
+    let Some(named) = base.turned() else { return by_last_word(&base, mark, today) };
+    // кого ждём; у хода из разбора это — в его словах
+    let who = Some(named.who.as_str()).filter(|who| named.hand && !who.is_empty());
+    let (colon, aside) = who.map_or_else(Default::default, |who| (format!(": {who}"), format!(" (ждём: {who})")));
+    let turn = match (mark, named.until) {
+        (Some(Mark::Due), Some(day)) => format!("пора вернуться: {}{aside}", spoken(day)),
+        (Some(Mark::Waits { until: Some(day), .. }), _) => format!("вернуться {}{aside}", spoken(day)),
+        (Some(Mark::Waits { days: Some(days), .. }), _) => format!("ждём {}{colon}", in_days(days)),
+        (Some(Mark::Waits { .. }), _) => format!("ждём{colon}"),
+        _ => "мой ход".into(),
+    };
+    if named.hand {
+        format!("{turn} — отмечено вами {}", named.said.format("%d.%m"))
+    } else {
+        format!("{turn} — из разбора: {}", named.words)
+    }
+}
+
+/// То же, когда хода никто не назвал: чьё слово последнее.
+fn by_last_word(base: &InBase, mark: Option<Mark>, today: NaiveDate) -> String {
+    let dated = |last: &Last, before: &str| last.since.map_or_else(String::new, |at| format!("{before}{}", at.format("%d.%m")));
+    match (mark, &base.word) {
+        (Some(Mark::Silent { days }), _) => format!("молчат {}", in_days(days)),
+        (Some(Mark::Ours), Word::Said(last)) => format!("заявитель ждёт ответа{}", dated(last, " с ")),
+        (Some(Mark::Ours), _) => "заявителю ещё никто не ответил".into(),
+        (Some(mark), Word::Said(last)) => mark.text() + &dated(last, ", "),
+        // ждём, но пока недолго: отметки ещё нет
+        (None, Word::Said(last)) if base.whose(today).is_some() => {
+            let who =
+                if last.role == Role::Me { "ваше".into() } else { format!("исполнитель {}", short_name(&last.author)) };
+            format!("последнее слово — {who}{}", dated(last, ", "))
+        }
+        _ => String::new(),
+    }
+}
+
+fn in_days(days: i64) -> String {
+    format!("{days} {}", plural(days, "день", "дня", "дней"))
+}
+
+/// «12 января».
+pub fn spoken(day: NaiveDate) -> String {
+    let months = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+    format!("{} {}", day.day(), months[day.month0() as usize])
+}
 
 /// День, до которого можно отложить: как он назван на кнопке.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,22 +199,47 @@ pub struct Day {
     pub day: NaiveDate,
 }
 
-// заглушка 1.17-X3
-pub fn days_ahead(_today: NaiveDate) -> Vec<Day> {
-    Vec::new()
+/// Завтра, понедельник, через неделю и через две; один и тот же день — один раз, под первым из имён.
+pub fn days_ahead(today: NaiveDate) -> Vec<Day> {
+    let after = |days: u32| today + Days::new(days.into());
+    let weekday = |day: NaiveDate| day.weekday().num_days_from_monday();
+    let week = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
+    let mut days = vec![
+        (after(1), format!("завтра, {}", week[weekday(after(1)) as usize])),
+        (after(7 - weekday(today)), "пн".to_string()),
+        (after(7), "через неделю,".to_string()),
+        (after(14), "через две,".to_string()),
+    ];
+    days.dedup_by_key(|(day, _)| *day);
+    days.into_iter().map(|(day, name)| Day { label: format!("{name} {}", day.format("%d.%m")), day }).collect()
 }
 
-// заглушка 1.17-X3
-pub fn typed_day(_text: &str, _today: NaiveDate) -> Result<NaiveDate, String> {
-    Err("заглушка".into())
+/// Набранный день: «12.01», «12.1», «12.01.27», «12.01.2027»; год не назван — ближайший такой впереди. Не позже, чем через год.
+pub fn typed_day(text: &str, today: NaiveDate) -> Result<NaiveDate, String> {
+    let days = days_meant(text, today.year()).unwrap_or_default();
+    match days.iter().find(|day| **day > today) {
+        Some(day) if Some(*day) <= today.checked_add_months(Months::new(12)) => Ok(*day),
+        Some(_) => Err("Не дальше года".into()),
+        None if days.is_empty() => Err("Такого дня нет. Например: 12.01".into()),
+        None => Err("Нужен день позже сегодняшнего".into()),
+    }
 }
 
-// заглушка 1.17-X3
-pub fn said(_t: &Ticket, _base: Option<&InBase>, _closed: &ClosedNames, _today: NaiveDate, _after: i64) -> String {
-    "заглушка".into()
-}
-
-// заглушка 1.17-X3
-pub fn spoken(_day: NaiveDate) -> String {
-    "заглушка".into()
+/// Дни, что могли набрать: названный год — один, не назван — этот и следующие (от одного 29 февраля до другого бывает и восемь лет).
+fn days_meant(text: &str, this_year: i32) -> Option<Vec<NaiveDate>> {
+    let number = |part: &str, lengths: [usize; 2]| {
+        let fits = lengths.contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
+        fits.then(|| part.parse::<u32>().ok()).flatten()
+    };
+    let parts: Vec<&str> = text.trim().split('.').collect();
+    let (day, month, years) = match parts[..] {
+        [day, month] => (day, month, this_year..=this_year + 8),
+        [day, month, year] => {
+            let named = number(year, [2, 4])? as i32 + if year.len() == 2 { 2000 } else { 0 };
+            (day, month, named..=named)
+        }
+        _ => return None,
+    };
+    let (day, month) = (number(day, [1, 2])?, number(month, [1, 2])?);
+    Some(years.filter_map(|year| NaiveDate::from_ymd_opt(year, month, day)).collect())
 }

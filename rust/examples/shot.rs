@@ -1,5 +1,5 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, marking-light.png, board-empty.png, turns-1280-light.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, marking-light.png, board-empty.png, turns-1280-light.png, turn-row-waits-light.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -129,9 +129,12 @@ fn marks(app: &App) {
     }
     app.window.set_mine_count(mine);
     app.window.set_silent_count(quiet);
-    let mut panel = app.window.get_panel();
-    panel.turn = "Петрова Анна, ответ по счёту (27.12.2026)".into();
-    app.window.set_panel(panel);
+    let turn = app.window.global::<ticketboard::CardTurn>();
+    turn.set_now(ticketboard::TurnData {
+        waits: true,
+        line: "ждём — из разбора: Петрова Анна, ответ по счёту (27.12.2026)".into(),
+        ..turn.get_now()
+    });
     app.window.set_notes_in_base(true);
 }
 
@@ -389,6 +392,7 @@ fn main() {
     std::fs::remove_dir_all(&empty_dir).unwrap();
     own_shots(&windows, out, scale, size);
     turn_shots(&windows, out, scale);
+    turn_row_shots(&windows, out, scale);
     std::fs::remove_dir_all(&dir).unwrap();
     tray_sheet(&out.join("tray.png"));
 }
@@ -534,6 +538,99 @@ fn turn_shots(windows: &std::cell::RefCell<Vec<Rc<MinimalSoftwareWindow>>>, out:
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+/// Строка «Ход» панели и меню карточки (1.17.0): все состояния в самой узкой панели (окно 960), дни — и в широкой; светлая и тёмная. Ход,
+/// названный рукой, — из карточки; слова, что приносит только заход, ставятся в строку.
+fn turn_row_shots(windows: &std::cell::RefCell<Vec<Rc<MinimalSoftwareWindow>>>, out: &Path, scale: f32) {
+    use i_slint_backend_testing::ElementQuery;
+    use slint::language::ColorScheme::{Dark, Light};
+    use slint::platform::Key;
+    let dir = std::env::temp_dir().join(format!("tb-rs-shot-row-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = chrono::Local::now();
+    let key = |n: usize| format!("00000000-0000-4000-8000-{n:012}");
+    let hand = |days: i64, until: Option<i64>| {
+        let until = until.map(|d| format!(r#", "Until": "{}""#, now.date_naive() + chrono::Duration::days(d))).unwrap_or_default();
+        format!(r#", "HandTurn": {{"Ours": false, "At": "{}"{until}}}"#, (now - chrono::Duration::days(days)).to_rfc3339())
+    };
+    let hands = [String::new(), hand(1, None), hand(3, Some(14)), hand(9, Some(0))];
+    let cards = hands.iter().enumerate().map(|(n, hand)| {
+        format!(
+            r#"{{"Id": "{}", "Title": "Не печатает принтер в бухгалтерии", "Status": "InProgress", "Priority": "Mid", "IntraserviceId": {}, "Url": "https://hd.example.ru/Task/View/1",
+               "CreatedAt": "{2}", "StatusChangedAt": "{2}", "Creator": "Петрова А.", "ExternalStatus": "В работе"{hand}}}"#,
+            key(n),
+            702180 + n,
+            now.to_rfc3339(),
+        )
+    });
+    std::fs::write(dir.join("tickets.json"), format!("[{}]", cards.collect::<Vec<_>>().join(","))).unwrap();
+    std::fs::write(dir.join("settings.json"), r#"{"IntraserviceBaseUrl": "https://hd.example.ru", "IntraserviceLogin": "me"}"#).unwrap();
+    let at = windows.borrow().len();
+    let app = App::open(&dir, true).unwrap();
+    let window = windows.borrow()[at].clone();
+    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+    app.window.show().unwrap();
+    let w = &app.window;
+    let turn = w.global::<ticketboard::CardTurn>();
+    let shot = |name: &str, width: u32| {
+        let size = PhysicalSize::new((width as f32 * scale) as u32, (560.0 * scale) as u32);
+        window.set_size(size);
+        settle();
+        save(&window, size, &out.join(format!("turn-row-{name}.png")));
+    };
+    // слова захода: состояние, ждём ли, строка
+    let long = "ждём 8 дней — из разбора: Петрова: акт сверки за декабрь, договор поставки и подписанный счёт от поставщика (21.12.2026)";
+    let from_pass = [
+        ("unknown", false, ""),
+        ("mine", false, "заявитель ждёт ответа с 26.12"),
+        ("silent", true, "молчат 12 дней"),
+        ("answer", true, long),
+    ];
+    for (theme, scheme) in [("light", Light), ("dark", Dark)] {
+        w.global::<ticketboard::Palette>().set_color_scheme(scheme);
+        for (name, waits, line) in from_pass {
+            w.invoke_select(key(0).into());
+            turn.set_now(ticketboard::TurnData { waits, line: line.into(), ..turn.get_now() });
+            shot(&format!("{name}-{theme}"), 960);
+        }
+        for (name, n) in [("waits", 1), ("until", 2), ("due", 3)] {
+            w.invoke_select(key(n).into());
+            shot(&format!("{name}-{theme}"), 960);
+        }
+        // дни открыты; набрано не то
+        w.invoke_select(key(1).into());
+        turn.invoke_offer_days();
+        turn.set_days_open(true);
+        shot(&format!("days-{theme}"), 960);
+        shot(&format!("days-1366-{theme}"), 1366);
+        shot(&format!("days-1900-{theme}"), 1900);
+        window.set_size(PhysicalSize::new((960.0 * scale) as u32, (560.0 * scale) as u32));
+        let field = ElementQuery::from_root(w).match_predicate(|el| el.accessible_placeholder_text().is_some_and(|hint| hint == "дд.мм"));
+        let field = field.find_first().expect("поле дня");
+        let (x, y) = (field.absolute_position().x + 10.0, field.absolute_position().y + 10.0);
+        mouse(w.window(), x, y, Some(true));
+        mouse(w.window(), x, y, Some(false));
+        for c in ["3", "1", ".", "0", "2", "\n"] {
+            w.window().dispatch_event(WindowEvent::KeyPressed { text: c.into() });
+            w.window().dispatch_event(WindowEvent::KeyReleased { text: c.into() });
+        }
+        shot(&format!("wrong-{theme}"), 960);
+        w.invoke_close_days();
+        // меню карточки и дни в нём
+        w.invoke_select("".into());
+        let position = LogicalPosition::new(280.0, 220.0);
+        let button = PointerEventButton::Right;
+        w.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        for key in [Key::DownArrow, Key::DownArrow, Key::DownArrow, Key::Return] {
+            w.window().dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+        }
+        shot(&format!("menu-{theme}"), 1366);
+        (0..2).for_each(|_| w.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Escape.into() }));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Личный трекер (1.7.0): Интрасервис выключен, колонки названы по-своему — доска, панель своей задачи, Ctrl+K, быстрое добавление,

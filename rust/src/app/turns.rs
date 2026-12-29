@@ -1,25 +1,36 @@
 //! Два вида доски (1.17.0): прежний, по колонкам карточек, и по ходу. Кто где стоит, рисование, стрелки и перенос спрашивают здесь — и о виде
-//! не знают. Кому стоять в какой колонке по ходу и что значит туда положить, решает `crate::turns`.
+//! не знают. Здесь же строка «Ход» панели, пункты хода в меню карточки и уведомление «Вернуться к заявке». Кому стоять в какой колонке по ходу
+//! и что значит туда положить, решает `crate::turns`.
 
 use super::*;
+use crate::autosync::news::{Click, Note, one_line};
 use crate::turns::{self, Act, Side};
+use crate::{DayData, TurnData};
 use chrono::NaiveDate;
 
 /// Слова пустой колонки «Мой ход».
 const NO_TURNS: &str = "Ваших ходов нет — все ждут ответа.";
 
-/// Что рука сделала с карточкой: в какую колонку доски перенесла, чей ход назвала; вернула из «Готово» по ходу — и то и другое.
+/// Что рука сделала с карточкой: в какую колонку доски перенесла, что с её ходом; вернула из «Готово» по ходу — и то и другое.
 pub(super) struct Hand {
     pub to: Option<Status>,
-    pub ours: Option<bool>,
+    pub turn: Option<Naming>,
+}
+
+/// Ход рукой: мой, ждём (до дня — отложили), названное снято.
+pub(super) enum Naming {
+    Mine,
+    Wait(Option<NaiveDate>),
+    Forget,
 }
 
 impl From<Act> for Hand {
     fn from(act: Act) -> Hand {
+        let named = |ours: bool| Some(if ours { Naming::Mine } else { Naming::Wait(None) });
         match act {
-            Act::Name { ours } => Hand { to: None, ours: Some(ours) },
-            Act::Finish => Hand { to: Some(Status::Done), ours: None },
-            Act::Reopen { to, ours } => Hand { to: Some(to), ours: Some(ours) },
+            Act::Name { ours } => Hand { to: None, turn: named(ours) },
+            Act::Finish => Hand { to: Some(Status::Done), turn: None },
+            Act::Reopen { to, ours } => Hand { to: Some(to), turn: named(ours) },
         }
     }
 }
@@ -105,8 +116,46 @@ impl State {
             let from = self.side(t, now().date_naive());
             Some(turns::act(from, turns::stepped(from, delta)?)?.into())
         } else {
-            Some(Hand { to: Some(Board::shifted(t.status, delta)?), ours: None })
+            Some(Hand { to: Some(Board::shifted(t.status, delta)?), turn: None })
         }
+    }
+
+    /// «Мой ход» и «Ждём» в панели и в меню карточки: то же, что положить её в эту колонку хода; None — она там и стоит.
+    fn named(&self, key: &str, ours: bool) -> Option<Hand> {
+        let from = self.side(self.board.find(key)?, now().date_naive());
+        Some(turns::act(from, if ours { Side::Mine } else { Side::Waiting })?.into())
+    }
+
+    /// Строка «Ход» панели: чей ход, что о нём сказано и что рукой уже названо; у «Готово» её нет.
+    pub(super) fn turn_row(&self, t: &Ticket, today: NaiveDate) -> TurnData {
+        let hand = self.silence.by_hand(t);
+        let until = hand.as_ref().and_then(|named| named.until);
+        TurnData {
+            there: t.status != Status::Done,
+            waits: self.side(t, today) != Side::Mine,
+            line: self.silence.said(t, today, &self.settings).into(),
+            by_hand: hand.is_some(),
+            until: until.map_or_else(String::new, |day| format!("до {}", day.format("%d.%m"))).into(),
+        }
+    }
+}
+
+/// Пора вернуться: к одной — её номер и название, к нескольким — номера; у карточки без номера вместо него название.
+fn comeback(due: &[&Ticket], alone: bool) -> Note {
+    let title = |t: &Ticket| one_line(if t.title.trim().is_empty() { "без названия" } else { &t.title }, 60);
+    let number = |t: &Ticket| t.intraservice_id.map(|_| t.number());
+    match due {
+        [t] => Note {
+            title: number(t).map_or("Вернуться к задаче".into(), |number| format!("Вернуться к заявке {number}")),
+            text: title(t),
+            click: Some(Click::Reveal(t.id.clone())),
+        },
+        // щелчок по нескольким — доска: она и так выходит на экран
+        _ => Note {
+            title: format!("Вернуться к {}: {}", if alone { "задачам" } else { "заявкам" }, due.len()),
+            text: due.iter().map(|t| number(t).unwrap_or_else(|| title(t))).collect::<Vec<_>>().join(", "),
+            click: None,
+        },
     }
 }
 
@@ -129,6 +178,70 @@ impl App {
             let on = !state.borrow().settings.board_by_turn;
             App::show_by_turn(&state, on);
         });
+
+        // строка «Ход» и меню карточки: оба — о выбранной (правая кнопка её сначала выбирает)
+        let (weak, state, inbox, timer) = (self.window.as_weak(), self.state.clone(), self.inbox.clone(), self.save_timer.clone());
+        let by_hand = Rc::new(move |hand: Hand| {
+            let Some(w) = weak.upgrade() else { return };
+            App::move_by_hand(&w, &state, &inbox, &timer, &w.get_selected_key(), hand);
+            // по ходу карточка переехала — глаза за ней
+            if state.borrow().by_turn() {
+                w.set_reveal(true);
+            }
+        });
+        let turn = self.window.global::<CardTurn>();
+        let (weak, state, name) = (self.window.as_weak(), self.state.clone(), by_hand.clone());
+        turn.on_name(move |ours| {
+            let Some(w) = weak.upgrade() else { return };
+            let hand = state.borrow().named(&w.get_selected_key(), ours);
+            if let Some(hand) = hand {
+                name(hand);
+            }
+        });
+        let (weak, put_off) = (self.window.as_weak(), by_hand.clone());
+        turn.on_put_off(move |day| match turns::typed_day(&day, now().date_naive()) {
+            Ok(day) => {
+                put_off(Hand { to: None, turn: Some(Naming::Wait(Some(day))) });
+                if let Some(w) = weak.upgrade() {
+                    w.invoke_close_days();
+                }
+                SharedString::new()
+            }
+            Err(why) => why.into(),
+        });
+        turn.on_forget(move || by_hand(Hand { to: None, turn: Some(Naming::Forget) }));
+        let weak = self.window.as_weak();
+        // программа живёт днями: «завтра» — от сегодня, а не от запуска
+        turn.on_offer_days(move || {
+            let Some(w) = weak.upgrade() else { return };
+            let days = turns::days_ahead(now().date_naive()).into_iter();
+            let days = days.map(|d| DayData { label: d.label.into(), day: d.day.format("%d.%m.%Y").to_string().into() });
+            w.global::<CardTurn>().set_days(ModelRc::new(days.collect::<VecModel<_>>()));
+        });
+    }
+
+    /// Настал день, до которого откладывали: о каждой карточке — раз за запуск, сколько бы их ни было — одним уведомлением. Не показалось —
+    /// скажем через минуту.
+    pub(super) fn remind(state: &Rc<RefCell<State>>, today: NaiveDate) {
+        let (due, note, notify) = {
+            let st = state.borrow();
+            if st.store.is_none() {
+                return;
+            }
+            let day = |t: &Ticket| st.silence.by_hand(t)?.until.filter(|day| *day <= today && st.reminded.get(&t.id) != Some(day));
+            let due: Vec<(&Ticket, NaiveDate)> = st.board.all().filter_map(|t| Some((t, day(t)?))).collect();
+            if due.is_empty() {
+                return;
+            }
+            let cards: Vec<&Ticket> = due.iter().map(|(t, _)| *t).collect();
+            let said: Vec<(String, NaiveDate)> = due.iter().map(|(t, day)| (t.id.clone(), *day)).collect();
+            (said, comeback(&cards, st.alone()), st.sync.notify.clone())
+        };
+        if notify(&note) {
+            let mut st = state.borrow_mut();
+            st.sync.click = note.click;
+            st.reminded.extend(due);
+        }
     }
 
     /// Карточку отпустили над колонкой `column`: в прежнем виде — на место `at` среди видимых, по ходу место в колонке выбирает программа —

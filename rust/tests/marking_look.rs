@@ -278,7 +278,7 @@ fn what_changes_is_repainted_where_it_stands(jobs: &Jobs) {
         let steps: [Step; 9] = [
             ("раздел появился", &|w| w.invoke_edit_description(text.as_str().into())),
             ("спросили", &|w| ask(w, ORDER)),
-            ("прокрутка вниз", &|w| scroll(w, -53.0)),
+            ("прокрутка вниз", &|w| scroll(w, -87.0)),
             ("спросили о другом", &|w| ask(w, OTHER)),
             ("прокрутка дальше: упаковку ответы столкнули вниз", &|w| scroll(w, -431.0)),
             ("спросили об упаковке", &|w| ask(w, &pack(1))),

@@ -4,7 +4,7 @@
 use super::*;
 use crate::export::read::Comment;
 use crate::intraservice::{Event, LifetimePage};
-use crate::knowledge::{Heard, InBase, Mark, newer};
+use crate::knowledge::{Heard, InBase, Mark, Named, newer};
 use crate::turns::{self, Place};
 use chrono::NaiveDate;
 use std::collections::HashSet;
@@ -54,17 +54,25 @@ impl Silence {
     /// Место карточки по ходу и её отметка — отметки одни и в прежнем виде доски. Дни считаются здесь, при рисовании: полночь наступает и без
     /// захода.
     pub fn place(&self, t: &Ticket, today: NaiveDate, settings: &Settings) -> Place {
-        let judge = |t: &Ticket, base: Option<&InBase>| turns::place(t, base, &settings.closed_names(), today, settings.silent_days);
-        match self.current(t) {
-            Some(base) => judge(t, Some(&base)),
-            None => judge(&Ticket { hand_turn: None, ..t.clone() }, None),
-        }
+        self.judged(t, |t, base| turns::place(t, base, &settings.closed_names(), today, settings.silent_days))
     }
 
-    /// Ход, названный разбором, — строка «Ход» панели; пусто — не назван, назван рукой позже или уже не о том.
-    pub fn turn(&self, t: &Ticket) -> String {
-        let base = self.current(t).filter(|_| t.status != Status::Done).map(|base| base.with_hand(t.hand_turn.as_ref()));
-        base.and_then(|base| Some(base.turned()?.words.clone())).unwrap_or_default()
+    /// Та же отметка словами — строка «Ход» панели.
+    pub fn said(&self, t: &Ticket, today: NaiveDate, settings: &Settings) -> String {
+        self.judged(t, |t, base| turns::said(t, base, &settings.closed_names(), today, settings.silent_days))
+    }
+
+    /// Ход, названный рукой, пока он в счёт.
+    pub fn by_hand(&self, t: &Ticket) -> Option<Named> {
+        self.judged(t, turns::by_hand)
+    }
+
+    /// Спросить о карточке по тому, что известно сейчас; чей ход, не сказать — остаётся она сама, без хода рукой.
+    fn judged<T>(&self, t: &Ticket, ask: impl Fn(&Ticket, Option<&InBase>) -> T) -> T {
+        match self.current(t) {
+            Some(base) => ask(t, Some(&base)),
+            None => ask(&Ticket { hand_turn: None, ..t.clone() }, None),
+        }
     }
 
     /// Что о заявке известно сейчас, со словами, что слышало окно, но без хода рукой: он — на самой карточке. None — кто я, ещё не известно, а
@@ -109,9 +117,7 @@ impl App {
         if let Some(w) = st.main.upgrade()
             && let Some(t) = st.board.find(&w.get_selected_key())
         {
-            let mut panel = w.get_panel();
-            panel.turn = st.silence.turn(t).into();
-            w.set_panel(panel);
+            w.global::<CardTurn>().set_now(st.turn_row(t, now.date_naive()));
         }
     }
 

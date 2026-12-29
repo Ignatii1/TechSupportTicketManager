@@ -17,7 +17,6 @@ pub(super) fn panel_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settin
         created: t.created_at.with_timezone(&Local).format("%d.%m.%Y").to_string().into(),
         age: t.age_text(today, settings.rules()).into(),
         external_status: or_empty(&t.external_status).into(),
-        turn: "".into(),
         synced: t.last_sync_at.as_ref().map_or("ещё не обновлялась".to_string(), |d| format!("обновлено {}", shown(d))).into(),
         creator: or_empty(&t.creator).into(),
         creator_role: t.creator_role().into(),
@@ -82,12 +81,18 @@ impl App {
             App::show_similar(w, st);
             return;
         };
-        if st.panel_of.replace(key.clone()) != key {
+        let other = st.panel_of.replace(key.clone()) != key;
+        if other {
             st.notes.set_vec(Vec::new());
             st.comments.set_vec(Vec::new());
         }
-        let today = now().date_naive();
-        w.set_panel(PanelData { turn: st.silence.turn(t).into(), ..panel_data(t, today, &st.settings) });
+        // открытые дни — о прежней карточке, а у «Готово» ждать нечего
+        if other || t.status == Status::Done {
+            w.invoke_close_days();
+        }
+        // день — тот, на который посчитана доска: строка «Ход» говорит то же, что отметка на карточке
+        w.set_panel(panel_data(t, st.refreshed_on, &st.settings));
+        w.global::<CardTurn>().set_now(st.turn_row(t, st.refreshed_on));
         w.set_panel_status(t.status.index() as i32);
         if fields {
             w.set_title_text(t.title.as_str().into());

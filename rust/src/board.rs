@@ -740,12 +740,6 @@ impl Board {
         true
     }
 
-    /// Карточка, на которую ведёт стрелка от `key`: видимые его колонки, у края — None (остаться). Выбора нет или он спрятан отбором —
-    /// первая видимая доски: стрелки начинают с неё.
-    pub fn neighbour(&self, key: &str, step: Step, now: Date, rules: Rules, filter: &Filter) -> Option<String> {
-        neighbour_in(&Status::ALL.map(|s| self.visible(s, now, rules, filter)), key, step)
-    }
-
     /// Быстрый поиск: карточка заявки `id` (строка — номер или ссылка) — первой, за ней карточки, где есть все слова: другие могут лишь
     /// упоминать этот номер. Отбор доски и старые «Готово» ни при чём: ищут по всем. Ни слов, ни номера — никого.
     pub fn mentioning(&self, words: &[&str], id: Option<i32>) -> Vec<&Ticket> {
@@ -822,7 +816,8 @@ impl Board {
     }
 }
 
-/// То же, что `Board::neighbour`, по данным колонкам: у доски по ходу они свои.
+/// Карточка, на которую ведёт стрелка от `key`, среди видимых в этих колонках: у края — None (остаться). Выбора нет или он спрятан отбором —
+/// первая видимая доски: стрелки начинают с неё.
 pub fn neighbour_in(columns: &[Vec<&Ticket>; 4], key: &str, step: Step) -> Option<String> {
     let Some((column, i)) = columns.iter().find_map(|c| Some((c, c.iter().position(|t| t.id == key)?))) else {
         return columns.iter().flatten().next().map(|t| t.id.clone());

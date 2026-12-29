@@ -15,8 +15,8 @@ use crate::refresh::{IMPORT_TITLE, NOTHING_TO_REFRESH, READ_ONLY, REFRESH_TITLE}
 use crate::settings::{Settings, account_key, load_settings, read_settings};
 use crate::store::Store;
 use crate::{
-    AttachmentData, CaptureWindow, CardData, CentreWindow, ColumnData, CommentData, MainWindow, Mode, NoteData, PanelData, SearchWindow,
-    SettingsWindow, clipboard, dpapi, intraservice, journal, metrics, sync,
+    AttachmentData, CaptureWindow, CardData, CardTurn, CentreWindow, ColumnData, CommentData, MainWindow, Mode, NoteData, PanelData,
+    SearchWindow, SettingsWindow, clipboard, dpapi, intraservice, journal, metrics, sync,
 };
 
 mod apply;
@@ -55,7 +55,7 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
-use turns::Hand;
+use turns::{Hand, Naming};
 
 /// Сколько ждать ответа Интрасервиса — как обычный запрос C#-клиента.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -377,6 +377,8 @@ struct State {
     conversations: conversations::Conversations,
     /// Чей ход: отметки карточек (`app/silence.rs`).
     silence: silence::Silence,
+    /// О каком дне возврата карточки уже сказали уведомлением (`App::remind`): живёт запуск.
+    reminded: HashMap<String, chrono::NaiveDate>,
     /// Ответы в заявки: форма на экране, те, что ещё в пути, и черновики (`app/reply.rs`).
     replies: reply::Replies,
     /// «Маркировка»: вопрос в пути и ответы (`app/marking.rs`).
@@ -725,6 +727,7 @@ impl App {
             sync: autosync::AutoSync::default(),
             conversations: Default::default(),
             silence: Default::default(),
+            reminded: HashMap::new(),
             replies: Default::default(),
             marking: Default::default(),
             opener: Rc::new(open_url),
@@ -986,7 +989,7 @@ impl App {
     }
 
     /// Раз в минуту (main.rs): сменился день — возраст карточек и скрытые «Готово» пересчитать. Чаще не трогаем: пересчёт
-    /// пересоздаёт карточки, а под курсором может быть перенос.
+    /// пересоздаёт карточки, а под курсором может быть перенос. И сказать о карточках, к которым пора вернуться.
     pub fn tick(&self) {
         self.tick_at(now());
     }
@@ -996,6 +999,7 @@ impl App {
             App::refresh_in(&mut self.state.borrow_mut(), now);
             App::show_panel_in(&self.window, &self.state.borrow(), false);
         }
+        App::remind(&self.state, now.date_naive());
     }
 
     /// Ещё строка в шапку (например, что глобальная клавиша не заработала).
@@ -1250,7 +1254,7 @@ impl App {
             let Some(w) = weak.upgrade() else { return };
             let key = w.get_selected_key().to_string();
             if let Some(to) = Status::from_index(index as usize) {
-                App::move_by_hand(&w, &state, &inbox, &timer, &key, Hand { to: Some(to), ours: None });
+                App::move_by_hand(&w, &state, &inbox, &timer, &key, Hand { to: Some(to), turn: None });
             }
         });
         let (weak, state, timer, inbox) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone(), self.inbox.clone());
@@ -1612,16 +1616,16 @@ impl App {
         }
     }
 
-    /// Перенос рукой («Статус» в панели, меню карточки, ←/→ и мышью — `App::dropped`): только своя доска; изменилось — доска заново, запись через
-    /// паузу, и на новую колонку форма предлагает тот же шаг в Интрасервисе (`MoveByHand`/`OnDropped` у C#), а названный ход уходит в базу, как
-    /// заметка. F5, автообновление и перенос после ответа сюда не ходят — они двигают `Board::move_card` сами.
+    /// Перенос рукой («Статус» и «Ход» в панели, меню карточки, ←/→ и мышью — `App::dropped`): только своя доска; изменилось — доска заново, запись
+    /// через паузу, и на новую колонку форма предлагает тот же шаг в Интрасервисе (`MoveByHand`/`OnDropped` у C#), а ход, названный или снятый,
+    /// уходит в базу, как заметка. F5, автообновление и перенос после ответа сюда не ходят — они двигают `Board::move_card` сами.
     fn move_by_hand(
         w: &MainWindow,
         state: &Rc<RefCell<State>>,
         inbox: &Arc<Mutex<Vec<Message>>>,
         timer: &Rc<Timer>,
         key: &str,
-        Hand { to, ours }: Hand,
+        Hand { to, turn }: Hand,
     ) {
         let (moved, named) = {
             let mut st = state.borrow_mut();
@@ -1629,7 +1633,12 @@ impl App {
                 return;
             }
             let moved = to.filter(|to| st.board.move_card(key, *to, now()).is_some());
-            let named = ours.is_some_and(|ours| st.board.name_turn(key, ours, None, now()));
+            let named = match turn {
+                Some(Naming::Mine) => st.board.name_turn(key, true, None, now()),
+                Some(Naming::Wait(until)) => st.board.name_turn(key, false, until, now()),
+                Some(Naming::Forget) => st.board.forget_turn(key),
+                None => false,
+            };
             if named && open_can_run(&st) && st.board.find(key).is_some_and(|t| t.intraservice_id.is_some()) {
                 App::pass_after_notes(&st, Rc::downgrade(state), inbox.clone());
             }

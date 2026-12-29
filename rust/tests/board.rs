@@ -516,6 +516,11 @@ fn placing_an_unknown_card_changes_nothing() {
     assert_eq!((order(&b, Status::Inbox), order(&b, Status::InProgress)), ("a".into(), "b".into()));
 }
 
+/// Стрелка по видимым в прежнем виде доски.
+fn neighbour(b: &Board, key: &str, step: Step, now: Date, rules: Rules, filter: &Filter) -> Option<String> {
+    neighbour_in(&Status::ALL.map(|s| b.visible(s, now, rules, filter)), key, step)
+}
+
 /// ↑/↓, Home/End — по видимым карточкам колонки; у края — остаться; выбора нет (или он спрятан отбором) — первая видимая доски.
 #[test]
 fn arrows_walk_the_visible_cards_of_the_column() {
@@ -538,11 +543,11 @@ fn arrows_walk_the_visible_cards_of_the_column() {
         (k('y'), Step::Down, Some('a')),
         ("нет такой".into(), Step::Up, Some('a')),
     ] {
-        assert_eq!(b.neighbour(&key, step, now, rules(), &shown_only()).map(|n| letter(&n)), expected, "{key:?} {step:?}");
+        assert_eq!(neighbour(&b, &key, step, now, rules(), &shown_only()).map(|n| letter(&n)), expected, "{key:?} {step:?}");
     }
     let empty = lettered(["x!", "", "", ""]);
-    assert_eq!(empty.neighbour("", Step::Down, now, rules(), &shown_only()), None, "видимых нет");
-    assert_eq!(lettered(["", "", "", ""]).neighbour("", Step::Down, now, rules(), &Filter::default()), None, "доска пуста");
+    assert_eq!(neighbour(&empty, "", Step::Down, now, rules(), &shown_only()), None, "видимых нет");
+    assert_eq!(neighbour(&lettered(["", "", "", ""]), "", Step::Down, now, rules(), &Filter::default()), None, "доска пуста");
 }
 
 /// Быстрый поиск (1.4.0): карточка, где есть все слова, — каждое где угодно: название, описание, номер, ссылка, заметки; спрятанные
@@ -680,7 +685,7 @@ fn arrows_walk_the_silent_cards_only() {
         (String::new(), Step::Down, Some('a')),
         (k('y'), Step::Down, Some('a')),
     ] {
-        assert_eq!(b.neighbour(&key, step, now, rules(), &f).map(|n| letter(&n)), expected, "{key:?} {step:?}");
+        assert_eq!(neighbour(&b, &key, step, now, rules(), &f).map(|n| letter(&n)), expected, "{key:?} {step:?}");
     }
 }
 
