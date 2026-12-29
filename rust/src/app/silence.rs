@@ -95,7 +95,7 @@ impl Silence {
 }
 
 /// Открытое слово человека — то же, что ищет в файле `knowledge::last_word`.
-fn by_person(e: &Event) -> bool {
+pub(super) fn by_person(e: &Event) -> bool {
     e.is_public != Some(false) && has_words(e)
 }
 

@@ -118,11 +118,14 @@ export component ReplyForm inherits Rectangle {
     in property <ReplyData> data;
     in property <[ReplyRecord]> records;
     in property <[string]> statuses;
+    // названия своих фраз; пусто — ряда нет
+    in property <[string]> phrases;
     // над формой — вопрос: закроют его, и текст снова берёт фокус
     in property <bool> covered;
     callback edited(string);
     callback set-internal(bool);
     callback set-status(int);
+    callback phrase(int);
     callback send();
     callback close();
     callback retry();
@@ -156,6 +159,14 @@ export component ReplyForm inherits Rectangle {
             root.focused = i;
         } else if root.focused == i {
             root.focused = -1;
+        }
+    }
+
+    // список сменили в настройках: кнопка, что была в фокусе, ушла вместе с ним
+    property <int> phrase-count: root.phrases.length;
+    changed phrase-count => {
+        if !root.covered {
+            input.focus();
         }
     }
 
@@ -442,6 +453,26 @@ export component ReplyForm inherits Rectangle {
                             enabled: !root.data.busy;
                             clicked => {
                                 root.set-internal(true);
+                            }
+                        }
+                    }
+
+                    // свои фразы: нажатие вписывает слова в поле, отправляет по-прежнему только кнопка
+                    if root.phrases.length > 0: FlexboxLayout {
+                        spacing: 6px;
+                        for name[i] in root.phrases: SmallButton {
+                            height: 26px;
+                            fg: Theme.text-secondary;
+                            text: name;
+                            accessible-label: "Фраза: " + name;
+                            enabled: !root.data.busy;
+                            clicked => {
+                                // клавишу, что нажала кнопку, ещё держат, а фокус уже в тексте
+                                root.held = true;
+                                root.listing = false;
+                                root.phrase(i);
+                                input.focus();
+                                input.set-selection-offsets(1000000, 1000000);
                             }
                         }
                     }

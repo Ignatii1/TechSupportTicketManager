@@ -191,18 +191,15 @@ pub fn first_name(full: &str) -> Option<String> {
     (!name.contains('.')).then(|| name.to_string())
 }
 
-/// Фраза «Напомнить»: `spoke_today` — пользователь сегодня уже писал в заявке, здороваться второй раз незачем.
-pub fn reminder(name: Option<&str>, spoke_today: bool) -> String {
-    const ASK: &str = "пожалуйста, есть ли новости по заявке?";
-    match (spoke_today, name) {
-        (false, Some(name)) => format!("Добрый день, {name}! Подскажите, {ASK}"),
-        (false, None) => format!("Добрый день! Подскажите, {ASK}"),
-        (true, Some(name)) => format!("{name}, подскажите, {ASK}"),
-        (true, None) => format!("Подскажите, {ASK}"),
-    }
-}
+// ---------- фразы: «Напомнить» (1.17.0) и свои (1.18.0) ----------
 
-// ---------- свои фразы (1.18.0) ----------
+/// Название фразы, что пишут кнопка «Напомнить» панели и её тёзка в списке.
+const REMIND: &str = "Напомнить";
+const ASK: &str = "Подскажите, пожалуйста, есть ли новости по заявке?";
+/// Фраз в списке — не больше.
+const MOST: usize = 12;
+/// Столько знаков в названии на кнопке.
+const NAME: usize = 24;
 
 /// Короткая фраза: `name` — на кнопке в форме, `text` — что встанет в ответ.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,25 +210,95 @@ pub struct Phrase {
 
 /// Обычные фразы: пока свои не заданы.
 pub fn usual() -> Vec<Phrase> {
-    Vec::new()
+    [
+        (REMIND, ASK),
+        ("Закрываем?", "Ещё нужна какая-то помощь или могу закрывать заявку?"),
+        ("Проверьте", "Готово, проверьте, пожалуйста."),
+        ("Смотрю", "Сейчас проверю."),
+        ("Пришлите", "Пришлите, пожалуйста, отчёт с ошибкой или скриншот."),
+        ("Жду", "Спасибо! Жду вашего ответа."),
+    ]
+    .map(|(name, text)| Phrase { name: name.into(), text: text.into() })
+    .into()
+}
+
+/// Название, как оно встанет на кнопку: длинное обрезано по слову, с «…».
+pub fn title(name: &str) -> String {
+    if name.chars().count() <= NAME {
+        return name.to_string();
+    }
+    // место под «…»
+    let cut = name.char_indices().nth(NAME - 1).map_or(name.len(), |(at, _)| at);
+    let mut head = &name[..cut];
+    if !name[cut..].starts_with(char::is_whitespace) {
+        head = head.rsplit_once(char::is_whitespace).map_or(head, |(words, _)| words);
+    }
+    format!("{}…", head.trim_end())
+}
+
+/// Строка поля: «Название: текст», когда двоеточие близко и по обе его стороны что-то есть; иначе вся она — слова, а название — их начало.
+fn phrase_of(line: &str) -> Phrase {
+    let colon = line.char_indices().take(NAME).find(|&(_, c)| c == ':');
+    let parts = colon.map(|(at, _)| (line[..at].trim(), line[at + 1..].trim()));
+    let (name, text) = match parts {
+        Some((name, text)) if !name.is_empty() && !text.is_empty() => (name.to_string(), text),
+        _ => (title(line), line),
+    };
+    Phrase { name, text: text.to_string() }
 }
 
 /// Поле настроек — в список.
-pub fn phrases(_text: &str) -> Result<Vec<Phrase>, String> {
-    Ok(Vec::new())
+pub fn phrases(text: &str) -> Result<Vec<Phrase>, String> {
+    let list: Vec<Phrase> = text.lines().map(str::trim).filter(|line| !line.is_empty()).map(phrase_of).collect();
+    if list.len() > MOST {
+        return Err(format!("Не больше {MOST} фраз"));
+    }
+    Ok(list)
 }
 
-/// Список — обратно в поле: «Название: текст» на строке.
-pub fn lines(_phrases: &[Phrase]) -> String {
-    String::new()
+/// Список — обратно в поле: «Название: текст» на строке. Название из самих слов не пишется: иначе оно не прочиталось бы тем же.
+pub fn lines(phrases: &[Phrase]) -> String {
+    let line = |p: &Phrase| if phrase_of(&p.text) == *p { p.text.clone() } else { format!("{}: {}", p.name, p.text) };
+    phrases.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
-/// Поле ответа после нажатия на фразу.
-pub fn put(_field: &str, _phrase: &str, _hello: &str) -> String {
-    String::new()
+/// Поле ответа после нажатия на фразу: в пустое — с приветствием `hello`, иначе — в конец; той же фразой дважды оно не кончается.
+pub fn put(field: &str, phrase: &str, hello: &str) -> String {
+    if field.trim().is_empty() {
+        format!("{hello}{phrase}")
+    } else if field.trim_end().ends_with(phrase) {
+        field.to_string()
+    } else if field.ends_with(char::is_whitespace) {
+        format!("{field}{phrase}")
+    } else {
+        format!("{field} {phrase}")
+    }
 }
 
-/// Приветствие перед фразой в пустом поле.
-pub fn hello(_name: Option<&str>, _spoke_today: bool, _internal: bool) -> String {
-    String::new()
+/// Приветствие перед фразой. `spoke_today` — пользователь сегодня уже писал в заявке, здороваться второй раз незачем; сотрудникам — тоже.
+pub fn hello(name: Option<&str>, spoke_today: bool, internal: bool) -> String {
+    match name {
+        _ if spoke_today || internal => String::new(),
+        Some(name) => format!("Добрый день, {name}! "),
+        None => "Добрый день! ".to_string(),
+    }
+}
+
+/// Что вписывает «Напомнить»: фраза списка с этим названием, а убрали её — обычная.
+pub fn reminder_of(phrases: &[Phrase], name: Option<&str>, spoke_today: bool) -> String {
+    let ask = phrases.iter().find(|p| fold(&p.name) == fold(REMIND)).map_or(ASK, |p| p.text.as_str());
+    match name {
+        // без приветствия фраза идёт после имени — с маленькой буквы
+        Some(name) if spoke_today => {
+            let mut rest = ask.chars();
+            let first: String = rest.next().into_iter().flat_map(char::to_lowercase).collect();
+            format!("{name}, {first}{}", rest.as_str())
+        }
+        _ => format!("{}{ask}", hello(name, spoke_today, false)),
+    }
+}
+
+/// Обычная фраза «Напомнить».
+pub fn reminder(name: Option<&str>, spoke_today: bool) -> String {
+    reminder_of(&[], name, spoke_today)
 }

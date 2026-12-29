@@ -9,7 +9,9 @@ use crate::conversation::{Row, to_rows};
 use crate::intraservice::{Client, Event, LifetimePage, Outcome};
 use crate::knowledge::Mark;
 use crate::pages;
-use crate::reply::{Form, News, arrived, choices, column_after, first_name, hint, news, offered, reminder, whom};
+use crate::reply::{
+    Form, News, Phrase, arrived, choices, column_after, first_name, hello, hint, news, offered, put as put_phrase, reminder_of, title, whom,
+};
 use crate::rules::same_name;
 use crate::turns::Side;
 use crate::{ReplyData, ReplyRecord};
@@ -298,6 +300,7 @@ pub(super) struct Replies {
     pub leaving: bool,
     records: Rc<VecModel<ReplyRecord>>,
     statuses: Rc<VecModel<SharedString>>,
+    phrases: Rc<VecModel<SharedString>>,
 }
 
 impl Replies {
@@ -380,6 +383,7 @@ impl App {
 
     fn show_reply(w: &MainWindow, st: &State) {
         App::show_reply_button(w, st);
+        put(&st.replies.phrases, st.settings.phrases().iter().map(|p| title(&p.name).into()).collect());
         if let Some(f) = st.replies.on_screen() {
             put(&st.replies.statuses, f.statuses().iter().map(|s| s.name.as_str().into()).collect());
             put(&st.replies.records, f.records());
@@ -456,7 +460,7 @@ impl App {
         let phrase = (remind && form.words().is_empty()).then(|| {
             // и в день возврата: отметка «пора вернуться» имени уже не говорит, а ждали его
             let awaited = st.silence.named(t).map(|named| named.who).unwrap_or_default();
-            reminder_for(t, &page, st.silence.me(), &awaited)
+            reminder_for(&st.settings.phrases(), t, &page, st.silence.me(), &awaited)
         });
         if let Some(phrase) = &phrase {
             form.text = phrase.clone();
@@ -522,6 +526,22 @@ impl App {
         }
     }
 
+    /// Кнопка фразы: поле меняется тем же путём, что и набором, — оттуда черновик, слова на кнопке отправки и замок.
+    fn press_phrase(w: &MainWindow, state: &Rc<RefCell<State>>, at: i32) {
+        let text = {
+            let st = state.borrow();
+            let phrase = usize::try_from(at).ok().and_then(|at| st.settings.phrases().into_iter().nth(at));
+            st.replies
+                .on_screen()
+                .filter(|f| !f.on_its_way())
+                .zip(phrase)
+                .map(|(f, phrase)| put_phrase(&f.form.text, &phrase.text, &greeting(&st, f)))
+        };
+        let Some(text) = text else { return };
+        w.set_reply_text(text.as_str().into());
+        App::edit_reply(w, state, |f| f.form.text = text);
+    }
+
     /// «Закрыть» и Esc. Сверялась — не отправлено, и строка панели говорит об этом: вопросом поверх доски закрывшего не отвлекают.
     fn close_reply(w: &MainWindow, state: &Rc<RefCell<State>>) {
         let mut st = state.borrow_mut();
@@ -566,6 +586,8 @@ impl App {
         } else if !App::may_reply(st) {
             App::drop_reply(w, st, "отвечать из программы выключили");
         }
+        // сохранённый список фраз виден сразу и в открытой форме
+        App::show_reply(w, st);
     }
 
     fn reply_report(w: &MainWindow, st: &mut State, to: &To, text: &str) {
@@ -917,6 +939,7 @@ impl App {
             let st = self.state.borrow();
             w.set_reply_records(ModelRc::from(st.replies.records.clone()));
             w.set_reply_statuses(ModelRc::from(st.replies.statuses.clone()));
+            w.set_reply_phrases(ModelRc::from(st.replies.phrases.clone()));
         }
         let (weak, state, inbox) = (w.as_weak(), self.state.clone(), self.inbox.clone());
         w.on_open_reply(move || weak.upgrade().into_iter().for_each(|w| App::open_reply(&w, &state, &inbox, false)));
@@ -936,6 +959,8 @@ impl App {
             }
         });
         let (weak, state) = (w.as_weak(), self.state.clone());
+        w.on_reply_phrase(move |i| weak.upgrade().into_iter().for_each(|w| App::press_phrase(&w, &state, i)));
+        let (weak, state) = (w.as_weak(), self.state.clone());
         w.on_reply_edited(move |text| {
             weak.upgrade().into_iter().for_each(|w| App::edit_reply(&w, &state, |f| f.form.text = text.to_string()))
         });
@@ -954,15 +979,30 @@ impl App {
 }
 
 /// Фраза «Напомнить»: кого спросить и писал ли пользователь сегодня — по карточке и прочитанной переписке. `me` не известно — здороваемся.
-fn reminder_for(t: &Ticket, page: &LifetimePage, me: Option<&str>, awaited: &str) -> String {
+fn reminder_for(phrases: &[Phrase], t: &Ticket, page: &LifetimePage, me: Option<&str>, awaited: &str) -> String {
     let me = me.unwrap_or("");
     let executors = t.executors.as_deref().unwrap_or("").split(',');
     let others: Vec<&str> = executors.chain(page.events.iter().map(|e| e.author.as_str())).collect();
     let name = whom(awaited, t.creator.as_deref().unwrap_or(""), &others, me).and_then(first_name);
+    reminder_of(phrases, name.as_deref(), spoke_today(page, me))
+}
+
+/// Писал ли пользователь сегодня в этой заявке; имя ещё не известно — не сказать, значит нет.
+fn spoke_today(page: &LifetimePage, me: &str) -> bool {
     let today = now().date_naive();
     let mine = |e: &Event| !me.is_empty() && same_name(me, &e.author) && silence::has_words(e);
-    let spoke = page.events.iter().any(|e| mine(e) && e.date.is_some_and(|d| d.with_timezone(&Local).date_naive() == today));
-    reminder(name.as_deref(), spoke)
+    page.events.iter().any(|e| mine(e) && e.date.is_some_and(|d| d.with_timezone(&Local).date_naive() == today))
+}
+
+/// Приветствие перед фразой: тому, кто последним писал открыто, кроме меня и автоматики, а не писал никто — заявителю. Пока имя пользователя
+/// не известно, по имени не зовут никого: последним мог писать он сам.
+fn greeting(st: &State, f: &Open) -> String {
+    let me = st.silence.me();
+    let last = f.page.events.iter().find(|e| silence::by_person(e) && me.is_none_or(|me| !same_name(me, &e.author)));
+    let creator = st.board.find(&f.to.key).and_then(|t| t.creator.as_deref()).unwrap_or("");
+    let full = last.map_or(creator, |e| e.author.as_str());
+    let name = me.and_then(|me| whom("", full, &[], me)).and_then(first_name);
+    hello(name.as_deref(), spoke_today(&f.page, me.unwrap_or("")), f.form.internal)
 }
 
 /// Причина и, если выбранного статуса больше нет, — что он снят.

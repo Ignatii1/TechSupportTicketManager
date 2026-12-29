@@ -5,6 +5,7 @@
 use super::{Settings, account_key};
 use crate::export::AttachmentScope;
 use crate::export::closed::ExportReach;
+use crate::reply::{lines, phrases, usual};
 
 const BAD_URL: &str = "Нужен полный адрес: https://helpdesk.company.ru";
 const NO_GROUP: &str = r"Нужна группа 1 с номером, например (\d{4,8})";
@@ -77,7 +78,7 @@ impl Form {
             marking_url: s.marking_url.clone(),
             marking_login: s.marking_login.clone(),
             marking_password: String::new(),
-            reply_phrases: String::new(),
+            reply_phrases: lines(&s.phrases()),
         }
     }
 }
@@ -109,6 +110,7 @@ impl Errors {
             &self.base_url,
             &self.auto_sync_minutes,
             &self.marking_url,
+            &self.reply_phrases,
         ]
         .iter()
         .any(|e| !e.is_empty())
@@ -166,7 +168,6 @@ fn is_valid_url(url: &str) -> bool {
 pub fn check(form: &Form) -> Errors {
     let url = form.base_url.trim();
     Errors {
-        reply_phrases: String::new(),
         hotkey: if crate::hotkey::parse(&form.hotkey).is_some() {
             String::new()
         } else {
@@ -184,7 +185,13 @@ pub fn check(form: &Form) -> Errors {
             url if !form.use_intraservice || url.is_empty() || is_valid_url(url) => String::new(),
             _ => "Нужен полный адрес запроса: http://…".into(),
         },
+        reply_phrases: if shows_phrases(form) { phrases(&form.reply_phrases).err().unwrap_or_default() } else { String::new() },
     }
+}
+
+/// Поле фраз на экране: раздел «Запись в Интрасервис» есть, и отвечать разрешено.
+fn shows_phrases(form: &Form) -> bool {
+    form.use_intraservice && form.allow_reply
 }
 
 /// Предупреждение под адресом (не ошибка, сохранить можно); пусто — нет.
@@ -294,6 +301,10 @@ pub fn apply(s: &Settings, form: &Form, protect: &dyn Fn(&str) -> Result<String,
     }
     if form.use_intraservice {
         put_marking(&mut n, form, protect)?;
+    }
+    // нетронутое поле список не переписывает: в файле он бывает таким, какого из поля не набрать
+    if shows_phrases(form) && form.reply_phrases != lines(&s.phrases()) {
+        n.reply_phrases = Some(phrases(&form.reply_phrases)?).filter(|list| *list != usual());
     }
     Ok(n)
 }

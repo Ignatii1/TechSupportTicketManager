@@ -3651,6 +3651,10 @@ export component MainWindow inherits Window {
             data: root.reply;
             records: root.reply-records;
             statuses: root.reply-statuses;
+            phrases: root.reply-phrases;
+            phrase(i) => {
+                root.reply-phrase(i);
+            }
             covered: root.dialog-open;
             edited(text) => {
                 root.reply-edited(text);
@@ -4057,6 +4061,10 @@ export component SettingsWindow inherits Window {
     in-out property <bool> check-updates;
     in-out property <bool> allow-reply;
     in-out property <bool> allow-status-offer;
+    // свои фразы формы «Ответить…»: «Название: текст» на строке; `usual-phrases` — что ставит «Вернуть обычные»
+    in-out property <string> reply-phrases;
+    in property <string> usual-phrases;
+    in property <string> reply-phrases-error;
     // «Маркировка»: система, которую спрашивают из карточки
     in-out property <string> marking-url;
     in-out property <string> marking-login;
@@ -4433,6 +4441,35 @@ export component SettingsWindow inherits Window {
                             toggled => { root.edited(); }
                         }
                         FieldNote { text: "Ответ уходит в Интрасервис только по кнопке в окне «Ответить…»: там видно, кто его увидит и какой станет статус. Сама программа ничего не пишет."; }
+                        if root.allow-reply: VerticalLayout {
+                            padding-top: 8px;
+                            spacing: 4px;
+                            Text {
+                                text: "Фразы для ответа";
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                            }
+
+                            TextEdit {
+                                height: 150px;
+                                text <=> root.reply-phrases;
+                                accessible-label: "Фразы для ответа";
+                                edited => { root.edited(); }
+                            }
+
+                            FieldError { text: root.reply-phrases-error; }
+                            FieldNote { text: "Фраза на строке: «Название: текст». Название — на кнопке в форме, текст встанет в ответ"; }
+                            HorizontalLayout {
+                                alignment: start;
+                                Button {
+                                    text: "Вернуть обычные";
+                                    clicked => {
+                                        root.reply-phrases = root.usual-phrases;
+                                        root.edited();
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if root.use-intraservice: VerticalLayout {

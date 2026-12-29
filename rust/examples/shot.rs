@@ -1,5 +1,5 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, marking-light.png, board-empty.png, turns-1280-light.png, turn-row-waits-light.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, reply-phrases-12.png, marking-light.png, board-empty.png, turns-1280-light.png, turn-row-waits-light.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -364,13 +364,14 @@ fn main() {
     save(&settings, tall, &out.join("settings-dark.png"));
     // всё окно настроек целиком, без прокрутки: нижние разделы (база знаний, 1.1.0) иначе на снимке не видны
     app.settings.global::<ticketboard::Palette>().set_color_scheme(slint::language::ColorScheme::Light);
+    app.settings.set_allow_reply(true); // раздел «Запись в Интрасервис» — с полем «Фразы для ответа»
     app.settings.set_marking_url("http://marking.example.ru/orders".into());
     app.settings.set_marking_login("reader".into());
     app.settings.invoke_edited();
     app.settings.set_marking_check_result(
         "Адрес и пароль верны. Сервер ответил: Не заполнено ни одно из полей запроса, укажите номер заказа или упаковки".into(),
     );
-    let full = PhysicalSize::new(560 * 2, 2300 * 2);
+    let full = PhysicalSize::new(560 * 2, 2450 * 2);
     settings.set_size(full);
     settle();
     save(&settings, full, &out.join("settings-full.png"));
@@ -1097,6 +1098,9 @@ fn reply_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size: 
     ];
     w.set_can_reply(true);
     w.set_reply_statuses(ModelRc::new(VecModel::from(statuses.map(SharedString::from).to_vec())));
+    // свои фразы (1.18.0): обычные — во всех снимках формы
+    let names = |all: Vec<String>| ModelRc::new(VecModel::from(all.into_iter().map(SharedString::from).collect::<Vec<_>>()));
+    w.set_reply_phrases(names(ticketboard::reply::usual().into_iter().map(|p| p.name).collect()));
     // одна форма на все снимки: закрыть и открыть между кадрами — фокус остался бы у доски
     w.set_reply_open(true);
     for (width, height) in [(960, 600), (1280, 800)] {
@@ -1114,6 +1118,16 @@ fn reply_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size: 
             w.global::<ticketboard::Palette>().set_color_scheme(ColorScheme::Light);
         }
     }
+    // двенадцать длинных названий: ряды переносятся
+    let small = PhysicalSize::new(960 * 2, 600 * 2);
+    window.set_size(small);
+    w.set_reply(states[1].1.clone());
+    w.set_reply_text(words.into());
+    w.set_reply_records(ModelRc::new(VecModel::from(states[1].2.clone())));
+    w.set_reply_phrases(names((1..=12).map(|i| ticketboard::reply::title(&format!("Подключение к базе номер {i}"))).collect()));
+    settle();
+    save(window, small, &out.join("reply-phrases-12.png"));
+    w.set_reply_phrases(names(ticketboard::reply::usual().into_iter().map(|p| p.name).collect()));
     // раскрытый список «другой…»
     let wide = PhysicalSize::new(1280 * 2, 800 * 2);
     w.set_reply(states[1].1.clone());

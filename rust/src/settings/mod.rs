@@ -5,6 +5,7 @@
 pub mod form;
 
 use crate::board::{Rules, Status};
+use crate::reply::{Phrase, title, usual};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -42,7 +43,7 @@ const CS_ORDER: [&str; 25] = [
 
 /// Свои поля (с 1.1.0), которых у C# нет: пишутся после его полей; C# читает мимо них, а записав файл, теряет — тогда снова
 /// «включено» (нет поля = включено), а названия колонок и запомненные поиски пропадают.
-const OURS: [&str; 13] = [
+const OURS: [&str; 14] = [
     "KnowledgeOpenTickets",
     "KnowledgeGitPush",
     "UseIntraservice",
@@ -56,6 +57,7 @@ const OURS: [&str; 13] = [
     "MarkingLogin",
     "MarkingPasswordProtected",
     "BoardByTurn",
+    "ReplyPhrases",
 ];
 
 /// Первые 20 полей CS_ORDER и `LastSearch` — их прототип понимает; остальное лежит в `Settings::kept`.
@@ -139,7 +141,7 @@ pub struct Settings {
     /// Доска стоит по ходу, а не по колонкам (`BoardByTurn`, своё); по умолчанию — нет.
     pub board_by_turn: bool,
     /// Свои фразы формы «Ответить…» (`ReplyPhrases`, своё); None — обычные.
-    pub reply_phrases: Option<Vec<crate::reply::Phrase>>,
+    pub reply_phrases: Option<Vec<Phrase>>,
     /// Всё, что прототип не понимает, как прочитано: `ClaudeRelayEnabled`, `AllowIntraserviceWrite`,
     /// `AllowStatusWrite`, `StatusOnMove`, незнакомые поля; и null у `ClosedStatusNames`. Не трогать: пишется назад как есть.
     // ponytail: поля открытые, не приватные — `Settings { .., ..Settings::default() }` снаружи крейта иначе не собрать
@@ -193,6 +195,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Фразы формы «Ответить…», какие сейчас есть: свои или обычные.
+    pub fn phrases(&self) -> Vec<Phrase> {
+        self.reply_phrases.clone().unwrap_or_else(usual)
+    }
+
     /// Отвечать в заявки из программы (`AllowIntraserviceWrite` C#): нет поля или не «да» — нельзя.
     pub fn allow_reply(&self) -> bool {
         self.kept.get("AllowIntraserviceWrite") == Some(&Value::Bool(true))
@@ -406,6 +413,11 @@ pub fn settings_json(s: &Settings) -> String {
     if s.board_by_turn {
         fields.push((OURS[12], Field::Plain(Value::from(true))));
     }
+    // обычные не пишутся: поправят их в новой версии — дойдут и до этой папки
+    if let Some(list) = s.reply_phrases.as_ref().filter(|list| **list != usual()) {
+        let list: Vec<Value> = list.iter().map(|p| serde_json::json!({"Name": p.name, "Text": p.text})).collect();
+        fields.push((OURS[13], Field::Plain(Value::from(list))));
+    }
     fields.extend(
         s.kept
             .iter()
@@ -516,6 +528,8 @@ struct File {
     marking_password_protected: Option<Value>,
     /// Своё же: не bool — доска по колонкам
     board_by_turn: Option<Value>,
+    /// Своё же: не список — обычные фразы
+    reply_phrases: Option<Value>,
 }
 
 impl Default for File {
@@ -556,6 +570,7 @@ impl Default for File {
             marking_login: None,
             marking_password_protected: None,
             board_by_turn: None,
+            reply_phrases: None,
         }
     }
 }
@@ -617,6 +632,17 @@ fn words(value: Option<Value>) -> String {
     value.as_ref().and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
+/// Свои фразы из файла: без слов — пропущена, без названия — оно из начала слов.
+fn read_phrases(list: &[Value]) -> Vec<Phrase> {
+    let words = |p: &Value, field: &str| p.get(field).and_then(Value::as_str).filter(|w| !w.trim().is_empty()).map(str::to_string);
+    list.iter()
+        .filter_map(|p| {
+            let text = words(p, "Text")?;
+            Some(Phrase { name: words(p, "Name").unwrap_or_else(|| title(&text)), text })
+        })
+        .collect()
+}
+
 pub fn parse_settings(text: &str) -> Result<Settings, String> {
     // `null` — настройки по умолчанию, как `Deserialize(...) ?? new()` у C#: не испорчен, не откладывается
     if strip_jsonc(text).trim() == "null" {
@@ -671,7 +697,7 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         marking_login: words(f.marking_login),
         marking_password_protected: words(f.marking_password_protected),
         board_by_turn: f.board_by_turn.as_ref().and_then(Value::as_bool).unwrap_or(false),
-        reply_phrases: None,
+        reply_phrases: f.reply_phrases.as_ref().and_then(Value::as_array).map(|list| read_phrases(list)).filter(|list| *list != usual()),
         kept,
         unread: Unread::default(),
     })

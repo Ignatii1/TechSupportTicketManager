@@ -6,6 +6,7 @@
 use super::*;
 use crate::export::AttachmentScope;
 use crate::export::closed::{BUDGET, ExportReach};
+use crate::reply::{lines, usual};
 use crate::settings::form::{self, Form};
 
 /// Боевое шифрование пароля — DPAPI; на Linux его нет (как у `dpapi::unprotect`), и пароль набрать можно, а сохранить нет.
@@ -124,7 +125,7 @@ fn read_form(w: &SettingsWindow) -> Form {
         marking_url: w.get_marking_url().into(),
         marking_login: w.get_marking_login().into(),
         marking_password: w.get_marking_password().into(),
-        reply_phrases: String::new(),
+        reply_phrases: w.get_reply_phrases().into(),
     }
 }
 
@@ -168,6 +169,7 @@ fn show_errors(w: &SettingsWindow, st: &State) {
     w.set_auto_sync_minutes_error(e.auto_sync_minutes.into());
     w.set_base_url_warning(form::http_warning(&f).into());
     w.set_marking_url_error(e.marking_url.into());
+    w.set_reply_phrases_error(e.reply_phrases.into());
     w.set_marking_url_warning(form::marking_http_warning(&f).into());
     w.set_marking_password_error(form::marking_password_error(&f, &st.settings).into());
     let folder = st.settings.knowledge_path(&st.data_dir);
@@ -205,6 +207,8 @@ fn fill(w: &SettingsWindow, st: &State) {
     w.set_marking_url(f.marking_url.into());
     w.set_marking_login(f.marking_login.into());
     w.set_marking_password(f.marking_password.into());
+    w.set_reply_phrases(f.reply_phrases.into());
+    w.set_usual_phrases(lines(&usual()).into());
     let placeholder =
         |stored: &str| if stored.is_empty() { "Пароль" } else { "сохранён — пусто, чтобы не менять" };
     w.set_password_placeholder(placeholder(&st.settings.password_protected).into());
