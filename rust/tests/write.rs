@@ -1102,19 +1102,11 @@ fn only_the_reply_form_writes_and_only_one_file_can() {
     let callers = having(&[".change_task("]);
     assert!(callers.iter().all(|f| *f == "app/reply.rs"), "заявку меняет не только форма ответа: {callers:?}");
     // `.put(` бывает и у своих вещей: у клиента HTTP перед ним — агент
-    let methods = [
-        "agent.put(",
-        "agent.post(",
-        "agent.patch(",
-        "agent.delete(",
-        "ureq::put",
-        "ureq::post",
-        "ureq::patch",
-        "ureq::delete",
-        "Method::P",
-    ];
-    assert_eq!(having(&methods), ["intraservice/write.rs"], "запрос не-GET — только в одном файле");
+    let methods =
+        ["agent.put(", ".post(", "agent.patch(", "agent.delete(", "ureq::put", "ureq::post", "ureq::patch", "ureq::delete", "Method::P"];
+    // второй — вопрос системе маркировки (1.16.0): `POST`, который ничего не пишет; что он такой один — `tests/marking.rs`
+    assert_eq!(having(&methods), ["intraservice/write.rs", "marking.rs"], "запрос не-GET — только запись и вопрос о маркировке");
     // и клиент HTTP — только там, где его уже знают: новый агент — новое место, откуда что-то уходит
     let agents = having(&["ureq::Agent", "agent("]);
-    assert_eq!(agents, ["intraservice/mod.rs", "intraservice/write.rs", "update.rs"], "кто ходит в сеть");
+    assert_eq!(agents, ["intraservice/mod.rs", "intraservice/write.rs", "marking.rs", "update.rs"], "кто ходит в сеть");
 }
