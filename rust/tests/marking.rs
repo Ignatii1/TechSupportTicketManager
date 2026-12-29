@@ -766,7 +766,7 @@ fn a_code_that_cannot_be_read_is_still_counted() {
 #[test]
 fn a_code_keeps_every_sign() {
     // после разбора — те же знаки, что искать в заявке: кавычки, «&» и разделитель групп
-    let texts = [mark(1, "5\";'<b>&amp;|"), format!("{}\u{1d}91EE11", mark(1, "5abcdefghPg4x")), "а\u{0}б".to_string()];
+    let texts = [mark(1, "5\";'<b>&amp;|"), format!("партия 7{}91EE11", char::from(29)), "а\u{0}б".to_string()];
     let got = read(&json!({"markingCodes": texts.iter().map(|text| base64_of(text)).collect::<Vec<_>>()}));
     assert_eq!((got.codes, got.unread), (texts.into_iter().collect(), 0));
 }
