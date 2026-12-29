@@ -1,4 +1,4 @@
-//! Как выглядят заметки с файлами (1.15.0, карточка С2): строка заметки со словами и файлами, строка под заголовком «Заметки», подсказка поверх
+//! Как выглядят заметки с файлами (1.15.0, карточка С2): строка заметки со словами и файлами, строка у поля заметки, подсказка поверх
 //! окна, пока файлы тащат, и поле заметки, которое растёт до шести строк, — в самом узком окне, в обычном и в широком. Что программа делает —
 //! `paste_app.rs`; доска, клавиши и имена, по которым ищут, — `common/paste_kit.rs`. Имя «Новая заметка» — у самого поля, каким оно видно, а не у
 //! текста внутри него: по его месту и мерится рост.
@@ -184,41 +184,51 @@ fn a_read_only_board_shows_the_files(jobs: &Jobs) {
     assert_eq!((d.buttons("a.xlsx").len(), d.buttons(DELETE).len(), d.field_at().is_none()), (1, 0, true), "(файл, ✕, поля нет)");
 }
 
-// ---------- строка под заголовком ----------
+// ---------- строка у поля ----------
 
-fn the_line_under_the_heading_is_read_whole(jobs: &Jobs) {
+/// Раздел заметок — под базой знаний и похожими заявками, часто за краем: сказанное там человек не увидел бы. Строка — между прокруткой и
+/// полем, на виду при любой прокрутке и в низком окне.
+fn the_line_at_the_field_is_always_seen(jobs: &Jobs) {
     let d = noted("pl-line", jobs);
     let mut wrong = Vec::new();
-    for width in WIDTHS {
-        d.size(width, TALL);
+    for (width, height) in WIDTHS.map(|w| (w, TALL)).into_iter().chain([(1100, 560)]) {
+        d.size(width, height);
         d.w().set_note_message("".into());
+        d.w().set_note_done("".into());
         update();
-        let (p, without) = (panel(&d), time_of(&d, 1).y);
+        let p = panel(&d);
         let mut heights = Vec::new();
-        for text in [STORING, NOT_THERE] {
-            d.w().set_note_message(text.into());
+        for (text, done) in [(STORING, false), (NOT_THERE, false), ("скриншот 14:05 — в заметках", true)] {
+            d.w().set_note_message(if done { "" } else { text }.into());
+            d.w().set_note_done(if done { text } else { "" }.into());
             update();
-            let Some(at) = words_at(&d, text) else {
-                wrong.push(format!("{width}: на экране нет слов «{text}»"));
+            let (Some(at), field) = (words_at(&d, text), field_rect(&d)) else {
+                wrong.push(format!("{width}×{height}: на экране нет слов «{text}»"));
                 continue;
             };
-            let (head, first) = (place(d.w(), "Заметки", Role::Text), time_of(&d, 1));
-            if at.y < head.bottom() - 1.0 || at.bottom() > first.y + 3.0 {
-                wrong.push(format!("{width}: строка {at:?} не между заголовком {head:?} и первой заметкой {first:?}"));
+            if at.bottom() > field.y || field.y - at.bottom() > 24.0 {
+                wrong.push(format!("{width}×{height}: строка {at:?} не над самым полем {field:?}"));
             }
-            if at.x < p.x || at.right() > p.right() {
-                wrong.push(format!("{width}: строка {at:?} шире панели {p:?}"));
+            if at.x < p.x || at.right() > p.right() || at.y < p.y || field.bottom() > p.bottom() {
+                wrong.push(format!("{width}×{height}: строка {at:?} или поле {field:?} не в панели {p:?}"));
             }
-            if first.y <= without {
-                wrong.push(format!("{width}: строка лежит поверх заметки"));
+            if words_at(&d, "Удалить с доски").is_some_and(|below| below.bottom() > at.y && below.y < at.bottom()) {
+                wrong.push(format!("{width}×{height}: строка лежит поверх прокрутки"));
             }
             heights.push(at.h);
         }
         // 118 знаков в панель не влезают: перенос, а не обрезка
-        if let [short, long] = heights[..]
+        if let [short, long, _] = heights[..]
             && long < short * 1.8
         {
-            wrong.push(format!("{width}: длинные слова высотой {long}, короткие — {short}: не перенесены"));
+            wrong.push(format!("{width}×{height}: длинные слова высотой {long}, короткие — {short}: не перенесены"));
+        }
+        // беда важнее: рядом с «в заметках» её не заметили бы
+        d.w().set_note_message("a.zip: больше 50 МБ — в базу не кладу".into());
+        d.w().set_note_done("скриншот 14:05 — в заметках".into());
+        update();
+        if words_at(&d, "скриншот 14:05 — в заметках").is_some() {
+            wrong.push(format!("{width}×{height}: видны и беда, и «в заметках»"));
         }
     }
     none_of(wrong);
@@ -389,7 +399,7 @@ fn what_changes_is_repainted_where_it_stands(_: &Jobs) {
             w.window().dispatch_event(WindowEvent::PointerMoved { position });
             w.window().dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: dy });
         };
-        let steps: [Step; 15] = [
+        let steps: [Step; 16] = [
             ("поле в три строки", &|w| paste(w, &lines(3))),
             ("прокрутка вниз", &|w| scroll(w, -37.0)),
             ("прокрутка ещё", &|w| scroll(w, -41.0)),
@@ -399,11 +409,15 @@ fn what_changes_is_repainted_where_it_stands(_: &Jobs) {
             ("поле в две строки", &|w| paste(w, &lines(2))),
             ("прокрутка до верха", &|w| scroll(w, 36.0)),
             ("поле в четыре строки", &|w| paste(w, &lines(4))),
-            ("строка под заголовком", &|w| w.set_note_message(STORING.into())),
+            ("строка у поля", &|w| w.set_note_message(STORING.into())),
             ("длинная строка", &|w| w.set_note_message(NOT_THERE.into())),
             ("подсказка поверх окна", &|w| w.set_drop_hint("Отпустите — файл ляжет к заявке #702180".into())),
             ("подсказка ушла", &|w| w.set_drop_hint("".into())),
-            ("строка ушла", &|w| w.set_note_message("".into())),
+            ("файл лёг", &|w| {
+                w.set_note_message("".into());
+                w.set_note_done("скриншот 14:05 — в заметках".into());
+            }),
+            ("строка ушла", &|w| w.set_note_done("".into())),
             ("поле в одну строку", &|w| paste(w, "слово")),
         ];
         for (what, step) in steps {
@@ -450,6 +464,7 @@ fn a_pasted_picture_is_seen_in_the_narrow_window(jobs: &Jobs) {
     let shown = d.notes(B).first().map(|n| n.created_at.format("скриншот %H:%M").to_string()).expect("заметка есть");
     let at = d.buttons(&shown);
     assert_eq!(at.len(), 1, "«{shown}» — в строке заметки");
+    assert!(words_at(&d, &format!("{shown} — в заметках")).is_some(), "и у поля — что лёг");
     assert!(at[0].x >= panel(&d).x && at[0].right() <= panel(&d).right());
 }
 
@@ -461,7 +476,7 @@ fn paste_look() {
         ("10: файл для чтеца", a_file_opens_by_its_accessible_action),
         ("10: выделенное слово", a_new_note_above_does_not_move_the_selection),
         ("10: только чтение", a_read_only_board_shows_the_files),
-        ("строка под заголовком", the_line_under_the_heading_is_read_whole),
+        ("строка у поля", the_line_at_the_field_is_always_seen),
         ("9: подсказка поверх всего", the_hint_covers_the_whole_window),
         ("поле растёт", the_field_grows_to_six_lines_and_then_scrolls),
         ("клавиши поля", the_keys_of_the_field),

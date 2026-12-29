@@ -1504,7 +1504,7 @@ component Panel inherits Rectangle {
     callback set-priority(int);
     callback sync();
     callback open-link();
-    // строка под заголовком «Заметки»
+    // строка над полем заметки: сам раздел заметок — под базой знаний и похожими, часто за краем
     in property <string> note-message;
     in-out property <string> note-text;
     in-out property <bool> words-coming;
@@ -1971,13 +1971,6 @@ component Panel inherits Rectangle {
                         }
                     }
 
-                    if root.note-message != "": Text {
-                        text: root.note-message;
-                        font-size: 12px;
-                        color: Theme.text-secondary;
-                        wrap: word-wrap;
-                    }
-
                     for n in root.notes: HorizontalLayout {
                         spacing: 8px;
                         VerticalLayout {
@@ -2125,6 +2118,20 @@ component Panel inherits Rectangle {
             Line { }
         }
 
+        if root.note-message != "": VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 8px;
+            // под полем отступ его, а поля у доски только для чтения нет
+            padding-bottom: root.writable ? 0px : 16px;
+            Text {
+                text: root.note-message;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+
         if root.writable: HorizontalLayout {
             padding-left: 16px;
             padding-right: 16px;
@@ -2256,8 +2263,10 @@ export component MainWindow inherits Window {
     callback reply-retry();
     // заметки уходят в базу знаний: сказать это у их заголовка
     in property <bool> notes-in-base;
-    // строка под заголовком «Заметки»: «кладу в базу…» или почему файл не лёг; пусто — строки нет
+    // строка над полем заметки: «кладу в базу…» или почему файл не лёг; пусто — строки нет
     in property <string> note-message;
+    // что легло в заметки последним — там же, когда сказать больше нечего
+    in property <string> note-done;
     // над окном файлы из Проводника: что с ними будет, если отпустить; пусто — подсказки нет
     in property <string> drop-hint;
     // набранное в поле заметки: с файлом уходит и оно (src/app/attach_note.rs)
@@ -3073,7 +3082,7 @@ export component MainWindow inherits Window {
                         open-link => {
                             root.open-link();
                         }
-                        note-message: root.note-message;
+                        note-message: root.note-message != "" ? root.note-message : root.note-done;
                         note-text <=> root.note-text;
                         words-coming <=> root.words-coming;
                         note-edited(text) => {

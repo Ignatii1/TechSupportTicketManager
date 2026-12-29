@@ -316,6 +316,7 @@ fn main() {
 
     palette_shots(&app, &window, out, size);
     reply_shots(&app, &window, out, size);
+    note_shots(&app, &window, out, size);
 
     // широкое окно (как у пользователя, ~1900 px): панель шире, длинное описание — целиком
     let wide = PhysicalSize::new(1900, 1000);
@@ -652,6 +653,58 @@ fn palette_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size
 
 /// Форма «Ответить…»: читается, готова (подсказка, статус), новые записи, «неизвестно», обязательный комментарий, список статусов, кнопка с
 /// черновиком — в самом узком окне и в обычном, светлая и тёмная. Данные — какими их собирает app/reply.rs; люди выдуманы.
+/// Заметки с файлами (1.15.0): строки, поле с вставленным письмом, подсказка перетаскивания — в обеих темах.
+fn note_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size: PhysicalSize) {
+    use slint::language::ColorScheme;
+    use ticketboard::{NoteData, NoteFileData};
+    let w = &app.window;
+    let file = |shown: &str, message: &str| NoteFileData { name: shown.into(), shown: shown.into(), message: message.into() };
+    let note = |id: &str, when: &str, text: &str, files: Vec<NoteFileData>| NoteData {
+        id: id.into(),
+        when: when.into(),
+        text: text.into(),
+        files: Rc::new(slint::VecModel::from(files)).into(),
+    };
+    w.set_notes(
+        Rc::new(slint::VecModel::from(vec![
+            note("1", "29.12 14:05", "Прислали в мессенджер: порт снова сбросился", vec![file("скриншот 14:05", "")]),
+            note(
+                "2",
+                "29.12 11:20",
+                "",
+                vec![file("Ответ подрядчика о замене роутера.msg", ""), file("настройка порта.exe", "файл показан в папке")],
+            ),
+            note("3", "28.12 17:40", "Проверить завтра утром,\nдо первой печати актов.", vec![]),
+        ]))
+        .into(),
+    );
+    w.set_notes_in_base(true);
+    // окно выше обычного: заметки — под полями карточки
+    let tall = PhysicalSize::new(size.width, size.height * 3 / 2);
+    window.set_size(tall);
+    w.set_attachments(Default::default());
+    w.set_comments(Default::default());
+    w.set_pages(Default::default());
+    w.set_similar(Default::default());
+    w.set_note_done("скриншот 14:05 — в заметках".into());
+    w.set_note_text(
+        "Анна, добрый день!\n\nРоутер заменили вчера, адрес принтера теперь другой.\nНовый адрес — в карточке оборудования.".into(),
+    );
+    for (theme, name) in [(ColorScheme::Light, "light"), (ColorScheme::Dark, "dark")] {
+        w.global::<ticketboard::Palette>().set_color_scheme(theme);
+        settle();
+        save(window, tall, &out.join(format!("notes-{name}.png")));
+        w.set_drop_hint("Отпустите — файлы (2) лягут к заявке #702180".into());
+        settle();
+        save(window, tall, &out.join(format!("notes-drop-{name}.png")));
+        w.set_drop_hint("".into());
+    }
+    w.global::<ticketboard::Palette>().set_color_scheme(ColorScheme::Light);
+    w.set_note_text("".into());
+    w.set_note_done("".into());
+    window.set_size(size);
+}
+
 fn reply_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size: PhysicalSize) {
     use slint::language::ColorScheme;
     use ticketboard::{CommentData, ReplyData, ReplyRecord};

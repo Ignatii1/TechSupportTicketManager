@@ -147,8 +147,10 @@ pub(super) struct Pastes {
     last_id: u64,
     /// Начало поля, по порядку вставок: какие слова, буква в букву, ушли с какой укладкой. `FREE` остаются, пока за ними стоят чужие.
     held: Vec<(u64, String)>,
-    /// Строка под заголовком «Заметки» — у этой карточки.
+    /// Строка над полем заметки — у этой карточки.
     said: (String, String),
+    /// Что легло последним — у этой карточки: раздел заметок часто за краем панели, и нового в нём не увидели бы.
+    done: (String, String),
     /// Что сказано под файлом заметки, который открывали последним: имя и слова.
     file_said: (String, String),
     drag: Drag,
@@ -161,6 +163,7 @@ impl Pastes {
     /// Открыли другую карточку: сказанное было о прежней.
     pub(super) fn hush(&mut self) {
         self.said = Default::default();
+        self.done = Default::default();
         self.file_said = Default::default();
     }
 
@@ -383,6 +386,7 @@ impl App {
         st.pastes.jobs.push(Job { id, key, ticket, at, folder, dir: dir.clone(), words: words_of(&held) });
         st.pastes.held.push((id, held));
         st.pastes.said = Default::default();
+        st.pastes.done = Default::default();
         App::show_note_message(w, st);
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
@@ -413,10 +417,14 @@ impl App {
             return;
         };
         let url = t.url.clone();
+        let names: Vec<String> = files.iter().map(|name| shown_name(name)).collect();
         t.notes.insert(
             0,
             Note { id: crate::board::new_guid(), created_at: job.at, text: job.words.clone(), files, other: Default::default() },
         );
+        if w.get_selected_key() == job.key.as_str() {
+            st.pastes.done = (job.key.clone(), format!("{} — в заметках", names.join(", ")));
+        }
         // ponytail: пометка «из интернета» — на потоке окна, как у вложений (`Shell` живёт только в нём): файл рядом и только что прочитан
         let shell = &st.attachments.shell;
         for (name, from) in &done.names {
@@ -455,12 +463,13 @@ impl App {
         }
     }
 
-    /// Строка под заголовком «Заметки» у выбранной карточки.
+    /// Строка над полем заметки у выбранной карточки.
     pub(super) fn show_note_message(w: &MainWindow, st: &State) {
         let key = w.get_selected_key();
         let storing = st.pastes.jobs.iter().any(|job| key == job.key.as_str());
-        let said = if key == st.pastes.said.0.as_str() { st.pastes.said.1.as_str() } else { "" };
-        w.set_note_message(if storing { STORING } else { said }.into());
+        let of = |(card, words): &(String, String)| SharedString::from(if key == card.as_str() { words } else { "" });
+        w.set_note_message(if storing { STORING.into() } else { of(&st.pastes.said) });
+        w.set_note_done(of(&st.pastes.done));
     }
 
     /// Enter в поле заметки. Слова, что уже ушли с файлом, второй заметкой не станут: они ждут его в поле.
@@ -607,9 +616,14 @@ impl App {
             let Some(event) = data.user_data().and_then(|d| d.downcast::<Dragged>().ok()) else { return };
             weak.upgrade().into_iter().for_each(|w| App::dragged(&w, &state, &inbox, &event));
         });
-        let state = self.state.clone();
+        let (weak, state) = (w.as_weak(), self.state.clone());
         w.on_note_edited(move |field| {
-            state.borrow_mut().pastes.held(&field);
+            let mut st = state.borrow_mut();
+            st.pastes.held(&field);
+            // пишут дальше — то, что легло, уже увидели
+            if !std::mem::take(&mut st.pastes.done).1.is_empty() {
+                weak.upgrade().into_iter().for_each(|w| App::show_note_message(&w, &st));
+            }
         });
         let add = self.edit_notes(|t, text| t.add_note(text, now()));
         let (weak, state) = (w.as_weak(), self.state.clone());

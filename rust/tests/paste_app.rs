@@ -928,6 +928,47 @@ fn a_picture_that_cannot_be_read_is_said(jobs: &Jobs) {
     none_of(wrong);
 }
 
+/// Заметки в панели часто за краем: что файл лёг, сказано у поля — у своей карточки и пока не занялись другим.
+fn what_was_stored_is_told_at_the_field(jobs: &Jobs) {
+    let d = desk("pa-done", jobs);
+    let done = || d.w().get_note_done().to_string();
+    let mut wrong = Vec::new();
+    let mut want = |what: &str, right: bool| {
+        if !right {
+            wrong.push(format!("{what}: «{}», «{}»", done(), d.said()));
+        }
+    };
+    d.open(A);
+    want("ничего не клали", done().is_empty());
+    d.put(Picture(picture(1)));
+    let shot = d.notes(A)[0].created_at.format("скриншот %H:%M — в заметках").to_string();
+    want("скриншот", done() == shot);
+    d.open(B);
+    want("другая карточка", done().is_empty());
+    d.open(A);
+    want("вернулись", done().is_empty());
+    d.put(Files(vec![d.file("a.xlsx", "а"), d.file("письмо.msg", "б")]));
+    want("два файла", done() == "a.xlsx, письмо.msg — в заметках");
+    d.click_field();
+    d.type_text("д");
+    want("пишут дальше", done().is_empty());
+    d.key(Key::Return);
+    d.put(Files(vec![d.file("a.xlsx", "а"), d.missing()]));
+    want("часть не легла", d.said().contains("пропал.txt"));
+    // начали снова: прежнее «в заметках» было не об этом
+    d.put(Files(vec![d.missing()]));
+    want("не легло ничего", done().is_empty() && !d.said().is_empty());
+    // легло, когда открыта уже другая: у неё — ни слова
+    d.hold(B);
+    d.open(B);
+    d.paste(Picture(picture(3)));
+    want("кладётся", done().is_empty() && d.said() == STORING);
+    d.open(A);
+    finished(&d, 1);
+    want("чужое", done().is_empty());
+    none_of(wrong);
+}
+
 /// Нажали Enter, пока файл ещё кладётся: те же слова не становятся заметкой дважды.
 fn enter_while_a_file_is_being_stored_does_not_double_the_words(jobs: &Jobs) {
     let d = begun("pa-enter", jobs, "слова");
@@ -1426,6 +1467,7 @@ fn paste_app() {
         ("не легло, а карточка не на экране", a_failure_finds_the_person_whatever_is_open),
         ("вышли, пока клался", leaving_waits_for_a_file_on_its_way),
         ("картинка не прочиталась", a_picture_that_cannot_be_read_is_said),
+        ("лёг — сказано у поля", what_was_stored_is_told_at_the_field),
         ("пока кладётся: Enter", enter_while_a_file_is_being_stored_does_not_double_the_words),
         ("пока кладётся: карточку удалили", a_card_deleted_meanwhile_leaves_no_files),
         ("пока кладётся: другая папка базы", a_base_moved_meanwhile_keeps_nothing_and_says_so),
