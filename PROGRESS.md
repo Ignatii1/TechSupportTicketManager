@@ -5,9 +5,12 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-29)
 
+- **1.16.0 — asking the marking system from the card: `v1.16.0`** (full release). The orders and packages found in the ticket stand as rows with «Спросить»; one press is one `POST` that only reads (`"test": true`), the summary stands under the number and becomes a note. Settings: address, login, password, «Проверить».
+  `src/marking.rs`, `src/app/marking.rs` (`docs/map/rust.md` § 1.16.0). On the user's own answer and a copy of the base: the codes are found (3 255 of 3 259 counted another way). **Not verified: no request has gone from the program to the live system yet** (1ж below); the read-only account is asked for by the user.
+  **Next:** the second question (the state of codes) when the user has its request and answer.
 - **1.15.0 — screenshots, files and letters onto a card: `v1.15.0`** (full release, exe 20 238 848 bytes, +300 544 to 1.14.0). `Ctrl+V` or a drop from Explorer on the open card puts a picture or files into the base next to the ticket's attachments, as a note; the note field grows and keeps the lines of a pasted
   letter. The words of `.msg`/`.eml` — also of those already in the base — go into `texts/` for `Ctrl+K` and the agent. `src/app/attach_note.rs`, `src/export/notes.rs`, `src/mail.rs`, `src/clipboard.rs` (`docs/map/rust.md` § 1.15.0). On a copy of the user's base: 31 letters of 31
-  read, no former text changed. The clipboard (a screenshot as `CF_DIB`, PNG, files, text) is checked on Windows by CI. Not verified by hand: a real drop from Explorer, a picture from a real program, the hint while dragging. **Next:** reading data from the marking system (asks the user first).
+  read, no former text changed. The clipboard (a screenshot as `CF_DIB`, PNG, files, text) is checked on Windows by CI. Not verified by hand: a real drop from Explorer, a picture from a real program, the hint while dragging. 
 - **1.14.0 — answers to Intraservice from the card: `v1.14.0`** (full release, exe 19 938 304 bytes, +844 800 to 1.13.0). «Ответить…» (or `R`): the last records, the agent's hint, the words, a new status, who will see it — one `PUT` by the button that names what will happen, after a fresh look at the ticket; never
   repeated. A hand move into «Ждёт ответа» or «Готово» may offer the same form. **Both switches are off by default.** `src/reply.rs`, `src/app/reply.rs`, `src/intraservice/write.rs`, `ui/reply.slint` (`docs/map/rust.md` § 1.14.0). **Not verified on the live
   server at all**: the first answer is to be sent together with the user into a test ticket (1д below).
@@ -527,6 +530,8 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Open work
 
+- [ ] **1.16.0 на рабочем ПК** — 1ж, пять минут, лучше с учётной записью только на чтение. (1) «Настройки» → «Маркировка»: адрес, логин, пароль, «Проверить» — «Адрес и пароль верны…». (2) Карточка с номером заказа: раздел «Маркировка», «Спросить», ответ под номером и заметкой. Сверить числа с Postman: артикулы, упаковки, коды.
+  (3) Заказ, которого нет: слова сервера. (4) Заявка с упаковкой или кодом, о которых известно, есть ли они в заказе: «есть» / «нет» верны. **Прислать:** что разошлось с Postman (без самих кодов) и `errors.log`.
 - [ ] **1.15.0 на рабочем ПК** — 1е, пять минут. (1) `Win+Shift+S`, открыть карточку, `Ctrl+V`: над полем «скриншот … — в заметках», щелчок по нему открывает картинку. (2) Перетащить из Проводника `.msg` и ещё файл: подсказка с номером заявки, одна заметка с двумя именами. (3) Через несколько секунд в файле заявки
   (`tickets/…`, «Мои заметки») — картинка и ссылки; после автообновления `Ctrl+K` находит заявку по слову из письма. (4) Удалить заметку: спросит, файлы из `files/…` уйдут. (5) Скопировать текст письма в Outlook и вставить в поле: строки целы. **Прислать:** что не так и `errors.log`.
 - [ ] **1.14.0 на рабочем ПК — первая настоящая запись, вместе с пользователем** — 1д. Тестовая заявка, где видят только свои. (1) «Настройки» → «Запись в Интрасервис» → «Отвечать в заявки из программы». (2) «Ответить…»: название, статус и записи — как в Интрасервисе; в списке
