@@ -94,8 +94,15 @@ fn the_numbers_of_a_ticket_are_rows(jobs: &Jobs) {
 /// До пяти упаковок — все строками; о шестой уже словами, и число согласовано.
 fn the_packages_beyond_five_are_counted(jobs: &Jobs) {
     let mut wrong = Vec::new();
-    for (count, rest) in [(5, None), (6, Some("и ещё 1 упаковка — найд")), (7, Some("и ещё 2 упаковки — найдутся в ответе о заказе"))]
-    {
+    let more = |rest: &str| Some(format!("и ещё {rest} в ответе о заказе"));
+    let cases = [
+        (5, None),
+        (6, more("1 упаковка — найдётся")),
+        (7, more("2 упаковки — найдутся")),
+        (16, more("11 упаковок — найдутся")),
+        (26, more("21 упаковка — найдётся")),
+    ];
+    for (count, rest) in cases {
         let packs: Vec<String> = (1..=count).map(pack).collect();
         let b = bench("ma-five", jobs, vec![card(A, &format!("{ORDER} {}", packs.join(" ")))]);
         b.open(A);
@@ -104,7 +111,7 @@ fn the_packages_beyond_five_are_counted(jobs: &Jobs) {
         }
         match rest {
             None if b.has("и ещё") => wrong.push(format!("{count} упаковок: лишние слова — {}", b.section())),
-            Some(words) if !b.has(words) => wrong.push(format!("{count} упаковок: нет «{words}» — {}", b.section())),
+            Some(words) if b.lines(&words) != 1 => wrong.push(format!("{count} упаковок: нет «{words}» — {}", b.section())),
             _ => {}
         }
         if b.has("Кодов в заявке") {
