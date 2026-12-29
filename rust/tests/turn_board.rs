@@ -505,7 +505,7 @@ fn a_word_without_a_date_gives_way_to_anything_heard(jobs: &Jobs) {
 const OLD_CAPTION: &str = "· не уходят в Интрасервис";
 const NEW_CAPTION: &str = "· в базу знаний, не в Интрасервис";
 const OLD_HINT: &str = "Что сделано — Enter добавит запись";
-const NEW_HINT: &str = "Заметка себе и агенту — Enter добавит";
+const NEW_HINT: &str = "Заметка себе и агенту: слова, Ctrl+V — скриншот или файл";
 
 fn hinted(e: &Env, hint: &str) -> bool {
     let wanted = hint.to_string();

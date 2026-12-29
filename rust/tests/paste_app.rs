@@ -457,7 +457,8 @@ fn without_passes_there_is_no_place_either(jobs: &Jobs) {
     d.write("слова");
     d.paste(Picture(picture(1)));
     let mut wrong = untouched(&d, "автообновление выключено");
-    if d.said().is_empty() || d.field() != "слова" {
+    // открытые заявки включены: назвать надо то, что мешает на самом деле
+    if !d.said().contains("автообновление выключено") || d.field() != "слова" {
         wrong.push(format!("сказано «{}», в поле «{}»", d.said(), d.field()));
     }
     apply(&d.e, |s| s.auto_sync_minutes = 15);
@@ -498,6 +499,14 @@ fn nothing_is_taken_where_it_has_no_card(jobs: &Jobs) {
     if !d.w().get_dialog_open() {
         wrong.push("вопрос закрылся от вставки".into());
     }
+    d.key(Key::Escape);
+    // поверх — быстрый поиск: карточки под ним не видно
+    d.w().invoke_open_palette();
+    update();
+    assert!(d.w().get_palette_open(), "проверка сама: быстрый поиск открыт");
+    d.paste(Picture(picture(1)));
+    d.drag(&[d.file("b.txt", "б")]);
+    wrong.extend(untouched(&d, "открыт быстрый поиск"));
     d.key(Key::Escape);
     // и всё-таки можно: иначе «ничего» выше ничего не доказывает
     d.put(Picture(picture(1)));
