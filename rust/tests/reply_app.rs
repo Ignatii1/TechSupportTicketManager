@@ -1098,6 +1098,33 @@ fn another_account_while_sending_gets_nothing(jobs: &Jobs) {
     e.puts(1, "сменили учётную запись, пока уходило");
 }
 
+/// Ответ ушёл, заявка перечитывается — и тут сменили учётную запись: прочитанное под прежней новой карточке не достаётся.
+fn another_account_while_reading_after_the_answer(jobs: &Jobs) {
+    let e = boot("account-after", jobs, json!({}));
+    written(&e, A, WORDS);
+    e.choose(WAITS_NAME);
+    sending(&e);
+    let looks = e.looks();
+    e.world.hold("GET");
+    e.world.let_through("PUT");
+    e.wait("после записи заявку перечитывают", || e.looks() > looks);
+    // коллега тем временем её выполнил: по этому статусу и видно, дошло ли прочитанное до карточки
+    e.world.edit(A, |t| t.status = DONE);
+    apply(&e, |s| s.login = "other".into());
+    let since = posted();
+    e.world.release();
+    wait_posted("перечитанное под прежней учётной записью", since, 1, Duration::from_secs(6));
+    e.wait("переписка новой учётной записи в панели", || e.w().get_comments().row_count() > 0);
+    e.turn();
+    assert_eq!(
+        e.w().get_panel().external_status,
+        WAITS_NAME,
+        "под этим номером теперь другая заявка: прочитанное раньше её не касается{}",
+        e.dump()
+    );
+    e.puts(1, "сменили учётную запись после записи");
+}
+
 fn a_card_deleted_while_sending(jobs: &Jobs) {
     for (put, told) in [(Put::Honest, ""), (Put::Refuse(400, "Недостаточно прав"), "Недостаточно прав")] {
         let e = boot("deleted-put", jobs, json!({}));
@@ -1896,6 +1923,7 @@ fn reply_app() {
         ("не ушло, а формы уже нет", a_failure_finds_the_person),
         ("выключили, пока уходило", switched_off_while_sending_the_outcome_still_comes),
         ("другая учётная запись, пока уходило", another_account_while_sending_gets_nothing),
+        ("другая учётная запись, пока перечитывали", another_account_while_reading_after_the_answer),
         ("удалили карточку, пока уходило", a_card_deleted_while_sending),
         ("две заявки сразу", two_tickets_at_once),
         ("исход первой не трогает форму второй", an_outcome_does_not_touch_another_form),

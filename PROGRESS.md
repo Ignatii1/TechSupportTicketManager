@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-29)
 
-- **1.14.0 — answers to Intraservice from the card: `v1.14.0`** (full release). «Ответить…» (or `R`): the last records, the agent's hint, the words, a new status, who will see it — one `PUT` by the button that names what will happen, after a fresh look at the ticket; never
+- **1.14.0 — answers to Intraservice from the card: `v1.14.0`** (full release, exe 19 938 304 bytes, +844 800 to 1.13.0). «Ответить…» (or `R`): the last records, the agent's hint, the words, a new status, who will see it — one `PUT` by the button that names what will happen, after a fresh look at the ticket; never
   repeated. A hand move into «Ждёт ответа» or «Готово» may offer the same form. **Both switches are off by default.** `src/reply.rs`, `src/app/reply.rs`, `src/intraservice/write.rs`, `ui/reply.slint` (`docs/map/rust.md` § 1.14.0). **Not verified on the live
   server at all**: the first answer is to be sent together with the user into a test ticket (1д below). **Next:** 1.15.0 — screenshots and mail into a card; then reading data from the marking system.
 - **1.13.0 — whose turn on the board, notes in the ticket's file: `v1.13.0`** (full release). A card says «ваш ход», «ждём: Имя» or «молчат 12 д»; whom we wait for comes from the line `**Ход:** …` of the agent's
