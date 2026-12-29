@@ -799,6 +799,28 @@ fn changed_settings_drop_the_answer(jobs: &Jobs) {
     none_of(wrong);
 }
 
+/// Прежний сервер молчит — адрес сменили и спросили снова, не дожидаясь: поздний ответ прежнего нового вопроса не кончает.
+fn a_late_answer_does_not_end_the_next_question(jobs: &Jobs) {
+    let b = two("ma-late", jobs);
+    let next = marks::Marks::on("127.0.0.2");
+    b.open(A);
+    b.marks.say(200, two_packs());
+    b.ask_and_hold(ORDER);
+    apply(&b, |s| s.marking_url = next.url.clone());
+    b.e.wait("переписка прочитана", || b.w().get_comments_message() != "загружаю…");
+    assert_eq!(b.free(), b.rows(), "сменили адрес — ждать прежнего сервера не нужно");
+    next.say(400, NO_SUCH);
+    next.hold();
+    b.press_on(ORDER);
+    assert!(next.reached(1), "спросили новый сервер");
+    b.release_unseen();
+    b.deliver();
+    assert!(b.has(ASKING) && b.noted(A).is_empty(), "ответил прежний, а ждём новый: {:?}\n{}", b.noted(A), b.section());
+    next.release();
+    b.answered();
+    assert_eq!((b.noted(A), b.lines(&words(ORDER))), (vec![words(ORDER)], 1), "{}", b.section());
+}
+
 /// А лимит, пороги и учётная запись Интрасервиса ответу не помеха.
 fn other_settings_do_not_drop_the_answer(jobs: &Jobs) {
     let b = two("ma-kept", jobs);
@@ -1051,6 +1073,7 @@ fn marking_app() {
         ("7: номера этого мига", the_summary_looks_for_the_numbers_of_this_moment),
         ("7: карточку удалили", a_deleted_card_drops_its_answer),
         ("7: настройки сменили", changed_settings_drop_the_answer),
+        ("7: поздний ответ", a_late_answer_does_not_end_the_next_question),
         ("7: сменили другие настройки", other_settings_do_not_drop_the_answer),
         ("7: не удалось", a_failure_is_said_and_is_not_a_note),
         ("сам ответ и пароль — нигде", the_answer_itself_and_the_password_stay_nowhere),
