@@ -1,6 +1,57 @@
 //! Текст из буфера обмена — для быстрого добавления (скопировал ссылку в браузере → клавиша → Enter). Через уже
 //! подключённый `windows`, без своей библиотеки. Буфер занят или в нём не текст — None.
 
+use std::path::PathBuf;
+
+/// Что лежит в буфере для заметки с файлом (1.15.0). Слова — без самих слов: их вставляет поле, где стоит курсор.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pasted {
+    /// Файлы из Проводника.
+    Files(Vec<PathBuf>),
+    Text,
+    /// Картинка — байты PNG.
+    Picture(Vec<u8>),
+    Nothing,
+    /// Буфер держит другая программа.
+    Busy,
+}
+
+/// В каком виде буфер что-то предлагает: `CF_HDROP`, слова, «PNG», `CF_DIB`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Files,
+    Text,
+    Png,
+    Dib,
+}
+
+/// Что лежит в буфере обмена. Не Windows — слова: их вставляет само поле.
+// ponytail: заготовка — всегда слова
+pub fn pasted() -> Pasted {
+    Pasted::Text
+}
+
+/// Что взять, когда предложено несколько видов сразу.
+// ponytail: заготовка — ничего
+pub fn first(offered: &[Kind]) -> Option<Kind> {
+    let _ = offered;
+    None
+}
+
+/// Начинаются ли байты как PNG.
+// ponytail: заготовка — никогда
+pub fn is_png(bytes: &[u8]) -> bool {
+    let _ = bytes;
+    false
+}
+
+/// Файл BMP из `CF_DIB` (картинка без заголовка файла); заголовок обещает больше, чем есть байтов, — None.
+// ponytail: заготовка — всегда None
+pub fn bmp_of_dib(dib: &[u8]) -> Option<Vec<u8>> {
+    let _ = dib;
+    None
+}
+
 #[cfg(windows)]
 pub fn text() -> Option<String> {
     use windows::Win32::Foundation::{HANDLE, HGLOBAL};

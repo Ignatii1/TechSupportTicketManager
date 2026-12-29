@@ -258,6 +258,14 @@ fn put_into(dir: &Path, path: &Path, card: &CardNotes) -> io::Result<Option<(boo
     disk::write_atomic(path, &new).map(|()| Some((true, whole)))
 }
 
+/// Месяц, в папке которого лежат вложения заявки, — по её файлу в базе, как у `put_into`: по дате создания, а не по папке файла. None — файла
+/// заявки в базе нет.
+// ponytail: заготовка — всегда None
+pub fn month_of(dir: &Path, ticket: i32) -> Option<String> {
+    let _ = (dir, ticket);
+    None
+}
+
 /// Что приложить к заметке (1.15.0).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoteFile {

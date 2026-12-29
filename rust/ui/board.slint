@@ -46,10 +46,18 @@ export struct CardData {
     mark-kind: int,
 }
 
+// файл заметки: имя в базе, оно же для человека («скриншот 14:05») и что сказано под ним («файла нет»)
+export struct NoteFileData {
+    name: string,
+    shown: string,
+    message: string,
+}
+
 export struct NoteData {
     id: string,
     when: string,
     text: string,
+    files: [NoteFileData],
 }
 
 // поля панели, которые только показываются (правятся — свои свойства у MainWindow)
@@ -1963,6 +1971,7 @@ component Panel inherits Rectangle {
             LineEdit {
                 placeholder-text: root.notes-in-base ? "Заметка себе и агенту — Enter добавит"
                     : "Что сделано — Enter добавит запись";
+                accessible-label: "Новая заметка";
                 changed has-focus => {
                     if self.has-focus {
                         Reading.last = false;
@@ -2088,6 +2097,10 @@ export component MainWindow inherits Window {
     callback reply-retry();
     // заметки уходят в базу знаний: сказать это у их заголовка
     in property <bool> notes-in-base;
+    // строка под заголовком «Заметки»: «кладу в базу…» или почему файл не лёг; пусто — строки нет
+    in property <string> note-message;
+    // над окном файлы из Проводника: что с ними будет, если отпустить; пусто — подсказки нет
+    in property <string> drop-hint;
     // окно узкое, а переключатель показан: он — значок с числом, «Найти везде» — без слов
     // не привязкой: от ширины окна зависели бы слова кнопок, а от них — ширина окна, и это кольцо
     property <bool> squeeze;

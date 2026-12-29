@@ -468,7 +468,8 @@ fn attachment_and_note_buttons_are_named(_: &Jobs) {
     let k = panel_of("panel-files", "");
     let files = ["а.txt", "б.txt"].map(|n| AttachmentData { name: n.into(), size: "1 КБ".into(), status: "".into(), busy: false });
     k.app.window.set_attachments(ModelRc::new(VecModel::from(files.to_vec())));
-    let notes = vec![NoteData { id: "n1".into(), when: "01.01 10:00".into(), text: "позвонить".into() }];
+    let notes =
+        vec![NoteData { id: "n1".into(), when: "01.01 10:00".into(), text: "позвонить".into(), files: ModelRc::default() }];
     k.app.window.set_notes(ModelRc::new(VecModel::from(notes)));
     let (got, hear) = heard();
     let h = hear.clone();

@@ -96,6 +96,7 @@ impl App {
             id: n.id.as_str().into(),
             when: n.created_at.with_timezone(&Local).format("%d.%m %H:%M").to_string().into(),
             text: n.text.as_str().into(),
+            files: ModelRc::default(), // ponytail: заготовка — файлов не показывает
         });
         put(&st.notes, notes.collect());
         let syncing = st.syncing.contains(&key);

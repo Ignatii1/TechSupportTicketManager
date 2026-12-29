@@ -19,6 +19,7 @@ use crate::{
 
 mod apply;
 mod ask;
+pub mod attach_note;
 mod attachments;
 mod autosync;
 mod centre;
@@ -897,6 +898,12 @@ impl App {
     /// окна подставляют свой счётчик.
     pub fn use_clipboard_sequence(&self, sequence: impl Fn() -> u32 + 'static) {
         self.state.borrow_mut().clipboard_sequence = Rc::new(sequence);
+    }
+
+    /// Что лежит в буфере обмена, когда нажали Ctrl+V (`clipboard::pasted`; проверки окна подставляют своё).
+    // ponytail: заготовка — никто не спрашивает
+    pub fn use_pasted(&self, read: impl Fn() -> clipboard::Pasted + 'static) {
+        let _ = read;
     }
 
     /// Вызовы Windows для вложений панели (открыть, показать в папке, окно «Сохранить», пометка): проверки подставляют свои;
