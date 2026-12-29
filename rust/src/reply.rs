@@ -266,7 +266,8 @@ pub fn lines(phrases: &[Phrase]) -> String {
 pub fn put(field: &str, phrase: &str, hello: &str) -> String {
     if field.trim().is_empty() {
         format!("{hello}{phrase}")
-    } else if field.trim_end().ends_with(phrase) {
+    } else if field.trim_end().to_lowercase().ends_with(&phrase.to_lowercase()) {
+        // буквы не в счёт: после имени «Напомнить» пишет её с маленькой
         field.to_string()
     } else if field.ends_with(char::is_whitespace) {
         format!("{field}{phrase}")
@@ -285,20 +286,17 @@ pub fn hello(name: Option<&str>, spoke_today: bool, internal: bool) -> String {
 }
 
 /// Что вписывает «Напомнить»: фраза списка с этим названием, а убрали её — обычная.
-pub fn reminder_of(phrases: &[Phrase], name: Option<&str>, spoke_today: bool) -> String {
+pub fn reminder(phrases: &[Phrase], name: Option<&str>, spoke_today: bool) -> String {
     let ask = phrases.iter().find(|p| fold(&p.name) == fold(REMIND)).map_or(ASK, |p| p.text.as_str());
     match name {
-        // без приветствия фраза идёт после имени — с маленькой буквы
+        // без приветствия фраза идёт после имени — с маленькой буквы, а сокращение («VPN») — как есть
         Some(name) if spoke_today => {
             let mut rest = ask.chars();
-            let first: String = rest.next().into_iter().flat_map(char::to_lowercase).collect();
+            let first = rest.next().unwrap_or_default();
+            let short = first.is_uppercase() && rest.clone().next().is_some_and(char::is_uppercase);
+            let first: String = if short { first.into() } else { first.to_lowercase().collect() };
             format!("{name}, {first}{}", rest.as_str())
         }
         _ => format!("{}{ask}", hello(name, spoke_today, false)),
     }
-}
-
-/// Обычная фраза «Напомнить».
-pub fn reminder(name: Option<&str>, spoke_today: bool) -> String {
-    reminder_of(&[], name, spoke_today)
 }

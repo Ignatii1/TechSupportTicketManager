@@ -10,7 +10,7 @@ use crate::intraservice::{Client, Event, LifetimePage, Outcome};
 use crate::knowledge::Mark;
 use crate::pages;
 use crate::reply::{
-    Form, News, Phrase, arrived, choices, column_after, first_name, hello, hint, news, offered, put as put_phrase, reminder_of, title, whom,
+    Form, News, Phrase, arrived, choices, column_after, first_name, hello, hint, news, offered, put as put_phrase, reminder, title, whom,
 };
 use crate::rules::same_name;
 use crate::turns::Side;
@@ -984,7 +984,7 @@ fn reminder_for(phrases: &[Phrase], t: &Ticket, page: &LifetimePage, me: Option<
     let executors = t.executors.as_deref().unwrap_or("").split(',');
     let others: Vec<&str> = executors.chain(page.events.iter().map(|e| e.author.as_str())).collect();
     let name = whom(awaited, t.creator.as_deref().unwrap_or(""), &others, me).and_then(first_name);
-    reminder_of(phrases, name.as_deref(), spoke_today(page, me))
+    reminder(phrases, name.as_deref(), spoke_today(page, me))
 }
 
 /// Писал ли пользователь сегодня в этой заявке; имя ещё не известно — не сказать, значит нет.

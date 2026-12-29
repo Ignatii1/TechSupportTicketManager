@@ -567,6 +567,12 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   requester; two of the same surname, the user himself or not «Фамилия Имя Отчество» → no name. An untouched phrase (`Open::phrase`) is never a draft. The button follows the mark (`show_reply_button`, also from `change_silence`).
 - **Slint traps**: a `DropArea` whose `can-drop` refuses still gets the drop — disable it; a text that depends on the window's width is a binding loop — count it in `fit()`; `Segment`/`SmallButton` widths are rounded to device pixels, or a partial repaint loses a border at 125 %.
 
+## 1.18.0: the user's own phrases in the reply form (`src/reply.rs`, `src/app/reply.rs`, `ui/reply.slint`)
+
+- `ReplyPhrases` in `settings.json` (`Settings::phrases()`): none in the file → the usual six (`reply::usual`), an empty list → no row; a list equal to the usual isn't written, so a better usual one reaches everybody who hasn't changed it.
+- The settings field is a view of the list: `lines` out, `phrases` in; an untouched field leaves the list of the file alone. A name — up to the first colon within 24 characters, else the beginning of the words.
+- A press (`press_phrase`) changes the text by the path of typing (`edit_reply`): the draft, the button's words and the lock follow. `greeting`: the last public author who isn't the user, else the requester; before the first pass the user's name is unknown — nobody is named. `spoke_today` is shared with «Напомнить», whose phrase is the one of that name.
+
 ## Notes and gotchas
 
 - **A read-only text can go away with the focus** (1.8.1, `Reading` in `ui/board.slint`): Slint destroys the element and tells nobody, and then no one hears the keys.

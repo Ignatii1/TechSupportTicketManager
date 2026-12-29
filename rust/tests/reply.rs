@@ -577,7 +577,7 @@ fn the_reminder_is_a_short_polite_phrase() {
         (Some("Анна"), true, format!("Анна, подскажите, {PLEASE}")),
         (None, true, format!("Подскажите, {PLEASE}")),
     ];
-    check(rows.map(|(name, today, want)| (format!("имя {name:?}, сегодня писали: {today}"), reminder(name, today), want)));
+    check(rows.map(|(name, today, want)| (format!("имя {name:?}, сегодня писали: {today}"), reminder(&[], name, today), want)));
 }
 
 // ---------- свои фразы (1.18.0) ----------
@@ -688,6 +688,24 @@ fn what_the_field_gave_comes_back_the_same() {
         let field = lines(&want);
         (format!("{what}: в поле «{field}»"), phrases(&field), Ok(want))
     }));
+}
+
+/// «Напомнить» панели вписала фразу после имени, с маленькой буквы; та же кнопка в форме второй раз её не добавляет.
+#[test]
+fn the_phrase_already_there_is_known_whatever_its_first_letter() {
+    let field = "Анна, подскажите, пожалуйста, есть ли новости по заявке?";
+    assert_eq!(put(field, "Подскажите, пожалуйста, есть ли новости по заявке?", ""), field);
+}
+
+/// После имени фраза идёт с маленькой буквы, а сокращение остаётся собой.
+#[test]
+fn an_abbreviation_after_the_name_keeps_its_letters() {
+    let own = |text: &str| reminder(&[phrase("Напомнить", text)], Some("Анна"), true);
+    check([
+        ("слово".to_string(), own("Есть ли новости?"), "Анна, есть ли новости?".to_string()),
+        ("сокращение".into(), own("VPN заработал?"), "Анна, VPN заработал?".into()),
+        ("одна буква".into(), own("А новости есть?"), "Анна, а новости есть?".into()),
+    ]);
 }
 
 #[test]
