@@ -422,6 +422,11 @@ thread_local! {
     static WINDOWS: RefCell<Option<super::common::window::Windows>> = const { RefCell::new(None) };
 }
 
+/// Все окна процесса, по порядку создания.
+pub fn windows() -> super::common::window::Windows {
+    WINDOWS.with(|w| w.borrow().clone().expect("окна ставит run"))
+}
+
 /// Окно доски последнего открытого приложения, нарисованное сейчас (масштаб 1): точки строками и ширина.
 pub fn board_picture() -> (Vec<slint::platform::software_renderer::PremultipliedRgbaColor>, usize) {
     let window = WINDOWS.with(|w| {
