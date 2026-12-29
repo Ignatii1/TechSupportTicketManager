@@ -1,9 +1,9 @@
-//! Текст со снимков заявки (1.12.0): файл `texts/<месяц>/<номер>.md` в базе — что написано на каждой картинке.
+//! Текст со снимков и писем заявки (1.12.0; письма — 1.15.0): файл `texts/<месяц>/<номер>.md` в базе — что написано на каждой картинке.
 //! Обещания формата. Агенту базы: строка снимка — строка файла, пароли скрыты, ничего с картинки не становится разметкой или
 //! командой. Программе (`Ctrl+K` и очереди): записанное читается обратно, повторная запись файл не меняет, свой файл узнаётся
 //! по свойствам и заголовку, а обрезанный отдаёт только целые снимки.
 
-use super::files::{FILES_FOLDER, prop, props_of};
+use super::files::{FILES_FOLDER, is_own, prop, props_of};
 use super::{SOURCE_NAME, containers, escape, mask, md, one_line, read};
 use std::path::Path;
 
@@ -14,13 +14,19 @@ const INTRO: &str = "Распознано программой, без пров�
 const NO_TEXT: &str = "_Текста нет._";
 const FAILED: &str = "_Не прочитан: ";
 const LINK_START: &str = "[Снимок](<";
+const LETTER_LINK: &str = "[Письмо](<";
 /// Знаки имени, которые в ссылке пишутся кодом: с ними она рвётся, ведёт не туда или становится командой. «%» — первым.
 const LINK_CODES: [(&str, &str); 6] = [("%", "%25"), ("<", "%3C"), (">", "%3E"), ("`", "%60"), ("&", "%26"), ("$", "%24")];
 
-/// Снимок, который читали.
+/// Письмо — по окончанию имени.
+pub(super) fn is_letter(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("msg") || e.eq_ignore_ascii_case("eml"))
+}
+
+/// Снимок или письмо, что читали.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shot {
-    /// Номер файла в Интрасервисе — начало имени.
+    /// Номер файла в Интрасервисе — начало имени; у файла заметки номера нет — 0.
     pub file: i32,
     /// Имя на диске: «98765 — снимок.png».
     pub name: String,
@@ -48,9 +54,10 @@ pub fn format(owner: &Owner, shots: &[Shot]) -> String {
     let Owner { id, month } = owner;
     let mut out = format!("---\nid: {id}\nsource: {SOURCE_NAME}\nformat: 1\n---\n\n{TITLE}{id}\n\n{INTRO}\n");
     for shot in shots {
+        let start = if is_letter(&shot.name) { LETTER_LINK } else { LINK_START };
         let link = LINK_CODES.iter().fold(shot.name.clone(), |name, (sign, code)| name.replace(sign, code));
         out.push_str(&format!(
-            "\n## {}\n\n{LINK_START}{FILES_FOLDER}/{month}/{id}/{link}>) · {} байт\n\n{}\n",
+            "\n## {}\n\n{start}{FILES_FOLDER}/{month}/{id}/{link}>) · {} байт\n\n{}\n",
             md(&shot.name),
             shot.size,
             body(&shot.lines)
@@ -167,7 +174,8 @@ pub fn parse(text: &str) -> Option<Vec<Shot>> {
 /// Снимок по непустым строкам его раздела: ссылка и под ней текст или пометка; чего-то нет — None.
 fn shot(section: &[&str]) -> Option<Shot> {
     let (link, body) = section.split_first()?;
-    let (path, size) = link.strip_prefix(LINK_START)?.strip_suffix(" байт")?.split_once(">) · ")?;
+    let link = link.strip_prefix(LINK_START).or_else(|| link.strip_prefix(LETTER_LINK))?;
+    let (path, size) = link.strip_suffix(" байт")?.split_once(">) · ")?;
     let name = LINK_CODES.iter().rev().fold(path.rsplit('/').next()?.to_string(), |name, (sign, code)| name.replace(code, sign));
     let lines = match body {
         [] => return None,
@@ -177,7 +185,8 @@ fn shot(section: &[&str]) -> Option<Shot> {
             None => Ok(body.iter().map(|l| bare(l)).collect()),
         },
     };
-    Some(Shot { file: name.split(' ').next()?.parse().ok()?, size: size.parse().ok()?, name, lines })
+    let file = if is_own(&name) { 0 } else { name.split(' ').next()?.parse().ok()? };
+    Some(Shot { file, size: size.parse().ok()?, name, lines })
 }
 
 /// Слова со снимков заявки `id` этого месяца — для поиска и показа; нет файла — None.

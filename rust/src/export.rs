@@ -794,7 +794,7 @@ fn attachment_line(a: &Attachment) -> String {
     let title = || md(&attachment_title(&a.file));
     match &a.state {
         AttachmentState::Saved { path, size } => {
-            format!("{}[[{path}]] · {}", if files::is_image(path) { "!" } else { "" }, files::size(*size))
+            format!("{} · {}", files::link(path), files::size(*size))
         }
         AttachmentState::Skipped => format!("{} · не скачано", title()),
         AttachmentState::Failed { note } => format!("{} · не скачалось: {}", title(), md(note)),

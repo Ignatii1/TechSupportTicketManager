@@ -315,7 +315,7 @@ pub fn in_text(text: &str, me: &str, closed: &ClosedNames) -> InBase {
 
 fn last_note(text: &str) -> Option<LastNote> {
     let last = notes::read(text).into_iter().max_by_key(|note| note.when)?;
-    Some(LastNote { when: last.when.format(notes::WHEN).to_string(), words: beginning(&read::plain(&last.md)) })
+    Some(LastNote { when: last.when.format(notes::WHEN).to_string(), words: beginning(&last.told()) })
 }
 
 /// Открытые слова людей по порядку файла: без внутренних записей, пустых и автоматических.

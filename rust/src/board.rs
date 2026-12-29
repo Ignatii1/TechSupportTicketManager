@@ -260,6 +260,14 @@ fn guid<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(Option::<Value>::deserialize(d)?.and_then(|v| v.as_str().filter(|s| is_guid(s)).map(String::from)).unwrap_or_else(new_guid))
 }
 
+/// Имена файлов заметки. Не одно простое имя — путь, поток, «..» — пропускается: доска приходит и через git, а такое увело бы из папки заявки.
+/// Точек и пробелов на конце Windows не видит: «.. » для неё — «..».
+fn file_names<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let mut names: Vec<String> = nullable(d)?;
+    names.retain(|name| !name.contains(['/', '\\', ':']) && !name.trim_end_matches(['.', ' ']).is_empty());
+    Ok(names)
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct Note {
@@ -270,8 +278,7 @@ pub struct Note {
     #[serde(default, deserialize_with = "nullable")]
     pub text: String,
     /// Имена файлов заметки (1.15.0): лежат в базе рядом с вложениями заявки (`notes::store`).
-    // ponytail: заготовка — поле ещё не читается и не пишется
-    #[serde(skip)]
+    #[serde(default, deserialize_with = "file_names", skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
     #[serde(flatten)]
     pub other: Map<String, Value>,

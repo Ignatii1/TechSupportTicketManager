@@ -9,6 +9,7 @@ pub use crate::disk::write_atomic;
 use crate::disk::{sweep_with, temp_base};
 use crate::intraservice::{Date, Found, TaskFile};
 use crate::rules::fold;
+use chrono::NaiveDateTime;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -31,6 +32,8 @@ pub type Props = Vec<(String, String)>;
 
 const SOURCE_NAME: &str = "intraservice";
 const SEPARATOR: &str = " — ";
+/// Начало имени файла заметки (1.15.0). Номера впереди нет: по нему выгрузка узнала бы вложение сервера и убрала бы его как лишнее.
+pub(super) const OWN_STAMP: &str = "заметка %Y-%m-%d %H-%M-%S";
 
 // ---------- сравнение без регистра ----------
 
@@ -79,6 +82,11 @@ fn clean_name(s: &str) -> String {
         single.push(c);
     }
     trim_end_dots(one_line(&single).trim()).to_string()
+}
+
+/// Имя, какое могла дать сама выгрузка: файл в папке, а не путь, и без знаков, что рвут ссылку.
+pub(super) fn is_clean(name: &str) -> bool {
+    !name.is_empty() && clean_name(name) == name
 }
 
 // ---------- имена и места ----------
@@ -139,6 +147,13 @@ fn id_in_name(name: &str) -> Option<i32> {
 /// Номер файла вложения по его имени на диске; временный файл закачки и чужие — нет (`Attachments.TryIdOf`).
 pub(super) fn attachment_id(name: &str) -> Option<i32> {
     (!ends_with_ci(name, ".tmp")).then(|| leading_id(name)).flatten()
+}
+
+/// Файл заметки — под именем, какое даёт только `notes::store`: удалить можно лишь его, чем бы ни назвала файл доска.
+pub(super) fn is_own(name: &str) -> bool {
+    let Ok((at, rest)) = NaiveDateTime::parse_and_remainder(name, OWN_STAMP) else { return false };
+    let stamped = name[..name.len() - rest.len()] == at.format(OWN_STAMP).to_string();
+    stamped && is_clean(name) && (rest.is_empty() || [".", " (", SEPARATOR].iter().any(|start| rest.starts_with(start)))
 }
 
 // ---------- что уже лежит ----------
@@ -277,7 +292,8 @@ pub(super) fn ours_of(
     (ours.into_iter().map(|(p, _)| p).collect(), unchanged)
 }
 
-fn file_dirs(root: &Path, shard: &str, id: i32) -> (PathBuf, PathBuf) {
+/// Папки файлов заявки: обычных и крупных.
+pub(super) fn file_dirs(root: &Path, shard: &str, id: i32) -> (PathBuf, PathBuf) {
     (root.join(FILES_FOLDER).join(shard).join(id.to_string()), root.join(LFS_FOLDER).join(shard).join(id.to_string()))
 }
 
@@ -394,28 +410,38 @@ pub(crate) const SHELL_READS: [&str; 10] =
 /// выполнила бы команды плагинов из текста вложения) и то, что читает Проводник, — `Neutralized`.
 const NEUTRALIZED: [&str; 5] = [".tmp", ".md", ".markdown", ".canvas", ".base"];
 
-/// Имя не длиннее `budget` знаков: укорачивается основа, расширение (до 10 знаков, без пробелов) цело; не влезает и
-/// расширение — пусто (`Fit`).
+/// Основа имени и расширение с точкой: до 10 знаков, без пробелов; не такое — часть основы.
+pub(super) fn split_ext(name: &str) -> (&str, &str) {
+    let (stem, ext) = name.split_at(name.rfind('.').filter(|&dot| dot > 0).unwrap_or(name.len()));
+    if u16len(ext) <= 10 && !ext.contains(' ') { (stem, ext) } else { (name, "") }
+}
+
+/// Имя не длиннее `budget` знаков: укорачивается основа, расширение цело; не влезает и расширение — пусто (`Fit`).
 pub(crate) fn fit(name: &str, budget: i64) -> String {
     if (u16len(name) as i64) <= budget {
         return name.to_string();
     }
-    let chars: Vec<char> = name.chars().collect();
-    let dot = chars.iter().rposition(|&c| c == '.').filter(|&d| d > 0);
-    let ext: String =
-        dot.map(|d| chars[d..].iter().collect::<String>()).filter(|e| u16len(e) <= 10 && !e.contains(' ')).unwrap_or_default();
-    let stem_part: String = chars[..chars.len() - ext.chars().count()].iter().collect();
-    let room = budget - u16len(&ext) as i64;
-    let stem = if room <= 0 { String::new() } else { trim_end_dots(cut(&stem_part, room as usize)).to_string() };
-    if ext.is_empty() || !stem.is_empty() { stem + &ext } else { String::new() }
+    let (stem, ext) = split_ext(name);
+    let room = budget - u16len(ext) as i64;
+    let stem = if room <= 0 { "" } else { trim_end_dots(cut(stem, room as usize)) };
+    if ext.is_empty() || !stem.is_empty() { format!("{stem}{ext}") } else { String::new() }
+}
+
+/// Сколько знаков имени влезает в предел пути; `large` — папка крупных, её путь длиннее.
+pub(super) fn name_room(large: &Path) -> usize {
+    MAX_PATH_LENGTH.saturating_sub(u16len(&large.to_string_lossy()) + 1)
 }
 
 /// Имя файла вложения в папке заявки: «номер файла — имя» (`DiskName`). Номер впереди: имена в одной заявке повторяются, а по
 /// номеру выгрузка узнаёт свой файл. От номера, имени и `max` зависит только это — файл не качается заново.
 pub fn disk_name(file_id: i32, name: Option<&str>, max: usize) -> String {
-    let id = file_id.to_string();
-    let mut clean = clean_name(&mask(&one_line(&visible(name.unwrap_or("")))));
-    let budget = max as i64 - id.len() as i64 - SEPARATOR.chars().count() as i64;
+    titled(&file_id.to_string(), name.unwrap_or(""), max)
+}
+
+/// «начало — имя», не длиннее `max`; имя чужое: вычищено, пароль скрыт, опасное окончание — с «_». От имени ничего не осталось — одно начало.
+pub(super) fn titled(start: &str, name: &str, max: usize) -> String {
+    let mut clean = clean_name(&mask(&one_line(&visible(name))));
+    let budget = max as i64 - u16len(start) as i64 - SEPARATOR.chars().count() as i64;
     clean = fit(&clean, budget);
     if NEUTRALIZED.iter().chain(SHELL_READS.iter()).any(|e| ends_with_ci(&clean, e)) {
         // окончание — ASCII: последний знак одна единица UTF-16
@@ -427,12 +453,17 @@ pub fn disk_name(file_id: i32, name: Option<&str>, max: usize) -> String {
             kept + "_"
         };
     }
-    if clean.is_empty() { id } else { format!("{id}{SEPARATOR}{clean}") }
+    if clean.is_empty() { start.to_string() } else { format!("{start}{SEPARATOR}{clean}") }
 }
 
 /// Картинка — Obsidian встроит её в заметку (`IsImage`).
 pub(super) fn is_image(name: &str) -> bool {
     [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"].iter().any(|e| ends_with_ci(name, e))
+}
+
+/// Ссылка Obsidian на файл базы (`path` — от её корня); картинка — встроенная.
+pub(super) fn link(path: &str) -> String {
+    format!("{}[[{path}]]", if is_image(path) { "!" } else { "" })
 }
 
 /// Размер для человека: «512 Б», «12 КБ», «3,4 МБ» (по 1024; до десяти — с десятыми, дальше — целое) (`Size`).
@@ -503,7 +534,7 @@ pub(super) fn save_files_with(
         _ => return Vec::new(),
     };
     let (plain, large) = file_dirs(root, shard, f.id);
-    let max = MAX_PATH_LENGTH.saturating_sub(u16len(&large.to_string_lossy()) + 1);
+    let max = name_room(&large);
     let mut on_disk: HashMap<i32, Vec<PathBuf>> = HashMap::new();
     for folder in [&plain, &large].into_iter().filter(|d| d.is_dir()) {
         sweep_with(folder, is_file_temp);
@@ -690,9 +721,9 @@ fn is_ticket_temp(name: &str) -> bool {
     temp_base(name).is_some_and(|b| is_ticket_name(&b))
 }
 
-/// Временный файл закачки вложения «номер — имя.xxxx.tmp» (`FileTemp`).
+/// Временный файл закачки вложения «номер — имя.xxxx.tmp» (`FileTemp`) или копии файла заметки.
 fn is_file_temp(name: &str) -> bool {
-    temp_base(name).is_some_and(|b| id_digits(&b).is_some())
+    temp_base(name).is_some_and(|b| id_digits(&b).is_some() || is_own(&b))
 }
 
 /// Убрать в папке временные файлы оборванных записей — оглавлений и заявок, — старше десяти минут: свежие (их, может, пишут
