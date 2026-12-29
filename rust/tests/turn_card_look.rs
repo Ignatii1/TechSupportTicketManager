@@ -271,10 +271,8 @@ fn the_row_is_repainted_where_it_stands(_: &Jobs) {
         let size = PhysicalSize::new((1280.0 * scale) as u32, (720.0 * scale) as u32);
         repaint::resize(&mut runs, scale, size);
         for r in &runs {
-            // описание у неё длинное: до строки «Ход» — короткое
-            r.app.window.invoke_select(card_key(10).into());
-            r.app.window.invoke_edit_description("Не печатает".into());
-            r.app.window.set_description_text("Не печатает".into());
+            // короткая карточка: панель без прокрутки
+            r.app.window.invoke_select(card_key(3).into());
         }
         let steps: [Step; 8] = [
             ("«Ждём»", &|r| click(r, WAIT_SEGMENT, Role::RadioButton)),

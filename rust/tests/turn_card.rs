@@ -592,6 +592,23 @@ fn an_edit_is_saved_and_starts_a_pass(jobs: &Jobs) {
     click(&mut out, &e, WAIT_SEGMENT);
     same(&mut out, "без номера: ход назван", hand_of(&e, 902), Some((false, None)));
     same(&mut out, "без номера: захода нет", begins(&e, PAUSE), false);
+    // открытые в базу не идут — и заходу не с чего, как бы ход ни назвали
+    e.app.window.invoke_select("".into());
+    apply(&e, |s| (s.knowledge_open_tickets, s.auto_export_closed) = (false, true));
+    for name in [TAKE_OFF.to_string(), WAIT_SEGMENT.to_string(), tomorrow_button()] {
+        select(&e, 901);
+        if name.starts_with("Вернуться: ") {
+            toggle_days(&mut out, &e);
+        }
+        click(&mut out, &e, &name);
+        same(
+            &mut out,
+            format!("открытые не выгружаются, «{name}»: правка есть, захода нет"),
+            (e.app.dirty(), begins(&e, PAUSE)),
+            (true, false),
+        );
+        e.app.save_now();
+    }
     none_of(out);
 }
 
@@ -1252,6 +1269,7 @@ fn the_own_mode_knows_only_the_hand(jobs: &Jobs) {
     for reopened in [false, true] {
         if reopened {
             reopen(&mut e, true);
+            e.app.use_client(None); // `reopen` даёт клиента всегда, а в своём режиме его нет
         }
         for (n, want) in kinds_say() {
             let want = match n {
@@ -1263,6 +1281,7 @@ fn the_own_mode_knows_only_the_hand(jobs: &Jobs) {
             says(&mut out, &e, format!("запустили заново {reopened}, #{n}"), want);
         }
     }
+    rewrite(&e, 901);
     let asked = e.paths();
     named(&mut out, &e, "«Ждём»", 912, |out| click(out, &e, WAIT_SEGMENT), false, "ждём");
     named(&mut out, &e, "«Мой ход»", 910, |out| click(out, &e, MINE_SEGMENT), true, "мой ход");
@@ -1273,6 +1292,14 @@ fn the_own_mode_knows_only_the_hand(jobs: &Jobs) {
     says(&mut out, &e, "отложили", put_off(Local::now().date_naive() + Days::new(1), today()));
     click(&mut out, &e, TAKE_OFF);
     says(&mut out, &e, "сняли", row("мой", ""));
+    // и из меню
+    let day = days_ahead(Local::now().date_naive()).pop();
+    choose(&mut out, &e, 903, &["Ждём"]);
+    same(&mut out, "меню: «Ждём»", hand_of(&e, 903), Some((false, None)));
+    choose(&mut out, &e, 903, &["Вернуться", day.as_ref().map_or("", |d| d.label.as_str())]);
+    same(&mut out, "меню: день", hand_of(&e, 903), day.map(|d| (false, Some(d.day.to_string()))));
+    choose(&mut out, &e, 903, &[TAKE_OFF]);
+    same(&mut out, "меню: сняли", hand_of(&e, 903), None);
     same(&mut out, "заходить некуда", begins(&e, PAUSE), false);
     same(&mut out, "запросов не было", e.paths(), asked);
     // и о дне говорит
@@ -1360,7 +1387,7 @@ fn a_finished_card_has_no_row(jobs: &Jobs) {
 fn the_open_panel_follows_the_mark(jobs: &Jobs) {
     let e = board("tc-follow", jobs, vec![told(901, "InProgress", 12), told(902, "InProgress", 1)], json!({"KnowledgeOpenTickets": true}));
     let mut out = Vec::new();
-    select(&e, 901);
+    read(&e, 901, "Проверьте"); // теперь на карточке есть и заявитель: по нему видно, чьё слово
     let mut then = |what: &str, act: &dyn Fn(), want: Shown| {
         act();
         update();
@@ -1381,7 +1408,6 @@ fn the_open_panel_follows_the_mark(jobs: &Jobs) {
     then("заход", &|| pass(&e), row("ждём", format!("молчат {} дней", days(12))));
     then("порог 20", &|| apply(&e, |s| s.silent_days = 20), row("ждём", format!("последнее слово — ваше, {}", ago(12))));
     then("порог 5", &|| apply(&e, |s| s.silent_days = 5), row("ждём", format!("молчат {} дней", days(12))));
-    e.wait("после настроек карточка перечитана", || conversation_text(&e.app.window).contains("Проверьте"));
     then(
         "разбор",
         &|| {
@@ -1574,6 +1600,44 @@ fn moving_the_card_in_the_view_reaches_the_row(jobs: &Jobs) {
     none_of(out);
 }
 
+/// Назвали ход в карточке — на доске по ходу она переехала за край колонки: это рука, как ←/→, и доска едет за ней.
+fn a_card_named_from_the_panel_is_brought_into_view(jobs: &Jobs) {
+    // обе колонки длиннее экрана, и названная сейчас встаёт в конец
+    let mut tickets: Vec<Ticket> = (0..30).map(|i| by_hand(1001 + i, "Inbox", true, 60 - i as u64, None)).collect();
+    tickets.extend((0..30).map(|i| by_hand(2001 + i, "InProgress", false, 60 - i as u64, None)));
+    let e = board("tc-reveal", jobs, tickets, json!({"BoardByTurn": true, "SilentDays": 300}));
+    let mut out = Vec::new();
+    let seen = |n: i32| {
+        for _ in 0..5 {
+            pass_time(20); // колонка прокручивается следующим шагом цикла событий
+            let _ = look::inputs(&e.app.window);
+        }
+        let bottom = look::place(&e.app.window, "Готово", Role::List).bottom();
+        look::find(&e.app.window, &label(n), Role::ListItem).iter().map(rect).any(|c| c.y >= 60.0 && c.bottom() <= bottom + 0.5)
+    };
+    select(&e, 1001);
+    same(&mut out, "проверка сама: до нажатия видна", (seen(1001), column_of(&e, 1001)), (true, Some(0)));
+    let tomorrow = tomorrow_button();
+    let steps: [(&str, &dyn Fn(&mut Vec<String>), usize); 4] = [
+        ("«Ждём»", &|out| click(out, &e, WAIT_SEGMENT), 1),
+        ("«Мой ход»", &|out| click(out, &e, MINE_SEGMENT), 0),
+        (
+            "завтра",
+            &|out| {
+                toggle_days(out, &e);
+                click(out, &e, &tomorrow);
+            },
+            1,
+        ),
+        ("«×»", &|out| click(out, &e, TAKE_OFF), 0),
+    ];
+    for (what, act, column) in steps {
+        act(&mut out);
+        same(&mut out, format!("{what}: где стоит и видна ли"), (column_of(&e, 1001), seen(1001)), (Some(column), true));
+    }
+    none_of(out);
+}
+
 /// Ответил из карточки — строка говорит о моём слове, хотя захода ещё не было.
 fn an_answer_from_the_card_reaches_the_row(jobs: &Jobs) {
     let e = reply::boot("card-answer", jobs, json!({"KnowledgeOpenTickets": true}));
@@ -1588,6 +1652,7 @@ fn an_answer_from_the_card_reaches_the_row(jobs: &Jobs) {
     e.sent();
     e.wait("отметка сменилась", || e.card(A).mark.is_empty());
     same(&mut out, "ответил", shown(e.w()), row("ждём", format!("последнее слово — ваше, {}", today())));
+    e.puts(1, "один ответ");
     none_of(out);
 }
 
@@ -1626,6 +1691,7 @@ fn turn_card() {
         ("панель: слово тремя путями", a_heard_word_reaches_the_row_by_every_way),
         ("панель: полночь", midnight_reaches_the_row),
         ("панель: перенос по ходу", moving_the_card_in_the_view_reaches_the_row),
+        ("панель: названная — на виду", a_card_named_from_the_panel_is_brought_into_view),
         ("панель: ответ из карточки", an_answer_from_the_card_reaches_the_row),
     ]);
 }
