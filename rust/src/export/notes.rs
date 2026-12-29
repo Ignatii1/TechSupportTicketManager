@@ -13,7 +13,7 @@ use std::fmt::Write;
 use std::fs;
 use std::io;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 /// Раздел — перед «## Переписка».
@@ -28,12 +28,14 @@ pub(crate) const WHEN: &str = "%d.%m.%Y %H:%M";
 pub struct Noted {
     pub when: NaiveDateTime,
     pub md: String,
+    /// Имена файлов заметки с карточки (1.15.0). У заметки из файла заявки пусто: строки о них — уже в `md`.
+    pub files: Vec<String>,
 }
 
 impl Noted {
     /// Заметка со словами человека.
     pub fn new(when: NaiveDateTime, text: &str) -> Noted {
-        Noted { when: minute(when), md: escape(&mask(text.trim())) }
+        Noted { when: minute(when), md: escape(&mask(text.trim())), files: Vec::new() }
     }
 }
 
@@ -103,7 +105,7 @@ pub fn read(text: &str) -> Vec<Noted> {
             body.push(line);
         }
     }
-    notes.into_iter().map(|(when, body)| Noted { when, md: body.join("\n").trim_matches('\n').to_string() }).collect()
+    notes.into_iter().map(|(when, body)| Noted { when, md: body.join("\n").trim_matches('\n').to_string(), files: Vec::new() }).collect()
 }
 
 /// Файл заявки с такими заметками; пусто — без раздела. Не наш файл — как был. Остальное в файле — до знака прежнее.
@@ -195,4 +197,28 @@ fn put_into(path: &Path, card: &CardNotes) -> io::Result<Option<bool>> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "файл не в UTF-8"));
     }
     disk::write_atomic(path, &new).map(|()| Some(true))
+}
+
+/// Что приложить к заметке (1.15.0).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoteFile {
+    /// Картинка из буфера обмена: байты PNG.
+    Picture(Vec<u8>),
+    /// Файл с диска: в базу идёт копия, сам он остаётся на месте.
+    File(PathBuf),
+}
+
+/// Положить файл заметки к вложениям заявки, `files/<month>/<ticket>/`: под каким именем лёг или почему не вышло. `at` — когда приложен, по
+/// часам этого компьютера: это время — в имени.
+// ponytail: заготовка — ничего не кладёт
+pub fn store(dir: &Path, ticket: i32, month: &str, at: NaiveDateTime, source: &NoteFile) -> Result<String, String> {
+    let _ = (dir, ticket, month, at, source);
+    Ok(String::new())
+}
+
+/// Убрать из базы файлы удалённой заметки: `names` — её, `still_named` — тех, что остались на доске. Первая ошибка — остальные убраны.
+// ponytail: заготовка — ничего не убирает
+pub fn drop_files(dir: &Path, ticket: i32, month: &str, names: &[String], still_named: &[String]) -> Result<(), String> {
+    let _ = (dir, ticket, month, names, still_named);
+    Ok(())
 }

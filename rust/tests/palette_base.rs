@@ -1369,7 +1369,7 @@ fn a_ticket_found_by_a_picture_says_so(jobs: &Jobs) {
     paste(&e, "квитанция");
     base_is(&e, &["0 База знаний · 2", "1 #805 Сканер", "1 #811 Накладная не открывается"], "своим текстом — выше, чем по снимку");
     let places: Vec<String> = group(&e).iter().filter(|r| r.kind == 1).map(|r| r.place.to_string()).collect();
-    assert_eq!(places, ["Открыта · 01.10.2026", "Закрыта · 14.10.2026 · слова на скриншоте"]);
+    assert_eq!(places, ["Открыта · 01.10.2026", "Закрыта · 14.10.2026 · слова на скриншоте или в письме"]);
     paste(&e, "накладная");
     base_of(&e, "1");
     assert_eq!(group(&e)[1].place, "Закрыта · 14.10.2026", "та же заявка, найденная по названию, — без приписки");
@@ -1494,7 +1494,7 @@ fn own_mode_finds_by_a_picture(jobs: &Jobs) {
         base_is(&e, &["0 База знаний · 1", "1 #810 Картридж"], "слово только на снимке");
         pictures_are(&e, "квитанция", "раздел в просмотре");
     });
-    assert_eq!(group(&e)[1].place, "Открыта · 01.10.2026 · слова на скриншоте");
+    assert_eq!(group(&e)[1].place, "Открыта · 01.10.2026 · слова на скриншоте или в письме");
 }
 
 fn a_read_only_board_finds_by_a_picture_and_writes_nothing(jobs: &Jobs) {
@@ -1579,7 +1579,7 @@ fn the_knowledge_base_in_the_quick_search() {
         ("19: где указатель", the_index_lives_beside_the_data_not_in_the_base),
         ("19: только чтение — читает", a_read_only_board_reads_the_index_and_never_writes_it),
         ("19: только чтение — не создаёт", a_read_only_board_writes_no_index),
-        ("1.12.0: строка «слова на скриншоте»", a_ticket_found_by_a_picture_says_so),
+        ("1.12.0: строка «слова на скриншоте или в письме»", a_ticket_found_by_a_picture_says_so),
         ("1.12.0: раздел в просмотре", the_preview_shows_the_text_of_the_pictures),
         ("1.12.0: нет текста — нет раздела", without_text_on_pictures_there_is_no_section),
         ("1.12.0: длинный текст обрезан", a_very_long_text_of_pictures_is_cut),

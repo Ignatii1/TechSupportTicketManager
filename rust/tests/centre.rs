@@ -519,7 +519,7 @@ fn the_time_is_short_today_and_has_a_date_otherwise() {
 
 /// Заход, что читал снимки: всего в базе, разобрано, прочитано этим заходом, что сломалось.
 fn pictures(total: usize, done: usize, read: usize, problem: &str) -> Report {
-    Report { texts: Some(Outcome { total, done, read, problem: problem.into() }), ..Report::default() }
+    Report { texts: Some(Outcome { total, done, read, problem: problem.into(), ..Outcome::default() }), ..Report::default() }
 }
 
 fn after(reports: &[Report]) -> Journal {

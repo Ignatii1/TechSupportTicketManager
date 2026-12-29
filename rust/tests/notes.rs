@@ -194,7 +194,7 @@ fn a_note_lies_in_the_file_escaped_and_without_passwords_like_a_comment() {
         ("  \n ", ""),
     ] {
         let got = noted("28.12.2026 17:40", text);
-        if got != (Noted { when: at("28.12.2026 17:40"), md: want.into() }) {
+        if got != (Noted { when: at("28.12.2026 17:40"), md: want.into(), files: vec![] }) {
             wrong.push(format!("{text:?}: в файле {:?} вместо {want:?}", got.md));
         }
     }
@@ -301,7 +301,7 @@ fn a_file_that_is_not_ours_is_neither_read_nor_changed() {
     let (head, tail) = halves(&ours);
     let ready = format!("{head}{own}{tail}");
     // наш файл с тем же разделом читается — иначе «пусто» ниже ничего не доказывало бы
-    assert_eq!(read(&ready), [Noted { when: at("28.12.2026 17:40"), md: "личное".into() }]);
+    assert_eq!(read(&ready), [Noted { when: at("28.12.2026 17:40"), md: "личное".into(), files: vec![] }]);
     for (what, text) in [
         ("пустой", String::new()),
         ("заметка человека без свойств", format!("# Мысли\n\n{own}## Переписка\n")),
@@ -326,7 +326,13 @@ fn local(text: &str) -> Date {
 fn card(number: Option<i32>, status: Status, created: &str, notes: &[(Date, &str)]) -> Ticket {
     let mut t = Ticket::new(now());
     (t.intraservice_id, t.status, t.created_at) = (number, status, local(created));
-    let note = |(when, text): &(Date, &str)| Note { id: new_guid(), created_at: *when, text: text.to_string(), other: Default::default() };
+    let note = |(when, text): &(Date, &str)| Note {
+        id: new_guid(),
+        created_at: *when,
+        text: text.to_string(),
+        files: vec![],
+        other: Default::default(),
+    };
     t.notes = notes.iter().map(note).collect();
     t
 }

@@ -173,7 +173,7 @@ fn file(month: &str, id: i32, pictures: &[(&str, &str)]) -> Option<String> {
 }
 
 fn went(total: usize, done: usize, read: usize) -> Outcome {
-    Outcome { total, done, read, problem: String::new() }
+    Outcome { total, done, read, ..Outcome::default() }
 }
 
 /// Распознавание стенда: отвечает содержимым файла и помнит, что просили.

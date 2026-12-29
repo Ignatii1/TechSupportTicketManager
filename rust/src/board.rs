@@ -269,6 +269,10 @@ pub struct Note {
     pub created_at: Date,
     #[serde(default, deserialize_with = "nullable")]
     pub text: String,
+    /// Имена файлов заметки (1.15.0): лежат в базе рядом с вложениями заявки (`notes::store`).
+    // ponytail: заготовка — поле ещё не читается и не пишется
+    #[serde(skip)]
+    pub files: Vec<String>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -560,7 +564,7 @@ impl Ticket {
         if text.is_empty() {
             return false;
         }
-        self.notes.insert(0, Note { id: new_guid(), created_at: now, text: text.into(), other: Map::new() });
+        self.notes.insert(0, Note { id: new_guid(), created_at: now, text: text.into(), files: Vec::new(), other: Map::new() });
         true
     }
 

@@ -133,7 +133,7 @@ fn file(month: &str, ticket: i32, shots: &[Shot]) -> Option<String> {
 
 /// Итог без происшествий.
 fn went(total: usize, done: usize, read: usize) -> Outcome {
-    Outcome { total, done, read, problem: String::new() }
+    Outcome { total, done, read, ..Outcome::default() }
 }
 
 // ---------- распознавание ----------
