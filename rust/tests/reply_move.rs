@@ -485,6 +485,40 @@ fn an_open_form_is_not_replaced(jobs: &Jobs) {
     e.puts(0, "перенос под открытой формой");
 }
 
+/// Форму открыли кнопкой, и заявка ещё читается: перенос её не подменяет.
+fn a_form_that_is_still_reading_is_not_replaced(jobs: &Jobs) {
+    let e = on("reading-already", jobs);
+    e.select(A);
+    e.world.hold("GET");
+    e.press_reply(A);
+    e.w().invoke_move_to(COMPLETED);
+    e.turn();
+    let r = e.r();
+    assert_eq!((e.is_open(), r.heading.as_str(), r.close_text.as_str()), (true, HEADING_A, "Закрыть"), "форма та же{}", e.dump());
+    e.world.release();
+    e.loaded();
+    assert_eq!(e.chosen(), "", "и статус за человека не выбран{}", e.dump());
+    e.puts(0, "перенос под читающей формой");
+}
+
+/// Ответ ещё в пути, а форму закрыли: перенос вторую форму этой заявки не открывает.
+fn an_answer_on_its_way_is_not_joined_by_a_second_form(jobs: &Jobs) {
+    let e = on("on-its-way", jobs);
+    e.open(A);
+    e.write(WORDS);
+    e.world.hold("PUT");
+    e.send();
+    e.on_its_way(1);
+    e.w().invoke_reply_close();
+    assert!(!e.is_open(), "проверка сама: форму закрыли{}", e.dump());
+    move_to(&e, A, COMPLETED);
+    e.turn();
+    assert_eq!((e.is_open(), e.column(A)), (false, COMPLETED), "перенос стоит, второй формы нет{}", e.dump());
+    e.world.release();
+    e.wait("ответ дошёл", || e.sent_line());
+    e.puts(1, "ответ и перенос");
+}
+
 fn of_two_quick_moves_the_last_one_counts(jobs: &Jobs) {
     let e = on("twice", jobs);
     e.select(A);
@@ -526,6 +560,8 @@ fn reply_move() {
         ("F5", f5_offers_nothing),
         ("автообновление", auto_sync_offers_nothing),
         ("форма уже открыта", an_open_form_is_not_replaced),
+        ("форма ещё читает", a_form_that_is_still_reading_is_not_replaced),
+        ("ответ в пути", an_answer_on_its_way_is_not_joined_by_a_second_form),
         ("два быстрых переноса", of_two_quick_moves_the_last_one_counts),
     ]);
 }

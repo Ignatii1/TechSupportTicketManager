@@ -812,6 +812,37 @@ fn an_echo_with_escaped_letters() {
     tells_no_secrets("сервер не принял запись (HTTP 422)", move |_| json_answer(422, &body));
 }
 
+/// Ответ сервера с этими словами на этот комментарий: текст исхода и журнал.
+fn replied(said: &str, body: &str) -> (String, String) {
+    let body = json_answer(400, body);
+    let server = Raw::acting(Act::Say(body));
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let sink = lines.clone();
+    let log = Log::new(move |line| sink.lock().unwrap().push(line.to_string()));
+    let outcome = Client::new(&server.url, "me", PASSWORD, LONG).with_log(log).change_task(ID, &comment(said));
+    server.only();
+    let log = lines.lock().unwrap().join("\n");
+    (words(&outcome).to_string(), log)
+}
+
+#[test]
+fn an_echo_is_known_across_line_breaks_and_backslashes() {
+    let json = |said: &str| serde_json::json!({"Message": "bad", "Comment": said}).to_string();
+    for (said, word) in [("Перезагрузите\nпринтер\nпожалуйста", "принтер"), ("C:@@temp@@new@@files готово", "files")]
+    {
+        let said = said.replace("@@", &char::from(92).to_string());
+        let (why, log) = replied(&said, &json(&said));
+        assert!(!why.contains(word) && !log.contains(word), "слова ответа повторены: {why}\n{log}");
+    }
+}
+
+#[test]
+fn an_ordinary_reason_is_shown_whatever_the_punctuation_of_the_comment() {
+    let (why, log) = replied("Готово, проверьте. Спасибо!", r#"{"Message":"Заявка закрыта, изменить её нельзя. Код: 17."}"#);
+    assert!(why.contains("изменить её нельзя"), "причина отказа — человеку: {why}");
+    assert!(log.contains("изменить её нельзя"), "и в журнал: {log}");
+}
+
 #[test]
 fn a_password_hidden_in_the_escapes_of_a_page() {
     // пароль со знаками html: в странице его не узнать, а в её видимом тексте он уже целиком
