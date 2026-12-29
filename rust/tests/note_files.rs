@@ -1867,6 +1867,22 @@ fn many_huge_letters_do_not_push_the_ticket_out_of_the_queue() {
     assert_eq!(changed(&before, &base.files()), Vec::<String>::new());
 }
 
+/// Писем поменьше, но много: они не занимают и места, что оставлено словам скриншотов.
+#[test]
+fn letters_leave_room_for_the_words_of_pictures() {
+    let base = Dir::new();
+    let bytes = eml("Отчёт", &"строка журнала с кодом 0x80070005\n".repeat(4_000));
+    for n in 1..=26 {
+        base.lay(&place(DEC, 901, &format!("{n} — a.eml")), &bytes);
+    }
+    assert_eq!(queue_all(&base, &Eyes::new()), Outcome { letters: 26, ..went(26, 26, 26) });
+    let size = base.files()[&texts_file()].0.len();
+    let limit = (4 << 20) - (512 << 10);
+    assert!((limit - (400 << 10)..limit + (8 << 10)).contains(&size), "в файле {size} байт при пределе для писем {limit}");
+    let unread = parse(&base.text(&texts_file())).unwrap().iter().filter(|s| s.lines.is_err()).count();
+    assert!(unread > 0, "проверка сама: все письма не влезли");
+}
+
 // ---------- 8. что говорит окно «База знаний» ----------
 
 /// Заход, что читал: всего, разобрано, прочитано им, из них писем, что сломалось.
