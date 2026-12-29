@@ -5,7 +5,7 @@
 
 use crate::autoexport::{self, AutoExport, OpenWork};
 use crate::board::{
-    AgeState, Board, Columns, Date, Filter, Priority, Status, Step, Ticket, delete_question, neighbour_in, now, one_line, plural,
+    AgeState, Board, Columns, Date, Filter, Priority, Status, Step, Ticket, age_label, delete_question, neighbour_in, now, one_line, plural,
 };
 use crate::capture::{self, Capture};
 use crate::keys;
@@ -499,8 +499,15 @@ fn number_shown(t: &Ticket, settings: &Settings) -> SharedString {
     if t.intraservice_id.is_none() && !settings.use_intraservice { SharedString::new() } else { t.number().into() }
 }
 
-fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings, silence: &silence::Silence) -> CardData {
-    let mark = silence.place(t, today, settings).mark;
+/// `by_turn` — доска стоит по ходу: дни в углу тогда о ходе, а не о колонке, где карточка могла простоять и месяц.
+fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings, silence: &silence::Silence, by_turn: bool) -> CardData {
+    let place = silence.place(t, today, settings);
+    let (age, age_state) = match place.age(today, settings.rules()) {
+        Some((days, state)) if by_turn => (age_label(days), state),
+        None if by_turn && t.status != Status::Done => (String::new(), AgeState::Neutral),
+        _ => (t.age_label(today), t.age_state(today, settings.rules())),
+    };
+    let mark = place.mark;
     // имя — отдельно от слов перед ним: на карточке обрезается только оно
     let (head, who) = match &mark {
         Some(Turn::Waits { who, .. } | Turn::Wrote { who }) => {
@@ -517,8 +524,8 @@ fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings, silence:
         context: t.context().into(),
         priority: t.priority.title().into(),
         priority_level: t.priority as i32,
-        age: t.age_label(today).into(),
-        age_state: match t.age_state(today, settings.rules()) {
+        age: age.into(),
+        age_state: match age_state {
             AgeState::Neutral => 0,
             AgeState::Warn => 1,
             AgeState::Overdue => 2,
@@ -1740,7 +1747,7 @@ impl App {
         let Some(t) = st.board.find(key) else { return };
         let on_screen = |(i, cards): (usize, &Rc<VecModel<CardData>>)| Some((i, cards.iter().position(|c| c.key == key)?));
         let Some((column, row)) = st.cards.iter().enumerate().find_map(on_screen) else { return };
-        let card = card_data(t, now.date_naive(), &st.settings, &st.silence);
+        let card = card_data(t, now.date_naive(), &st.settings, &st.silence, st.by_turn());
         let was = st.cards[column].row_data(row).unwrap_or_default();
         if st.by_turn() && (was.mark != card.mark || st.strayed(key, (column, row), now)) {
             return App::refresh_in(st, now);
@@ -1810,7 +1817,7 @@ impl App {
             w.set_by_turn(st.by_turn());
         }
         let columns = st.shown(now).into_iter().enumerate().map(|(i, shown)| {
-            put(&st.cards[i], shown.iter().map(|t| card_data(t, today, &st.settings, &st.silence)).collect());
+            put(&st.cards[i], shown.iter().map(|t| card_data(t, today, &st.settings, &st.silence, st.by_turn())).collect());
             ColumnData { cards: ModelRc::from(st.cards[i].clone()), ..st.head(i, &shown, now) }
         });
         put(&st.columns, columns.collect());

@@ -174,6 +174,19 @@ pub enum AgeState {
     Overdue,
 }
 
+impl AgeState {
+    /// С просрочки — красный, за день до неё — жёлтый.
+    pub fn of(days: i64, rules: Rules) -> AgeState {
+        if days >= rules.overdue_days {
+            AgeState::Overdue
+        } else if days >= rules.overdue_days - 1 {
+            AgeState::Warn
+        } else {
+            AgeState::Neutral
+        }
+    }
+}
+
 /// `null` в файле — как отсутствие поля: значение по умолчанию (C# так и читает строки и списки).
 fn nullable<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
@@ -484,24 +497,12 @@ impl Ticket {
 
     /// Как `AgeState`: «Готово» не подсвечивается; с просрочки — красный, за день до неё — жёлтый.
     pub fn age_state(&self, today: NaiveDate, rules: Rules) -> AgeState {
-        let days = self.days_in_status(today);
-        if self.status == Status::Done {
-            AgeState::Neutral
-        } else if days >= rules.overdue_days {
-            AgeState::Overdue
-        } else if days >= rules.overdue_days - 1 {
-            AgeState::Warn
-        } else {
-            AgeState::Neutral
-        }
+        if self.status == Status::Done { AgeState::Neutral } else { AgeState::of(self.days_in_status(today), rules) }
     }
 
     /// Как `AgeLabel`.
     pub fn age_label(&self, today: NaiveDate) -> String {
-        match self.days_in_status(today) {
-            0 => "сегодня".into(),
-            d => format!("{d} д"),
-        }
+        age_label(self.days_in_status(today))
     }
 
     /// Строка в подробностях — как `AgeText`: «с сегодня» / «2 дня» / «5 дней — просрочена».
@@ -838,6 +839,11 @@ pub fn neighbour_in(columns: &[Vec<&Ticket>; 4], key: &str, step: Step) -> Optio
 /// Текст для быстрого поиска: строчными, «ё» — «е», «№» — «#», как у номера карточки.
 fn plain(s: &str) -> String {
     s.to_lowercase().replace('ё', "е").replace('№', "#")
+}
+
+/// «сегодня», «3 д» — дни в углу карточки.
+pub fn age_label(days: i64) -> String {
+    if days == 0 { "сегодня".into() } else { format!("{days} д") }
 }
 
 /// Шаг стрелок по карточкам колонки.

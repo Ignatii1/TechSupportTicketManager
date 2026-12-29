@@ -4,7 +4,7 @@
 // правила — в Rust (src/app.rs); здесь только вид и клавиши.
 
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, TextEdit, Palette } from "std-widgets.slint";
-import { AttachmentData, Badge, CommentData, CommentRow, Counter, IconButton, Kbd, Mode, Reading, SearchField, Segment, Selectable, SmallButton, Theme, Toggle } from "common.slint";
+import { AttachmentData, Badge, CommentData, CommentRow, Counter, HintText, IconButton, Kbd, Mode, Reading, SearchField, Segment, Selectable, SmallButton, Theme, Toggle } from "common.slint";
 
 import { CentreWindow, JournalData, OpenRowData, TileData } from "centre.slint";
 import { PaletteData, PaletteRow, QuickSearch } from "palette.slint";
@@ -318,7 +318,7 @@ component Card inherits Rectangle {
                 accessible-role: none;
             }
 
-            Badge {
+            if root.card.age != "": Badge {
                 text: root.card.age;
                 fg: root.card.age-state == 2 ? Theme.critical-fg : root.card.age-state == 1 ? Theme.caution-fg : Theme.text-secondary;
                 bg: root.card.age-state == 2 ? Theme.critical-bg : root.card.age-state == 1 ? Theme.caution-bg : Theme.subtle-fill;
@@ -950,6 +950,8 @@ component KeyButton inherits Rectangle {
     in property <string> text;
     // словам нет места: остались значок и клавиша
     in property <bool> brief;
+    // на кнопке одни знаки — что она делает, говорит подсказка под мышью
+    in property <bool> wordless: root.brief;
     in property <string> key;
     in property <string> label;
     in property <bool> enabled: true;
@@ -1035,12 +1037,21 @@ component KeyButton inherits Rectangle {
         x: 0;
         width: 0px;
         enabled: root.enabled;
+        // клавишу держат — нажатие одно
         key-pressed(event) => {
             if event.text == Key.Space || event.text == Key.Return {
-                root.clicked();
+                if !event.repeat {
+                    root.clicked();
+                }
                 return accept;
             }
             reject
+        }
+    }
+
+    if root.wordless: Tooltip {
+        HintText {
+            text: root.label;
         }
     }
 }
@@ -1052,6 +1063,7 @@ component CountButton inherits KeyButton {
     in property <bool> short;
     quiet: true;
     checkable: true;
+    wordless: root.short;
     text: root.short ? root.count : root.name + " · " + root.count;
     label: root.name + " · " + root.count;
 }

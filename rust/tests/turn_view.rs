@@ -543,6 +543,86 @@ fn the_columns_of_the_view(jobs: &Jobs) {
     none_of(out);
 }
 
+/// Карточка осталась на месте, а отметка на ней другая: подпись колонки — о новой.
+fn the_hint_follows_a_mark_that_moved_nothing(jobs: &Jobs) {
+    let e = board("tv-hint", jobs, vec![asked(901, "Inbox", 2)], json!({"BoardByTurn": true}));
+    pass(&e);
+    let mut out = Vec::new();
+    same(&mut out, "ждёт заявитель", (hints(&e)[0].clone(), mark(&e, 901).0), (String::new(), "ваш ход".to_string()));
+    talk(&e, 901, &[said(REQUESTER, 2, "Не печатает"), said(COLLEAGUE, 0, "И у меня")]);
+    pass(&e);
+    same(&mut out, "написал третий", (hints(&e)[0].clone(), mark(&e, 901).0), ("посмотреть: 1".to_string(), "пишет: Кузнецова О.".into()));
+    stand(&mut out, &e, "место то же", [&[901], &[], &[], &[]]);
+    none_of(out);
+}
+
+/// Пробел держат — вид сменился один раз; а от кнопки остался значок — что она делает, говорит подсказка под мышью.
+fn the_button_held_and_the_button_without_words(jobs: &Jobs) {
+    let e = kinds("tv-held", jobs, json!({}));
+    let w = &e.app.window;
+    let mut out = Vec::new();
+    click(&e, "Поиск по доске", Role::TextInput);
+    (0..2).for_each(|_| press(&e, Key::Tab));
+    w.window().dispatch_event(WindowEvent::KeyPressed { text: " ".into() });
+    (0..5).for_each(|_| w.window().dispatch_event(WindowEvent::KeyPressRepeated { text: " ".into() }));
+    w.window().dispatch_event(WindowEvent::KeyReleased { text: " ".into() });
+    update();
+    same(&mut out, "держали пробел", on(&e), true);
+    let hinted = |width: u32| {
+        size(w.window(), width, 720);
+        let (x, y) = look::place(w, SWITCH, Role::Button).centre();
+        look::move_to(w.window(), x, y);
+        pass_time(2_000);
+        look::texts_with(w, SWITCH).len() - 1 // само имя кнопки
+    };
+    same(&mut out, "со словами подсказки нет", hinted(1280), 0);
+    same(&mut out, "без слов — есть", hinted(960), 1);
+    none_of(out);
+}
+
+/// Дни в углу карточки и красная рамка — о ходе, а не о колонке прежнего вида: там карточка могла простоять месяц. Краснеет только «Мой ход».
+fn the_days_on_a_card_are_of_the_turn(jobs: &Jobs) {
+    let e = kinds("tv-days", jobs, json!({"OverdueDays": 4}));
+    let ages = |e: &Env| -> Vec<(i32, String, i32)> {
+        let mut all: Vec<_> = columns(e)
+            .iter()
+            .flat_map(|c| {
+                c.cards
+                    .iter()
+                    .map(|c| (c.number.trim_start_matches('#').parse().unwrap(), c.age.to_string(), c.age_state))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    let former = ages(&e);
+    assert!(former.iter().all(|(_, age, state)| age == "сегодня" && *state == 0), "проверка сама: в колонках — с сегодня: {former:?}");
+    view(&e);
+    let mut out = Vec::new();
+    let d = |n: i64| format!("{} д", days(n));
+    let mut want = vec![
+        (901, d(12), 2),         // ждут от нас двенадцать дней
+        (902, d(3), 1),          // завтра будет четыре
+        (903, d(12), 2),         // третий написал тогда же, и никто не посмотрел
+        (904, d(1), 0),          // последнее слово моё
+        (905, String::new(), 0), // «молчат 12 д» уже сказано
+        (906, String::new(), 0), // и «ждём 6 д»
+        (907, String::new(), 0), // день назван — до него дней не считают
+        (908, d(1), 0),          // вернуться надо было вчера
+        (909, String::new(), 0), // ничего не известно
+        (910, String::new(), 0),
+        (911, "сегодня".into(), 0), // «Готово» — как в прежнем виде
+    ];
+    same(&mut out, "по ходу", ages(&e), want.clone());
+    apply(&e, |s| s.silent_days = 30);
+    (want[4].1, want[5].1) = (d(12), d(6));
+    same(&mut out, "ждём и двенадцать дней — не красные: просрочили не мы", ages(&e), want);
+    e.app.set_by_turn(false);
+    same(&mut out, "прежний вид", ages(&e), former);
+    none_of(out);
+}
+
 /// Подпись «Готово» — по-прежнему переключатель старых.
 fn the_done_hint_still_shows_the_old_ones(jobs: &Jobs) {
     let old =
@@ -1622,6 +1702,9 @@ fn turn_view() {
         ("11: колонки, числа, подписи", the_columns_of_the_view),
         ("11: старые «Готово»", the_done_hint_still_shows_the_old_ones),
         ("11: перегруза нет", there_is_no_overload_in_the_view),
+        ("10: кнопку держат, кнопка без слов", the_button_held_and_the_button_without_words),
+        ("11: подпись и отметка", the_hint_follows_a_mark_that_moved_nothing),
+        ("11: дни на карточке", the_days_on_a_card_are_of_the_turn),
         ("11: ходов нет", an_empty_my_turn_says_everybody_is_waited_for),
         ("11: кнопки «Мой ход» и «Молчат»", the_two_filter_buttons_belong_to_the_former_view),
         ("12: мышью", dragging_names_the_turn_finishes_or_reopens),

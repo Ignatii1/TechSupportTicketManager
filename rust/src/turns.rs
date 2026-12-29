@@ -1,7 +1,7 @@
 //! Доска по ходу (1.17.0): в какой колонке карточка — «Мой ход», «Ждём», «Молчат», «Готово», — в каком порядке, что говорит её отметка и что
 //! значит положить её в другую колонку. Чей ход — `knowledge::InBase`; колонку, отметку и порядок решает одна `place`.
 
-use crate::board::{Board, Date, Filter, Rules, Status, Ticket};
+use crate::board::{AgeState, Board, Date, Filter, Rules, Status, Ticket};
 use crate::knowledge::{InBase, Mark, Whose};
 use crate::reply::column_after;
 use crate::rules::ClosedNames;
@@ -43,6 +43,20 @@ pub struct Place {
     pub side: Side,
     pub mark: Option<Mark>,
     pub order: (u8, Option<NaiveDateTime>),
+}
+
+impl Place {
+    /// Сколько дней длится ход — для угла карточки; None — неизвестно или уже сказала отметка («молчат 12 д», «ждём до 12.01»). Просрочить можем
+    /// только мы: где ждём, дни не краснеют.
+    pub fn age(&self, today: NaiveDate, rules: Rules) -> Option<(i64, AgeState)> {
+        let days = (today - self.order.1?.date()).num_days().max(0);
+        match (self.side, &self.mark) {
+            (Side::Mine, _) => Some((days, AgeState::of(days, rules))),
+            (Side::Waiting, Some(Mark::Waits { until: Some(_), .. })) => None,
+            (Side::Waiting, _) => Some((days, AgeState::Neutral)),
+            _ => None,
+        }
+    }
 }
 
 /// `base` — что о заявке в базе, без хода, названного рукой: его `place` берёт с карточки. Кто ждёт дольше, тот выше, но сперва — те, кому
