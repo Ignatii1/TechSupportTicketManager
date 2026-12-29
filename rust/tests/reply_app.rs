@@ -2406,8 +2406,7 @@ fn a_chosen_status_is_kept_without_the_untouched_phrase(jobs: &Jobs) {
     e.puts(0, "черновик со статусом");
 }
 
-/// В самом узком окне (панель 380) с самым длинным «Ответить… · черновик» и глазом: «Напомнить» в панели, ни на что не налезает и
-/// нажимается мышью.
+/// В самом узком окне (панель 380): «Напомнить» — под строкой «Ход», где и сказано, что молчат, ни на что не налезает и нажимается мышью.
 fn the_reminder_fits_the_narrowest_panel(jobs: &Jobs) {
     let e = waiting("rem-narrow", jobs, ANNA);
     talk(&e, vec![word(12, "10:05:00", ME, "Проверьте", true), word(13, "10:05:00", ANNA, "", true)]);
@@ -2421,17 +2420,15 @@ fn the_reminder_fits_the_narrowest_panel(jobs: &Jobs) {
         let w = e.w();
         let panel = look::place(w, "Заявка", look::Role::Complementary);
         let button = look::place(w, "Напомнить: #702180", look::Role::Button);
-        let head = look::place(w, "Переписка", look::Role::Text);
+        let turn = look::rect(&look::named(w, "Ход: Ждём")[0]);
+        let next = look::place(w, "Добавлена", look::Role::Text);
         assert!(button.x >= panel.x && button.right() <= panel.right() + 0.5, "{width}: внутри панели: {button:?}, {panel:?}");
         assert!(button.w >= 60.0 && button.h >= 20.0, "{width}: кнопка читается: {button:?}");
-        assert!(button.y >= head.y - 8.0 && button.y <= head.bottom() + 36.0, "{width}: в строке «Переписки» или под ней: {button:?}");
-        let near = ["Ответить… · черновик", "Обновить переписку", "Показать все события (1)"];
-        for other in near {
-            let o = look::place(w, other, look::Role::Button);
-            assert!(!button.overlaps(&o), "{width}: «Напомнить» {button:?} налезла на «{other}» {o:?}");
-            assert!(o.right() <= panel.right() + 0.5, "{width}: «{other}» выехала из панели: {o:?}");
+        let under = button.y >= turn.bottom() && button.bottom() <= next.y;
+        assert!(under, "{width}: под «Ходом» и над «Добавлена»: {turn:?}, {button:?}, {next:?}");
+        for (text, r) in look::placed_in(w, panel).into_iter().filter(|(text, _)| !text.contains("Напомнить")) {
+            assert!(!button.overlaps(&r), "{width}: «Напомнить» {button:?} налезла на «{text}» {r:?}");
         }
-        assert!(!button.overlaps(&head), "{width}: и на заголовок: {button:?}, {head:?}");
     }
     let (x, y) = look::place(e.w(), "Напомнить: #702180", look::Role::Button).centre();
     look::click_at(e.w().window(), x, y);

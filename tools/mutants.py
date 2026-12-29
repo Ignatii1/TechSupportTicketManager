@@ -94,6 +94,7 @@ CHECKS = {
     "src/app/similar.rs": ["similar_window", "similar_layout", "pages_window"],
     "src/knowledge.rs": ["knowledge_open", "note_files", "autoexport_open", "local_time", "turn", "turns", "notes_pass"],
     "src/turns.rs": ["turns", "turn_view", "turn_card"],
+    "src/app/turns.rs": ["turn_view", "turn_card", "own_board"],
     "src/link.rs": ["link", "capture", "own_board"],
     "src/capture.rs": ["capture", "own_board"],
     "src/refresh.rs": ["refresh", "own_columns"],
