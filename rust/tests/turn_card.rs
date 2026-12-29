@@ -941,18 +941,35 @@ fn the_menu_has_the_turn_beside_the_former_items(jobs: &Jobs) {
         let e = kinds("tc-menu", jobs, json!({"BoardByTurn": by_turn}));
         size(e.app.window.window(), 1280, 1500);
         // снять есть что — у той, чей ход назван рукой; выбрана при этом другая
-        for (n, chosen, off) in
-            [(901, 907, false), (906, 908, false), (907, 901, true), (908, 906, true), (912, 901, true), (910, 912, false)]
-        {
+        for (n, chosen, off) in [
+            (901, 907, false),
+            (906, 908, false),
+            (907, 901, true),
+            (908, 906, true),
+            (912, 901, true),
+            (910, 912, false),
+            (911, 901, false),
+        ] {
             select(&e, chosen);
             let items = menu(&e, n);
             let what = format!("по ходу {by_turn}, #{n}");
             let former: Vec<&str> = items.iter().map(String::as_str).filter(|i| !TURN_MENU.contains(i)).collect();
             // черта вокруг новых пунктов — дело вкуса, прежние — на своих местах
             let words = |all: &[&str]| all.iter().filter(|i| **i != "---").map(|i| i.to_string()).collect::<Vec<_>>();
-            same(&mut out, format!("{what}: прежние пункты"), words(&former), words(&FORMER_MENU));
+            // колонок «Входящие», «В работе», «Ждёт ответа» по ходу не видно — и переносить в них нечем
+            same(&mut out, format!("{what}: прежние пункты"), words(&former), words(&FORMER_MENU[if by_turn { 3 } else { 0 }..]));
             let turn: Vec<&str> = items.iter().map(String::as_str).filter(|i| TURN_MENU.contains(i)).collect();
-            same(&mut out, format!("{what}: пункты хода"), turn, TURN_MENU[..if off { 4 } else { 3 }].to_vec());
+            // «Готово»: ждать нечего; по ходу «Мой ход» и «Ждём» возвращают из неё, в прежнем виде это делают колонки
+            let many = match (n, by_turn) {
+                (911, true) => 2,
+                (911, false) => 0,
+                _ => 3 + usize::from(off),
+            };
+            same(&mut out, format!("{what}: пункты хода"), turn, TURN_MENU[..many].to_vec());
+            if n == 911 {
+                press(&e, Key::Escape);
+                continue;
+            }
             // в «Вернуться» — те же дни
             pick(&mut out, &e, &items, "Вернуться");
             same(&mut out, format!("{what}: дни"), entries(&e).split_off(items.len().min(entries(&e).len())), offered());
