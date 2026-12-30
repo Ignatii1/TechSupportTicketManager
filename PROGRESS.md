@@ -5,7 +5,7 @@ add a short entry there when you finish; don't read it unless you need the why.
 
 ## Current state (2026-12-29)
 
-- **1.18.0 — the user's own phrases in «Ответить…»: `v1.18.0`** (full release). Buttons above the text of the form: a press puts a short phrase into the field, with a greeting by name where it is empty; the list is edited in the settings (`ReplyPhrases`), «Напомнить» takes its phrase from it. Nothing is sent by a press.
+- **1.18.0 — the user's own phrases in «Ответить…»: `v1.18.0`** (full release, exe 21 211 136 bytes, +113 152 to 1.17.0). Buttons above the text of the form: a press puts a short phrase into the field, with a greeting by name where it is empty; the list is edited in the settings (`ReplyPhrases`), «Напомнить» takes its phrase from it. Nothing is sent by a press.
   `src/reply.rs`, `src/app/reply.rs` (`docs/map/rust.md` § 1.18.0). **Not verified on Windows by hand** (1и below). **Next:** what the user finds on the work PC (1д–1и); the state of marking codes — when its request and answer come; an idea for the user to decide: record finished work from a chat as a ticket (a new write).
 - **1.17.0 — the board by whose turn it is, a day to come back, «Напомнить»: `v1.17.0`** (full release, exe 21 097 984 bytes, +533 504 to 1.16.0). A second view of the board (`V`): «Мой ход», «Ждём», «Молчат», «Готово», laid out by the program; the turn can be named by hand (a drop, ←/→, the row «Ход» of the card, its menu) and put off
   till a day — then the card comes back with a notification. «Напомнить» opens the reply form with a phrase in it. One judge for the card, the column, the panel and `OPEN.md`: `src/turns.rs` (`docs/map/rust.md` § 1.17.0). On a copy of the user's base (34 open tickets): 9 / 13 / 12 instead of 29 in «Входящие».
