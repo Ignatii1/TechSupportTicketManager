@@ -594,6 +594,8 @@ The fifth window of the app (created last: checks count windows by five). Decisi
   *unwidened* area touches — a neighbour less than a pixel away is wiped. So the list's rows start on whole pixels (the wrapper
   in `ui/search.slint`, a row height that is a multiple of 4) and the line above the list keeps 1 px off it. The mouse moving over
   the rows shows it every time; clicks only sometimes. Not covered for the search window: a custom scale such as 110 %.
+  A rounded corner cut by the edge of the redrawn area is smoothed a little differently: up to 10 steps of 255 on 4 pixels (45 dates of a year, three scales) — not a bug; the kit counts from 14, a wiped line gives hundreds of pixels.
+  The days of «Вернуться…» are named by today's date, so their places move with it: this check was green on 29 December and red on the 30th. `faketime '<date>' <test binary>` runs a check on another day.
   The board (1.3.0): the toolbar's height is rounded up to a whole pixel, a line under anything that scrolls or repaints keeps 1 px off.
 - **The folder field** (`files::bad_folder_part`): a part ending in a space or a dot is refused by name — Windows trims
   them only from the last part of a path, so `create_dir_all` makes «папка» and then can't find «папка \внутри»
