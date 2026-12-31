@@ -383,7 +383,7 @@ impl App {
         let saved = st.settings == before || save_settings(st);
         if has_url && saved {
             for file in [skip::FILE, autoexport::MARK_FILE] {
-                let _ = std::fs::remove_file(st.data_dir.join(file));
+                let _ = std::fs::remove_file(st.data_dir.join(file)); // остался — следующий запуск уберёт
             }
         }
     }

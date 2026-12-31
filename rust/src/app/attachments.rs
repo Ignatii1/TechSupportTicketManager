@@ -356,8 +356,10 @@ impl App {
             return;
         }
         let ticket_url = ticket_url_of(&st, key.0);
+        // не сменилось — пометка просто не встанет, и следующее «Открыть» поставит её снова
         let _ = set_readonly(path, false);
         (sh.mark)(path, &ticket_url, &file_url(&st, key.1));
+        // не сменилось — файл открывается и так, только на запись
         let _ = set_readonly(path, true);
     }
 
@@ -417,11 +419,11 @@ fn download(
         });
         let Err(Failure::Server(error)) = &result else {
             if result.is_err() {
-                let _ = fs::remove_file(&tmp);
+                let _ = fs::remove_file(&tmp); // остаток недокачанного: сказать надо о самой ошибке
             }
             return result;
         };
-        let _ = fs::remove_file(&tmp);
+        let _ = fs::remove_file(&tmp); // то же: следующая попытка пишет его заново
         let limit = if intraservice::http_code(error) == Some(500) { delays.len().min(1) } else { delays.len() };
         if !intraservice::is_transient(error) || attempt >= limit {
             return result;

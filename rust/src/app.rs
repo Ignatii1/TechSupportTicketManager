@@ -845,11 +845,11 @@ impl App {
                 Ok(guard) => guard,
                 Err(TryLockError::Poisoned(e)) => e.into_inner(),
                 Err(TryLockError::WouldBlock) => {
-                    let _ = started.send(false);
+                    let _ = started.send(false); // вызвавший уже не ждёт — и говорить некому
                     return;
                 }
             };
-            let _ = started.send(export.any_can_run(true));
+            let _ = started.send(export.any_can_run(true)); // то же
             let closed = export.pass(&client, now(), &stop, &options);
             let open = export.open_pass(&client, &work, now(), &stop, &options);
             let line = autoexport::pass_line(closed, open, now());
@@ -1088,7 +1088,7 @@ impl App {
             }
         }
         App::show_capture_in_window(capture, &state.borrow());
-        let _ = capture.show();
+        let _ = capture.show(); // не показалось — нажмут ещё раз, говорить пока негде
         capture.bump(); // целиком (`repaint.rs`)
         capture.invoke_focus_input();
     }
@@ -1390,7 +1390,7 @@ impl App {
             let st = state.borrow();
             let Some(t) = st.board.find(&w.get_selected_key()) else { return };
             if !t.url.trim().is_empty() {
-                let _ = (st.clipboard)(&t.url);
+                let _ = (st.clipboard)(&t.url); // буфер занят другой программой — как в C#, без слов
             }
         });
 

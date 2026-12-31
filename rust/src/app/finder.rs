@@ -2252,7 +2252,7 @@ pub(super) fn pick_folder(start: &str) -> Option<String> {
             dialog.SetOptions(dialog.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
             dialog.SetTitle(w!("Куда выгружать заявки")).ok()?;
             if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start), None) {
-                let _ = dialog.SetFolder(&item);
+                let _ = dialog.SetFolder(&item); // не вышло — выбор начнётся с другой папки
             }
             dialog.Show(None).ok()?; // «Отмена» — ошибка
             let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
