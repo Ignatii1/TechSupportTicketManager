@@ -20,7 +20,7 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   итог и вопрос о переносе); `src/hotkey.rs` — клавиша из настроек; `src/clipboard.rs` — текст из буфера.
 - `src/search.rs` — правила окна поиска (шаги 3.2, 3.3): условия → запрос (`TicketSearch.ResolveAsync`, даты — свой
   разбор с правилами точного разбора .NET; сервис «с вложенными», тип, сохранённый фильтр, один статус), список найденного
-  по страницам, подписи строк и справочников; `src/app/finder.rs` — само окно (`SearchWindow` в `ui/board.slint`): Enter
+  по страницам, подписи строк и справочников; `src/app/finder.rs` — само окно (`ui/search.slint`): Enter
   в поиске доски, кнопка «Поиск заявок», трей, справочники при первом показе, «Показать ещё», просмотр, «+ На доску».
   Проверки — `tests/search.rs`, `tests/query.rs`, `tests/directories.rs`, `tests/finder*.rs`, таблицы сверки
   `tests/parity/search-*.tsv`. С 0.14.0 (как TicketBoard.exe 0.26.0): поле «часть названия» над списком сервисов
@@ -39,10 +39,10 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   заготовка `CLAUDE.md` (`KnowledgeExport.Table`) и выгрузка всего найденного (`RunInTurnAsync`: список страницами по 200,
   «не больше», второй проход, примечания итога). Проверки — `tests/export_table.rs`, `tests/export_found.rs`,
   `tests/finder_found.rs`, таблицы сверки `tests/parity/table-*.tsv`, `export-table.tsv`, `export-found-*.tsv`.
-- Скачивание вложений (слой 4, шаг 4): `Client::download_file` в `src/intraservice/mod.rs` (`DownloadFileAsync`; куда
+- Скачивание вложений (слой 4, шаг 4): `Client::download_file` в `src/intraservice/files.rs` (`DownloadFileAsync`; куда
   ведёт переадресация — `src/intraservice/redirect.rs`, по таблице `redirect-path` из ответов настоящего HttpClient),
   правила и настройка «Вложения в базу знаний» — `src/export.rs`, `src/settings/mod.rs`; в выгрузке — `src/export/files.rs`
-  (`save_files_with`, `move_when_free`, правило Git LFS) и `Job::download` в `src/export/run.rs`. Проверки —
+  (`save_files_with`, `move_when_free`, правило Git LFS) и `Job::download` в `src/export/run/ticket.rs`. Проверки —
   `tests/download.rs`, `tests/export_attachments.rs`, таблицы сверки `settings-attachments`, `attachment-html`,
   `redirect-path`, `export-files-note`, `export-progress-bytes`.
 - Автовыгрузка закрытых и зеркало (слой 4, шаг 5): правила — `src/export/closed.rs` (`ClosedExport.cs`), заход —
@@ -74,7 +74,7 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   `src/app/attachments.rs` — строки, пробы размера по одной, «Открыть» (кэш, запускаемые — только показ в папке),
   «Сохранить…», повторы и ход; `src/shell.rs` — шов вызовов Windows (`ShellExecute`, `explorer /select`,
   `AssocIsDangerous`, окно «Сохранить», поток `Zone.Identifier`; проверки подменяют его — `App::use_shell`). Меню
-  карточки по правой кнопке — `ContextMenuArea` в `ui/board.slint`. Проверки — `tests/attachments.rs`,
+  карточки по правой кнопке — `ContextMenuArea` в `ui/card.slint`. Проверки — `tests/attachments.rs`,
   `tests/panel_files*.rs` (сценарии `PanelCheck` C#), `tests/card_menu.rs`.
 - С 0.18.0: `src/conversation.rs` — история → строки «Переписки» (`ToRows` C#, таблица `conversation-rows`);
   `src/export/ask.rs` — текст «Спросить базу знаний» (`request`, `cut`, `whole` — таблицы `ask-*`) и где файл заявки в
@@ -89,6 +89,8 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   `tests/capture.rs`, `tests/finder_rows.rs`, `tests/finder_copy.rs`.
 - С 1.0.1: значок exe — `ui/app.ico` (тот же, что у C#); `src/winres.rs` делает из него `.res`, как `rc.exe`, `build.rs`
   отдаёт его компоновщику MSVC. Проверка — `tests/winres.rs` (golden `tests/golden/app.res` от `llvm-rc`).
+- **С 1.20.0 код окон разложен по темам** — коротко, где что лежит: `docs/map/rust.md` → «The shape of the code». Файл не длиннее 1 000 строк, функция — 100 (`tests/architecture.rs`);
+  разметка — `ui/board.slint` (окно и клавиши) и файлы частей рядом. Менялась разметка — снимки до и после должны совпасть: `faketime -f '2027-03-17 12:00:00' target/debug/examples/shot <папка>`.
 - С 1.19.0: сбой фоновой работы — ответ её раздела — `src/app/work.rs` (все потоки окна), `src/crash.rs` (обработчик паники, что из её слов идёт в журнал); время — только из
   `src/clock.rs`; устройство кода держит `tests/architecture.rs`. Проверки на другом дне — `TB_DAY=2028-02-29 cargo test`; сторонние библиотеки — `cargo deny check` (`deny.toml`).
   Проверки — `tests/{crash,work_*,architecture,broken_input}.rs`.
@@ -114,7 +116,7 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   (`finder::{Query, TextJob}`), база знаний — с панелью (`ask::Job`), `Tab` и слова строки — `src/conditions.rs`. Проверки —
   `tests/palette.rs`, `tests/palette_actions.rs`, `tests/repaint_palette.rs` (общее с `repaint.rs` — `tests/common/repaint_kit.rs`).
 - С 1.3.0: доска как у C# — `ui/board.slint` (общие кнопки, поле поиска, цвета — `ui/common.slint`), место переноса и стрелки —
-  `Board::place`, `Board::neighbour` в `src/board.rs`, строки моделей на месте — `put` в `src/app.rs`. Проверки —
+  `Board::place`, `Board::neighbour` в `src/board.rs`, строки моделей на месте — `put` в `src/app/rows.rs`. Проверки —
   `tests/board_look.rs` (места и размеры), `tests/board_panel.rs` (что делают поля, списки, цвета, переносы), `tests/repaint.rs`
   (110–175 %). Элементы они ищут по доступным именам — `tests/common/look.rs` на `i-slint-backend-testing`; имена есть только в
   отладочной сборке (`build.rs`).
