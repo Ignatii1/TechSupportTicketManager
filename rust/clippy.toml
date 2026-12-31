@@ -1,0 +1,2 @@
+# `src/lib.rs` запрещает unwrap: в проверках внутри src он и есть проверка
+allow-unwrap-in-tests = true

@@ -385,7 +385,7 @@ impl App {
     }
 }
 
-#[allow(clippy::permissions_set_readonly_false)]
+#[allow(clippy::permissions_set_readonly_false, reason = "файл свой, на Windows: снимается только пометка «чтение»")]
 fn set_readonly(path: &Path, readonly: bool) -> std::io::Result<()> {
     let mut perms = fs::metadata(path)?.permissions();
     perms.set_readonly(readonly);
@@ -395,7 +395,7 @@ fn set_readonly(path: &Path, readonly: bool) -> std::io::Result<()> {
 /// Скачать вложение в `target`: во временный рядом (обрыв не оставит половины файла под настоящим именем), потом подмена
 /// (миг, пока файл держит антивирус, — повторяется). Сбой сети и 5xx — повтор с начала, как у выгрузки: 500 — один раз, остальное
 /// — по всем паузам. Ход — через `said`. Ошибка сервера — текстом, диска — отдельно.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "что, куда, откуда и чем сказать — всё разное")]
 fn download(
     client: &intraservice::Client,
     row: &RowKey,

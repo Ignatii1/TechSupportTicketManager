@@ -61,6 +61,7 @@ pub fn check_within(api: &str, current: &str, limit: Duration) -> Result<Option<
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "TicketBoard")
         .call()
+        // сети нет, прокси, имя не нашлось — пользователю всё равно: спросим завтра
         .map_err(|_| NO_ANSWER)?;
     let code = resp.status().as_u16();
     if code != 200 {

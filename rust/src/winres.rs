@@ -17,8 +17,8 @@ pub fn icon_res(ico: &[u8]) -> Vec<u8> {
     group.extend(count.to_le_bytes());
     for n in 0..count {
         let dir = &ico[6 + 16 * n as usize..][..16]; // ширина, высота, цвета, резерв, плоскости, бит, размер, смещение
-        let size = u32::from_le_bytes(dir[8..12].try_into().unwrap()) as usize;
-        let offset = u32::from_le_bytes(dir[12..16].try_into().unwrap()) as usize;
+        let size = u32::from_le_bytes([dir[8], dir[9], dir[10], dir[11]]) as usize;
+        let offset = u32::from_le_bytes([dir[12], dir[13], dir[14], dir[15]]) as usize;
         entry(&mut res, RT_ICON, n + 1, 0x1010, &ico[offset..offset + size]);
         group.extend(&dir[..4]);
         group.extend(1u16.to_le_bytes());

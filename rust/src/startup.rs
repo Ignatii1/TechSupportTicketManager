@@ -21,6 +21,7 @@ pub fn minimized(args: &[String]) -> bool {
 pub fn check_writable(dir: &Path) -> Result<(), String> {
     let probe = dir.join(".write-test");
     let ok = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&probe, "")).and_then(|_| std::fs::remove_file(&probe));
+    // причин много (права, облачная папка, антивирус), совет один
     ok.map_err(|_| {
         format!(
             "Нет доступа на запись в папку программы:\n{}\n\nПеренеси TicketBoard.exe в папку, куда можно писать \

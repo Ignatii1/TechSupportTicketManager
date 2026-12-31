@@ -71,6 +71,7 @@ pub fn is_enabled() -> bool {
         }
         let mut kind = Default::default();
         let found = RegQueryValueExW(key, &HSTRING::from(VALUE_NAME), None, Some(&mut kind), None, None);
+        // свой открытый ключ: закрыть его нельзя только по нашей ошибке
         let _ = RegCloseKey(key);
         found.is_ok() && (kind == REG_SZ || kind == REG_EXPAND_SZ) // как `is string` у C#: и REG_EXPAND_SZ
     }
@@ -111,6 +112,7 @@ pub fn set(enabled: bool) -> Result<(), String> {
                 e => e.ok(),
             }
         };
+        // свой открытый ключ: закрыть его нельзя только по нашей ошибке
         let _ = RegCloseKey(key);
         done.map_err(|e| format!("автозапуск: запись в реестр не удалась: {e}"))
     }

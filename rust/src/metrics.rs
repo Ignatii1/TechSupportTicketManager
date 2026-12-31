@@ -77,6 +77,7 @@ pub fn since_start() -> Option<Duration> {
     let (mut created, mut exited, mut kernel, mut user) = Default::default();
     // SAFETY: четыре выходных FILETIME
     unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
+    // SAFETY: вызов без указателей
     let now = unsafe { GetSystemTimeAsFileTime() };
     Some(Duration::from_nanos(ticks(now).checked_sub(ticks(created))? * 100))
 }

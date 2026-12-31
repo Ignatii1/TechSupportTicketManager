@@ -4,6 +4,7 @@
 //! меню трея, как у TicketBoard.exe; при выходе — запись доски.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#![warn(clippy::unwrap_used, clippy::undocumented_unsafe_blocks, clippy::allow_attributes_without_reason)]
 
 use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
 use std::cell::Cell;
@@ -142,6 +143,7 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     if let (Some(stored), Ok(exe)) = (ticketboard::autostart::stored(), std::env::current_exe())
         && ticketboard::autostart::repoint(&stored, &exe.display().to_string())
     {
+        // не вышло — галочка ниже покажет, как есть
         let _ = ticketboard::autostart::set(true);
     }
     let autostart = Rc::new(Cell::new(ticketboard::autostart::is_enabled()));
@@ -193,6 +195,7 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     let shown = app.clone();
     tray.on_open_settings(move || shown.show_settings());
     tray.on_quit(|| {
+        // цикл уже кончился — выходим и так
         let _ = slint::quit_event_loop();
     });
     // значок — число и точка с каждой сменой доски; размер и темы (панели задач, окна) могут смениться и без неё — их смотрит

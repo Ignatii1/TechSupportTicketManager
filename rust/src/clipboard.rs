@@ -172,6 +172,7 @@ mod native {
                     return None;
                 }
                 let copy = std::slice::from_raw_parts(from, GlobalSize(global)).to_vec();
+                // ноль здесь — «больше не заперт», а не ошибка
                 let _ = GlobalUnlock(global);
                 Some(copy)
             }
@@ -265,9 +266,11 @@ pub fn text() -> Option<String> {
             let slice = std::slice::from_raw_parts(ptr, units);
             let len = slice.iter().position(|&c| c == 0).unwrap_or(units);
             let s = String::from_utf16_lossy(&slice[..len]);
+            // ноль здесь — «больше не заперт», а не ошибка
             let _ = GlobalUnlock(global);
             Some(s)
         })();
+        // открыли сами — закроется
         let _ = CloseClipboard();
         text
     }
@@ -308,17 +311,21 @@ fn set_once(text: &str) -> bool {
             let global = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2).ok()?;
             let ptr = GlobalLock(global) as *mut u16;
             if ptr.is_null() {
+                // своя память: не отдалась — освободится с программой
                 let _ = GlobalFree(Some(global));
                 return None;
             }
             std::ptr::copy_nonoverlapping(units.as_ptr(), ptr, units.len());
+            // ноль здесь — «больше не заперт», а не ошибка
             let _ = GlobalUnlock(global);
             if SetClipboardData(CF_UNICODETEXT, Some(HANDLE(global.0))).is_err() {
+                // своя память: не отдалась — освободится с программой
                 let _ = GlobalFree(Some(global));
                 return None;
             }
             Some(())
         })();
+        // открыли сами — закроется
         let _ = CloseClipboard();
         done.is_some()
     }

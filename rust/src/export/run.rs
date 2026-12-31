@@ -646,6 +646,7 @@ impl Job<'_> {
         self.touch(&shard);
         // переименовали заявку (или остался дубль) — прежние наши файлы с этим номером больше не нужны
         for stale in ours.iter().filter(|s| !files::same_path(s, &rel)) {
+            // занят — уберёт следующая запись этой заявки
             let _ = fs::remove_file(self.tickets.join(stale));
             if let Some(folder) = Path::new(stale).parent().and_then(Path::file_name) {
                 self.touch(&folder.to_string_lossy());
@@ -735,6 +736,7 @@ impl Job<'_> {
             }
             let got = self.retrying(|| {
                 if let Some(old) = tmp.borrow_mut().take() {
+                    // временный прошлой попытки: уберёт `sweep_temps`
                     let _ = fs::remove_file(old);
                 }
                 let path = disk::file_temp(&target);
@@ -805,6 +807,7 @@ impl Job<'_> {
         };
         let result = run();
         if let Some(left) = tmp.take() {
+            // временный: уберёт `sweep_temps`
             let _ = fs::remove_file(left);
         }
         result.unwrap_or(stopped)
@@ -946,7 +949,7 @@ impl Job<'_> {
 impl<'a> Job<'a> {
     /// Начало любой выгрузки в папку: остановили до начала — не идём; оборванные записи убраны; папка tickets есть; `*.tmp` — в
     /// .gitignore до первого файла, не вышло — строка для итога. Ошибка — готовый итог «не начата» (`InTurnAsync`, `Job.Begin`).
-    #[allow(clippy::too_many_arguments, clippy::result_large_err)]
+    #[allow(clippy::too_many_arguments, clippy::result_large_err, reason = "ошибка — готовый итог: один раз за выгрузку")]
     fn begin(
         client: &'a Client,
         dir: &'a Path,
@@ -1097,7 +1100,7 @@ pub(super) fn folders(tickets: &Path) -> Vec<String> {
 /// Выгрузка `run` в свою очередь писать, с уборкой оборванных записей (`Job.Begin`): ждёт — так и говорит, а не молчит на
 /// «Начинаю…»; остановили до начала, пока ждала, в миг, когда очередь дали, или пока убирала, — дальше не идёт и ничего не пишет.
 /// Очередь отдаётся, чем бы всё ни кончилось (`InTurnAsync`; `queue: false` — занято, сразу `busy`; `started` — у `Options`).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "как у C#: всё, от чего зависит заход, названо по одному")]
 fn in_turn(
     client: &Client,
     dir: &Path,
@@ -1145,7 +1148,7 @@ fn in_turn(
 /// пропускаются без запросов. Остановили, прервалась или оборвалась сеть — что записано, остаётся, повторный запуск продолжит
 /// (готовое пропускается). `stop` — «Остановить»; одна пишущая выгрузка за раз на процесс (`Options::turn`): вторая ждёт первую.
 /// Только эта выгрузка говорит по заявкам: чьи файлы верны, чья ошибка своя, что не записалось (`trackCurrent`).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "как у C#: всё, от чего зависит заход, названо по одному")]
 pub fn export_rows(
     client: &Client,
     rows: &[Found],

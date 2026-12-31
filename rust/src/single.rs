@@ -18,7 +18,9 @@ impl Drop for Owner {
         use windows::Win32::System::Threading::ReleaseMutex;
         // SAFETY: свой мьютекс, взятый этим потоком в `take`
         unsafe {
+            // свой мьютекс при выходе: Windows отпустит его и сама
             let _ = ReleaseMutex(self.handle);
+            // то же
             let _ = CloseHandle(self.handle);
         }
     }
@@ -32,9 +34,11 @@ pub fn take() -> Option<Owner> {
     use windows::core::HSTRING;
     // SAFETY: имя — строка; ответ проверяется
     let handle = unsafe { CreateMutexW(None, true, &HSTRING::from(NAME)) }.ok()?;
+    // SAFETY: вызов без указателей, сразу после `CreateMutexW`
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         // SAFETY: свой дескриптор чужого мьютекса — закрыть
         unsafe {
+            // чужой держит мьютекс: наш дескриптор больше не нужен
             let _ = CloseHandle(handle);
         }
         return None;

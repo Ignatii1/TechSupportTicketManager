@@ -212,6 +212,7 @@ pub(super) fn scan_names_checked(tickets_dir: &Path, wanted: &HashSet<i32>, shar
 /// `EnumerateFiles(…, AllDirectories)`). Путь — от tickets через «/».
 pub(super) fn scan_names_all(tickets_dir: &Path, wanted: &HashSet<i32>) -> Result<HashMap<i32, Known>, ()> {
     fn walk(folder: &Path, prefix: &str, wanted: &HashSet<i32>, map: &mut HashMap<i32, Known>) -> Result<(), ()> {
+        // папка не прочиталась — вызывающему хватит этого: он скажет о папке
         let entries = fs::read_dir(folder).map_err(|_| ())?;
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -607,11 +608,13 @@ pub(super) fn prune_files(root: &Path, f: &Found, shard: &str, kept: &[Attachmen
             let Some(id) = attachment_id(&path.file_name().unwrap_or_default().to_string_lossy()) else { continue };
             let extra = !listed.contains(&id) || saved.get(&id).is_some_and(|keep| *keep != fold(&in_base(root, &path)));
             if extra {
+                // открыт в другой программе — удалится со следующей выгрузкой заявки
                 let _ = fs::remove_file(&path);
             }
         }
         // не пуста — останется
         if fs::read_dir(folder).is_ok_and(|mut e| e.next().is_none()) {
+            // пустую папку держит Проводник — не помеха
             let _ = fs::remove_dir(folder);
         }
     }
@@ -828,6 +831,7 @@ fn write_month_index(tickets_dir: &Path, shard: &str) -> io::Result<()> {
     let entries = month_entries(&folder)?;
     let index = folder.join(INDEX_FILE);
     if entries.is_empty() {
+        // оглавление пустого месяца занято — удалится в другой заход
         let _ = fs::remove_file(&index);
         let _ = fs::remove_dir(&folder); // не пуста — останется
         return Ok(());

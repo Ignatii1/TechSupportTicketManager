@@ -334,6 +334,7 @@ fn copy_beside(from: &mut dyn Read, folder: &Path, name: &str) -> io::Result<Str
     drop(to);
     let placed = copied.and_then(|_| place_free(&tmp, folder, name));
     if placed.is_err() {
+        // временный уберёт `sweep_temps`; важна ошибка копирования
         let _ = fs::remove_file(&tmp);
     }
     placed
@@ -352,6 +353,7 @@ fn place_free(tmp: &Path, folder: &Path, name: &str) -> io::Result<String> {
     let target = folder.join(&name);
     let moved = disk::move_into_place(tmp, &target, |from, to| fs::rename(from, to), &|| false);
     if moved.is_err() {
+        // место было занято под файл; важна ошибка переноса
         let _ = fs::remove_file(&target);
     }
     moved.map(|()| name)
