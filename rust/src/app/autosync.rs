@@ -15,6 +15,7 @@ pub const COMMENT_CACHE: Duration = Duration::from_secs(120);
 pub(super) struct AutoSync {
     /// Память заходов; None — заход идёт: память у его потока, второй не начнётся.
     pub memory: Option<Memory>,
+    pub runs: Runs,
     /// Что показывает заголовок: «обновлено», «не удалось», закрытые названия последнего удачного захода.
     pub last: Memory,
     /// Что сделать по щелчку на последнем уведомлении (у Windows щелчок не говорит, по какому).
@@ -30,7 +31,9 @@ pub(super) struct AutoSync {
 }
 
 /// Под чем начат заход автообновления (`StillCurrent`).
+#[derive(Clone)]
 pub(super) struct Started {
+    pub run: u64,
     pub account: String,
     pub generation: u64,
     pub client: Arc<intraservice::Client>,
@@ -40,6 +43,7 @@ impl Default for AutoSync {
     fn default() -> AutoSync {
         AutoSync {
             memory: Some(Memory::default()),
+            runs: Runs::default(),
             last: Memory::default(),
             click: None,
             notify: Rc::new(|_| false),
@@ -108,7 +112,7 @@ impl App {
         self.state.borrow().sync.memory.is_none()
     }
 
-    /// Заход автовыгрузки (или отправка по кнопке) идёт: поток снимает «занято», уже отдав итог окну (`post`), — после этого итог, если
+    /// Заход автовыгрузки (или отправка по кнопке) идёт: поток снимает «занято», уже отдав итог окну (`ExportEnd`), — после этого итог, если
     /// он был, в очереди окна; за ним — `ExportEnded`.
     pub fn auto_export_running(&self) -> bool {
         self.state.borrow().export_busy.load(Ordering::SeqCst)
@@ -133,20 +137,29 @@ impl App {
     pub(super) fn start_sync(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, then_export: bool) -> bool {
         let (client, snap, closed, mut memory, started) = {
             let mut st = state.borrow_mut();
-            if !can_sync(&st) || st.importing || st.refreshing {
+            if !can_sync(&st) || st.importing.on() || st.refreshing.on() {
                 return false;
             }
             let Ok(client) = st.client.clone() else { return false };
             let Some(memory) = st.sync.memory.take() else { return false };
             st.sync.export_after = then_export;
-            let started =
-                Started { account: crate::settings::account_key(&st.settings), generation: st.sync.generation, client: client.clone() };
+            let started = Started {
+                run: st.sync.runs.start(),
+                account: crate::settings::account_key(&st.settings),
+                generation: st.sync.generation,
+                client: client.clone(),
+            };
             (client, Snapshot::of(&st.board, &w.get_selected_key()), st.settings.closed_names(), memory, started)
         };
-        let (weak, inbox) = (w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
+        let (tell, fell, start) = (teller(inbox, w), teller(inbox, w), started.clone());
+        let fetch = move || {
             let fetched = read::fetch(&client, &snap, &closed, &mut memory, now());
-            post(&inbox, &weak, Message::AutoSynced(Box::new((fetched, memory, started))));
+            tell(Message::AutoSynced(Box::new((fetched, memory, started))));
+        };
+        // память захода пропала вместе с потоком: новая, как после запуска, а сам заход — неудачный, как без сервера
+        work(Job::AutoSync, fetch, move |why| {
+            let mine = intraservice::MyOpen { error: why, ..Default::default() };
+            fell(Message::AutoSynced(Box::new((Fetched { mine, ..Default::default() }, Memory::default(), start))));
         });
         true
     }
@@ -194,7 +207,7 @@ impl App {
             let ctx = Context {
                 settings: &st.settings,
                 saved_skip: st.settings.auto_sync_skip_ids.as_deref(),
-                refreshing: st.refreshing,
+                refreshing: st.refreshing.on(),
                 now: now(),
             };
             let applied = apply::apply(&mut st.board, fetched, &mut memory, &ctx);
@@ -269,7 +282,7 @@ impl App {
         match click {
             Some(Click::MoveClosed(keys, closed)) => {
                 let mut st = state.borrow_mut();
-                if st.refreshing || st.store.is_none() {
+                if st.refreshing.on() || st.store.is_none() {
                     return;
                 }
                 let to_move = crate::refresh::closed_to_move(&st.board, &keys, &closed);

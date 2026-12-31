@@ -42,7 +42,7 @@ pub(super) struct Pages {
     note: String,
     watch: Timer,
     /// Поток смотрит на файл: второй не начинается, пока диск отвечает первому.
-    watching: bool,
+    watching: Runs,
     rows: Rc<VecModel<PageData>>,
     sections: Rc<VecModel<SectionData>>,
 }
@@ -124,24 +124,20 @@ impl App {
         let st = state.borrow();
         let mut similar = st.similar.borrow_mut();
         let seen = w.window().is_visible() && w.get_panel_open();
-        let Some((dir, id)) = similar.answer_place().filter(|_| seen && similar.settled() && !similar.pages.watching) else {
+        let Some((dir, id)) = similar.answer_place().filter(|_| seen && similar.settled() && !similar.pages.watching.on()) else {
             return;
         };
-        similar.pages.watching = true;
-        let (generation, weak, inbox) = (similar.generation, w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let stamp = pages::stamp(&dir, id);
-            post(&inbox, &weak, Message::Similar(Answer::Stamped { generation, stamp }));
-        });
+        let (run, generation, tell) = (similar.pages.watching.start(), similar.generation, teller(inbox, w));
+        let answer = move |stamp| tell(Message::Similar(Answer::Stamped { run, generation, stamp }));
+        work::ask(Job::AnswerStamp, move || Ok(pages::stamp(&dir, id)), answer);
     }
 
-    /// Отметка файла разбора; сменилась — база спрашивается снова (показанное остаётся, пока читают).
-    pub(super) fn answer_stamped(state: &Rc<RefCell<State>>, generation: u64, stamp: Stamp) {
+    /// Отметка файла разбора; сменилась — база спрашивается снова (показанное остаётся, пока читают). Взгляд упал — посмотрит следующий.
+    pub(super) fn answer_stamped(state: &Rc<RefCell<State>>, run: u64, generation: u64, stamp: Result<Stamp, String>) {
         let changed = {
             let st = state.borrow();
             let similar = &mut *st.similar.borrow_mut();
-            similar.pages.watching = false;
-            generation == similar.generation && stamp != similar.pages.stamp
+            similar.pages.watching.end(run) && generation == similar.generation && stamp.is_ok_and(|stamp| stamp != similar.pages.stamp)
         };
         if changed {
             App::similar_again(state);

@@ -60,6 +60,23 @@ pub(super) fn is_web(url: &str) -> bool {
     (u.starts_with("https://") || u.starts_with("http://")) && !u.contains(['"', '\n', '\r'])
 }
 
+impl State {
+    /// Начать ⟳ карточки; None — уже идёт (AsyncRelayCommand не запускается второй раз).
+    fn start_reading(&mut self, key: &str) -> Option<Mark> {
+        if self.syncing.contains_key(key) {
+            return None;
+        }
+        let mark = self.mark_read(key);
+        self.syncing.insert(key.to_string(), mark.at);
+        Some(mark)
+    }
+
+    /// ⟳ с этой отметкой ответил; false — уже отвечал.
+    pub(super) fn end_reading(&mut self, key: &str, mark: Mark) -> bool {
+        self.syncing.get(key) == Some(&mark.at) && self.syncing.remove(key).is_some()
+    }
+}
+
 impl App {
     pub(super) fn show_panel(&self, fields: bool) {
         App::show_panel_in(&self.window, &self.state.borrow(), fields);
@@ -106,7 +123,7 @@ impl App {
             files: attach_note::note_files(st, n),
         });
         put(&st.notes, notes.collect());
-        let syncing = st.syncing.contains(&key);
+        let syncing = st.syncing.contains_key(&key);
         w.set_syncing(syncing);
         w.set_can_sync(t.intraservice_id.is_some() && st.client.is_ok());
         let message = if st.sync_message.0 == key { st.sync_message.1.as_str() } else { "" };
@@ -157,12 +174,13 @@ impl App {
             let Some(n) = st.board.find(&key).and_then(|t| t.intraservice_id) else { return };
             let Ok(client) = st.client.clone() else { return };
             st.conversations.forget_shown();
-            let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.clone(), crate::clock::instant());
-            let generation = st.attachments.generation();
-            std::thread::spawn(move || {
-                let life = Some(client.get_lifetime_page(n, 1));
-                post(&inbox, &weak, Message::QuietRead { key, card: None, mark: None, life, client, by_person: true, asked, generation });
-            });
+            let (run, asked, generation) = (st.conversations.reads.start(), crate::clock::instant(), st.attachments.generation());
+            let (tell, of) = (teller(inbox, w), (key.clone(), client.clone()));
+            let answer = move |life| {
+                let ((key, client), life) = (of.clone(), Some(life));
+                tell(Message::QuietRead { run, key, card: None, mark: None, life, client, by_person: true, asked, generation });
+            };
+            work::ask(Job::Conversation, move || client.get_lifetime_page(n, 1), answer);
         }
         App::show_panel_in(w, &state.borrow(), false);
     }
@@ -215,13 +233,18 @@ impl App {
         }
         let mark = read_card.then(|| st.mark_read(key));
         let by_person = !force_card;
-        let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.to_string(), crate::clock::instant());
-        let generation = st.attachments.generation();
-        std::thread::spawn(move || {
+        let (run, asked, generation) = (st.conversations.reads.start(), crate::clock::instant(), st.attachments.generation());
+        let (tell, of) = (teller(inbox, w), (key.to_string(), client.clone()));
+        let answer = move |card, life| {
+            let (key, client) = of.clone();
+            tell(Message::QuietRead { run, key, card, mark, life, client, by_person, asked, generation });
+        };
+        let fell = answer.clone();
+        let read = move || {
             let card = read_card.then(|| client.get_task(n).map(Box::new));
-            let life = read_life.then(|| client.get_lifetime_page(n, 1));
-            post(&inbox, &weak, Message::QuietRead { key, card, mark, life, client, by_person, asked, generation });
-        });
+            answer(card, read_life.then(|| client.get_lifetime_page(n, 1)));
+        };
+        work(Job::QuietRead, read, move |why| fell(read_card.then(|| Err(why.clone())), read_life.then_some(Err(why))));
         true
     }
 
@@ -235,17 +258,16 @@ impl App {
             (None, _) => "у заявки нет номера".to_string(),
             (_, Err(why)) => why,
             (Some(n), Ok(client)) => {
-                if !st.syncing.insert(key.to_string()) {
-                    return; // ⟳ уже идёт (AsyncRelayCommand не запускается второй раз)
-                }
-                let (generation, account) = (st.attachments.generation(), account_key(&st.settings));
-                let mark = st.mark_read(key);
-                let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.to_string(), crate::clock::instant());
-                std::thread::spawn(move || {
-                    let card = client.get_task(n).map(Box::new);
-                    let life = (new_card || card.is_ok()).then(|| client.get_lifetime_page(n, 1));
-                    post(&inbox, &weak, Message::Synced { key, n, card, life, mark, asked, generation, client, account });
-                });
+                let Some(mark) = st.start_reading(key) else { return };
+                let answer = App::card_answer(w, &st, inbox, &client);
+                let (fell, card, asked) = (answer.clone(), (key.to_string(), n, mark), crate::clock::instant());
+                let unread = card.clone();
+                let read = move || {
+                    let read = client.get_task(n).map(Box::new);
+                    let life = (new_card || read.is_ok()).then(|| client.get_lifetime_page(n, 1));
+                    answer(card, asked, read, life);
+                };
+                work(Job::SyncCard, read, move |why| fell(unread, asked, Err(why.clone()), new_card.then_some(Err(why))));
                 "обновляю…".to_string()
             }
         };
@@ -262,25 +284,46 @@ impl App {
         let mut guard = state.borrow_mut();
         let st = &mut *guard;
         let Ok(client) = st.client.clone() else { return };
-        let (generation, account) = (st.attachments.generation(), account_key(&st.settings));
         let mut cards = Vec::new();
         for key in keys {
             if let Some(n) = st.board.find(key).and_then(|t| t.intraservice_id)
-                && st.syncing.insert(key.clone())
+                && let Some(mark) = st.start_reading(key)
             {
-                cards.push((key.clone(), n, st.mark_read(key)));
+                cards.push((key.clone(), n, mark));
             }
         }
-        let (weak, inbox) = (w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            for (key, n, mark) in cards {
-                let asked = crate::clock::instant();
-                let card = client.get_task(n).map(Box::new);
-                let life = Some(client.get_lifetime_page(n, 1));
-                let (client, account) = (client.clone(), account.clone());
-                post(&inbox, &weak, Message::Synced { key, n, card, life, mark, asked, generation, client, account });
+        let answer = App::card_answer(w, st, inbox, &client);
+        let (fell, unread) = (answer.clone(), cards.clone());
+        let read = move || {
+            for card in cards {
+                let (n, asked) = (card.1, crate::clock::instant());
+                let read = client.get_task(n).map(Box::new);
+                answer(card, asked, read, Some(client.get_lifetime_page(n, 1)));
             }
+        };
+        // о прочитанных до сбоя уже отвечено (`end_reading`): он — об остальных
+        work(Job::SyncNew, read, move |why| {
+            unread.into_iter().for_each(|card| fell(card.clone(), card.2.at, Err(why.clone()), Some(Err(why.clone()))));
         });
+    }
+
+    /// Ответ ⟳ о карточке — ключ, номер, отметка: когда спросили, карточка, переписка.
+    #[allow(clippy::type_complexity, reason = "ответ `Message::Synced` по полям")]
+    fn card_answer(
+        w: &MainWindow,
+        st: &State,
+        inbox: &Arc<Mutex<Vec<Message>>>,
+        client: &Arc<intraservice::Client>,
+    ) -> impl Fn((String, i32, Mark), Instant, Result<Box<intraservice::Task>, String>, Option<Result<intraservice::LifetimePage, String>>)
+    + Clone
+    + Send
+    + use<> {
+        let (tell, client) = (teller(inbox, w), client.clone());
+        let (generation, account) = (st.attachments.generation(), account_key(&st.settings));
+        move |(key, n, mark), asked, card, life| {
+            let (client, account) = (client.clone(), account.clone());
+            tell(Message::Synced { key, n, card, life, mark, asked, generation, client, account });
+        }
     }
 
     /// Открыть ссылку карточки, если она веб-адрес. Состояние отпущено до вызова оболочки.
@@ -369,7 +412,6 @@ impl App {
     ) {
         let applied = {
             let mut st = state.borrow_mut();
-            st.syncing.remove(&key);
             let message = match &card {
                 Ok(_) => String::new(),
                 Err(e) => format!("{e}\n\nСеть: напрямую, без прокси; {}", intraservice::system_proxy()),

@@ -22,8 +22,16 @@ pub(super) enum Answer {
     Request(String),
 }
 
+/// Команды с карточки: на какие ещё не ответили и кто я на сервере — раз за запуск, пока не применили настройки (`_me`).
+#[derive(Default)]
+pub(super) struct Asks {
+    runs: Runs,
+    pub me: Option<intraservice::User>,
+}
+
 /// Ответ потока команды (`Message::Base`).
 pub(super) struct Done {
+    run: u64,
     client: Arc<intraservice::Client>,
     command: Command,
     key: String,
@@ -77,8 +85,8 @@ pub(super) fn keep(st: &mut State, n: i32, failure: Option<String>, me: Option<i
     if let Some(error) = failure {
         log(st, &format!("«В базу знаний» #{n}: {error}"));
     }
-    if st.me.is_none() && st.sync.generation == generation {
-        st.me = me;
+    if st.asks.me.is_none() && st.sync.generation == generation {
+        st.asks.me = me;
     }
 }
 
@@ -101,7 +109,7 @@ impl Job {
             url,
             dir: st.settings.knowledge_path(&st.data_dir),
             settings: st.settings.clone(),
-            me: st.me.clone(),
+            me: st.asks.me.clone(),
             options: st.export_options.clone(),
         }
     }
@@ -242,19 +250,25 @@ impl App {
             Command::Export => w.set_exporting_to_base(true),
         }
         st.sync_message = (key.clone(), started(command).into());
+        let run = st.asks.runs.start();
         drop(guard);
         App::show_panel_in(w, &state.borrow(), false);
-        let (weak, inbox) = (w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let (me, answer, failure) = job.run(command);
-            let client = job.client();
-            post(&inbox, &weak, Message::Base(Done { client, command, key, n, clipboard, generation, base, me, answer, failure }));
-        });
+        let (tell, client) = (teller(inbox, w), job.client());
+        let answer = move |(me, answer, failure)| {
+            let (key, client) = (key.clone(), client.clone());
+            tell(Message::Base(Done { run, client, command, key, n, clipboard, generation, base, me, answer, failure }));
+        };
+        let fell = answer.clone();
+        let which = if command == Command::Ask { work::Job::AskBase } else { work::Job::ExportCard };
+        work(which, move || answer(job.run(command)), move |why| fell((None, Answer::Text(why), None)));
     }
 
     /// Ответ потока: «кто я» — в память доски; запрос — в буфер, если там не появилось чужое; сообщение — карточке, если она
     /// всё ещё выбрана.
     pub(super) fn base_done(w: &MainWindow, state: &Rc<RefCell<State>>, done: Done) {
+        if !state.borrow_mut().asks.runs.end(done.run) {
+            return; // на эту команду уже ответили
+        }
         if done.client.is_closed() {
             // Интрасервис выключили посреди команды: ни сообщения, ни буфера, ни строки в журнале — только «занято» снимается
             match done.command {

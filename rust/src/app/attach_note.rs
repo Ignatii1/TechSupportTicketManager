@@ -389,11 +389,10 @@ impl App {
         st.pastes.said = Default::default();
         st.pastes.done = Default::default();
         App::show_note_message(w, st);
-        let (weak, inbox) = (w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let done = lay(id, &client, &dir, ticket, at, given);
-            post(&inbox, &weak, Message::Stored(done));
-        });
+        let (tell, fell) = (teller(inbox, w), teller(inbox, w));
+        let store = move || tell(Message::Stored(lay(id, &client, &dir, ticket, at, given)));
+        let nothing = move |why| Stored { id, names: Vec::new(), failed: vec![why] };
+        work(work::Job::NoteFiles, store, move |why| fell(Message::Stored(nothing(why))));
     }
 
     /// Файлы легли — теперь заметка: своей карточке, какая бы ни была открыта. Карточки уже нет или базу сменили — файлы убираются обратно.
@@ -518,13 +517,14 @@ impl App {
         let cards = st.board.all().filter(|t| t.intraservice_id == Some(ticket));
         let still: Vec<String> = cards.flat_map(|t| &t.notes).flat_map(|n| &n.files).cloned().collect();
         let journal = st.journal.clone();
-        std::thread::spawn(move || {
+        let drop_files = move || {
             let dropped = months(&dir, ticket).map(|month| notes::drop_files(&dir, ticket, &month, &names, &still));
             let failed = dropped.fold(Ok(()), Result::and);
             if let (Err(e), Some(journal)) = (failed, journal) {
                 journal::append(&journal, &format!("Файл остался в базе знаний, хотя заметки с ним уже нет: {e}"));
             }
-        });
+        };
+        work(work::Job::NoteDrop, drop_files, |_| {}); // строка о сбое в журнале уже есть, а человеку тут сказать нечего
     }
 
     /// ✕ у заметки с файлами — сначала вопрос; false — файлов у неё нет, спрашивать не о чем.

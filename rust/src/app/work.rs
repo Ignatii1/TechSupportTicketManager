@@ -5,7 +5,7 @@ use slint::ComponentHandle;
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
-use std::thread::{Builder, Scope, ScopedJoinHandle};
+use std::thread::{self, Scope, ScopedJoinHandle};
 
 /// Фоновая работа окна: по одной на каждый поток, который пользователь отличит.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -228,7 +228,7 @@ pub(super) fn work(job: Job, body: impl FnOnce() + Send + 'static, fell: impl Fn
             fell(CRASHED.to_string());
         }
     };
-    Builder::new().name(job.name().into()).spawn(guarded).expect(NO_THREAD);
+    thread::Builder::new().name(job.name().into()).spawn(guarded).expect(NO_THREAD);
 }
 
 /// Работа, у которой один ответ — `Result`: о сбое окно узнаёт тем же ответом, что и об отказе.
@@ -247,7 +247,7 @@ pub(super) fn beside<'scope, T: Send + 'scope>(
     scope: &'scope Scope<'scope, '_>,
     body: impl FnOnce() -> T + Send + 'scope,
 ) -> ScopedJoinHandle<'scope, T> {
-    Builder::new().name(job.name().into()).spawn_scoped(scope, body).expect(NO_THREAD)
+    thread::Builder::new().name(job.name().into()).spawn_scoped(scope, body).expect(NO_THREAD)
 }
 
 /// Как поток отвечает окну: ответ — в его очередь, окно — разбудить. Копия — ответу о сбое.
