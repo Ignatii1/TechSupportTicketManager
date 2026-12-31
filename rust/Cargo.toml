@@ -54,4 +54,4 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
-# без `panic = "abort"`: сбой фоновой работы кончает её поток, а не программу (`app/work.rs`); цена — +2,7 МБ exe (замер на цели gnu)
+# без `panic = "abort"`: сбой фоновой работы кончает её поток, а не программу (`app/work.rs`); цена на MSVC — +11,5 МБ exe (на gnu — 2,7: мерить надо на MSVC)

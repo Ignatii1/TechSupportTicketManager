@@ -1383,7 +1383,8 @@ fn overlay_shots(app: &App, window: &MinimalSoftwareWindow, out: &Path, size: Ph
     w.set_update_version(version);
     w.set_notice_problem(false);
     w.set_writable(true);
-    (w.set_notice(notice), w.set_notice_shown(shown));
+    w.set_notice(notice);
+    w.set_notice_shown(shown);
     w.set_dialog_heading("Удалить заявку с доски?".into());
     w.set_dialog_text("«Не печатает принтер в бухгалтерии» уйдёт с доски вместе с заметками.".into());
     w.set_dialog_action("Удалить".into());
