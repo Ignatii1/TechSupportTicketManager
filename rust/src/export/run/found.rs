@@ -7,12 +7,10 @@ impl Job<'_> {
     fn fetch_list(&self, query: &TaskQuery, page: i32, counted: bool) -> Option<Result<SearchPage, String>> {
         self.retrying_noting(
             || {
-                if !self.gate.enter(|| self.cancelled()) {
+                let Some(_place) = self.gate.enter(|| self.cancelled()) else {
                     return Err(String::new()); // остановили — `retrying` это видит и отвечает None
-                }
-                let page = self.client.get_task_list(query, page, counted, self.options.list_timeout);
-                self.gate.leave();
-                page
+                };
+                self.client.get_task_list(query, page, counted, self.options.list_timeout)
             },
             |error| (self.progress)(format!("Список: {} — повторяю…", brief(error))),
         )

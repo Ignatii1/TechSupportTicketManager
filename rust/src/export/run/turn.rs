@@ -92,8 +92,8 @@ impl Gate {
         Gate { state: Mutex::new(GateState { free: places, next: 0, queue: VecDeque::new() }), changed: Condvar::new() }
     }
 
-    /// Занять место; false — остановили, пока ждали.
-    pub(super) fn enter(&self, cancelled: impl Fn() -> bool) -> bool {
+    /// Занять место; None — остановили, пока ждали.
+    pub(super) fn enter(&self, cancelled: impl Fn() -> bool) -> Option<Place<'_>> {
         let mut state = locked(&self.state);
         let ticket = state.next;
         state.next += 1;
@@ -103,19 +103,24 @@ impl Gate {
                 state.queue.pop_front();
                 state.free -= 1;
                 self.changed.notify_all();
-                return true;
+                return Some(Place(self));
             }
             if cancelled() {
                 state.queue.retain(|t| *t != ticket);
                 self.changed.notify_all();
-                return false;
+                return None;
             }
             state = self.changed.wait_timeout(state, Duration::from_millis(10)).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
+}
 
-    pub(super) fn leave(&self) {
-        locked(&self.state).free += 1;
-        self.changed.notify_all();
+/// Место у ворот; возвращается, чем бы запрос ни кончился (и паникой тоже): иначе четыре упавшие заявки оставили бы страницу списка ждать вечно.
+pub(super) struct Place<'a>(&'a Gate);
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        locked(&self.0.state).free += 1;
+        self.0.changed.notify_all();
     }
 }

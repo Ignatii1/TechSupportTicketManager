@@ -1045,12 +1045,9 @@ impl<'a> Job<'a> {
                             return;
                         }
                         // не обработанная остановкой заявка не считается — как отменённая у C#
-                        if self.cancelled() || !self.gate.enter(|| self.cancelled()) {
-                            cancelled.store(true, SeqCst);
-                            return;
-                        }
-                        let handled = self.export_core(&rows[i], existing);
-                        self.gate.leave();
+                        let place = if self.cancelled() { None } else { self.gate.enter(|| self.cancelled()) };
+                        let handled = place.is_some() && self.export_core(&rows[i], existing);
+                        drop(place);
                         if !handled {
                             cancelled.store(true, SeqCst);
                             return;
@@ -1383,7 +1380,8 @@ mod tests {
         // ворота на одно место заняты; в очередь первым встал B, потом C — место освободилось: входит B (по приходу: страница
         // списка не ждёт дольше карточек, вставших после неё)
         let gate = Gate::new(1);
-        assert!(gate.enter(|| false));
+        let taken = gate.enter(|| false);
+        assert!(taken.is_some());
         let order = Mutex::new(Vec::new());
         let queued = |n: usize| {
             let until = Instant::now() + Duration::from_secs(5);
@@ -1395,17 +1393,31 @@ mod tests {
             for (name, ahead) in [("B", 1), ("C", 2)] {
                 let (gate, order) = (&gate, &order);
                 s.spawn(move || {
-                    assert!(gate.enter(|| false));
+                    let place = gate.enter(|| false);
                     locked(order).push(name);
-                    gate.leave();
+                    drop(place);
                 });
                 queued(ahead);
             }
             let tickets = Vec::from(locked(&gate.state).queue.clone());
-            gate.leave(); // до проверок: упавшая проверка не должна оставить B и C ждать вечно
+            drop(taken); // до проверок: упавшая проверка не должна оставить B и C ждать вечно
             tickets
         });
         assert_eq!(tickets, vec![1, 2], "оба в очереди, у каждого свой номер, по приходу");
         assert_eq!(*locked(&order), vec!["B", "C"]);
+    }
+
+    #[test]
+    fn a_crash_gives_the_place_back() {
+        let gate = Gate::new(1);
+        let crashed = std::thread::scope(|s| {
+            let ticket = s.spawn(|| {
+                let _place = gate.enter(|| false);
+                panic!("сбой устроен проверкой");
+            });
+            ticket.join().is_err()
+        });
+        assert!(crashed, "проверка сама: поток упал");
+        assert!(gate.enter(|| true).is_some(), "место свободно: страница списка не ждёт упавшую заявку");
     }
 }
