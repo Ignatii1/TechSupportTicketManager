@@ -57,7 +57,7 @@ const TURN_ITEMS: [&str; 5] = ["Мой ход", "Ждём", "Вернуться"
 
 /// Меню карточки из разметки: (заголовок, вызов в `activated`); разделитель — (`---`, ``); пунктов хода здесь нет.
 fn drawn_card_menu() -> Vec<(String, String)> {
-    let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
+    let source = common::markup();
     let mut from = 0;
     let mut area = None;
     while let Some(found) = source[from..].find("ContextMenuArea") {
@@ -118,7 +118,7 @@ fn drawn_card_menu() -> Vec<(String, String)> {
 /// — своё название той же колонки, куда он переносит; без Интрасервиса нет только «Обновить», а ссылка — просто ссылка.
 #[test]
 fn the_card_menu_follows_the_names_and_the_mode() {
-    let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
+    let source = common::markup();
     let menu = &source[source.find("menu := ContextMenuArea {").expect("меню карточки")..];
     let menu = &menu[..=close_of(menu, menu.find('{').unwrap())];
     for (i, usual) in ["Во входящие", "В работу", "Ждёт ответа", "Готово"].iter().enumerate() {
@@ -155,7 +155,7 @@ fn the_card_menu_markup_has_csharps_items_in_order_calling_the_right_callbacks()
 // ---------- проводка: меню и кнопки строк доходят до окна ----------
 
 fn board_source() -> String {
-    fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap()
+    common::markup()
 }
 
 /// Тело компонента: от `{` после заголовка (`component Column inherits`) до парной `}`.

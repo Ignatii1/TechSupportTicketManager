@@ -411,8 +411,7 @@ fn the_tray_menu_follows_the_state_of_the_app() {
 /// `checkable`, и привязан ли `enabled` к свойству. Читается из текста файла: значок на Linux не создать, а ручная правка
 /// разметки не должна разойтись с моделью `tray::menu`, по которой её проверяют.
 fn slint_tray_menu() -> Vec<(Option<String>, bool, bool)> {
-    let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
-    let tray = &source[source.find("export component Tray").expect("в board.slint есть Tray")..];
+    let tray = common::component("Tray");
     // подпись быстрого добавления — свойство с умолчанием: в меню оно «подпись\tклавиша», подставляет main.rs
     let capture_default = tray
         .lines()
@@ -472,8 +471,7 @@ fn the_tray_markup_hides_what_the_model_hides_without_intraservice() {
     let texts = |on: bool| -> Vec<String> { tray::menu("x", on, false, false, false).into_iter().map(|i| i.text).collect() };
     let left = texts(false);
     let gone: Vec<String> = texts(true).into_iter().filter(|t| !left.contains(t)).collect();
-    let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
-    let tray = &source[source.find("export component Tray").expect("в board.slint есть Tray")..];
+    let tray = common::component("Tray");
     let hidden: Vec<String> = tray
         .split("if !root.alone: MenuItem {")
         .skip(1)
@@ -494,8 +492,7 @@ fn the_autostart_item_mark_is_bound_two_way_to_the_registry_property() {
     // Slint переключает `checked` пункта сам при щелчке; у односторонней привязки это её снимает — и запись реестра («галочка встаёт
     // по реестру», `set_autostart` в main.rs) пункта больше не достигает: при сбое записи галочка осталась бы новой. Двусторонняя
     // привязка к `in-out` свойству держит пункт и реестр вместе. Значок на Linux не создать — проверяется разметка.
-    let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
-    let tray = &source[source.find("export component Tray").expect("в board.slint есть Tray")..];
+    let tray = common::component("Tray");
     let lines: Vec<&str> = tray.lines().map(str::trim).collect();
     let declared = lines.iter().find(|l| l.contains("property <bool> autostart")).expect("у Tray есть свойство autostart");
     assert!(declared.starts_with("in-out property"), "autostart — in-out (пункт пишет в него при щелчке): «{declared}»");
@@ -523,8 +520,7 @@ fn the_knowledge_base_item_follows_the_search_and_is_never_grey() {
 /// Каждый пункт зовёт своё: текст — из модели, а действие — в разметке, и перепутанное не видно ни по тексту, ни по порядку.
 #[test]
 fn every_tray_item_calls_its_own_callback() {
-    let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
-    let tray = &source[source.find("export component Tray").expect("в board.slint есть Tray")..];
+    let tray = common::component("Tray");
     let mut calls: Vec<(String, String)> = Vec::new();
     for line in tray.lines().map(str::trim) {
         if let Some(title) = line.strip_prefix("title:") {

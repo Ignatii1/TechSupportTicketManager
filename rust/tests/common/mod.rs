@@ -19,6 +19,24 @@ pub const LIVE: &str = r#"{"Priorities":null,"Rights":null,"TaskTypeSettings":nu
 /// Живая история (2026-10-02, обезличена): две смены статуса и два комментария, свежие сверху.
 pub const LIVE_LIFE: &str = r#"{"TaskLifetimes":[{"Comments":"Добрый день! \r\nда, свяжусь.","IsPublic":true,"Date":"2026-10-02T14:07:07.241319","EditorId":26512,"Editor":"Сидорова Мария Ивановна"},{"Comments":"<p>Не могли бы вы связаться с поставщиком?</p>","IsPublic":false,"Date":"2026-10-02T14:02:22.482802","EditorId":40800,"Editor":"Иванов Иван Иванович","StatusId":46},{"Date":"2026-10-02T14:02:02.137104","EditorId":33736,"Editor":"Кузнецова Ольга Петровна","StatusId":38},{"Date":"2026-10-02T14:00:48.041767","EditorId":40800,"Editor":"Иванов Иван Иванович","StatusId":31}],"Statuses":[{"Id":31,"Name":"Открыта"},{"Id":38,"Name":"Передана исполнителю"},{"Id":46,"Name":"Ожидание ответа пользователя"}],"Paginator":{"Count":4,"Page":1,"PageCount":1,"PageSize":50,"CountOnPage":4,"HasNextPage":null}}"#;
 
+/// Разметка окон текстом — для того, чего в живом окне не увидеть (меню значка, имя элемента): все файлы `ui/`, доска последней.
+pub fn markup() -> String {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).collect();
+    files.retain(|f| f.extension().is_some_and(|e| e == "slint"));
+    files.sort_by_key(|f| (f.ends_with("board.slint"), f.clone()));
+    files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect::<Vec<_>>().join("\n")
+}
+
+/// Компонент разметки целиком: от `component <имя>` до его закрывающей скобки в начале строки.
+#[track_caller]
+pub fn component(name: &str) -> String {
+    let all = markup();
+    let at = all.find(&format!("component {name} inherits ")).unwrap_or_else(|| panic!("в ui/ нет компонента {name}"));
+    let end = all[at..].find("\n}").unwrap_or_else(|| panic!("у {name} нет конца"));
+    all[at..at + end + 2].to_string()
+}
+
 pub fn base64_of(s: &str) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(s.as_bytes())

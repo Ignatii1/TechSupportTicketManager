@@ -228,8 +228,7 @@ fn a_card_is_named_by_number_and_title_and_says_it_is_selected(_: &Jobs) {
 
 /// 1920×1080 на 125 % — это 864 точки высоты, без панели задач и заголовка около 784: окно по умолчанию должно встать туда целиком.
 fn the_window_opens_no_taller_than_a_scaled_screen(_: &Jobs) {
-    let source = include_str!("../ui/board.slint");
-    let window = &source[source.find("export component MainWindow").unwrap()..];
+    let window = common::component("MainWindow");
     let number = |name: &str| -> f32 {
         let rest = &window[window.find(name).unwrap() + name.len()..];
         rest[..rest.find("px").unwrap()].trim().parse().unwrap()

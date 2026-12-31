@@ -1,0 +1,160 @@
+// Быстрое добавление — отдельное окно поверх всех (QuickCaptureWindow.xaml).
+
+import { LineEdit } from "std-widgets.slint";
+import { Kbd, Mode, Theme, Toggle } from "common.slint";
+
+// Быстрое добавление (QuickCaptureWindow): по клавише из настроек поверх всех окон; Enter — карточка, Esc и уход фокуса —
+// спрятать, 1/2/3 — приоритет, пока в поле ссылка (с пустого поля набирают номер).
+export component CaptureWindow inherits Window {
+    title: "Быстрое добавление";
+    icon: @image-url("app.png");
+    // не растягивается (`ResizeMode="NoResize"`, ширина 480, высота — по содержимому)
+    preferred-width: 480px;
+    min-width: 480px;
+    max-width: 480px;
+    min-height: capture-content.preferred-height;
+    max-height: capture-content.preferred-height;
+    always-on-top: true;
+    // окно снова показано — +1: нарисовать целиком (как у MainWindow, tests/shown_again.rs)
+    in-out property <int> repaint-epoch;
+    background: root.repaint-epoch < 0 ? transparent : Theme.window;
+    in-out property <string> text;
+    in property <string> number-text;
+    in property <string> preview;
+    in property <string> hint;
+    in property <int> priority-level: 1;
+    in property <bool> digits-set-priority;
+    // клавиша из настроек в подвале окна («Глобальный хоткей: …»)
+    in property <string> hotkey-text;
+    callback edited(string);
+    callback accepted();
+    callback cancel();
+    // Ctrl+русская буква сочетания — подать её латиницей (keys.rs); true — подали
+    callback latin-key(string) -> bool;
+    callback set-priority(int);
+    callback deactivated();
+    public function focus-input() {
+        input.focus();
+        input.select-all();
+    }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            // Ctrl+V, C, X, A, Z, Y на русской раскладке — та же клавиша латиницей (keys.rs): Slint узнаёт их по букве
+            if event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && root.latin-key(event.text) {
+                return accept;
+            }
+            if event.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            if root.digits-set-priority && !event.modifiers.control && (event.text == "1" || event.text == "2" || event.text == "3") {
+                root.set-priority(event.text == "1" ? 0 : event.text == "2" ? 1 : 2);
+                return accept;
+            }
+            reject
+        }
+
+        capture-content := VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            // шапка (QuickCaptureWindow.xaml:37-46): название, справа — Esc
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Быстрое добавление";
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Kbd {
+                    text: "Esc";
+                }
+            }
+
+            input := LineEdit {
+                text <=> root.text;
+                placeholder-text: Mode.alone ? "Введите название задачи" : "Вставьте ссылку из Интрасервиса или введите название";
+                font-size: 14px;
+                edited(text) => {
+                    root.edited(text);
+                }
+                accepted(text) => {
+                    root.accepted();
+                }
+                changed has-focus => {
+                    if !self.has-focus {
+                        root.deactivated();
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                height: 18px;
+                alignment: start;
+                if root.number-text != "": Text {
+                    text: root.number-text;
+                    font-family: "Consolas";
+                    font-size: 12px;
+                    color: Theme.accent;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.preview;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            Text {
+                text: root.hint;
+                font-size: 12px;
+                color: Theme.text-tertiary;
+            }
+
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                for name[i] in ["Низкий", "Средний", "Высокий"]: Toggle {
+                    text: name;
+                    checked: root.priority-level == i;
+                    clicked => {
+                        root.set-priority(i);
+                    }
+                }
+            }
+
+            // подвал (QuickCaptureWindow.xaml:86-92)
+            HorizontalLayout {
+                spacing: 4px;
+                Kbd {
+                    text: "Enter";
+                }
+
+                Text {
+                    text: Mode.own[0] != "" ? "в «" + Mode.own[0] + "»" : "во «Входящие»";
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+
+                Text {
+                    text: "Глобальный хоткей: " + root.hotkey-text;
+                    font-size: 11px;
+                    color: Theme.text-tertiary;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
