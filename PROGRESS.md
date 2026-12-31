@@ -5,14 +5,12 @@ its reasons are in `docs/HISTORY.md`, its rules in `docs/map/`. What stood here 
 
 ## State
 
-- **Product:** the Rust app, `TicketBoard.exe`. Last release **`v1.19.0`** (2026-12-31, 32 736 768 bytes — unwinding costs 11.5 MB on MSVC; 1.20.0 gives most of it back): a crash of a background job is an answer of its section, not the end of the program. The C# app is frozen at `v0.26.1`.
+- **Product:** the Rust app, `TicketBoard.exe`. Last release **`v1.20.0`** (2026-12-31, 22 171 136 bytes): the code of the windows laid out by subject, nothing changed on the screen; the exe is small again (1.19.0 — 32.7 MB). The C# app is frozen at `v0.26.1`.
 - **What it does now**, by version: 1.1 the base by itself (`OPEN.md`, `git push`) · 1.2 the search window · 1.3 the board's look · 1.4 `Ctrl+K` · 1.5 «База знаний» · 1.6 «Похожие решённые» · 1.7 the personal mode ·
   1.8 `Ctrl+K` in the base · 1.9 the agent's texts on the card · 1.10 whose turn, in `OPEN.md` · 1.11 silent tickets, a new version · 1.12 words on screenshots · 1.13 whose turn, on the board; notes in the ticket's file ·
   1.14 «Ответить…» — the write to Intraservice · 1.15 files and letters onto a card · 1.16 the marking system is asked · 1.17 the board by turn, «Вернуться…», «Напомнить» · 1.18 phrases.
-- **In progress: quality of the code**, three stages, approved by the user 2026-12-31 (`docs/ROADMAP.md` → «Качество кода»). No new features; a release after each stage.
-  1. `1.19.0` — a crash of a background job is an answer, not the end of the program; one clock; the shape of the code held by a check; stricter compiler rules; safe and faster CI. **Released.**
-  2. Decisions apart from the window: `State`, the long functions, `ui/board.slint` — one window at a time, nothing changes on the screen. **Checked, going out** (`v1.20.0`): no file over 1 000 lines, no function over 100, `State` 67 → 36 fields.
-  3. Random broken data for the parsers (done early: `rust/tests/broken_input.rs`), shorter working documents (this file — done; the Rust map by areas — done; `docs/map/rust.md` says where things are).
+- **Quality of the code — done**, three stages approved 2026-12-31 (`docs/ROADMAP.md` → «Качество кода», `docs/HISTORY.md`): a crash of a background job is an answer, one clock, the shape of the code held by a check (`tests/architecture.rs`), dependencies checked in CI (1.19.0); decisions apart from the window, short documents (1.20.0).
+- **Nothing is in progress.** Next — what the user finds or decides (below); from the open work the first is the replacement of `chrono`.
 
 ## Waits for the user
 
@@ -22,7 +20,7 @@ its reasons are in `docs/HISTORY.md`, its rules in `docs/map/`. What stood here 
 |---|---|---|
 | **1д** | 1.14.0 | **The first real write, together with the user**, into a test ticket that only colleagues see: «Настройки» → «Запись в Интрасервис» on; an answer «только сотрудники» without a status; an answer with a status; a ticket changed in the browser while the form is open → must not be sent. Until then no answer has ever gone to the live server from the program |
 | **1ж** | 1.16.0 | «Маркировка»: «Проверить» in the settings; «Спросить» at an order, the numbers against Postman; an order that doesn't exist. No request has gone to the live system yet; better with a read-only account |
-| 1к | 1.19.0 | Nothing special: work as usual. If a section ever says «сбой программы — подробности в errors.log» — send `errors.log`: that is a bug that used to close the whole program |
+| 1к | 1.19.0, 1.20.0 | Nothing special: work as usual. If a section ever says «сбой программы — подробности в errors.log» — send `errors.log`: that is a bug that used to close the whole program |
 | 1и | 1.18.0 | «Ответить…» → a phrase button: greeting, name, words; the list of phrases in the settings. Which phrases are missing or not needed |
 | 1з | 1.17.0 | `V`: are the tickets in «Мой ход» the right ones; dragging between «Мой ход» and «Ждём»; «Вернуться…» → tomorrow: the notification and its click; «Напомнить» |
 | 1е | 1.15.0 | `Ctrl+V` of a screenshot on an open card, a drop of `.msg` from Explorer, the picture in the ticket's file, text pasted from Outlook keeps its lines |
