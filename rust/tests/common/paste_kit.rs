@@ -109,6 +109,7 @@ pub fn windows() -> Windows {
 pub fn run(scenarios: &[Scenario]) {
     let (windows, jobs): (Windows, Jobs) = Default::default();
     let headless = Headless { windows: windows.clone(), start: Instant::now(), jobs: jobs.clone() };
+    crate::common::window::stand_on_day();
     slint::platform::set_platform(Box::new(Clocked(headless))).unwrap();
     WINDOWS.with(|w| *w.borrow_mut() = Some(windows));
     // `PASTE=часть имени` — только эти сценарии: круг при работе

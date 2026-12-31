@@ -37,7 +37,7 @@ fn a_closed_export_switched_off_mid_pass_leaves_no_mark_and_no_line_even_with_th
     let statuses_gate = Arc::new(Gate::default());
     let user_gate = Arc::new(Gate::default());
     let users = Arc::new(AtomicUsize::new(0));
-    let yesterday = chrono::Local::now() - chrono::Duration::days(1);
+    let yesterday = ticketboard::clock::now() - chrono::Duration::days(1);
     let changed = yesterday.format("%Y-%m-%dT%H:%M:%S").to_string();
     let (sg, ug, n) = (statuses_gate.clone(), user_gate.clone(), users.clone());
     let (url, _seen) = route_parallel(move |path| {

@@ -11,7 +11,7 @@
 use crate::common::window::{Headless, Jobs, Windows};
 use crate::common::{Reply, Written, no_writes, serve_paths, writes};
 use crate::look;
-use chrono::Local;
+
 use serde_json::{Value, json};
 use slint::platform::{Clipboard, EventLoopProxy, Platform, WindowAdapter};
 use slint::{ComponentHandle, Model, PhysicalSize};
@@ -154,7 +154,7 @@ pub struct World {
 fn stamp() -> String {
     static N: AtomicUsize = AtomicUsize::new(1);
     let part = N.fetch_add(1, SeqCst);
-    format!("{}.{part:06}", Local::now().format("%Y-%m-%dT%H:%M:%S"))
+    format!("{}.{part:06}", ticketboard::clock::now().format("%Y-%m-%dT%H:%M:%S"))
 }
 
 /// Запись переписки: `day` — число декабря (давняя), 0 — сейчас.
@@ -409,6 +409,7 @@ pub type Scenario = (&'static str, fn(&Jobs));
 pub fn run(scenarios: &[Scenario]) {
     let (windows, jobs): (Windows, Jobs) = Default::default();
     let platform = Headless { windows: windows.clone(), start: Instant::now(), jobs: jobs.clone() };
+    crate::common::window::stand_on_day();
     slint::platform::set_platform(Box::new(Clocked(platform))).unwrap();
     WINDOWS.with(|w| *w.borrow_mut() = Some(windows));
     // `REPLY=часть имени` — только эти сценарии: круг при работе
@@ -794,7 +795,7 @@ impl Env {
     /// Строка «отправлено ДД.ММ в ЧЧ:ММ» — с нынешним временем (или минутой раньше).
     pub fn sent_line(&self) -> bool {
         let line = self.w().get_sync_message().to_string();
-        let at = |ago: i64| (Local::now() - chrono::Duration::seconds(ago)).format("отправлено %d.%m в %H:%M").to_string();
+        let at = |ago: i64| (ticketboard::clock::now() - chrono::Duration::seconds(ago)).format("отправлено %d.%m в %H:%M").to_string();
         line == at(0) || line == at(60)
     }
 }

@@ -3,7 +3,7 @@
 //! (`Ticket`, `MainViewModel`, `ColumnViewModel`). Модель знает все поля C#; поля, которых не знает (файл новее), хранит
 //! как были и пишет обратно.
 
-use chrono::{DateTime, Duration, FixedOffset, Local, NaiveDate, Timelike};
+use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Timelike};
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
@@ -12,10 +12,7 @@ use std::path::Path;
 
 pub type Date = DateTime<FixedOffset>;
 
-/// Сейчас, по часам компьютера, — с точностью .NET (100 нс): что запишем, то C# и прочтёт.
-pub fn now() -> Date {
-    ticks(Local::now().fixed_offset())
-}
+pub use crate::clock::now;
 
 /// Дата с точностью .NET: доли секунды — до 100 нс (тика), лишнее отброшено.
 pub fn ticks(d: Date) -> Date {

@@ -595,8 +595,8 @@ impl App {
 
     /// Выход: что уже кладётся — дождаться, не дольше `leave_wait`; не дождались — в журнал.
     pub(super) fn finish_storing(&self) {
-        let until = Instant::now() + self.leave_wait();
-        while !self.state.borrow().pastes.jobs.is_empty() && Instant::now() < until {
+        let until = crate::clock::instant() + self.leave_wait();
+        while !self.state.borrow().pastes.jobs.is_empty() && crate::clock::instant() < until {
             std::thread::sleep(Duration::from_millis(20));
             self.window.invoke_deliver();
         }

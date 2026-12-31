@@ -15,7 +15,7 @@ use ticketboard::startup::prepare;
 use ticketboard::store::Store;
 
 fn card(title: &str) -> Ticket {
-    let mut t = Ticket::new(chrono::Local::now().fixed_offset());
+    let mut t = Ticket::new(ticketboard::clock::now().fixed_offset());
     t.title = title.to_string();
     t
 }

@@ -74,7 +74,7 @@ impl Store {
             Err(e) if !may_move => Err(format!("tickets.json не прочитан: {e}")),
             Err(_) => {
                 // не доска: откладываем как был (имя на эту секунду занято — поверх), доска начинается пустой
-                let aside = self.dir.join(format!("tickets.json.corrupt-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+                let aside = self.dir.join(format!("tickets.json.corrupt-{}", crate::clock::now().format("%Y%m%d-%H%M%S")));
                 std::fs::rename(&file, aside).map_err(unread)?;
                 Ok(Vec::new())
             }

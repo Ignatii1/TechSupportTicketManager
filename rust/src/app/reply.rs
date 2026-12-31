@@ -698,7 +698,7 @@ impl App {
             Outcome::Done => {
                 let status = f.form.status.clone();
                 drop(guard);
-                let sent = Local::now().format("отправлено %d.%m в %H:%M").to_string();
+                let sent = now().format("отправлено %d.%m в %H:%M").to_string();
                 App::reply_done(w, state, inbox, timer, id, &sent, status);
             }
             Outcome::Refused { why, conflict } => {
@@ -856,7 +856,7 @@ impl App {
             st.conversations.take(&to.key, &life, w.get_selected_key() == to.key.as_str());
             App::hear(st, &to.key, &life);
             st.known_rows.insert(to.number, crate::export::row_of(&look.task));
-            st.card_read.insert(to.key.clone(), Instant::now());
+            st.card_read.insert(to.key.clone(), crate::clock::instant());
             if let Some(t) = st.board.find_mut(&to.key) {
                 sync::apply(t, to.number, &look.task, now());
             }
@@ -866,10 +866,10 @@ impl App {
 
     /// Выход: что уже ушло — дождаться, не дольше `leave_wait`, исход ещё попадёт на доску или в журнал; новое не начинается.
     pub(super) fn finish_replies(&self) {
-        let until = Instant::now() + self.leave_wait();
+        let until = crate::clock::instant() + self.leave_wait();
         let sending = || self.state.borrow().replies.forms.iter().any(|f| f.stage == Stage::Sending);
         App::log_unsent(&mut self.state.borrow_mut(), Stage::Checking, "не отправлено — программу закрыли, пока заявка сверялась");
-        while sending() && Instant::now() < until {
+        while sending() && crate::clock::instant() < until {
             std::thread::sleep(Duration::from_millis(20));
             self.window.invoke_deliver();
         }

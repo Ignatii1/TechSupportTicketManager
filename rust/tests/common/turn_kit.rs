@@ -8,7 +8,7 @@ use crate::common::window::Jobs;
 use crate::kit::{Setup, boot, card};
 use crate::look::{self, Role};
 use crate::world::{self, Env};
-use chrono::{Days, Local, NaiveDate};
+use chrono::{Days, NaiveDate};
 use i_slint_backend_testing::ElementQuery;
 use serde_json::{Value, json};
 use slint::Model;
@@ -25,12 +25,12 @@ pub const EXECUTOR: &str = "Сидоров Семён";
 /// «Сегодня» — одно на весь файл: от него считаются даты слов и разборов.
 pub fn t0() -> NaiveDate {
     static DAY: OnceLock<NaiveDate> = OnceLock::new();
-    *DAY.get_or_init(|| Local::now().date_naive())
+    *DAY.get_or_init(|| ticketboard::clock::now().date_naive())
 }
 
 /// «12 дней назад» с поправкой на прогон через полночь.
 pub fn days(d: i64) -> i64 {
-    d + (Local::now().date_naive() - t0()).num_days()
+    d + (ticketboard::clock::now().date_naive() - t0()).num_days()
 }
 
 /// Открытое слово: кто и сколько дней назад.
@@ -63,7 +63,7 @@ pub fn dated(ago: u64) -> String {
 pub fn answer(e: &Env, n: i32, turn: &str) {
     let dir = e.base.join("answers");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(format!("{n}.md")), format!("# {n}\n\n**Суть.** Выдуманная.\n\n**Ход:** {turn}\n")).unwrap();
+    crate::common::window::write_that_day(&dir.join(format!("{n}.md")), &format!("# {n}\n\n**Суть.** Выдуманная.\n\n**Ход:** {turn}\n"));
 }
 
 /// Заход выгрузки от начала до конца; и панель кнопок уже разместилась по новым числам — щелчок не попадёт в то, что сейчас подвинется.

@@ -27,7 +27,7 @@ fn temp(name: &str) -> PathBuf {
 }
 
 fn card(title: &str) -> Ticket {
-    let mut t = Ticket::new(chrono::Local::now().fixed_offset());
+    let mut t = Ticket::new(ticketboard::clock::now().fixed_offset());
     t.title = title.to_string();
     t
 }
@@ -55,9 +55,9 @@ fn a_broken_file_is_set_aside_as_it_was_and_the_board_is_empty_and_writable() {
     let dir = temp("corrupt");
     let store = Store::new(&dir);
     fs::write(store.file(), BROKEN).unwrap();
-    let before = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let before = ticketboard::clock::now().format("%Y%m%d-%H%M%S").to_string();
     let loaded = store.load();
-    let after = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let after = ticketboard::clock::now().format("%Y%m%d-%H%M%S").to_string();
     assert_eq!(loaded.as_ref().map(|t| t.len()), Ok(0), "битый файл — пустая доска, не ошибка");
     assert!(!store.file().exists(), "битый файл ушёл с места");
     let aside = asides(&dir);
@@ -99,7 +99,7 @@ fn a_corrupt_file_of_the_same_second_is_overwritten() {
     // File.Move(..., overwrite: true): имя на эту секунду занято — не ошибка. Занимаем три секунды подряд.
     let dir = temp("overwrite");
     let store = Store::new(&dir);
-    let now = chrono::Local::now();
+    let now = ticketboard::clock::now();
     for s in 0..3 {
         let stamp = (now + chrono::Duration::seconds(s)).format("%Y%m%d-%H%M%S");
         fs::write(dir.join(format!("tickets.json.corrupt-{stamp}")), "старое").unwrap();
@@ -117,7 +117,7 @@ fn a_failed_move_aside_is_unreadable_not_an_empty_board() {
     // C#: File.Move упал → «tickets.json не прочитан: …»; здесь имена на эти секунды заняты непустыми папками
     let dir = temp("movefail");
     let store = Store::new(&dir);
-    let now = chrono::Local::now();
+    let now = ticketboard::clock::now();
     for s in 0..3 {
         let stamp = (now + chrono::Duration::seconds(s)).format("%Y%m%d-%H%M%S");
         fs::create_dir_all(dir.join(format!("tickets.json.corrupt-{stamp}")).join("внутри")).unwrap();

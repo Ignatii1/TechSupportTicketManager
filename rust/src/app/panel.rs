@@ -157,7 +157,7 @@ impl App {
             let Some(n) = st.board.find(&key).and_then(|t| t.intraservice_id) else { return };
             let Ok(client) = st.client.clone() else { return };
             st.conversations.forget_shown();
-            let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.clone(), Instant::now());
+            let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.clone(), crate::clock::instant());
             let generation = st.attachments.generation();
             std::thread::spawn(move || {
                 let life = Some(client.get_lifetime_page(n, 1));
@@ -215,7 +215,7 @@ impl App {
         }
         let mark = read_card.then(|| st.mark_read(key));
         let by_person = !force_card;
-        let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.to_string(), Instant::now());
+        let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.to_string(), crate::clock::instant());
         let generation = st.attachments.generation();
         std::thread::spawn(move || {
             let card = read_card.then(|| client.get_task(n).map(Box::new));
@@ -240,7 +240,7 @@ impl App {
                 }
                 let (generation, account) = (st.attachments.generation(), account_key(&st.settings));
                 let mark = st.mark_read(key);
-                let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.to_string(), Instant::now());
+                let (weak, inbox, key, asked) = (w.as_weak(), inbox.clone(), key.to_string(), crate::clock::instant());
                 std::thread::spawn(move || {
                     let card = client.get_task(n).map(Box::new);
                     let life = (new_card || card.is_ok()).then(|| client.get_lifetime_page(n, 1));
@@ -274,7 +274,7 @@ impl App {
         let (weak, inbox) = (w.as_weak(), inbox.clone());
         std::thread::spawn(move || {
             for (key, n, mark) in cards {
-                let asked = Instant::now();
+                let asked = crate::clock::instant();
                 let card = client.get_task(n).map(Box::new);
                 let life = Some(client.get_lifetime_page(n, 1));
                 let (client, account) = (client.clone(), account.clone());
@@ -395,7 +395,7 @@ impl App {
                 _ => false,
             };
             if applied {
-                st.card_read.insert(key.clone(), Instant::now());
+                st.card_read.insert(key.clone(), crate::clock::instant());
             } else if card.is_err() {
                 st.unmark_read(&key, mark);
             }

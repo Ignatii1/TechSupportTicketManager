@@ -758,7 +758,7 @@ fn moved(out: &mut Vec<String>, e: &Env, what: &str, n: i32, act: impl FnOnce(),
         all.sort_by_key(|t| t["IntraserviceId"].as_i64());
         all
     };
-    let (was, before, start) = (saved(e, n), others(e), Local::now());
+    let (was, before, start) = (saved(e, n), others(e), ticketboard::clock::now());
     act();
     stand(out, e, what, want);
     if !e.app.dirty() {
@@ -771,7 +771,7 @@ fn moved(out: &mut Vec<String>, e: &Env, what: &str, n: i32, act: impl FnOnce(),
     same(out, format!("{what}: отметка"), mark(e, n).0, words.to_string());
     if ours.is_some() {
         let at = turn["At"].as_str().and_then(|at| DateTime::parse_from_rfc3339(at).ok());
-        if !at.is_some_and(|at| at >= start - chrono::Duration::milliseconds(1) && at <= Local::now()) {
+        if !at.is_some_and(|at| at >= start - chrono::Duration::milliseconds(1) && at <= ticketboard::clock::now()) {
             out.push(format!("{what}: назван не сейчас — {turn}"));
         }
         same(out, format!("{what}: без даты"), turn.get("Until").cloned(), None);

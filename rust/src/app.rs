@@ -440,7 +440,7 @@ impl State {
 
     /// Начали читать карточку — свежая уже сейчас: панель, открывшая её, второй раз не читает (`CardReadAt = now`).
     fn mark_read(&mut self, key: &str) -> Mark {
-        let at = Instant::now();
+        let at = crate::clock::instant();
         Mark { at, was: self.card_read.insert(key.to_string(), at) }
     }
 
@@ -627,7 +627,7 @@ impl App {
         repaint::redraw_after_restore(&finder);
         repaint::redraw_after_restore(&settings_window);
         repaint::redraw_after_restore(&centre);
-        let started = Instant::now();
+        let started = crate::clock::instant();
         let store = Store::new(dir);
         let (board, loaded, unread) = match loaded {
             Ok(tickets) => {

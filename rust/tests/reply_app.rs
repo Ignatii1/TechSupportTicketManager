@@ -1887,7 +1887,7 @@ const OLGA: &str = "Кузнецова Ольга Петровна";
 
 /// Открытая или внутренняя запись переписки: `ago` дней назад в `time`.
 fn word(ago: u64, time: &str, who: &str, text: &str, public: bool) -> Value {
-    let day = chrono::Local::now().date_naive() - chrono::Days::new(ago);
+    let day = ticketboard::clock::now().date_naive() - chrono::Days::new(ago);
     let mut e = json!({"Date": format!("{day}T{time}"), "Editor": who, "EditorId": if who == ME { 7 } else { 9 },
         "StatusId": WORK, "IsPublic": public});
     if !text.is_empty() {
@@ -1919,7 +1919,7 @@ fn waiting(name: &str, jobs: &Jobs, creator: &str) -> Env {
 
 /// Ход рукой: «ждём», а `until` — дней от сегодня.
 fn hand(ours: bool, until: Option<i64>) -> Value {
-    let now = chrono::Local::now();
+    let now = ticketboard::clock::now();
     let mut turn = json!({"Ours": ours, "At": (now - chrono::Duration::days(3)).to_rfc3339()});
     if let Some(days) = until {
         turn["Until"] = (now.date_naive() + chrono::Duration::days(days)).to_string().into();
@@ -1931,7 +1931,7 @@ fn hand(ours: bool, until: Option<i64>) -> Value {
 fn analysis(e: &Env, turn: &str) {
     let dir = e.base.join("answers");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(format!("{A}.md")), format!("# {A}\n\n**Суть.** Выдуманная.\n\n**Ход:** {turn}\n")).unwrap();
+    common::window::write_that_day(&dir.join(format!("{A}.md")), &format!("# {A}\n\n**Суть.** Выдуманная.\n\n**Ход:** {turn}\n"));
 }
 
 /// Заход выгрузки от начала до конца: он читает файлы заявок и разборы и узнаёт, как меня зовут.
@@ -2222,7 +2222,7 @@ fn on_the_day_the_one_we_waited_for_is_addressed(jobs: &Jobs) {
     });
     let life = vec![word(12, "10:05:00", ME, "Проверьте", true), word(13, "09:00:00", ANNA, "Не печатает", true)];
     talk(&e, life);
-    let named = (chrono::Local::now().date_naive() - chrono::Days::new(10)).format("%d.%m.%Y");
+    let named = (ticketboard::clock::now().date_naive() - chrono::Days::new(10)).format("%d.%m.%Y");
     analysis(&e, &format!("Кузнецова О.П. — проверить лоток ({named})"));
     pass(&e);
     assert_eq!(e.card(A).mark.as_str(), "пора вернуться", "проверка сама: день настал");

@@ -12,6 +12,7 @@ pub mod board;
 pub mod capture;
 pub mod centre;
 pub mod clipboard;
+pub mod clock;
 pub mod conditions;
 pub mod conversation;
 pub mod disk;

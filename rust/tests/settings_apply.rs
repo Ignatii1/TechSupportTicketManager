@@ -53,7 +53,7 @@ fn plain(n: i32, title: &str, status: &str, extra: &str) -> String {
 
 /// Дата `days` дней назад по часам ПК — так, как её читает `tickets.json`.
 fn days_ago(days: i64) -> String {
-    (chrono::Local::now() - chrono::Duration::days(days)).to_rfc3339()
+    (ticketboard::clock::now() - chrono::Duration::days(days)).to_rfc3339()
 }
 
 struct Tmp(PathBuf);
@@ -569,7 +569,10 @@ fn an_account_change_restarts_the_export_from_a_week_ago(jobs: &Jobs) {
     env.apply(|s| s.login = "другой".into());
     env.export_pass();
     let since = env.on_disk().auto_export_since.expect("заход поставил отметку");
-    assert!(since >= chrono::Utc::now() - chrono::Duration::days(8), "отметка новая (неделя назад или позже), не старая: {since}");
+    assert!(
+        since >= ticketboard::clock::now().to_utc() - chrono::Duration::days(8),
+        "отметка новая (неделя назад или позже), не старая: {since}"
+    );
 }
 
 fn the_stamp_is_not_saved_while_the_address_is_empty(jobs: &Jobs) {
@@ -969,7 +972,7 @@ fn an_export_pass_is_dropped_when_the_sync_went_to_zero(jobs: &Jobs) {
 /// Закрытая заявка, изменённая вчера: первый заход выгрузки смотрит на неделю назад от сейчас (`ExportMark::since`).
 /// Дата гвоздём однажды выпала из окна (2026-12-19: «2026-12-05» старше недели) — и проверка покраснела сама.
 fn closed_ticket() -> String {
-    let yesterday = chrono::Local::now() - chrono::Duration::days(1);
+    let yesterday = ticketboard::clock::now() - chrono::Duration::days(1);
     format!(r#"{{"Id":700001,"Name":"Принтер","StatusId":28,"Changed":"{}"}}"#, yesterday.format("%Y-%m-%dT%H:%M:%S"))
 }
 

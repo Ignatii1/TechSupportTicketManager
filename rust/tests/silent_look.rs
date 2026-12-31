@@ -12,7 +12,7 @@ mod repaint;
 #[path = "common/finder_world.rs"]
 mod world;
 
-use chrono::{Days, Local, NaiveDate};
+use chrono::{Days, NaiveDate};
 use common::window::{Jobs, Windows, install};
 use i_slint_backend_testing::ElementQuery;
 use kit::{Setup, apply, boot, card, reopen, size};
@@ -75,7 +75,7 @@ const COLLEAGUE: &str = "Кузнецова Ольга";
 
 fn t0() -> NaiveDate {
     static DAY: OnceLock<NaiveDate> = OnceLock::new();
-    *DAY.get_or_init(|| Local::now().date_naive())
+    *DAY.get_or_init(|| ticketboard::clock::now().date_naive())
 }
 
 fn said(who: &str, days: u64, text: &str) -> Value {
@@ -111,7 +111,7 @@ fn pass(e: &Env) {
 
 /// «12 д» с поправкой на прогон через полночь.
 fn days(d: i64) -> i64 {
-    d + (Local::now().date_naive() - t0()).num_days()
+    d + (ticketboard::clock::now().date_naive() - t0()).num_days()
 }
 
 fn words(d: i64) -> String {

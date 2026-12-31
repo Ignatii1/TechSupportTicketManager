@@ -305,7 +305,7 @@ pub fn account_key(s: &Settings) -> String {
 }
 
 fn stamp() -> String {
-    chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
+    crate::clock::now().format("%Y%m%d-%H%M%S").to_string()
 }
 
 /// Значение поля: прочитанное как есть или условия поиска — у `Value` порядок членов не держится, а у C# он свой.

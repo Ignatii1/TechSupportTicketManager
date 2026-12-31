@@ -624,7 +624,7 @@ impl Desk {
                 }
                 st.palette.reading = false;
                 st.palette.page = Some(*page);
-                st.palette.page_at = Some(Instant::now());
+                st.palette.page_at = Some(crate::clock::instant());
             }
             Answer::Base { client, .. } if client.is_closed() => {
                 {
@@ -735,7 +735,7 @@ impl Desk {
             };
             let has_number = ticket_of(st).is_some_and(|(id, _)| id.is_some());
             st.palette.reading = cached.is_none() && has_number && st.client.is_ok();
-            st.palette.page_at = cached.is_some().then(Instant::now);
+            st.palette.page_at = cached.is_some().then(crate::clock::instant);
             st.palette.page = cached.map(Ok);
             st.palette.reading.then(|| st.finder.preview_pause())
         };

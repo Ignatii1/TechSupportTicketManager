@@ -48,7 +48,7 @@ impl Conversations {
     /// Ответ по переписке: прочиталась — в память; карточка выбрана — ещё и в панель.
     pub fn take(&mut self, key: &str, life: &Result<LifetimePage, String>, selected: bool) {
         if let Ok(page) = life {
-            self.cache.insert(key.to_string(), (Instant::now(), page.clone()));
+            self.cache.insert(key.to_string(), (crate::clock::instant(), page.clone()));
         }
         if selected {
             self.show(key, life);

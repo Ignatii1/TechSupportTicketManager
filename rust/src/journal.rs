@@ -1,7 +1,7 @@
 //! `errors.log` рядом с exe — как `App.AppendLog`: `[гггг-мм-дд чч:мм:сс] текст` и пустая строка. Пишут и окно, и потоки
 //! чтения — под замком, иначе вторая запись пропала бы. ponytail: без ротации, как у C#.
 
-use chrono::{Local, NaiveDateTime};
+use chrono::NaiveDateTime;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
@@ -9,7 +9,7 @@ use std::sync::Mutex;
 static LOCK: Mutex<()> = Mutex::new(());
 
 pub fn append(dir: &Path, text: &str) {
-    append_at(dir, text, Local::now().naive_local());
+    append_at(dir, text, crate::clock::now().naive_local());
 }
 
 pub fn append_at(dir: &Path, text: &str, at: NaiveDateTime) {

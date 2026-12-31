@@ -124,7 +124,7 @@ impl App {
                 }
             }
             for key in &fresh {
-                st.card_read.insert(key.clone(), Instant::now());
+                st.card_read.insert(key.clone(), crate::clock::instant());
             }
             st.conversations.clear();
             if let Some((key, life)) = &r.life {

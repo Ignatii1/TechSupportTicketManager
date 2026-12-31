@@ -250,7 +250,7 @@ fn running_the_month_search_and_a_saved_one(jobs: &Jobs) {
     let f = &e.app.finder;
     f.invoke_run_ready(1);
     e.done();
-    let from = chrono::Local::now().date_naive().checked_sub_months(Months::new(1)).unwrap();
+    let from = ticketboard::clock::now().date_naive().checked_sub_months(Months::new(1)).unwrap();
     let q = e.last_list();
     assert!(q.contains(&format!("ClosedMoreThan={}", from.format("%Y-%m-%d"))), "закрытые за месяц: {q}");
     assert!(q.contains("StatusIds=28&") && q.contains("ExecutorIds=7&"), "{q}");

@@ -602,7 +602,7 @@ fn the_board_window() {
     // наступил новый день — возраст пересчитан; tick — по настоящим часам
     let age = |app: &App| app.window.get_columns().row_data(0).unwrap().cards.row_data(0).unwrap().age.to_string();
     assert_eq!(age(&app), "сегодня");
-    app.tick_at(chrono::Local::now().fixed_offset() + chrono::Duration::days(1));
+    app.tick_at(ticketboard::clock::now().fixed_offset() + chrono::Duration::days(1));
     assert_eq!(age(&app), "1 д", "завтра ей день");
     app.tick();
     assert_eq!(age(&app), "сегодня", "tick — по часам");

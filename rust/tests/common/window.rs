@@ -83,7 +83,7 @@ impl Platform for Headless {
         Ok(w)
     }
     fn duration_since_start(&self) -> Duration {
-        self.start.elapsed()
+        self.start.elapsed() + ticketboard::clock::passed()
     }
     /// Курсор в поле не мигает: картинки, снятые в разное время, иначе отличались бы на него (`repaint_palette.rs`).
     fn cursor_flash_cycle(&self) -> Duration {
@@ -142,8 +142,23 @@ pub fn wait(d: Duration) {
     slint::platform::update_timers_and_animations();
 }
 
+/// День, на котором идут проверки окон: полдень 17 марта 2027 года, среды. Другой ставит `TB_DAY=2027-02-28` — так gate проверяет, что исход не
+/// зависит от того, какого числа их запустили.
+pub fn stand_on_day() {
+    let day = std::env::var("TB_DAY").unwrap_or_else(|_| "2027-03-17".into());
+    let noon = day.parse::<chrono::NaiveDate>().expect("TB_DAY — гггг-мм-дд").and_hms_opt(12, 0, 0).unwrap();
+    ticketboard::clock::set(noon.and_local_timezone(chrono::Local).unwrap().fixed_offset());
+}
+
+/// Файл, который пишет не программа (разбор агента): дата на диске — по часам проверки, как была бы в тот день.
+pub fn write_that_day(file: &std::path::Path, text: &str) {
+    std::fs::write(file, text).unwrap();
+    std::fs::File::options().write(true).open(file).unwrap().set_modified(ticketboard::clock::now().into()).unwrap();
+}
+
 /// Поставить платформу без экрана; окна — по порядку создания, очередь ответов потоков.
 pub fn install() -> (Rc<RefCell<Vec<Rc<MinimalSoftwareWindow>>>>, Jobs) {
+    stand_on_day();
     let windows = Rc::new(RefCell::new(Vec::new()));
     let jobs = Jobs::default();
     slint::platform::set_platform(Box::new(Headless { windows: windows.clone(), start: Instant::now(), jobs: jobs.clone() })).unwrap();

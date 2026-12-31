@@ -327,6 +327,6 @@ impl Drop for Hold {
 
 /// Строка сервера: заявка закрыта вчера (её возьмёт выгрузка «Мои закрытые»).
 pub fn closed_row(id: i32) -> Row {
-    let yesterday = chrono::Local::now() - chrono::Duration::days(1);
+    let yesterday = ticketboard::clock::now() - chrono::Duration::days(1);
     Row { status: 28, changed: yesterday.to_rfc3339_opts(chrono::SecondsFormat::Secs, false), ..row(id) }
 }

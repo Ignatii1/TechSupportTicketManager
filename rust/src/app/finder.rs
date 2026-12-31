@@ -421,7 +421,7 @@ impl Finder {
         if self.texts.len() >= MAX_TEXTS {
             self.texts.clear();
         }
-        self.texts.insert(id, (changed, page, Instant::now()));
+        self.texts.insert(id, (changed, page, crate::clock::instant()));
     }
 }
 

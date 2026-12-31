@@ -379,7 +379,9 @@ fn panel_lines_and_net_precision() {
     assert_eq!(ticks(d), at("2026-10-10T12:00:00.1234567+03:00"));
     assert_eq!(ticks(at("2026-10-10T12:00:00+03:00")), at("2026-10-10T12:00:00+03:00"));
     let n = now();
-    assert!(n.timestamp_subsec_nanos().is_multiple_of(100) && (chrono::Local::now().fixed_offset() - n).num_milliseconds().abs() < 1000);
+    assert!(
+        n.timestamp_subsec_nanos().is_multiple_of(100) && (ticketboard::clock::now().fixed_offset() - n).num_milliseconds().abs() < 1000
+    );
 }
 
 #[test]

@@ -383,11 +383,11 @@ impl Env {
 
     /// Первый заход окна: начат и применён (в заголовке — итог). Часы ПК до и после — для «ЧЧ:ММ».
     #[track_caller]
-    fn first_pass(&self) -> (chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>) {
-        let before = chrono::Local::now();
+    fn first_pass(&self) -> (chrono::DateTime<chrono::FixedOffset>, chrono::DateTime<chrono::FixedOffset>) {
+        let before = ticketboard::clock::now();
         assert!(self.app.auto_sync_now(), "заход автообновления начат");
         until(&self.jobs, "итог захода в заголовке окна", || !self.app.window.get_sync_state().is_empty());
-        (before, chrono::Local::now())
+        (before, ticketboard::clock::now())
     }
 
     /// Ещё один заход: итог прошлого стирается, ждём новый (заголовок — признак, что заход применён).
@@ -512,7 +512,7 @@ fn dialog(app: &App) -> (String, String, String, String) {
 
 /// «обновлено ЧЧ:ММ» и хвост; ЧЧ:ММ — по часам ПК где-то между `before` и `after`.
 #[track_caller]
-fn assert_state(state: &str, tail: &str, at: &(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)) {
+fn assert_state(state: &str, tail: &str, at: &(chrono::DateTime<chrono::FixedOffset>, chrono::DateTime<chrono::FixedOffset>)) {
     let time = state
         .strip_prefix("обновлено ")
         .and_then(|rest| rest.strip_suffix(tail))

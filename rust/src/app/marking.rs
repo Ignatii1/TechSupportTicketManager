@@ -176,7 +176,7 @@ impl App {
                 if let Some(answers) = m.answers.get_mut(&key) {
                     answers.retain(|a| a.number != number);
                 }
-                m.running = Some(Question { id, key, number: number.clone(), since: Instant::now() });
+                m.running = Some(Question { id, key, number: number.clone(), since: crate::clock::instant() });
                 let (weak, again) = (w.as_weak(), Rc::downgrade(state));
                 m.clock.start(TimerMode::Repeated, Duration::from_secs(1), move || App::show_marking_again(&weak, &again));
                 let (weak, inbox) = (w.as_weak(), inbox.clone());

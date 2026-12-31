@@ -130,7 +130,7 @@ fn every_row_shows_its_own_field(_: &Jobs) {
     let extra: String = SERVER.iter().map(|(_, json, _)| *json).collect();
     let extra = format!(
         r#"{extra}, "CreatorPosition": "бухгалтер", "CreatorCompany": "ООО Ромашка", "CreatorPhone": "12-34", "CreatorEmail": "p@example.ru", "Executors": "Иванов И.", "ExecutorGroup": "Первая линия", "ExternalStatus": "В работе", "CreatedAt": "2026-11-02T10:00:00+03:00", "StatusChangedAt": "{}""#,
-        (chrono::Local::now() - chrono::Duration::days(2)).to_rfc3339()
+        (ticketboard::clock::now() - chrono::Duration::days(2)).to_rfc3339()
     );
     let k = open("rows", &json(&[full(&extra)]), None);
     k.size(1100, 1200);
@@ -501,7 +501,7 @@ fn the_column_follows_an_arrow_once(_: &Jobs) {
 // ---------- цвета ----------
 
 fn ago(days: i64) -> String {
-    format!(r#", "StatusChangedAt": "{}""#, (chrono::Local::now() - chrono::Duration::days(days)).to_rfc3339())
+    format!(r#", "StatusChangedAt": "{}""#, (ticketboard::clock::now() - chrono::Duration::days(days)).to_rfc3339())
 }
 
 /// Цвет заливки пилюли: слева от её текста.
@@ -527,7 +527,12 @@ fn age_and_priority_have_their_colours(_: &Jobs) {
         card(1, "Новая", "Inbox", &format!(r#", "Priority": "Low"{}"#, ago(0))),
         card(2, "Вчерашняя", "InProgress", &format!(r#", "Priority": "Mid"{}"#, ago(2))),
         card(3, "Застряла", "Waiting", &format!(r#", "Priority": "High"{}"#, ago(4))),
-        card(4, "Сделана", "Done", &format!(r#", "Priority": "Low", "CompletedAt": "{}"{}"#, chrono::Local::now().to_rfc3339(), ago(4))),
+        card(
+            4,
+            "Сделана",
+            "Done",
+            &format!(r#", "Priority": "Low", "CompletedAt": "{}"{}"#, ticketboard::clock::now().to_rfc3339(), ago(4)),
+        ),
     ];
     let k = open("colours", &json(&cards), None);
     let red = |c: (u8, u8, u8)| c.0 > 170 && c.1 < 90 && c.2 < 90;

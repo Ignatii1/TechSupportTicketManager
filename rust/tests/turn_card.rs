@@ -105,7 +105,7 @@ fn ago(ago: i64) -> String {
 }
 
 fn today() -> String {
-    Local::now().format("%d.%m").to_string()
+    ticketboard::clock::now().format("%d.%m").to_string()
 }
 
 fn spoken(day: NaiveDate) -> String {
@@ -242,7 +242,7 @@ fn toggle_days(out: &mut Vec<String>, e: &Env) {
 
 /// Подписи дней — какие есть сегодня.
 fn offered() -> Vec<String> {
-    days_ahead(Local::now().date_naive()).into_iter().map(|d| d.label).collect()
+    days_ahead(ticketboard::clock::now().date_naive()).into_iter().map(|d| d.label).collect()
 }
 
 /// Кнопка «завтра» — чем бы она ни была названа сегодня.
@@ -559,7 +559,7 @@ fn an_edit_is_saved_and_starts_a_pass(jobs: &Jobs) {
     let open = || fs::read_to_string(e.base.join("OPEN.md")).unwrap_or_default();
     let mut out = Vec::new();
     type Step<'a> = (&'a str, &'a dyn Fn(&mut Vec<String>), &'a str);
-    let until = (Local::now().date_naive() + Days::new(1)).format("ждём до %d.%m.%Y — отмечено на карточке").to_string();
+    let until = (ticketboard::clock::now().date_naive() + Days::new(1)).format("ждём до %d.%m.%Y — отмечено на карточке").to_string();
     let steps: [Step; 5] = [
         ("отрезок", &|out| click(out, &e, WAIT_SEGMENT), "ждём — отмечено на карточке"),
         ("снова мой", &|out| click(out, &e, MINE_SEGMENT), "ход за нами — отмечено на карточке"),
@@ -576,7 +576,7 @@ fn an_edit_is_saved_and_starts_a_pass(jobs: &Jobs) {
             "день набран",
             &|out| {
                 toggle_days(out, &e);
-                type_day(out, &e, &(Local::now() + Days::new(1)).format("%d.%m").to_string());
+                type_day(out, &e, &(ticketboard::clock::now() + Days::new(1)).format("%d.%m").to_string());
             },
             &until,
         ),
@@ -720,7 +720,7 @@ fn a_day_from_the_line_is_set(jobs: &Jobs) {
             json!({"BoardByTurn": by_turn}),
         );
         pass(&e);
-        for d in days_ahead(Local::now().date_naive()) {
+        for d in days_ahead(ticketboard::clock::now().date_naive()) {
             let what = format!("по ходу {by_turn}, «{}»", d.label);
             select(&e, 901);
             toggle_days(&mut out, &e);
@@ -747,8 +747,8 @@ fn a_day_from_the_line_is_set(jobs: &Jobs) {
 fn a_typed_day_is_set_by_enter(jobs: &Jobs) {
     let e = board("tc-typed", jobs, vec![mine_turn(901), mine_turn(902)], json!({}));
     let mut out = Vec::new();
-    let tomorrow = Local::now().date_naive() + Days::new(1);
-    let far = Local::now().date_naive() + Days::new(100);
+    let tomorrow = ticketboard::clock::now().date_naive() + Days::new(1);
+    let far = ticketboard::clock::now().date_naive() + Days::new(100);
     for (typed, want) in [
         (tomorrow.format("%d.%m").to_string(), tomorrow),
         (far.format(" %d.%m.%y ").to_string(), far),
@@ -780,7 +780,7 @@ fn a_wrong_day_is_said_and_nothing_is_set(jobs: &Jobs) {
     rewrite(&e, 901);
     let before = text(&e, "tickets.json");
     let w = &e.app.window;
-    let now = Local::now().date_naive();
+    let now = ticketboard::clock::now().date_naive();
     let messages = ["Такого дня нет. Например: 12.01", "Нужен день позже сегодняшнего", "Не дальше года"];
     let said = || messages.map(|message| words_at(w, message).is_some());
     let mut out = Vec::new();
@@ -853,7 +853,7 @@ fn tab_goes_through_the_row_in_order(jobs: &Jobs) {
         (0..steps).for_each(|_| press(&e, Key::Backtab));
         press(&e, " ");
     };
-    let days = days_ahead(Local::now().date_naive());
+    let days = days_ahead(ticketboard::clock::now().date_naive());
     for (i, d) in days.iter().rev().enumerate() {
         back(&mut out, 901, i + 1);
         same(&mut out, format!("{} назад от поля — «{}»", i + 1, d.label), hand_of(&e, 901), Some((false, Some(d.day.to_string()))));
@@ -1017,14 +1017,14 @@ fn the_menu_acts_on_the_clicked_card(jobs: &Jobs) {
         act(901, 905, &["Ждём"], Some((false, None)));
         act(907, 908, &[TAKE_OFF], None);
         act(904, 912, &["Ждём"], Some((false, None)));
-        for d in days_ahead(Local::now().date_naive()) {
+        for d in days_ahead(ticketboard::clock::now().date_naive()) {
             act(904, 906, &["Вернуться", d.label.as_str()], Some((false, Some(d.day.to_string()))));
         }
         act(
             906,
             912,
             &["Вернуться", offered().first().map_or("завтра", |l| l.as_str())],
-            Some((false, Some((Local::now().date_naive() + Days::new(1)).to_string()))),
+            Some((false, Some((ticketboard::clock::now().date_naive() + Days::new(1)).to_string()))),
         );
         // у «Мой ход» по слову заявителя пункт ничего не добавит; «ждём» со днём — тоже
         rewrite(&e, 903);
@@ -1314,13 +1314,13 @@ fn the_own_mode_knows_only_the_hand(jobs: &Jobs) {
     named(&mut out, &e, "«Мой ход»", 910, |out| click(out, &e, MINE_SEGMENT), true, "мой ход");
     select(&e, 901);
     toggle_days(&mut out, &e);
-    let first = days_ahead(Local::now().date_naive()).into_iter().next();
+    let first = days_ahead(ticketboard::clock::now().date_naive()).into_iter().next();
     click(&mut out, &e, &format!("Вернуться: {}", first.as_ref().map_or("", |d| d.label.as_str())));
-    says(&mut out, &e, "отложили", put_off(Local::now().date_naive() + Days::new(1), today()));
+    says(&mut out, &e, "отложили", put_off(ticketboard::clock::now().date_naive() + Days::new(1), today()));
     click(&mut out, &e, TAKE_OFF);
     says(&mut out, &e, "сняли", row("мой", ""));
     // и из меню
-    let day = days_ahead(Local::now().date_naive()).pop();
+    let day = days_ahead(ticketboard::clock::now().date_naive()).pop();
     choose(&mut out, &e, 903, &["Ждём"]);
     same(&mut out, "меню: «Ждём»", hand_of(&e, 903), Some((false, None)));
     choose(&mut out, &e, 903, &["Вернуться", day.as_ref().map_or("", |d| d.label.as_str())]);

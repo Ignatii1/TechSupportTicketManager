@@ -1618,7 +1618,7 @@ fn the_tick_runs_the_export_off_the_window_thread_and_the_line_lands_in_the_tray
 }
 
 fn the_tick_runs_a_pass_and_the_line_lands_in_the_tray_tip(jobs: &common::window::Jobs) {
-    let changed = chrono::Local::now().fixed_offset() - chrono::Duration::days(2);
+    let changed = ticketboard::clock::now().fixed_offset() - chrono::Duration::days(2);
     let fake = Fake::new(vec![T::mine(1).at(changed)]);
 
     // выключено и только для чтения — тик ничего не делает
@@ -1721,7 +1721,7 @@ fn the_mark_of_a_finished_pass_is_saved_at_exit(jobs: &common::window::Jobs) {
 }
 
 fn recent_ticket_fake() -> Fake {
-    let changed = chrono::Local::now().fixed_offset() - chrono::Duration::days(2);
+    let changed = ticketboard::clock::now().fixed_offset() - chrono::Duration::days(2);
     Fake::new(vec![T::mine(1).at(changed)])
 }
 
@@ -1761,7 +1761,7 @@ fn stop_ends_a_running_pass(jobs: &common::window::Jobs) {
     // карточку после остановки; что заход кончился, видно по тому, что новый тик снова принимается (замок свободен), а запись
     // файла и сдвиг отметки — состояние: они были бы к этому мигу, не будь остановки. Заявка одна и держится: карточки идут по
     // четыре разом, и вторая, не держанная, успевала записаться до остановки
-    let fake = Fake::new(vec![T::mine(1).at(chrono::Local::now().fixed_offset() - chrono::Duration::days(2))]);
+    let fake = Fake::new(vec![T::mine(1).at(ticketboard::clock::now().fixed_offset() - chrono::Duration::days(2))]);
     fake.switch(|sw| sw.hold_card = 1);
     let (app, dir) = window_env("win-stop", true, true, &fake);
     assert!(app.auto_export_now());
@@ -1774,7 +1774,7 @@ fn stop_ends_a_running_pass(jobs: &common::window::Jobs) {
     let written = markdown_files(&dir.join("kb/tickets"));
     assert!(written.is_empty(), "ни одного файла заявки: {written:?}");
     let mark = mark_in(dir.path()).expect("отметка начала записана до запросов — в settings.json");
-    assert_eq!(mark.since.date_naive(), (chrono::Local::now() - chrono::Duration::days(7)).date_naive(), "отметка не сдвинулась");
+    assert_eq!(mark.since.date_naive(), (ticketboard::clock::now() - chrono::Duration::days(7)).date_naive(), "отметка не сдвинулась");
 }
 
 fn an_unread_settings_file_leaves_the_old_files_alone(_jobs: &common::window::Jobs) {
@@ -1813,13 +1813,13 @@ fn the_start_mark_is_in_settings_before_the_pass_ends(_jobs: &common::window::Jo
     // C# `KeepMark(ExportMark.Start(...))` → `TrySave` сразу, до любого запроса: «неделя назад» не ползёт вперёд, если выход (трей,
     // выключение) пришёл посреди захода. Окно решает отметку и пишет `settings.json` до потока захода; заход держится на карточке
     // и не кончается — итог окну не отдан, а отметка уже на диске. Время запроса списка — та же минута
-    let fake = Fake::new(vec![T::mine(1).at(chrono::Local::now().fixed_offset() - chrono::Duration::days(2))]);
+    let fake = Fake::new(vec![T::mine(1).at(ticketboard::clock::now().fixed_offset() - chrono::Duration::days(2))]);
     fake.switch(|sw| sw.hold_card = 1);
     let (app, dir) = window_env("win-start-mark", true, true, &fake);
     assert_eq!(mark_in(dir.path()), None, "до захода отметки нет");
     assert!(app.auto_export_now(), "заход начат");
     let mark = mark_in(dir.path());
-    let week_ago = (chrono::Local::now() - chrono::Duration::days(7)).date_naive();
+    let week_ago = (ticketboard::clock::now() - chrono::Duration::days(7)).date_naive();
     let kb = dir.join("kb").display().to_string();
     let got = mark.as_ref().map(|m| (m.since.date_naive(), m.folder.clone(), m.reach, m.seen.clone()));
     let want = Some((week_ago, kb, ExportReach::Mine, Vec::<i32>::new()));
@@ -1833,7 +1833,7 @@ fn the_start_mark_is_in_settings_before_the_pass_ends(_jobs: &common::window::Jo
 
 fn a_foreign_mark_is_replaced_by_a_week_back_one_at_start(_jobs: &common::window::Jobs) {
     // отметка записана для другой папки: её не слушают (`AutoExport::new`), заход начинает неделей назад — и её тоже записывает сразу
-    let fake = Fake::new(vec![T::mine(1).at(chrono::Local::now().fixed_offset() - chrono::Duration::days(2))]);
+    let fake = Fake::new(vec![T::mine(1).at(ticketboard::clock::now().fixed_offset() - chrono::Duration::days(2))]);
     fake.switch(|sw| sw.hold_card = 1);
     let (app, dir) = window_env("win-start-foreign", true, true, &fake);
     let mut settings = read_settings(dir.path()).0;
@@ -1848,7 +1848,7 @@ fn a_foreign_mark_is_replaced_by_a_week_back_one_at_start(_jobs: &common::window
     app.use_export_options(Options { vanish_wait: Duration::ZERO, ..Options::default() });
     assert!(app.auto_export_now(), "заход начат");
     let got = mark_in(dir.path()).map(|m| (m.since.date_naive(), m.folder, m.seen));
-    let week_ago = (chrono::Local::now() - chrono::Duration::days(7)).date_naive();
+    let week_ago = (ticketboard::clock::now() - chrono::Duration::days(7)).date_naive();
     let want = Some((week_ago, dir.join("kb").display().to_string(), Vec::<i32>::new()));
     end_held_pass(&app, &fake);
     assert_eq!(got, want, "чужая отметка заменена записанной сразу «неделей назад» для этой папки");

@@ -358,6 +358,7 @@ type Scenario = (&'static str, fn(&Jobs));
 fn notes_app() {
     let jobs = Jobs::default();
     let headless = Headless { windows: Rc::new(RefCell::new(Vec::new())), start: Instant::now(), jobs: jobs.clone() };
+    common::window::stand_on_day();
     slint::platform::set_platform(Box::new(Clocked(headless))).unwrap();
     let scenarios: [Scenario; 6] = [
         ("17: через пять секунд после последней правки", a_pass_starts_five_seconds_after_the_last_edit_of_the_notes),

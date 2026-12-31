@@ -45,7 +45,7 @@ const CLOCK: &str = "10:05:33.25";
 /// «Сегодня» — одно на весь файл: от него считаются даты слов.
 fn t0() -> NaiveDate {
     static DAY: OnceLock<NaiveDate> = OnceLock::new();
-    *DAY.get_or_init(|| Local::now().date_naive())
+    *DAY.get_or_init(|| ticketboard::clock::now().date_naive())
 }
 
 fn noon(day: NaiveDate) -> Date {
@@ -137,7 +137,7 @@ const WROTE: Option<i64> = Some(-2);
 /// Чем отметки не такие. Ждём: заявка → сколько дней к `t0` молчат после нас (None — отметке не с чего быть; `MINE` — «ваш ход», `WROTE` — «пишет: …»);
 /// «молчат» — от порога настроек (`SilentDays`, по умолчанию 5).
 fn wrong(e: &Env, want: &[(i32, Option<i64>)]) -> Vec<String> {
-    let day = Local::now().date_naive();
+    let day = ticketboard::clock::now().date_naive();
     e.app.tick_at(noon(day)); // день не сменился — ничего не делает
     let threshold = e.settings()["SilentDays"].as_i64().unwrap_or(5);
     let shown = |days: i64| if days >= threshold { format!("молчат {days} д") } else { String::new() };
@@ -643,7 +643,7 @@ fn the_days_go_on_without_a_pass(jobs: &Jobs) {
     pass(&e);
     check(&e, "сегодня", &[(901, Some(12)), (902, Some(4))]);
     let before = e.paths().len();
-    let today = Local::now().date_naive();
+    let today = ticketboard::clock::now().date_naive();
     let gone = (today - t0()).num_days();
     let mut out = Vec::new();
     for later in [1, 3] {
@@ -674,7 +674,7 @@ fn a_read_only_board_shows_nothing_and_asks_nothing(jobs: &Jobs) {
     e.app.auto_tick();
     assert!(!e.app.auto_sync_running(), "и по таймеру");
     landed(&e);
-    e.app.tick_at(noon(Local::now().date_naive() + Days::new(1)));
+    e.app.tick_at(noon(ticketboard::clock::now().date_naive() + Days::new(1)));
     assert_eq!(mark(&e, 901), "", "и назавтра");
     e.fence();
     assert_eq!(e.paths()[before..], [] as [String; 0], "ни одного запроса");
@@ -817,7 +817,7 @@ fn after_reading(name: &str, jobs: &Jobs, cases: Vec<Case>) {
         whisper(&e, n, &events);
         read(&e, n, "");
     }
-    let gone = (Local::now().date_naive() - t0()).num_days(); // прогон через полночь: молчат на день дольше
+    let gone = (ticketboard::clock::now().date_naive() - t0()).num_days(); // прогон через полночь: молчат на день дольше
     for when in ["сразу", "после захода"] {
         for (&n, (what, _, want)) in numbers.iter().zip(&cases) {
             let want = [6, 12].iter().fold(want.to_string(), |w, d| w.replace(&format!("{d} д"), &format!("{} д", d + gone)));

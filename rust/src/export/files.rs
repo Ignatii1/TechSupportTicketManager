@@ -832,8 +832,7 @@ fn write_month_index(tickets_dir: &Path, shard: &str) -> io::Result<()> {
         let _ = fs::remove_dir(&folder); // не пуста — останется
         return Ok(());
     }
-    let mut sb =
-        format!("# Заявки: {shard}\n\nЗаявок: {} · обновлено {}\n\n", entries.len(), chrono::Local::now().format("%d.%m.%Y %H:%M"));
+    let mut sb = format!("# Заявки: {shard}\n\nЗаявок: {} · обновлено {}\n\n", entries.len(), crate::clock::now().format("%d.%m.%Y %H:%M"));
     for (file, props) in &entries {
         let name = file.strip_suffix(".md").unwrap_or(file);
         let created = prop(props, "created")
@@ -892,7 +891,7 @@ fn write_root_index(dir: &Path, on_disk: &[MonthOnDisk]) -> io::Result<()> {
     let mut sb = String::from("# Заявки из Интрасервиса\n\n");
     sb.push_str(&format!(
         "Выгрузка TicketBoard для базы знаний — обновлено {}, заявок: {}.\n\n",
-        chrono::Local::now().format("%d.%m.%Y %H:%M"),
+        crate::clock::now().format("%d.%m.%Y %H:%M"),
         months.iter().map(|m| m.count).sum::<usize>()
     ));
     sb.push_str(&format!(
