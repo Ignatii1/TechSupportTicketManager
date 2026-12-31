@@ -49,11 +49,8 @@ pub fn install(site: &str, exe: &Exe, running: &Path, stop: &AtomicBool, told: &
 fn load(site: &str, exe: &Exe, to: &Path, stop: &AtomicBool, told: &mut dyn FnMut(u64)) -> Result<(), String> {
     let unwritten = |e: std::io::Error| format!("не записать в папку программы: {e}");
     let mut answer = ask(site, exe)?;
-    // что бы под этим именем ни лежало, пишем в свой новый файл: у чужого остались бы его хозяин и права
-    match fs::remove_file(to) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(unwritten(e)),
-        _ => {}
-    }
+    // что бы под этим именем ни лежало, пишем в свой новый файл: у чужого остались бы его хозяин и права. Не убралось — скажет `create_new`
+    let _ = fs::remove_file(to);
     let mut file = File::create_new(to).map_err(unwritten)?;
     // байтом больше обещанного — уже видно, что файл не тот; ureq отказывает на ровно `limit`
     let mut body = answer.body_mut().with_config().limit(exe.size + 2).reader();

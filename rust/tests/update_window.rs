@@ -648,6 +648,8 @@ struct Offer {
     downloads: Arc<Mutex<usize>>,
     /// Какую версию GitHub называет последней.
     version: Arc<Mutex<&'static str>>,
+    /// Отдать столько байт и замолчать.
+    part: Arc<Mutex<Option<usize>>>,
 }
 
 fn offer(name: &str, jobs: &Jobs, promised: &'static [u8], sent: &'static [u8]) -> Offer {
@@ -665,7 +667,8 @@ fn offer(name: &str, jobs: &Jobs, promised: &'static [u8], sent: &'static [u8]) 
         )
     };
     let (hold, downloads) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(0)));
-    let (held, count) = (hold.clone(), downloads.clone());
+    let part = Arc::new(Mutex::new(None));
+    let (held, count, cut) = (hold.clone(), downloads.clone(), part.clone());
     let (url, seen) = serve_paths(move |path| {
         if !path.contains("/download/") {
             return Reply::json(&answer());
@@ -675,7 +678,7 @@ fn offer(name: &str, jobs: &Jobs, promised: &'static [u8], sent: &'static [u8]) 
         while held.load(SeqCst) && since.elapsed() < Duration::from_secs(30) {
             std::thread::sleep(Duration::from_millis(5));
         }
-        Reply::new(200, "application/octet-stream", sent)
+        Reply { sent: *cut.lock().unwrap(), ..Reply::new(200, "application/octet-stream", sent) }
     });
     let url = url.trim_end_matches('/').to_string();
     let gh = Gh { url: url.clone(), seen, latest: Arc::new(Mutex::new(Latest::Version(NEW))), hold: Arc::new(AtomicBool::new(false)) };
@@ -687,7 +690,7 @@ fn offer(name: &str, jobs: &Jobs, promised: &'static [u8], sent: &'static [u8]) 
     let b = Board::launch(&dir, true, gh, jobs);
     b.k.app.use_update_site(&url, &exe);
     b.asked(0, 1);
-    Offer { b, exe, hold, downloads, version }
+    Offer { b, exe, hold, downloads, version, part }
 }
 
 impl Offer {
@@ -733,6 +736,15 @@ fn the_button_puts_the_new_version_in_place(jobs: &Jobs) {
     assert_eq!(o.b.k.app.restart(), Some(o.exe.clone()), "запустить тот же файл: он уже новый");
 }
 
+/// Скачано 5 байт из 11, и сервер замолчал: видно, сколько уже есть.
+fn the_button_says_how_much_is_loaded(jobs: &Jobs) {
+    let o = offer("percent", jobs, b"new program", b"new program");
+    *o.part.lock().unwrap() = Some(5);
+    o.b.press(GO);
+    o.until("доля видна", || o.b.has("Скачиваю… 45 %", Role::Button));
+    o.b.press(HIDE);
+}
+
 fn a_failure_is_said_and_can_be_tried_again(jobs: &Jobs) {
     let o = offer("bad", jobs, b"new program", b"not the one");
     o.b.press(GO);
@@ -763,6 +775,8 @@ fn leaving_the_strip_stops_the_download(jobs: &Jobs) {
         run_jobs(jobs);
         o.b.no_strip(name);
         assert!(o.is_former(), "{name}: прежняя на месте");
+        let log = std::fs::read_to_string(o.b.k.dir.join("errors.log")).unwrap_or_default();
+        assert!(!log.contains("Не обновиться"), "{name}: остановили сами — это не сбой: {log}");
         assert!(!o.exe.with_file_name("TicketBoard.exe.new").exists(), "{name}: недокачанного нет");
     }
 }
@@ -887,6 +901,7 @@ fn the_new_version_notice() {
         ("карточки не двигаются", cards_do_not_move),
         ("узкое окно", the_strip_fits_the_narrowest_window),
         ("«Обновить»", the_button_puts_the_new_version_in_place),
+        ("сколько скачано", the_button_says_how_much_is_loaded),
         ("не вышло", a_failure_is_said_and_can_be_tried_again),
         ("полосу убрали, пока качается", leaving_the_strip_stops_the_download),
         ("на месте и ждёт перезапуска", a_version_in_place_waits_for_the_restart),
