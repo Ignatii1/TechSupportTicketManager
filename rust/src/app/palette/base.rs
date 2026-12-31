@@ -33,7 +33,7 @@ pub(super) struct Base {
     /// «ещё N» раскрыли.
     all: bool,
     /// Указатель приводится к папке; попросили снова, пока шло, — после него ещё раз.
-    refreshing: bool,
+    refreshing: Runs,
     again: bool,
     /// Папку сменили: читать прежнюю дальше незачем.
     stop: Arc<AtomicBool>,
@@ -61,16 +61,18 @@ pub(in crate::app) enum BaseAnswer {
         progress: Progress,
     },
     Refreshed {
+        run: u64,
         dir: PathBuf,
         result: Refreshed,
     },
     Found {
         generation: u64,
-        found: Option<Found>,
+        found: Result<Option<Found>, String>,
     },
     /// Файл выбранной или почему его не прочитать.
     File {
         generation: u64,
+        run: u64,
         page: Result<FilePage, &'static str>,
     },
 }
@@ -167,30 +169,38 @@ fn page_of(dir: &Path, id: i32, file: &str) -> Result<FilePage, &'static str> {
 impl Desk {
     /// Указатель — к папке базы, в потоке. Идёт уже — после него ещё раз. Доска только для чтения ничего не пишет: ищет по тому, что есть.
     pub(super) fn refresh_index(&self) {
-        let (dir, index, stop) = {
+        let (dir, index, stop, run) = {
             let mut guard = self.state.borrow_mut();
             let st = &mut *guard;
             let dir = st.settings.knowledge_path(&st.data_dir);
             let b = &mut st.palette.base;
             if b.dir != dir {
                 b.stop.store(true, Ordering::Relaxed);
-                *b = Base { dir: dir.clone(), generation: b.generation + 1, refreshing: b.refreshing, wanted: b.wanted, ..Base::default() };
+                *b = Base {
+                    dir: dir.clone(),
+                    generation: b.generation + 1,
+                    refreshing: b.refreshing.clone(),
+                    wanted: b.wanted,
+                    ..Base::default()
+                };
             }
             if st.store.is_none() {
                 return;
             }
-            if std::mem::replace(&mut b.refreshing, true) {
+            if b.refreshing.on() {
                 b.again = true;
                 return;
             }
-            (dir, st.data_dir.join(INDEX_FILE), b.stop.clone())
+            (dir, st.data_dir.join(INDEX_FILE), b.stop.clone(), b.refreshing.start())
         };
-        let out = self.outbox();
-        std::thread::spawn(move || {
+        let (out, of) = (self.outbox(), dir.clone());
+        let done = move |result| out.send(Answer::OfBase(BaseAnswer::Refreshed { run, dir: of.clone(), result }));
+        let (out, fell) = (self.outbox(), done.clone());
+        let read = move || {
             let mut told = |progress| out.send(Answer::OfBase(BaseAnswer::Reading { dir: dir.clone(), progress }));
-            let result = index::refresh(&dir, &index, &mut told, &|| stop.load(Ordering::Relaxed));
-            out.send(Answer::OfBase(BaseAnswer::Refreshed { dir, result }));
-        });
+            done(index::refresh(&dir, &index, &mut told, &|| stop.load(Ordering::Relaxed)));
+        };
+        work(work::Job::PaletteIndex, read, move |why| fell(Refreshed::Failed(why)));
     }
 
     /// После паузы — поискать; None — искать нечего.
@@ -222,19 +232,20 @@ impl Desk {
             (b.dir.clone(), index, line, number, b.generation)
         };
         // с запасом на карточки доски: они уже показаны, и в группе их не будет
-        self.spawn(move || {
-            Answer::OfBase(BaseAnswer::Found { generation, found: index::find(&dir, &index, &line, number, MOST + BOARD_ROWS) })
-        });
+        let of = move |found| Answer::OfBase(BaseAnswer::Found { generation, found });
+        let look = move || of(Ok(index::find(&dir, &index, &line, number, MOST + BOARD_ROWS)));
+        self.spawn(work::Job::PaletteBase, look, move |why| of(Err(why)));
     }
 
     /// Файл выбранной заявки — в потоке: база бывает и на сетевом диске.
     pub(super) fn read_file(&self, id: i32, generation: u64) {
-        let (dir, file) = {
-            let st = self.state.borrow();
-            let Some(hit) = st.palette.base.hit(id) else { return };
-            (st.palette.base.dir.clone(), hit.file.clone())
+        let (dir, file, run) = {
+            let p = &mut self.state.borrow_mut().palette;
+            let Some(file) = p.base.hit(id).map(|hit| hit.file.clone()) else { return };
+            (p.base.dir.clone(), file, p.files.start())
         };
-        self.spawn(move || Answer::OfBase(BaseAnswer::File { generation, page: page_of(&dir, id, &file) }));
+        let of = move |page| Answer::OfBase(BaseAnswer::File { generation, run, page });
+        self.spawn(work::Job::PaletteFile, move || of(page_of(&dir, id, &file)), move |_| of(Err(work::CRASHED)));
     }
 
     pub(super) fn base_answered(&self, answer: BaseAnswer) {
@@ -249,8 +260,10 @@ impl Desk {
                         p.base.progress = Some(progress);
                     }
                 }
-                BaseAnswer::Refreshed { dir, result } => {
-                    p.base.refreshing = false;
+                BaseAnswer::Refreshed { run, dir, result } => {
+                    if !p.base.refreshing.end(run) {
+                        return;
+                    }
                     let again = std::mem::take(&mut p.base.again) || dir != p.base.dir;
                     if dir == p.base.dir {
                         p.base.progress = None;
@@ -268,14 +281,17 @@ impl Desk {
                     }
                 }
                 BaseAnswer::Found { generation, found } => {
-                    if generation == p.base.generation {
-                        p.base.first = found.is_none();
-                        (p.base.found, p.base.stale) = (found, false);
+                    if taken(&mut p.base.generation, generation) {
+                        p.base.stale = false;
+                        match found {
+                            Ok(found) => (p.base.first, p.base.found) = (found.is_none(), found),
+                            Err(why) => (p.base.first, p.base.found, p.base.failed) = (false, None, why),
+                        }
                         found_now = true;
                     }
                 }
-                BaseAnswer::File { generation, page } => {
-                    if generation == p.page_generation {
+                BaseAnswer::File { generation, run, page } => {
+                    if p.files.end(run) && generation == p.page_generation {
                         (p.reading, p.file) = (false, Some(page));
                     }
                 }

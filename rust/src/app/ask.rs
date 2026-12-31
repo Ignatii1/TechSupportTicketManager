@@ -202,14 +202,18 @@ impl Job {
     }
 }
 
-/// Запрос агенту — в буфер, если там с мига нажатия (`clipboard` — счётчик буфера тогда) не появилось чужое; ответ — что вышло.
-/// Запись идёт без занятого состояния: писатель (буфер Windows с повторами) может к нему обратиться.
-pub(super) fn put_request(state: &Rc<RefCell<State>>, clipboard: u32, text: &str) -> String {
+/// Что сказать: готовое — как есть; запрос агенту — в буфер, если там с мига нажатия (`clipboard` — счётчик буфера тогда) не появилось чужое, и
+/// сказать, что вышло. Запись идёт без занятого состояния: писатель (буфер Windows с повторами) может к нему обратиться.
+pub(super) fn said(state: &Rc<RefCell<State>>, clipboard: u32, answer: Answer) -> String {
+    let text = match answer {
+        Answer::Text(text) => return text,
+        Answer::Request(text) => text,
+    };
     let (sequence, write) = (state.borrow().clipboard_sequence.clone(), state.borrow().clipboard.clone());
     if sequence() != clipboard {
         return COPIED_MEANWHILE.to_string();
     }
-    if !write(text) {
+    if !write(&text) {
         return CLIPBOARD_BUSY.to_string();
     }
     let length = i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX);
@@ -262,13 +266,8 @@ impl App {
         let message = {
             let mut st = state.borrow_mut();
             keep(&mut st, done.n, done.failure, done.me, done.generation);
-            match done.answer {
-                Answer::Text(text) => text,
-                Answer::Request(text) => {
-                    drop(st);
-                    put_request(state, done.clipboard, &text)
-                }
-            }
+            drop(st);
+            said(state, done.clipboard, done.answer)
         };
         match done.command {
             Command::Ask => w.set_asking_base(false),

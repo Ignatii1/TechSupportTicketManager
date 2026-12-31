@@ -3,7 +3,7 @@
 //! заявки — те же, что у окна поиска (`finder::{Query, TextJob}`), база знаний — что у панели (`ask::Job`).
 
 use super::ask::{Command, Job};
-use super::finder::{ADD_READ_ONLY, Found as FinderAnswer, Looked, Page, Query, TextJob, next};
+use super::finder::{ADD_READ_ONLY, Found as FinderAnswer, Looked, Page, Query, TextJob};
 use super::*;
 use crate::conditions;
 use crate::export::ask::{Place, places_in_base};
@@ -89,13 +89,14 @@ pub(super) struct Palette {
     page: Option<Result<Page, String>>,
     /// Просмотр заявки базы: прочитан — или почему нет.
     file: Option<Result<FilePage, &'static str>>,
+    files: Runs,
     /// Когда она прочитана.
     page_at: Option<Instant>,
     reading: bool,
     page_generation: u64,
     said: String,
     /// Идёт «В базу знаний» или «Спросить базу знаний».
-    working: bool,
+    working: Runs,
     base: Base,
     /// Пауза перед поиском по базе знаний; None — `INDEX_PAUSE`.
     index_pause: Option<Duration>,
@@ -123,6 +124,7 @@ pub(super) enum Answer {
         page: Box<Result<Page, String>>,
     },
     Base {
+        run: u64,
         client: Arc<intraservice::Client>,
         command: Command,
         n: i32,
@@ -569,13 +571,16 @@ impl Desk {
         self.preview();
         self.show(&w);
         let Some((query, filter, generation)) = ready else { return };
-        self.spawn(move || Answer::Looked { generation, filter: Box::new(filter), looked: query.run() });
+        let of = move |looked| Answer::Looked { generation, filter: Box::new(filter.clone()), looked };
+        let failed = of.clone();
+        let fell = move |why| failed(Looked::Page { statuses: None, resolved: Err(why), page: None });
+        self.spawn(work::Job::PaletteSearch, move || of(query.run()), fell);
     }
 
-    /// В поток; ответ — в очередь и разбудить окно.
-    fn spawn(&self, work: impl FnOnce() -> Answer + Send + 'static) {
-        let out = self.outbox();
-        std::thread::spawn(move || out.send(work()));
+    /// В поток; ответ — в очередь и разбудить окно; упал — ответит `fell`.
+    fn spawn(&self, job: work::Job, read: impl FnOnce() -> Answer + Send + 'static, fell: impl FnOnce(String) -> Answer + Send + 'static) {
+        let (out, told) = (self.outbox(), self.outbox());
+        work(job, move || out.send(read()), move |why| told.send(fell(why)));
     }
 
     fn outbox(&self) -> Outbox {
@@ -593,7 +598,7 @@ impl Desk {
         let Some(w) = self.window.upgrade() else { return };
         match answer {
             Answer::Looked { generation, filter, looked } => {
-                if self.state.borrow().palette.generation != generation {
+                if !taken(&mut self.state.borrow_mut().palette.generation, generation) {
                     return;
                 }
                 let arrived = self.take_found(&filter, looked);
@@ -607,7 +612,7 @@ impl Desk {
             Answer::OfBase(answer) => self.base_answered(answer),
             Answer::Bases { generation, places } => {
                 let mut st = self.state.borrow_mut();
-                if st.palette.base_generation != generation {
+                if !taken(&mut st.palette.base_generation, generation) {
                     return;
                 }
                 st.palette.bases = places;
@@ -615,7 +620,7 @@ impl Desk {
             }
             Answer::Page { generation, id, changed, me, page } => {
                 let mut st = self.state.borrow_mut();
-                if st.palette.page_generation != generation {
+                if st.palette.page_generation != generation || !st.palette.reading {
                     return;
                 }
                 st.finder.me = st.finder.me.take().or(me);
@@ -626,20 +631,15 @@ impl Desk {
                 st.palette.page = Some(*page);
                 st.palette.page_at = Some(crate::clock::instant());
             }
+            // на эту команду уже ответили
+            Answer::Base { run, .. } if !self.state.borrow_mut().palette.working.end(run) => return,
             Answer::Base { client, .. } if client.is_closed() => {
-                {
-                    let mut st = self.state.borrow_mut();
-                    st.palette.working = false;
-                    st.palette.said.clear(); // выключили посреди команды: сказать нечего
-                }
+                self.state.borrow_mut().palette.said.clear(); // выключили посреди команды: сказать нечего
                 App::base_changed(&self.state);
             }
             Answer::Base { command, n, clipboard, account, base, me, answer, failure, .. } => {
                 ask::keep(&mut self.state.borrow_mut(), n, failure, me, account);
-                let said = match answer {
-                    ask::Answer::Text(text) => text,
-                    ask::Answer::Request(text) => ask::put_request(&self.state, clipboard, &text),
-                };
+                let said = ask::said(&self.state, clipboard, answer);
                 if command == Command::Export {
                     ask::tell_centre(&mut self.state.borrow_mut(), n, &said, base);
                 }
@@ -648,7 +648,6 @@ impl Desk {
                     // выбрали уже другую — сказать, о какой это
                     let same = ticket_of(&st).is_some_and(|(id, _)| id == Some(n));
                     st.palette.said = if same { said } else { format!("#{n}: {said}") };
-                    st.palette.working = false;
                 }
                 if command == Command::Export {
                     App::base_changed(&self.state); // пометки здесь и колонка окна поиска
@@ -700,10 +699,9 @@ impl Desk {
             next(&mut st.palette.base_generation);
             (st.palette.base_generation, st.palette.results.rows.clone(), st.settings.knowledge_path(&st.data_dir))
         };
-        self.spawn(move || {
-            let places = places_in_base(&dir, &rows);
-            Answer::Bases { generation, places: rows.iter().map(|r| r.id).zip(places).collect() }
-        });
+        let of = move |places| Answer::Bases { generation, places };
+        let look = move || of(rows.iter().map(|r| r.id).zip(places_in_base(&dir, &rows)).collect());
+        self.spawn(work::Job::PalettePlaces, look, move |_| of(HashMap::new())); // не узнали — пометок нет
     }
 
     /// Просмотр — о выбранной: та же — ничего; из памяти — сразу; иначе — читать после паузы, пока стрелки идут мимо.
@@ -716,7 +714,7 @@ impl Desk {
             }
             let p = &mut st.palette;
             // сказанное — о прежней строке; просмотр начат заново (`shown` нет) — строка та же
-            if !p.working && p.shown.is_some() {
+            if !p.working.on() && p.shown.is_some() {
                 p.said.clear();
             }
             p.shown = p.selected.clone();
@@ -767,10 +765,8 @@ impl Desk {
             let job = row.map_or_else(|| TextJob::of_number(&st, client.clone(), id), |row| TextJob::of(&st, client.clone(), row));
             (job, id, changed, st.palette.page_generation)
         };
-        self.spawn(move || {
-            let (me, page) = job.run();
-            Answer::Page { generation, id, changed, me, page: Box::new(page) }
-        });
+        let of = move |(me, page)| Answer::Page { generation, id, changed, me, page: Box::new(page) };
+        self.spawn(work::Job::PalettePreview, move || of(job.run()), move |why| of((None, Err(why))));
     }
 
     fn key(&self, key: &str) {
@@ -935,23 +931,26 @@ impl Desk {
 
     /// Ctrl+E и Ctrl+Enter — то же, что кнопки панели; вторая, пока идёт первая, не начинается.
     fn base(&self, command: Command) {
-        let (job, n, clipboard, account, base) = {
+        let (run, job, n, clipboard, account, base) = {
             let mut guard = self.state.borrow_mut();
             let st = &mut *guard;
-            let Some((id, url)) = ticket_of(st).filter(|_| !st.palette.working) else { return };
+            let Some((id, url)) = ticket_of(st).filter(|_| !st.palette.working.on()) else { return };
             if let Some(why) = ask::refusal(st, id, command) {
                 st.palette.said = why;
                 return;
             }
             let (Some(n), Ok(client)) = (id, st.client.clone()) else { return };
             st.palette.said = ask::started(command).into();
-            st.palette.working = true;
-            (Job::of(st, client, n, url), n, (st.clipboard_sequence)(), st.sync.generation, st.centre.base())
+            let run = st.palette.working.start();
+            (run, Job::of(st, client, n, url), n, (st.clipboard_sequence)(), st.sync.generation, st.centre.base())
         };
-        self.spawn(move || {
-            let (me, answer, failure) = job.run(command);
-            Answer::Base { client: job.client(), command, n, clipboard, account, base, me, answer, failure }
-        });
+        let client = job.client();
+        let of = move |(me, answer, failure)| {
+            let client = client.clone();
+            Answer::Base { run, client, command, n, clipboard, account, base, me, answer, failure }
+        };
+        let failed = of.clone();
+        self.spawn(work::Job::PaletteCommand, move || of(job.run(command)), move |why| failed((None, ask::Answer::Text(why), None)));
     }
 
     fn browse(&self) {
@@ -973,7 +972,7 @@ impl Desk {
             let p = &mut st.palette;
             next(&mut p.page_generation);
             (p.selected, p.shown, p.page, p.reading) = (None, None, None, false);
-            if !p.working {
+            if !p.working.on() {
                 p.said.clear();
             }
             p.forget_found();
@@ -1069,8 +1068,8 @@ impl Desk {
         .into();
         let writable = st.store.is_some();
         data.can_add = matches!(p.selected, Some(Pick::Ticket(_) | Pick::Base(_))) && !on_board && writable && st.client.is_ok();
-        data.can_export = numbered && writable && !p.working;
-        data.can_ask = numbered && !p.working;
+        data.can_export = numbered && writable && !p.working.on();
+        data.can_ask = numbered && !p.working.on();
         data.can_browse = ticket.is_some_and(|(_, url)| panel::is_web(&url));
         w.set_palette(data);
     }

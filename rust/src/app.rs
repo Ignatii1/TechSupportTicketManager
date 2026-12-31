@@ -57,7 +57,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 use turns::{Hand, Naming};
-use work::{Job, Runs, work};
+use work::{Job, Runs, next, taken, work};
 
 /// Сколько ждать ответа Интрасервиса — как обычный запрос C#-клиента.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
