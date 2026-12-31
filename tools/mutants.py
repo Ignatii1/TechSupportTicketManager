@@ -88,7 +88,7 @@ CHECKS = {
     "src/app/reply/look.rs": ["reply_app", "work_reply"],
     "src/app/work.rs": ["finder_lists", "similar_window", "work_jobs", "work_board", "work_card", "work_reply", "work_finder", "work_palette"],
     "src/crash.rs": ["crash"],
-    "src/clock.rs": ["lib", "turn_view", "silent_board", "ui"],
+    "src/clock.rs": ["clock"],
     "src/app/attach_note.rs": ["paste_app", "paste_rules", "paste_look"],
     "src/marking.rs": ["marking"],
     "src/app/marking.rs": ["marking_app"],
