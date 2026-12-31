@@ -2,7 +2,7 @@
 //! заявки, человек выполняет запрос в консоли, а её ответ возвращается заметкой. Сама программа в 1С не ходит.
 
 use crate::board::plural;
-use crate::export::{one_line, read};
+use crate::export::{cut_at_word, one_line, read};
 use crate::marking::{self, Number};
 use crate::pages::{fence, page, stem};
 use crate::rules::fold;
@@ -153,6 +153,10 @@ pub struct Query {
     pub text: String,
 }
 
+/// Сколько знаков названия и слов видно в карточке.
+const TITLE: usize = 120;
+const ABOUT: usize = 300;
+
 /// Шаблон из файла: заголовок, слова и первый огороженный код; кода нет — это не шаблон.
 pub fn query(file: &str, text: &str) -> Option<Query> {
     let mut lines = text.lines();
@@ -163,8 +167,15 @@ pub fn query(file: &str, text: &str) -> Option<Query> {
         return None;
     }
     let page = page(file, &before.join("\n"));
+    let short = |text: &str, most: usize| cut_at_word(&one_line(text), most);
     let about: Vec<&str> = page.sections.iter().flat_map(|s| [s.head.as_str(), s.text.as_str()]).filter(|part| !part.is_empty()).collect();
-    Some(Query { file: file.to_string(), ticket: ticket_of(stem(file)), title: page.title, about: one_line(&about.join(" ")), text: code })
+    Some(Query {
+        file: file.to_string(),
+        ticket: ticket_of(stem(file)),
+        title: short(&page.title, TITLE),
+        about: short(&about.join(" "), ABOUT),
+        text: code,
+    })
 }
 
 /// Номер заявки, которым начинается имя; короче пяти цифр — порядковый номер файла, длиннее семи — дата.
@@ -173,6 +184,9 @@ fn ticket_of(name: &str) -> Option<i32> {
     let goes_on = name[digits..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_');
     ((5..=7).contains(&digits) && !goes_on).then(|| name[..digits].parse().ok())?
 }
+
+/// Длиннее подстановок не бывает: незакрытая скобка не заставит читать дальше.
+const PLACEHOLDER: usize = 200;
 
 /// Кусок запроса.
 enum Piece<'a> {
@@ -187,7 +201,8 @@ enum Piece<'a> {
 fn pieces(text: &str) -> Vec<Piece<'_>> {
     let (mut pieces, mut rest, mut from) = (Vec::new(), text, 0);
     while let Some(open) = rest[from..].find('{').map(|i| from + i) {
-        let known = rest[open..].find('}').map(|i| open + i).and_then(|close| Some((placeholder(&rest[open + 1..close])?, close + 1)));
+        let close = rest[open..].char_indices().take(PLACEHOLDER).find(|(_, c)| *c == '}').map(|(i, _)| open + i);
+        let known = close.and_then(|close| Some((placeholder(&rest[open + 1..close])?, close + 1)));
         match known {
             Some((piece, end)) => {
                 pieces.extend([Piece::Text(&rest[..open]), piece]);
@@ -277,6 +292,9 @@ pub fn fitting<'a>(queries: &'a [Query], ticket: Option<i32>, numbers: &Numbers)
 
 // ---------- папка базы ----------
 
+/// Больше — не запрос: файлы приезжают по git, а читаются к каждой карточке.
+const MOST_BYTES: u64 = 64 * 1024;
+
 /// Файлы шаблонов: имя и сведения о файле. На «_» и «.» — служебные.
 fn files(dir: &Path) -> Vec<(String, fs::Metadata)> {
     let ours = |name: &str| name.ends_with(".md") && !name.starts_with(['_', '.']);
@@ -285,7 +303,7 @@ fn files(dir: &Path) -> Vec<(String, fs::Metadata)> {
         .flatten()
         .flatten()
         .filter_map(|entry| Some((entry.file_name().to_string_lossy().into_owned(), entry.metadata().ok()?)))
-        .filter(|(name, meta)| ours(name) && meta.is_file())
+        .filter(|(name, meta)| ours(name) && meta.is_file() && meta.len() <= MOST_BYTES)
         .collect();
     files.sort_by(|a, b| a.0.cmp(&b.0));
     files
@@ -308,13 +326,16 @@ pub fn state(dir: &Path) -> State {
 
 // ---------- ответ консоли ----------
 
+/// Чем начинается заметка с ответом.
+pub const ANSWER: &str = "Ответ 1С";
+
 /// Сколько строк и знаков ответа уходит в заметку: она живёт в tickets.json.
 const MOST_ROWS: usize = 200;
 const MOST_CHARS: usize = 20_000;
 
-/// Заметка из ответа, скопированного в консоли: ячейки — через « | », коды — без криптохвоста. Строк нет — None.
+/// Заметка из ответа, скопированного в консоли: ячейки — через « | », коды — без криптохвоста (`marking::without_tails`). Строк нет — None.
 pub fn answer(title: &str, text: &str) -> Option<String> {
-    let row = |line: &str| line.trim_end().split('\t').map(|cell| marking::bare(cell.trim())).collect::<Vec<_>>().join(" | ");
+    let row = |line: &str| marking::without_tails(line).trim_end().split('\t').map(str::trim).collect::<Vec<_>>().join(" | ");
     let rows: Vec<String> = text.lines().filter(|line| !line.trim().is_empty()).map(row).collect();
     let (mut said, mut size) = (Vec::new(), 0);
     for row in rows.iter().take(MOST_ROWS) {
@@ -332,7 +353,7 @@ pub fn answer(title: &str, text: &str) -> Option<String> {
         let (rows, went) = (plural(more as i64, "строка", "строки", "строк"), plural(more as i64, "вошла", "вошли", "вошло"));
         said.push(format!("…и ещё {more} {rows} не {went} — сузьте запрос"));
     }
-    let head = if title.is_empty() { "Ответ 1С".to_string() } else { format!("Ответ 1С: {title}") };
+    let head = if title.is_empty() { ANSWER.to_string() } else { format!("{ANSWER}: {title}") };
     Some(format!("{head}\n{}", said.join("\n")))
 }
 

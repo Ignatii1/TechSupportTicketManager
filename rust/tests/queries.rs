@@ -35,6 +35,13 @@ fn a_file_is_a_title_words_and_the_first_block_of_code() {
     assert_eq!(q.about, "Показывает статус. Смотреть Статусы.");
     assert_eq!(q.text, "ВЫБРАТЬ\n  К.Код -- {коды}");
     assert_eq!((q.file.as_str(), q.ticket), ("queries/Коды — где.md", None));
+    let wordy = query("queries/a.md", &format!("# {0}\n\n{0}\n```\nВЫБРАТЬ 1\n```", "слово ".repeat(200))).unwrap();
+    assert!(
+        wordy.title.chars().count() <= 121 && wordy.about.chars().count() <= 301 && wordy.about.ends_with('…'),
+        "{} {}",
+        wordy.title.len(),
+        wordy.about.len()
+    );
 }
 
 #[test]
@@ -152,6 +159,17 @@ fn what_the_ticket_lacks_is_named_and_nothing_is_filled() {
     assert_eq!(q.filled(&numbers("000198814")), Err(vec![Kind::Codes, Kind::Orders]));
 }
 
+/// Шаблон приезжает по git: какой бы он ни был, разбор — за один проход, и подстановка — короткая.
+#[test]
+fn a_run_of_open_braces_is_read_in_one_pass() {
+    let q = query("queries/a.md", &format!("```\n{}{{документы}}\n```", "{".repeat(60_000))).unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(q.kinds(), [Kind::Documents]);
+    assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
+    let far = format!("{{{}документы}}", " ".repeat(300));
+    assert_eq!(template(&far).kinds(), [], "скобка закрыта слишком далеко — это не подстановка");
+}
+
 /// Агент пишет запросы по `SCHEMA.md`: каждая подстановка, что там названа, работает, и пример имени файла — свой у заявки.
 #[test]
 fn the_guide_for_the_agent_tells_what_works() {
@@ -163,6 +181,7 @@ fn the_guide_for_the_agent_tells_what_works() {
     for part in named {
         assert_ne!(template(part).filled(&whole).unwrap(), part, "{part}");
     }
+    assert!(line.contains("имён, телефонов и паролей не запрашивайте"));
     assert!(line.contains("`<номер> — о чём.md`") && line.contains("«Ответ 1С: …»"));
 }
 
@@ -213,6 +232,9 @@ fn the_folder_gives_its_queries_and_a_sign_that_changes_with_them() {
     put("e.md", "слова");
     let files: Vec<String> = look(&dir).into_iter().map(|q| q.file).collect();
     assert_eq!(files, ["queries/a.md"]);
+    put("big.md", &format!("```\nВЫБРАТЬ 1\n{}\n```", "-".repeat(64 * 1024)));
+    assert_eq!(look(&dir).len(), 1, "слишком большой файл — не шаблон");
+    fs::remove_file(folder.join("big.md")).unwrap();
     let one = state(&dir);
     assert_ne!(one, empty);
     assert_eq!(state(&dir), one, "ничего не менялось");
@@ -259,6 +281,25 @@ fn a_code_in_the_answer_loses_its_secret_tail() {
         answer("Т", &format!("Код\tСтатус\r\n{whole}\tВ обороте")).unwrap(),
         format!("Ответ 1С: Т\nКод | Статус\n{CODE} | В обороте")
     );
+    // код стоит не с начала ячейки, в кавычках, в скобках GS1, и их в строке два; колонки разделены пробелами
+    let tail = format!("{GS}91EE06{GS}92c2VjcmV0+/=");
+    for (sent, said) in [
+        (format!("Код: {CODE}{tail} конец"), format!("Код: {CODE} конец")),
+        (format!("\"{CODE}{tail}\""), format!("\"{CODE}\"")),
+        (format!("{GS}{CODE}{tail}"), CODE.to_string()),
+        (
+            format!("(01)04600000000015(21)aB%_c[d]e^f~g\"h12345{GS}(91)EE06{GS}(92)c2Vj"),
+            "(01)04600000000015(21)aB%_c[d]e^f~g\"h12345".to_string(),
+        ),
+        (format!("{CODE}{tail}   {CODE}{tail}"), format!("{CODE}   {CODE}")),
+        (format!("{CODE}{CODE}91EE06"), format!("{CODE}{CODE}")),
+        (format!("010460000000001521abc123{tail}"), "010460000000001521abc123".to_string()),
+        (format!("010460000000001521abcdefg123456{tail};1"), "010460000000001521abcdefg123456;1".to_string()),
+    ] {
+        assert_eq!(answer("", &sent).unwrap(), format!("Ответ 1С\n{said}"), "{sent}");
+    }
+    let plain = "0104600000000014 21 91EE06 и 010101";
+    assert_eq!(answer("", plain).unwrap(), format!("Ответ 1С\n{plain}"), "не код — как есть");
     // буфер теряет разделитель — хвост всё равно не наш
     assert_eq!(answer("Т", &format!("{CODE}91EE0692c2VjcmV0")).unwrap(), format!("Ответ 1С: Т\n{CODE}"));
 }

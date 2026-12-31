@@ -84,7 +84,7 @@ fn code_at(text: &[char], at: usize) -> Option<(Number, usize)> {
 }
 
 /// Код из ответа — таким, каким его пишут в заявке: без разделителя впереди (GS) и без криптохвоста.
-pub(crate) fn bare(sent: &str) -> &str {
+fn bare(sent: &str) -> &str {
     let code = sent.trim_start_matches(GS);
     let start: Vec<char> = code.chars().take(HEAD).collect();
     if head_at(&start, 0) != Some((start.iter().skip(2).take(14).collect(), HEAD)) {
@@ -94,6 +94,30 @@ pub(crate) fn bare(sent: &str) -> &str {
         Some(part) if part.len() >= HEAD + SHORT_SERIAL => part.char_indices().nth(HEAD + SERIAL).map_or(part, |(end, _)| &part[..end]),
         _ => sent,
     }
+}
+
+/// Строка, где у каждого кода остались GTIN и серийный номер, а криптохвост срезан: код целиком — уже секрет. Где код ни стоял бы — в кавычках, в
+/// скобках GS1, после слов — и с разделителем, и без него.
+// ponytail: серийный номер короче 20 знаков, а разделитель буфер потерял — начало хвоста сойдёт за номер (до 20 знаков); целым код не будет и так
+pub(crate) fn without_tails(line: &str) -> String {
+    let text: Vec<char> = line.chars().collect();
+    let tail = |c: char| c == GS || c.is_ascii_alphanumeric() || "+/=()".contains(c);
+    let (mut said, mut at) = (String::new(), 0);
+    while at < text.len() {
+        let Some((_, from)) = head_at(&text, at) else {
+            said.extend(Some(text[at]).filter(|c| *c != GS));
+            at += 1;
+            continue;
+        };
+        let end = from + run(&text[..text.len().min(from + SERIAL)], from, |c| c.is_ascii_graphic());
+        said.extend(&text[at..end]);
+        at = end;
+        // вплотную бывает и следующий код
+        while at < text.len() && tail(text[at]) && head_at(&text, at).is_none() {
+            at += 1;
+        }
+    }
+    said
 }
 
 /// Разделитель полей GS1.

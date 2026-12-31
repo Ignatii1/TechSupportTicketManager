@@ -116,6 +116,7 @@ impl App {
         let text = read.and_then(|text| if is_query(&text) { Err(STILL_QUERY) } else { answer(&asked, &text).ok_or(EMPTY) });
         let Some(t) = st.board.find_mut(&key) else { return };
         let text = text.and_then(|text| if t.notes.iter().any(|n| n.text == text) { Err(ALREADY) } else { Ok(text) });
+        let in_base = t.intraservice_id.is_some();
         let note = match &text {
             Ok(text) => {
                 t.add_note(text, now());
@@ -128,7 +129,8 @@ impl App {
         if text.is_err() {
             return st.similar.borrow().queries.show(w, st);
         }
-        if open_can_run(st) {
+        // своему делу без номера заявки класть заметку некуда
+        if in_base && open_can_run(st) {
             App::pass_after_notes(st, Rc::downgrade(state), inbox.clone());
         }
         drop(guard);
