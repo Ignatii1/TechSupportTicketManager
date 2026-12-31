@@ -82,7 +82,7 @@ impl App {
             let (url, opener) = {
                 let st = l.state.borrow();
                 let url = usize::try_from(i).ok().and_then(|i| st.finder.results.rows.get(i)).map(|f| st.settings.ticket_url(f.id));
-                (url, st.opener.clone())
+                (url, st.outside.opener.clone())
             };
             if let Some(url) = url {
                 opener(&url);

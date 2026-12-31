@@ -39,9 +39,9 @@ pub(super) fn remember_folder(st: &mut State, dir: &str) -> String {
     // выгрузки — заново, а заход, что идёт в прежнюю папку, остановлен (его итог всё равно отбросит `ExportStart::still`)
     // ponytail: как при сохранении настроек — отдых зеркала и «не мои» начинаются заново, цена — один лишний круг
     if !autoexport::same_folder(&old, setting, &st.data_dir) {
-        st.export_stop.store(true, Ordering::SeqCst);
-        st.export_stop = Arc::default();
-        st.export = Arc::new(Mutex::new(AutoExport::new(&st.settings, &st.data_dir, st.journal.clone())));
+        st.exports.stop.store(true, Ordering::SeqCst);
+        st.exports.stop = Arc::default();
+        st.exports.state = Arc::new(Mutex::new(AutoExport::new(&st.settings, &st.data_dir, st.journal.clone())));
         st.centre.forget();
         App::change_silence(st, silence::Silence::forget); // отметки «молчат» — по файлам прежней папки
     }
@@ -247,7 +247,7 @@ impl App {
                 f.export_stop.clone(),
                 f.export_generation,
                 f.client_generation,
-                st.export_options.clone(),
+                st.exports.options.clone(),
             )
         };
         App::show_finder_state(s, &state.borrow());

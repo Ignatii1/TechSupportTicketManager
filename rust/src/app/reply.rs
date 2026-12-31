@@ -544,7 +544,7 @@ impl App {
         if let Some(to) = st.replies.hide() {
             let why = "не отправлено: форму закрыли";
             if w.get_selected_key() == to.key.as_str() {
-                st.sync_message = (to.key, why.to_string());
+                st.reading.said = (to.key, why.to_string());
             } else {
                 App::reply_report(w, &mut st, &to, why);
             }
@@ -746,11 +746,11 @@ impl App {
                 }
             }
             if w.get_selected_key() == key.as_str() {
-                st.sync_message = (key.clone(), line.to_string());
+                st.reading.said = (key.clone(), line.to_string());
             }
             // всё, что о заявке прочитано раньше, — ещё без ответа: и переписка, и строка для захода базы
             st.conversations.forget(&key);
-            st.card_read.remove(&key);
+            st.reading.at.remove(&key);
             st.known_rows.remove(&number);
             if open_can_run(st) {
                 App::pass_after_notes(st, Rc::downgrade(state), inbox.clone());
@@ -853,7 +853,7 @@ impl App {
             st.conversations.take(&to.key, &life, w.get_selected_key() == to.key.as_str());
             App::hear(st, &to.key, &life);
             st.known_rows.insert(to.number, crate::export::row_of(&look.task));
-            st.card_read.insert(to.key.clone(), crate::clock::instant());
+            st.reading.at.insert(to.key.clone(), crate::clock::instant());
             if let Some(t) = st.board.find_mut(&to.key) {
                 sync::apply(t, to.number, &look.task, now());
             }

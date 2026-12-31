@@ -226,8 +226,8 @@ fn show_in(w: &SettingsWindow, state: &Rc<RefCell<State>>) {
     let fresh = !w.window().is_visible();
     if fresh {
         let mut st = state.borrow_mut();
-        st.settings_gen += 1; // ответ проверки из прежнего открытия уже не сюда
-        st.marking_gen += 1;
+        st.checks.connection += 1; // ответ проверки из прежнего открытия уже не сюда
+        st.checks.marking += 1;
         fill(w, &st);
     }
     repaint::come_forward(w);
@@ -251,7 +251,7 @@ fn save(app: &App) {
             // доска только для чтения ничего не пишет — и settings.json тоже
             Err("доска только для чтения, настройки не записываются".to_string())
         } else {
-            form::apply(&st.settings, &form, &*st.protector).and_then(|mut new| new.save(&st.data_dir).map(|()| new))
+            form::apply(&st.settings, &form, &*st.outside.protector).and_then(|mut new| new.save(&st.data_dir).map(|()| new))
         }
     };
     match saved {
@@ -284,11 +284,11 @@ fn check_connection(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<
         s.base_url = form.base_url.trim().into();
         s.login = form.login.trim().into();
         if !form.password.is_empty() {
-            s.password_protected = (*st.protector)(&form.password)?;
+            s.password_protected = (*st.outside.protector)(&form.password)?;
         }
         Ok::<_, String>(s)
     };
-    let client = account().and_then(|s| client_for(None, &s, st.client_maker.as_ref()));
+    let client = account().and_then(|s| client_for(None, &s, st.outside.client_maker.as_ref()));
     let client = match client {
         Ok(client) => client,
         Err(e) => {
@@ -296,8 +296,8 @@ fn check_connection(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<
             return;
         }
     };
-    st.settings_gen += 1;
-    let gen_ = st.settings_gen;
+    st.checks.connection += 1;
+    let gen_ = st.checks.connection;
     w.set_check_result("Проверяю…".into());
     w.set_checking(true);
     let tell = work::teller(inbox, w, |w| w.invoke_deliver());
@@ -308,7 +308,7 @@ fn check_connection(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<
 fn deliver(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Checked>>>) {
     let answers = std::mem::take(&mut *inbox.lock().unwrap_or_else(|e| e.into_inner()));
     for a in answers {
-        if !taken(&mut state.borrow_mut().settings_gen, a.gen_) || !w.window().is_visible() {
+        if !taken(&mut state.borrow_mut().checks.connection, a.gen_) || !w.window().is_visible() {
             continue;
         }
         w.set_checking(false);
@@ -337,7 +337,7 @@ fn check_marking(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mut
         return;
     }
     let mut s = st.settings.clone();
-    let client = match form::put_marking(&mut s, &form, &*st.protector).and_then(|()| st.marking.client(&s)) {
+    let client = match form::put_marking(&mut s, &form, &*st.outside.protector).and_then(|()| st.marking.client(&s)) {
         Ok(client) => client,
         Err(e) => {
             w.set_marking_check_result(format!("Не удалось: {e}").into());
@@ -345,7 +345,7 @@ fn check_marking(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mut
         }
     };
     // второй проверки в этом открытии нет, пока идёт первая, а ответ номер расходует — номера открытия хватает
-    let gen_ = st.marking_gen;
+    let gen_ = st.checks.marking;
     w.set_marking_check_result("Проверяю…".into());
     w.set_marking_checking(true);
     let tell = work::teller(inbox, w, |w| w.invoke_deliver_marking());
@@ -357,7 +357,7 @@ fn deliver_marking(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<M
     let answers = std::mem::take(&mut *inbox.lock().unwrap_or_else(|e| e.into_inner()));
     let asked = |f: Form| (f.marking_url, f.marking_login, f.marking_password);
     for a in answers {
-        if !taken(&mut state.borrow_mut().marking_gen, a.gen_) || !w.window().is_visible() {
+        if !taken(&mut state.borrow_mut().checks.marking, a.gen_) || !w.window().is_visible() {
             continue;
         }
         w.set_marking_checking(false);
@@ -368,6 +368,15 @@ fn deliver_marking(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<M
         };
         w.set_marking_check_result(text.into());
     }
+}
+
+/// Две проверки окна «Настройки».
+#[derive(Default)]
+pub(super) struct Checks {
+    /// Какое «открытие» окна «Настройки» и какая проверка в нём идёт: ответ потока чужого поколения не показывается.
+    pub connection: u64,
+    /// Какое «открытие» окна «Настройки» — для «Проверить» раздела «Маркировка».
+    pub marking: u64,
 }
 
 impl App {
@@ -402,7 +411,7 @@ impl App {
 
     /// Чем шифровать набранный пароль (проверки — вместо DPAPI: на Linux его нет); боевое — `dpapi::protect`.
     pub fn use_protector(&self, protect: impl Fn(&str) -> Result<String, String> + 'static) {
-        self.state.borrow_mut().protector = Rc::new(protect);
+        self.state.borrow_mut().outside.protector = Rc::new(protect);
     }
 
     pub(super) fn wire_settings(&self) {

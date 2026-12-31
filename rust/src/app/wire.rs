@@ -184,7 +184,7 @@ impl App {
             let st = l.state.borrow();
             let Some(t) = st.board.find(&w.get_selected_key()) else { return };
             if !t.url.trim().is_empty() {
-                let _ = (st.clipboard)(&t.url); // буфер занят другой программой — как в C#, без слов
+                let _ = (st.outside.clipboard)(&t.url); // буфер занят другой программой — как в C#, без слов
             }
         }));
         w.on_delete_card(l.on(w, |w, l| {
@@ -215,7 +215,7 @@ impl App {
         // Esc и «Закрыть»: ничего не решено
         w.on_dialog_close(l.on(w, |w, l| {
             let mut st = l.state.borrow_mut();
-            st.asking = Ask::Nothing;
+            st.dialogs.asking = Ask::Nothing;
             w.set_dialog_open(false);
             App::next_dialog(w, &mut st);
         }));

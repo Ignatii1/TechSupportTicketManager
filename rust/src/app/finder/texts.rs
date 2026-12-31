@@ -92,7 +92,7 @@ pub(super) fn summary(put: bool, texts: &[String], errors: &[String]) -> String 
 /// Тексты — в буфер обмена одним куском, через пустую строку, и итог — в окно. Запись идёт без занятого состояния:
 /// писатель (буфер Windows с повторами или подмена в проверках) не держит окно и может к нему обратиться.
 pub(super) fn put_and_tell(state: &Rc<RefCell<State>>, texts: &[String], errors: &[String]) {
-    let clipboard = state.borrow().clipboard.clone();
+    let clipboard = state.borrow().outside.clipboard.clone();
     let put = !texts.is_empty() && clipboard(&texts.join("\n\n"));
     state.borrow_mut().finder.work_message = summary(put, texts, errors);
 }

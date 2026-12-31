@@ -83,7 +83,7 @@ impl App {
     /// чтения, автовыгрузка выключена) — таймер не нужен.
     pub fn auto_every(&self) -> Option<Duration> {
         let st = self.state.borrow();
-        let export = st.export.lock().unwrap_or_else(|e| e.into_inner()).any_can_run(st.client.is_ok());
+        let export = st.exports.state.lock().unwrap_or_else(|e| e.into_inner()).any_can_run(st.client.is_ok());
         (can_sync(&st) || export).then(|| autoexport::next_pass_in(st.settings.auto_sync_minutes))
     }
 
@@ -115,7 +115,7 @@ impl App {
     /// Заход автовыгрузки (или отправка по кнопке) идёт: поток снимает «занято», уже отдав итог окну (`ExportEnd`), — после этого итог, если
     /// он был, в очереди окна; за ним — `ExportEnded`.
     pub fn auto_export_running(&self) -> bool {
-        self.state.borrow().export_busy.load(Ordering::SeqCst)
+        self.state.borrow().exports.busy.load(Ordering::SeqCst)
     }
 
     /// Куда показывать уведомление (проверки — вместо `notify::show`): true — показано.
@@ -130,14 +130,14 @@ impl App {
 
     /// Чем открывать ссылку (проверки — вместо оболочки Windows); открывается только http(s).
     pub fn use_opener(&self, open: impl Fn(&str) + 'static) {
-        self.state.borrow_mut().opener = Rc::new(open);
+        self.state.borrow_mut().outside.opener = Rc::new(open);
     }
 
     /// Начать заход: снимок доски — здесь, запросы — в потоке; ответ — `Message::AutoSynced`.
     pub(super) fn start_sync(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, then_export: bool) -> bool {
         let (client, snap, closed, mut memory, started) = {
             let mut st = state.borrow_mut();
-            if !can_sync(&st) || st.importing.on() || st.refreshing.on() {
+            if !can_sync(&st) || st.going.import.on() || st.going.refresh.on() {
                 return false;
             }
             let Ok(client) = st.client.clone() else { return false };
@@ -207,7 +207,7 @@ impl App {
             let ctx = Context {
                 settings: &st.settings,
                 saved_skip: st.settings.auto_sync_skip_ids.as_deref(),
-                refreshing: st.refreshing.on(),
+                refreshing: st.going.refresh.on(),
                 now: now(),
             };
             let applied = apply::apply(&mut st.board, fetched, &mut memory, &ctx);
@@ -234,7 +234,7 @@ impl App {
                     if w.get_panel_open() {
                         reread = true;
                     } else {
-                        st.card_read.remove(key);
+                        st.reading.at.remove(key);
                     }
                 }
             }
@@ -282,7 +282,7 @@ impl App {
         match click {
             Some(Click::MoveClosed(keys, closed)) => {
                 let mut st = state.borrow_mut();
-                if st.refreshing.on() || st.store.is_none() {
+                if st.going.refresh.on() || st.store.is_none() {
                     return;
                 }
                 let to_move = crate::refresh::closed_to_move(&st.board, &keys, &closed);

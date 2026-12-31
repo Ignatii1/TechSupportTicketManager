@@ -110,7 +110,7 @@ impl Job {
             dir: st.settings.knowledge_path(&st.data_dir),
             settings: st.settings.clone(),
             me: st.asks.me.clone(),
-            options: st.export_options.clone(),
+            options: st.exports.options.clone(),
         }
     }
 
@@ -217,7 +217,7 @@ pub(super) fn said(state: &Rc<RefCell<State>>, clipboard: u32, answer: Answer) -
         Answer::Text(text) => return text,
         Answer::Request(text) => text,
     };
-    let (sequence, write) = (state.borrow().clipboard_sequence.clone(), state.borrow().clipboard.clone());
+    let (sequence, write) = (state.borrow().outside.clipboard_sequence.clone(), state.borrow().outside.clipboard.clone());
     if sequence() != clipboard {
         return COPIED_MEANWHILE.to_string();
     }
@@ -238,18 +238,18 @@ impl App {
         let Some(t) = st.board.find(&key).filter(|_| !running) else { return };
         let refusal = refusal(st, t.intraservice_id, command);
         let (Some(n), Ok(client), None) = (t.intraservice_id, st.client.clone(), &refusal) else {
-            st.sync_message = (key, refusal.unwrap_or_default());
+            st.reading.said = (key, refusal.unwrap_or_default());
             drop(guard);
             return App::show_panel_in(w, &state.borrow(), false);
         };
         let url = if t.url.trim().is_empty() { st.settings.ticket_url(n) } else { t.url.clone() };
         let job = Job::of(st, client, n, url);
-        let (clipboard, generation, base) = ((st.clipboard_sequence)(), st.sync.generation, st.centre.base());
+        let (clipboard, generation, base) = ((st.outside.clipboard_sequence)(), st.sync.generation, st.centre.base());
         match command {
             Command::Ask => w.set_asking_base(true),
             Command::Export => w.set_exporting_to_base(true),
         }
-        st.sync_message = (key.clone(), started(command).into());
+        st.reading.said = (key.clone(), started(command).into());
         let run = st.asks.runs.start();
         drop(guard);
         App::show_panel_in(w, &state.borrow(), false);
@@ -292,7 +292,7 @@ impl App {
             }
         }
         if w.get_selected_key() == done.key.as_str() {
-            state.borrow_mut().sync_message = (done.key, message);
+            state.borrow_mut().reading.said = (done.key, message);
             App::show_panel_in(w, &state.borrow(), false);
         }
     }

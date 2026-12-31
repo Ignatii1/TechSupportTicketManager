@@ -10,13 +10,13 @@ use crate::settings::form::account_changed;
 impl App {
     /// Как собирать клиента из настроек (проверки — вместо DPAPI: на Linux пароль не расшифровать); None — клиента нет.
     pub fn use_client_maker(&self, make: impl Fn(&Settings) -> Option<intraservice::Client> + 'static) {
-        self.state.borrow_mut().client_maker = Some(Rc::new(make));
+        self.state.borrow_mut().outside.client_maker = Some(Rc::new(make));
     }
 
     /// Кого позвать после того, как приложение применило настройки (main.rs: таймер, клавиша, предупреждение об http): один
     /// вызов на каждое применение, доска к этому часу уже новая.
     pub fn on_settings_applied(&self, host: impl Fn(&Settings) + 'static) {
-        self.state.borrow_mut().applied = Some(Rc::new(host));
+        self.state.borrow_mut().outside.applied = Some(Rc::new(host));
     }
 
     /// Клиент Интрасервиса есть (адрес, логин и пароль заданы и пароль расшифровался): main.rs по нему решает, предупреждать ли об http.
@@ -33,7 +33,8 @@ impl App {
             let account_moved = account_changed(&old, &st.settings);
             st.marking.settings_changed(&old, &st.settings);
             // клиент — из новых настроек, один раз
-            let before = std::mem::replace(&mut st.client, client_for(st.journal.as_deref(), &st.settings, st.client_maker.as_ref()));
+            let before =
+                std::mem::replace(&mut st.client, client_for(st.journal.as_deref(), &st.settings, st.outside.client_maker.as_ref()));
             self.show_mode_of(&st.settings); // раньше доски и панели: они рисуются уже по нему
             self.window.set_hotkey_text(st.settings.hotkey.as_str().into());
             self.capture.set_hotkey_text(st.settings.hotkey.as_str().into()); // подвал окна добавления
@@ -43,16 +44,16 @@ impl App {
                 memory.me = None;
             }
             // настройки прочитаны хорошие — «settings.json не прочитан…» в шапке больше не нужно
-            if !st.settings_problem.is_empty() {
-                let head = format!("{}. ", st.settings_problem);
-                st.notice = st.notice.strip_prefix(&head).unwrap_or(&st.notice).to_string();
-                st.settings_problem.clear();
+            if !st.header.settings_problem.is_empty() {
+                let head = format!("{}. ", st.header.settings_problem);
+                st.header.notice = st.header.notice.strip_prefix(&head).unwrap_or(&st.header.notice).to_string();
+                st.header.settings_problem.clear();
                 App::show_notice(&self.window, st);
             }
             st.parser = LinkParser::new(&st.settings.id_pattern);
             let switched_mode = old.use_intraservice != st.settings.use_intraservice;
             if switched_mode {
-                st.sync_message = Default::default(); // «обновляю…» и ошибки прежнего режима
+                st.reading.said = Default::default(); // «обновляю…» и ошибки прежнего режима
                 st.conversations.forget_shown(); // раздела на экране нет — и «прочитано» ставить не по чему
                 st.attachments.restart(); // размер, что ещё спрашивают, спросим снова, когда включат
                 st.sync.click = None; // уведомление о закрытых: перенести их предлагал Интрасервис
@@ -65,12 +66,12 @@ impl App {
             // (лимит, пороги их не меняют: `ForgetPanelLookups`)
             st.conversations.clear();
             if account_moved {
-                st.card_read.clear();
+                st.reading.at.clear();
                 st.attachments.forget_idle();
             }
             let cleared = App::forget_account(st);
             if account_moved {
-                st.export_line.clear(); // строка прежней учётной записи в подсказке трея ни к чему (`ForgetExport`)
+                st.exports.line.clear(); // строка прежней учётной записи в подсказке трея ни к чему (`ForgetExport`)
                 st.known_rows.clear(); // номера прежнего сервера — другие заявки
             }
             // выключили выгрузку — отметку забываем: включат — неделя назад, как обещает подсказка
@@ -96,15 +97,15 @@ impl App {
             let switched = (old.auto_export_closed, old.knowledge_open_tickets, old.knowledge_git_push)
                 != (st.settings.auto_export_closed, st.settings.knowledge_open_tickets, st.settings.knowledge_git_push);
             if moved || switched || !export_can_run(st) {
-                st.export_stop.store(true, Ordering::SeqCst);
-                st.export_stop = Arc::default();
+                st.exports.stop.store(true, Ordering::SeqCst);
+                st.exports.stop = Arc::default();
             }
             // ponytail: состояние выгрузки (кто я, «не мои», сбои, отдых зеркала) начинается заново — у C# оно живёт дольше; цена —
             // один лишний круг после сохранения настроек. Заход, что шёл на прежнем состоянии, отдаёт свою отметку уже новому
             // (`Message::AutoExport`), так что отметка не откатывается
-            st.export = Arc::new(Mutex::new(AutoExport::new(&st.settings, &st.data_dir, st.journal.clone())));
+            st.exports.state = Arc::new(Mutex::new(AutoExport::new(&st.settings, &st.data_dir, st.journal.clone())));
             if !export_can_run(st) {
-                st.export_line.clear();
+                st.exports.line.clear();
             }
             if st.settings.auto_sync_minutes <= 0 || st.client.is_err() {
                 st.sync.last = Default::default(); // прежнее «обновлено» уже ни к чему
@@ -150,7 +151,7 @@ impl App {
         }
         let (host, settings) = {
             let st = self.state.borrow();
-            (st.applied.clone(), st.settings.clone())
+            (st.outside.applied.clone(), st.settings.clone())
         };
         if let Some(host) = host {
             host(&settings);

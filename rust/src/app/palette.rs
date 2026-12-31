@@ -943,7 +943,7 @@ impl Desk {
             let (Some(n), Ok(client)) = (id, st.client.clone()) else { return };
             st.palette.said = ask::started(command).into();
             let run = st.palette.working.start();
-            (run, Job::of(st, client, n, url), n, (st.clipboard_sequence)(), st.sync.generation, st.centre.base())
+            (run, Job::of(st, client, n, url), n, (st.outside.clipboard_sequence)(), st.sync.generation, st.centre.base())
         };
         let client = job.client();
         let of = move |(me, answer, failure)| {
