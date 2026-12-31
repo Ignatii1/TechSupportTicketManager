@@ -1,5 +1,5 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, reply-phrases-12.png, marking-light.png, board-empty.png, turns-1280-light.png, turn-row-waits-light.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, reply-phrases-12.png, marking-light.png, board-empty.png, over-question.png, turns-1280-light.png, turn-row-waits-light.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -327,6 +327,7 @@ fn main() {
     remind_shots(&app, &window, out, size);
     note_shots(&app, &window, out, size);
     marking_shots(&app, &window, out, size);
+    overlay_shots(&app, &window, out, size);
 
     // широкое окно (как у пользователя, ~1900 px): панель шире, длинное описание — целиком
     let wide = PhysicalSize::new(1900, 1000);
@@ -348,6 +349,7 @@ fn main() {
     save(&capture, small, &out.join("capture.png"));
 
     search_shots(&app, &windows.borrow()[2].clone(), out);
+    question_shot(&app, &windows.borrow()[2].clone(), out);
 
     // окно «Настройки»: поля из сохранённых настроек; ошибка под полем, пояснение выгрузки и результат проверки — как их ставит app/settings.rs
     let settings = windows.borrow()[3].clone();
@@ -1361,4 +1363,52 @@ fn tray_sheet(path: &Path) {
     }
     image::save_buffer(path, &sheet, w as u32, h as u32, image::ColorType::Rgba8).unwrap();
     println!("{}", path.display());
+}
+
+/// Что бывает поверх доски и под ней: строка о данных, новая версия, вопрос, отчёт, подсказка о файлах.
+fn overlay_shots(app: &App, window: &MinimalSoftwareWindow, out: &Path, size: PhysicalSize) {
+    let w = &app.window;
+    let shot = |name: &str| {
+        settle();
+        save(window, size, &out.join(format!("{name}.png")));
+    };
+    let (notice, shown, version) = (w.get_notice(), w.get_notice_shown(), w.get_update_version());
+    w.set_notice("Доску держит другая копия программы — доска только для чтения. Закройте её и запустите программу снова.".into());
+    w.set_notice_shown(true);
+    w.set_writable(false);
+    shot("over-notice");
+    w.set_notice_problem(true);
+    w.set_update_version("9.9.0".into());
+    shot("over-update");
+    w.set_update_version(version);
+    w.set_notice_problem(false);
+    w.set_writable(true);
+    (w.set_notice(notice), w.set_notice_shown(shown));
+    w.set_dialog_heading("Удалить заявку с доски?".into());
+    w.set_dialog_text("«Не печатает принтер в бухгалтерии» уйдёт с доски вместе с заметками.".into());
+    w.set_dialog_action("Удалить".into());
+    w.set_dialog_decline_text("Отмена".into());
+    w.set_dialog_open(true);
+    shot("over-question");
+    w.set_dialog_heading("Обновление статусов".into());
+    w.set_dialog_text((1..40).map(|i| format!("#{} — статус прочитан", 702000 + i)).collect::<Vec<_>>().join("\n").into());
+    w.set_dialog_action("".into());
+    shot("over-report");
+    w.set_dialog_open(false);
+    w.set_drop_hint("Отпустите — файлы лягут в базу к заявке #702180, а в карточке появится заметка".into());
+    shot("over-drop");
+    w.set_drop_hint("".into());
+}
+
+/// Вопрос перед большой выгрузкой в окне поиска.
+fn question_shot(app: &App, search: &MinimalSoftwareWindow, out: &Path) {
+    let f = &app.finder;
+    let size = PhysicalSize::new(1240 * 2, 800 * 2);
+    search.set_size(size);
+    f.set_ask_title("Выгрузить 4 200 заявок?".into());
+    f.set_ask_text("Это займёт около часа. Остановить можно в любой миг: повторная выгрузка продолжит с того же места.".into());
+    f.set_asking(true);
+    settle();
+    save(search, size, &out.join("search-question.png"));
+    f.set_asking(false);
 }

@@ -426,6 +426,8 @@ export component UpdateStrip inherits VerticalLayout {
 
 // что с данными: доска только для чтения, сбой записи — красным
 export component NoticeBar inherits VerticalLayout {
+    // своей высоты: линия и слова вместе иначе тянулись бы и отбирали место у доски
+    vertical-stretch: 0;
     in property <string> text;
     in property <bool> problem;
     VerticalLayout {
