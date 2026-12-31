@@ -228,11 +228,13 @@ fn a_broken_connection_and_a_refusal_are_said() {
     let exe = exe_of(&good);
     let place = Place::new("broken");
     let site = served(move |_| Reply { sent: Some(40_000), hang_up: true, ..file(&good) });
-    assert_eq!(run(&site, &exe, &place), Err("связь с GitHub оборвалась".into()));
+    let said = run(&site, &exe, &place).unwrap_err();
+    assert!(said.starts_with("связь с GitHub оборвалась: "), "{said}");
     assert!(place.untouched());
     let site = served(|_| Reply::new(404, "text/plain", "нет"));
     assert_eq!(run(&site, &exe, &place), Err("GitHub отказал: HTTP 404".into()));
-    assert_eq!(run("http://127.0.0.1:9", &exe, &place), Err("нет ответа от GitHub".into()));
+    let said = run("http://127.0.0.1:9", &exe, &place).unwrap_err();
+    assert!(said.starts_with("нет ответа от GitHub: ") && !said.contains("http"), "{said}");
     assert!(place.untouched());
 }
 

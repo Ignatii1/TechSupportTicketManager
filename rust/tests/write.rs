@@ -1108,5 +1108,7 @@ fn only_the_reply_form_writes_and_only_one_file_can() {
     assert_eq!(having(&methods), ["intraservice/write.rs", "marking.rs"], "запрос не-GET — только запись и вопрос о маркировке");
     // и клиент HTTP — только там, где его уже знают: новый агент — новое место, откуда что-то уходит
     let agents = having(&["ureq::Agent", "agent("]);
-    assert_eq!(agents, ["intraservice/mod.rs", "intraservice/write.rs", "marking.rs", "update.rs"], "кто ходит в сеть");
+    // `update/install.rs` — файл выпуска с GitHub, по кнопке «Обновить» (1.22.0, одобрено пользователем 2026-12-31)
+    let known = ["intraservice/mod.rs", "intraservice/write.rs", "marking.rs", "update.rs", "update/install.rs"];
+    assert_eq!(agents, known, "кто ходит в сеть");
 }

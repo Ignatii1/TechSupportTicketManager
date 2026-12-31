@@ -7,7 +7,7 @@ use ticketboard::app::work::{CRASHED, Job};
 #[test]
 fn every_job_is_listed_once_and_named_in_russian() {
     let all: HashSet<Job> = Job::ALL.iter().copied().collect();
-    assert_eq!((Job::ALL.len(), all.len()), (42, 42), "все работы окна, без повторов");
+    assert_eq!((Job::ALL.len(), all.len()), (43, 43), "все работы окна, без повторов");
     let mut names = HashSet::new();
     let mut wrong = Vec::new();
     for &job in Job::ALL {

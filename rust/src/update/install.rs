@@ -4,7 +4,7 @@
 
 use super::sha256::Sha256;
 use super::{Exe, NO_ANSWER};
-use crate::intraservice::agent;
+use crate::intraservice::{agent, redact};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -22,6 +22,11 @@ const HOPS: usize = 5;
 
 const WRONG: &str = "скачанный файл не сошёлся с выпуском";
 const STOPPED: &str = "остановлено";
+
+/// Почему не вышло с сетью — словами и причиной: по ней видно, прокси это, сертификат или обрыв. Подписанный адрес хранилища в них не нужен.
+fn told_by(words: &str, why: &dyn std::fmt::Display) -> String {
+    format!("{words}: {}", redact(&why.to_string(), &[]))
+}
 
 /// Файл рядом с программой: «TicketBoard.exe.new», «TicketBoard.exe.old».
 fn beside(running: &Path, end: &str) -> PathBuf {
@@ -54,7 +59,7 @@ fn load(site: &str, exe: &Exe, to: &Path, stop: &AtomicBool, told: &mut dyn FnMu
     let mut body = answer.body_mut().with_config().limit(exe.size + 2).reader();
     let (mut sum, mut got, mut piece) = (Sha256::default(), 0, vec![0; 64 * 1024]);
     loop {
-        let n = body.read(&mut piece).map_err(|_| "связь с GitHub оборвалась")?;
+        let n = body.read(&mut piece).map_err(|e| told_by("связь с GitHub оборвалась", &e))?;
         // после чтения: остановить могли, пока его ждали
         if stop.load(SeqCst) {
             return Err(STOPPED.into());
@@ -81,7 +86,7 @@ fn ask(site: &str, exe: &Exe) -> Result<ureq::http::Response<ureq::Body>, String
     let agent = agent(LOAD_TIME, false);
     let mut url = format!("{site}{}", exe.path);
     for _ in 0..=HOPS {
-        let answer = agent.get(&url).header("User-Agent", "TicketBoard").call().map_err(|_| NO_ANSWER)?;
+        let answer = agent.get(&url).header("User-Agent", "TicketBoard").call().map_err(|e| told_by(NO_ANSWER, &e))?;
         match answer.status().as_u16() {
             200 => return Ok(answer),
             301 | 302 | 303 | 307 | 308 => {}
