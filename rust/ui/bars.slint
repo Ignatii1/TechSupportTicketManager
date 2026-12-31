@@ -1,0 +1,448 @@
+// Полосы окна доски: панель кнопок сверху; внизу — «вышла новая версия» и что с данными.
+
+import { Button, ComboBox } from "std-widgets.slint";
+import { HintText, IconButton, Kbd, Mode, Reading, SearchField, Theme } from "common.slint";
+import { Line } from "panel-parts.slint";
+
+// кнопка панели кнопок: главная — «+ Заявка» N; тихая (`quiet`) — «Найти везде» Ctrl+K и переключатели «По ходу», «Молчат» (`checkable`,
+// нажатый — как `IconButton.checked`); без слов (`brief`) или клавиши — без их места
+component KeyButton inherits Rectangle {
+    in property <image> icon: @image-url("icons/add.svg");
+    in property <bool> quiet;
+    property <color> fg: root.quiet ? Theme.text-primary : Theme.on-accent;
+    in property <string> text;
+    // словам нет места: остались значок и клавиша
+    in property <bool> brief;
+    // на кнопке одни знаки — что она делает, говорит подсказка под мышью
+    in property <bool> wordless: root.brief;
+    in property <string> key;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> checkable;
+    in property <bool> checked;
+    out property <bool> focused: focus.has-focus;
+    callback clicked;
+    height: 32px;
+    width: line.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: 4px;
+    background: root.checked ? Theme.accent-tint : root.quiet ? Theme.card : Theme.accent;
+    border-width: focus.has-focus ? 2px : root.quiet ? 1px : 0px;
+    border-color: focus.has-focus ? Theme.text-primary : Theme.card-stroke;
+    opacity: root.enabled ? 1.0 : 0.4;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+    Rectangle {
+        border-radius: 4px;
+        background: root.quiet ? (touch.has-hover && root.enabled ? Theme.subtle-fill : transparent)
+            : touch.pressed ? #ffffff33 : touch.has-hover && root.enabled ? #ffffff1a : transparent;
+    }
+
+    line := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 6px;
+        Rectangle {
+            width: 16px;
+            Image {
+                source: root.icon;
+                colorize: root.checked ? Theme.accent : root.fg;
+                width: 16px;
+                height: 16px;
+                accessible-role: none;
+            }
+        }
+
+        if !root.brief: Text {
+            text: root.text;
+            font-size: 14px;
+            font-weight: root.quiet ? 400 : 600;
+            color: root.fg;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        if root.key != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: max(18px, key.preferred-width + 8px);
+                height: 16px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: root.quiet ? Theme.control-stroke : Theme.on-accent;
+                opacity: root.quiet ? 1.0 : 0.7;
+                key := Text {
+                    text: root.key;
+                    font-size: 11px;
+                    color: root.quiet ? Theme.text-tertiary : Theme.on-accent;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    focus := FocusScope {
+        x: 0;
+        width: 0px;
+        enabled: root.enabled;
+        // клавишу держат — нажатие одно
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                if !event.repeat {
+                    root.clicked();
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+
+    if root.wordless: Tooltip {
+        HintText {
+            text: root.label;
+        }
+    }
+}
+
+// переключатель отбора «Мой ход · N», «Молчат · N»; сжатый — значок с числом
+component CountButton inherits KeyButton {
+    in property <string> name;
+    in property <int> count;
+    in property <bool> short;
+    quiet: true;
+    checkable: true;
+    wordless: root.short;
+    text: root.short ? root.count : root.name + " · " + root.count;
+    label: root.name + " · " + root.count;
+}
+
+// панель кнопок: как шапка окна у C# — поиск, приоритет, «+ Заявка», «Поиск заявок», значки
+export component Toolbar inherits Rectangle {
+    // доска своя — правки пишутся; иначе только чтение
+    in property <bool> writable;
+    in-out property <string> search-text;
+    out property <bool> searching: search.has-focus;
+    in property <bool> can-by-turn;
+    in property <bool> by-turn;
+    in property <int> mine-count;
+    in property <bool> mine-only;
+    in property <int> silent-count;
+    in property <bool> silent-only;
+    in property <bool> importing;
+    in property <bool> refreshing;
+    callback filter-text(string);
+    callback server-search(string);
+    callback filter-priority(int);
+    callback toggle-by-turn();
+    callback filter-mine(bool);
+    callback filter-silent(bool);
+    callback open-palette();
+    callback new-ticket();
+    callback open-search();
+    callback import-mine();
+    callback refresh-all();
+    callback open-centre();
+    callback open-settings();
+    // кнопка ушла вместе с фокусом
+    callback lost-focus();
+    public function focus-search() {
+        search.focus();
+        search.select-all();
+    }
+    // Панель кнопок в узком окне: словам не хватает места — уступают по очереди: слова «Найти везде», слова переключателей отбора (остаются
+    // значок с числом), слова «По ходу», клавиша «Найти везде», слово «Заявка». Нет переключателей — сразу «По ходу», за ней клавиша.
+    // Не привязкой: от ширины окна зависели бы слова кнопок, а от них — ширина окна, и это кольцо
+    property <bool> brief-find;
+    property <bool> squeeze;
+    property <bool> brief-turn;
+    property <bool> keyless;
+    property <bool> brief-new;
+    function fit() {
+        let toggles = (root.mine-count > 0 ? 1 : 0) + (root.silent-count > 0 ? 1 : 0);
+        // сколько не хватает, чтобы всё было со словами: 1083 px (с запасом на шрифт) и ещё 136 на каждый переключатель; в своём режиме
+        // кнопок меньше, и место есть всегда
+        let lack = root.can-by-turn ? 1083px + toggles * 136px - root.width : 0px;
+        root.brief-find = toggles > 0 && lack > 0px;
+        root.squeeze = lack > 92px;
+        let given = toggles > 0 ? 92px + toggles * 66px : 0px;
+        root.brief-turn = lack > given;
+        root.keyless = lack > given + 62px;
+        root.brief-new = toggles > 1 && lack > given + 110px;
+    }
+    changed can-by-turn => {
+        root.fit();
+    }
+    changed width => {
+        root.fit();
+    }
+    // фокус был на переключателе, когда пропала его последняя отметка: кнопка ушла вместе с ним — клавиши снова слышит доска
+    property <bool> silent-focused;
+    property <bool> mine-focused;
+    changed silent-count => {
+        root.fit();
+        if root.silent-count == 0 && root.silent-focused {
+            root.silent-focused = false;
+            root.lost-focus();
+        }
+    }
+    changed mine-count => {
+        root.fit();
+        if root.mine-count == 0 && root.mine-focused {
+            root.mine-focused = false;
+            root.lost-focus();
+        }
+    }
+    // на целых пикселях экрана: иначе перерисовка доски под ней стирает линию (docs/map/rust.md → «Repaint in place»)
+    height: Math.ceil(48px / 1phx) * 1phx;
+    accessible-role: navigation;
+    accessible-label: "Панель кнопок";
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.divider;
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 8px;
+        search := SearchField {
+            min-width: 160px;
+            preferred-width: 280px;
+            max-width: 280px;
+            text <=> root.search-text;
+            placeholder: Mode.alone ? "Название" : "Номер или название";
+            label: "Поиск по доске";
+            changed has-focus => {
+                if self.has-focus {
+                    Reading.last = false;
+                }
+            }
+            key: "/";
+            edited(text) => {
+                root.filter-text(text);
+            }
+            // Enter — те же слова в Интрасервисе (`ServerSearchRequested`)
+            accepted(text) => {
+                root.server-search(text);
+            }
+        }
+
+        ComboBox {
+            width: 160px;
+            accessible-label: "Приоритет на доске";
+            model: ["Все приоритеты", "Высокий", "Средний", "Низкий"];
+            selected(value) => {
+                root.filter-priority(self.current-index);
+            }
+        }
+
+        if root.can-by-turn: KeyButton {
+            quiet: true;
+            checkable: true;
+            icon: @image-url("icons/by-turn.svg");
+            text: "По ходу";
+            brief: root.brief-turn;
+            label: "Доска по ходу (V)";
+            checked: root.by-turn;
+            clicked => {
+                root.toggle-by-turn();
+            }
+        }
+
+        if root.mine-count > 0: CountButton {
+            icon: @image-url("icons/comment.svg");
+            name: "Мой ход";
+            count: root.mine-count;
+            short: root.squeeze;
+            checked: root.mine-only;
+            changed focused => {
+                root.mine-focused = self.focused;
+            }
+            clicked => {
+                root.filter-mine(!root.mine-only);
+            }
+        }
+
+        if root.silent-count > 0: CountButton {
+            icon: @image-url("icons/clock.svg");
+            name: "Молчат";
+            count: root.silent-count;
+            short: root.squeeze;
+            checked: root.silent-only;
+            changed focused => {
+                root.silent-focused = self.focused;
+            }
+            clicked => {
+                root.filter-silent(!root.silent-only);
+            }
+        }
+
+        KeyButton {
+            quiet: true;
+            icon: @image-url("icons/search.svg");
+            text: "Найти везде";
+            brief: root.brief-find;
+            key: root.keyless ? "" : "Ctrl+K";
+            label: "Найти везде (Ctrl+K)";
+            clicked => {
+                root.open-palette();
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+
+        KeyButton {
+            text: Mode.alone ? "Задача" : "Заявка";
+            brief: root.brief-new;
+            key: "N";
+            label: Mode.alone ? "Новая задача" : "Новая заявка";
+            enabled: root.writable;
+            clicked => {
+                root.new-ticket();
+            }
+        }
+
+        // окно поиска в Интрасервисе; доступно и с доской только для чтения. С подписью: это главное окно работы
+        if !Mode.alone: Button {
+            text: "Поиск заявок";
+            icon: @image-url("icons/ticket-search.svg");
+            icon-size: 16px;
+            colorize-icon: true;
+            clicked => {
+                root.open-search();
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            if !Mode.alone: IconButton {
+                icon: @image-url("icons/import.svg");
+                label: "Импорт моих заявок";
+                enabled: root.writable && !root.importing;
+                clicked => {
+                    root.import-mine();
+                }
+            }
+
+            if !Mode.alone: IconButton {
+                icon: @image-url("icons/sync.svg");
+                label: "Обновить статусы (F5)";
+                enabled: root.writable && !root.refreshing;
+                clicked => {
+                    root.refresh-all();
+                }
+            }
+
+            IconButton {
+                icon: @image-url("icons/base.svg");
+                label: "База знаний";
+                clicked => {
+                    root.open-centre();
+                }
+            }
+
+            IconButton {
+                icon: @image-url("icons/settings.svg");
+                label: "Настройки";
+                clicked => {
+                    root.open-settings();
+                }
+            }
+        }
+    }
+}
+
+// вышла новая версия — полоса внизу доски; фокус сама не берёт
+export component UpdateStrip inherits VerticalLayout {
+    in property <string> version;
+    out property <bool> held: news.has-focus || pass.has-focus || close.focused;
+    callback open();
+    callback skip();
+    callback hide();
+    VerticalLayout {
+        padding-top: 1px;
+        Line { }
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 8px;
+        Text {
+            text: "Вышла версия " + root.version;
+            font-size: 13px;
+            color: Theme.text-primary;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+
+        news := Button {
+            text: "Что нового";
+            primary: true;
+            clicked => {
+                root.open();
+            }
+        }
+
+        pass := Button {
+            text: "Пропустить эту версию";
+            clicked => {
+                root.skip();
+            }
+        }
+
+        close := IconButton {
+            icon: @image-url("icons/dismiss.svg");
+            label: "Скрыть до следующего запуска";
+            clicked => {
+                root.hide();
+            }
+        }
+    }
+}
+
+// что с данными: доска только для чтения, сбой записи — красным
+export component NoticeBar inherits VerticalLayout {
+    in property <string> text;
+    in property <bool> problem;
+    VerticalLayout {
+        padding-top: 1px;
+        Line { }
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 6px;
+        padding-bottom: 8px;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            color: root.problem ? Theme.critical-fg : Theme.text-secondary;
+            wrap: word-wrap;
+        }
+    }
+}

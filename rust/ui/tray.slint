@@ -1,0 +1,110 @@
+// Значок в трее и его меню.
+
+export component Tray inherits SystemTrayIcon {
+    // значок рисует main.rs (глиф, число во «Входящих», точка перегруза); пока не нарисован — статичный
+    in property <image> picture: @image-url("app.png");
+    icon: root.picture;
+    in property <string> tip: "Заявки — входящих нет";
+    // подписи и серые пункты — из состояния приложения (`App::tray_menu`), main.rs обновляет их
+    in property <string> capture-title: "Быстрое добавление";
+    in property <bool> import-enabled: true;
+    in property <bool> refresh-enabled: true;
+    // Интрасервис выключен: пунктов, которым он нужен, нет
+    in property <bool> alone;
+    // запись автозапуска в реестре; щелчок по пункту переключает галочку сам, поэтому связь двусторонняя: одностороннюю он бы снял, и реестр больше не доходил бы до пункта
+    in-out property <bool> autostart: false;
+    tooltip: root.tip;
+    callback open();
+    callback capture();
+    callback import-mine();
+    callback refresh-all();
+    callback open-search();
+    callback data-folder();
+    callback toggle-autostart(bool);
+    callback open-centre();
+    callback open-settings();
+    callback quit();
+    clicked => {
+        root.open();
+    }
+
+    Menu {
+        MenuItem {
+            title: "Открыть";
+            activated => {
+                root.open();
+            }
+        }
+
+        MenuItem {
+            title: root.capture-title;
+            activated => {
+                root.capture();
+            }
+        }
+
+        if !root.alone: MenuItem {
+            title: "Импорт моих заявок";
+            enabled: root.import-enabled;
+            activated => {
+                root.import-mine();
+            }
+        }
+
+        if !root.alone: MenuItem {
+            title: "Обновить статусы\u{9}F5";
+            enabled: root.refresh-enabled;
+            activated => {
+                root.refresh-all();
+            }
+        }
+
+        if !root.alone: MenuItem {
+            title: "Поиск заявок и выгрузка…";
+            activated => {
+                root.open-search();
+            }
+        }
+
+        MenuItem {
+            title: "База знаний…";
+            activated => {
+                root.open-centre();
+            }
+        }
+
+        MenuSeparator { }
+
+        MenuItem {
+            title: "Запускать вместе с Windows";
+            checkable: true;
+            checked <=> root.autostart;
+            activated => {
+                root.toggle-autostart(self.checked);
+            }
+        }
+
+        MenuItem {
+            title: "Открыть папку с данными";
+            activated => {
+                root.data-folder();
+            }
+        }
+
+        MenuItem {
+            title: "Настройки…";
+            activated => {
+                root.open-settings();
+            }
+        }
+
+        MenuSeparator { }
+
+        MenuItem {
+            title: "Выход";
+            activated => {
+                root.quit();
+            }
+        }
+    }
+}

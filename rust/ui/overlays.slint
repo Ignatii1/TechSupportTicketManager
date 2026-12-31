@@ -1,0 +1,191 @@
+// Поверх доски: пустая доска, вопрос или отчёт, подсказка о файлах, которые несут мышью.
+
+import { Button, ScrollView } from "std-widgets.slint";
+import { Kbd, Mode, Theme } from "common.slint";
+
+// пустая доска (`MainWindow.xaml`): что делать, чтобы она перестала быть пустой
+export component EmptyBoard inherits VerticalLayout {
+    in property <string> hotkey;
+    in property <bool> writable;
+    callback new-ticket();
+    alignment: center;
+    HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            width: 380px;
+            spacing: 8px;
+            HorizontalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("app.png");
+                    width: 40px;
+                    height: 40px;
+                }
+            }
+
+            Text {
+                text: Mode.alone ? "Задач пока нет" : "Заявок пока нет";
+                font-size: 20px;
+                font-weight: 600;
+                color: Theme.text-primary;
+                horizontal-alignment: center;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 4px;
+                Text {
+                    text: "Добавьте первую: нажмите";
+                    font-size: 14px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+
+                Kbd {
+                    text: "N";
+                }
+            }
+
+            Text {
+                text: Mode.alone ? "или откройте быстрое добавление —" : "или вставьте ссылку из Интрасервиса через быстрое добавление —";
+                font-size: 14px;
+                color: Theme.text-secondary;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 4px;
+                Kbd {
+                    text: root.hotkey;
+                }
+
+                Text {
+                    text: "из любого окна.";
+                    font-size: 14px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 8px;
+                Button {
+                    text: Mode.alone ? "Добавить задачу" : "Добавить заявку";
+                    primary: true;
+                    enabled: root.writable;
+                    clicked => {
+                        root.new-ticket();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// вопрос (есть кнопка действия) или отчёт поверх доски; клавиши его — у окна: они забраны раньше того, кто в фокусе
+export component Question inherits Rectangle {
+    in property <string> heading;
+    in property <string> text;
+    in property <string> action;
+    in property <string> decline;
+    // кнопка, выбранная Tab: 0 — никакая, 1 — главная, 2 — отказ
+    in property <int> chosen;
+    callback answer(bool);
+    background: #00000060;
+    TouchArea { }
+
+    Rectangle {
+        width: min(520px, parent.width - 48px);
+        height: min(box.preferred-height, parent.height - 48px);
+        border-radius: 8px;
+        background: Theme.layer;
+        border-width: 1px;
+        border-color: Theme.card-stroke;
+        box := VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text {
+                text: root.heading;
+                font-size: 16px;
+                font-weight: 600;
+                color: Theme.text-primary;
+                wrap: word-wrap;
+            }
+
+            ScrollView {
+                min-height: 40px;
+                preferred-height: min(report.preferred-height, 360px);
+                report := TextInput {
+                    text: root.text;
+                    read-only: true;
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    color: Theme.text-secondary;
+                    single-line: false;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 2px;
+                // рамка вокруг кнопки — выбранная Tab
+                if root.action != "": Rectangle {
+                    border-width: root.chosen == 1 ? 2px : 0px;
+                    border-color: Theme.accent;
+                    border-radius: 6px;
+                    HorizontalLayout {
+                        padding: 3px;
+                        Button {
+                            text: root.action;
+                            primary: true;
+                            clicked => {
+                                root.answer(true);
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    border-width: root.chosen == 2 ? 2px : 0px;
+                    border-color: Theme.accent;
+                    border-radius: 6px;
+                    HorizontalLayout {
+                        padding: 3px;
+                        Button {
+                            text: root.action == "" ? "Закрыть" : root.decline != "" ? root.decline : "Отмена";
+                            clicked => {
+                                root.answer(false);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// над окном файлы из Проводника: что с ними будет, если отпустить
+export component DropHint inherits Rectangle {
+    in property <string> text;
+    background: #000000b3;
+    // на своей плашке: под словами — чужие карточки
+    Rectangle {
+        width: min(hint.preferred-width + 48px, 720px, parent.width - 64px);
+        height: hint.preferred-height + 32px;
+        border-radius: 8px;
+        background: Theme.accent;
+        hint := Text {
+            width: parent.width - 48px;
+            text: root.text;
+            font-size: 20px;
+            font-weight: 600;
+            // не чистый белый: на белом окне вопроса такие точки не отличались бы от того, что под ними (tests/paste_look.rs)
+            color: Theme.on-accent.with-alpha(0.94);
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

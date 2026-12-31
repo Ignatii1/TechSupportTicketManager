@@ -3,11 +3,14 @@
 // Размеры и отступы — из XAML и Themes/Styles.xaml, цвета — из Tokens.Light/Dark.xaml (там #AARRGGBB, здесь #RRGGBBAA). Данные и
 // правила — в Rust (src/app.rs); здесь только вид и клавиши.
 
-import { Button, ComboBox, ScrollView, Palette } from "std-widgets.slint";
-import { AttachmentData, CommentData, HintText, IconButton, Kbd, Mode, Reading, SearchField, Theme } from "common.slint";
+import { Palette } from "std-widgets.slint";
+import { AttachmentData, CommentData, Mode, Reading, Theme } from "common.slint";
 import { CardData, CardTurn, Column, ColumnData, DayData, TurnData } from "card.slint";
-import { Line, MarkingRow, NoteFileData, PageData, SectionData, SimilarData } from "panel-parts.slint";
+import { MarkingRow, NoteFileData, PageData, SectionData, SimilarData } from "panel-parts.slint";
 import { NoteData, Panel, PanelData } from "panel.slint";
+import { NoticeBar, Toolbar, UpdateStrip } from "bars.slint";
+import { DropHint, EmptyBoard, Question } from "overlays.slint";
+import { Tray } from "tray.slint";
 import { SettingsWindow } from "settings.slint";
 import { CaptureWindow } from "capture.slint";
 import { CentreWindow, JournalData, OpenRowData, TileData } from "centre.slint";
@@ -16,189 +19,10 @@ import { ReplyData, ReplyForm, ReplyRecord } from "reply.slint";
 
 // окно «Поиск заявок» — в своём файле
 export * from "search.slint";
-export { AttachmentData, CaptureWindow, CardData, CardTurn, CentreWindow, ColumnData, CommentData, DayData, JournalData, MarkingRow, Mode, NoteData, NoteFileData, OpenRowData, PageData, PaletteData, PaletteRow, PanelData, ReplyData, ReplyRecord, SectionData, SettingsWindow, SimilarData, TileData, TurnData }
+export { AttachmentData, CaptureWindow, CardData, CardTurn, CentreWindow, ColumnData, CommentData, DayData, JournalData, MarkingRow, Mode, NoteData, NoteFileData, OpenRowData, PageData, PaletteData, PaletteRow, PanelData, ReplyData, ReplyRecord, SectionData, SettingsWindow, SimilarData, TileData, Tray, TurnData }
 
 // тема — для снимков без Windows (examples/shot.rs); окно само следует теме Windows
 export { Palette }
-
-// кнопка панели кнопок: главная — «+ Заявка» N; тихая (`quiet`) — «Найти везде» Ctrl+K и переключатели «По ходу», «Молчат» (`checkable`,
-// нажатый — как `IconButton.checked`); без слов (`brief`) или клавиши — без их места
-component KeyButton inherits Rectangle {
-    in property <image> icon: @image-url("icons/add.svg");
-    in property <bool> quiet;
-    property <color> fg: root.quiet ? Theme.text-primary : Theme.on-accent;
-    in property <string> text;
-    // словам нет места: остались значок и клавиша
-    in property <bool> brief;
-    // на кнопке одни знаки — что она делает, говорит подсказка под мышью
-    in property <bool> wordless: root.brief;
-    in property <string> key;
-    in property <string> label;
-    in property <bool> enabled: true;
-    in property <bool> checkable;
-    in property <bool> checked;
-    out property <bool> focused: focus.has-focus;
-    callback clicked;
-    height: 32px;
-    width: line.preferred-width;
-    horizontal-stretch: 0;
-    border-radius: 4px;
-    background: root.checked ? Theme.accent-tint : root.quiet ? Theme.card : Theme.accent;
-    border-width: focus.has-focus ? 2px : root.quiet ? 1px : 0px;
-    border-color: focus.has-focus ? Theme.text-primary : Theme.card-stroke;
-    opacity: root.enabled ? 1.0 : 0.4;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-enabled: root.enabled;
-    accessible-checkable: root.checkable;
-    accessible-checked: root.checked;
-    accessible-action-default => {
-        if root.enabled {
-            root.clicked();
-        }
-    }
-    Rectangle {
-        border-radius: 4px;
-        background: root.quiet ? (touch.has-hover && root.enabled ? Theme.subtle-fill : transparent)
-            : touch.pressed ? #ffffff33 : touch.has-hover && root.enabled ? #ffffff1a : transparent;
-    }
-
-    line := HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 12px;
-        spacing: 6px;
-        Rectangle {
-            width: 16px;
-            Image {
-                source: root.icon;
-                colorize: root.checked ? Theme.accent : root.fg;
-                width: 16px;
-                height: 16px;
-                accessible-role: none;
-            }
-        }
-
-        if !root.brief: Text {
-            text: root.text;
-            font-size: 14px;
-            font-weight: root.quiet ? 400 : 600;
-            color: root.fg;
-            vertical-alignment: center;
-            accessible-role: none;
-        }
-
-        if root.key != "": VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: max(18px, key.preferred-width + 8px);
-                height: 16px;
-                border-radius: 3px;
-                border-width: 1px;
-                border-color: root.quiet ? Theme.control-stroke : Theme.on-accent;
-                opacity: root.quiet ? 1.0 : 0.7;
-                key := Text {
-                    text: root.key;
-                    font-size: 11px;
-                    color: root.quiet ? Theme.text-tertiary : Theme.on-accent;
-                    accessible-role: none;
-                }
-            }
-        }
-    }
-
-    touch := TouchArea {
-        enabled: root.enabled;
-        clicked => {
-            root.clicked();
-        }
-    }
-
-    focus := FocusScope {
-        x: 0;
-        width: 0px;
-        enabled: root.enabled;
-        // клавишу держат — нажатие одно
-        key-pressed(event) => {
-            if event.text == Key.Space || event.text == Key.Return {
-                if !event.repeat {
-                    root.clicked();
-                }
-                return accept;
-            }
-            reject
-        }
-    }
-
-    if root.wordless: Tooltip {
-        HintText {
-            text: root.label;
-        }
-    }
-}
-
-// переключатель отбора «Мой ход · N», «Молчат · N»; сжатый — значок с числом
-component CountButton inherits KeyButton {
-    in property <string> name;
-    in property <int> count;
-    in property <bool> short;
-    quiet: true;
-    checkable: true;
-    wordless: root.short;
-    text: root.short ? root.count : root.name + " · " + root.count;
-    label: root.name + " · " + root.count;
-}
-
-// вышла новая версия — полоса внизу доски; фокус сама не берёт
-component UpdateStrip inherits VerticalLayout {
-    in property <string> version;
-    out property <bool> held: news.has-focus || pass.has-focus || close.focused;
-    callback open();
-    callback skip();
-    callback hide();
-    VerticalLayout {
-        padding-top: 1px;
-        Line { }
-    }
-
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 8px;
-        Text {
-            text: "Вышла версия " + root.version;
-            font-size: 13px;
-            color: Theme.text-primary;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-
-        news := Button {
-            text: "Что нового";
-            primary: true;
-            clicked => {
-                root.open();
-            }
-        }
-
-        pass := Button {
-            text: "Пропустить эту версию";
-            clicked => {
-                root.skip();
-            }
-        }
-
-        close := IconButton {
-            icon: @image-url("icons/dismiss.svg");
-            label: "Скрыть до следующего запуска";
-            clicked => {
-                root.hide();
-            }
-        }
-    }
-}
 
 export component MainWindow inherits Window {
     // «Маркировка» у выбранной карточки (app/marking.rs)
@@ -291,49 +115,6 @@ export component MainWindow inherits Window {
         return !event.modifiers.alt && !event.modifiers.meta && (event.modifiers.shift
             ? !event.modifiers.control && event.text == Key.Insert
             : event.modifiers.control && (event.text == "v" || event.text == "V" || event.text == "м" || event.text == "М"));
-    }
-    // Панель кнопок в узком окне: словам не хватает места — уступают по очереди: слова «Найти везде», слова переключателей отбора (остаются
-    // значок с числом), слова «По ходу», клавиша «Найти везде», слово «Заявка». Нет переключателей — сразу «По ходу», за ней клавиша.
-    // Не привязкой: от ширины окна зависели бы слова кнопок, а от них — ширина окна, и это кольцо
-    property <bool> brief-find;
-    property <bool> squeeze;
-    property <bool> brief-turn;
-    property <bool> keyless;
-    property <bool> brief-new;
-    function fit() {
-        let toggles = (root.mine-count > 0 ? 1 : 0) + (root.silent-count > 0 ? 1 : 0);
-        // сколько не хватает, чтобы всё было со словами: 1083 px (с запасом на шрифт) и ещё 136 на каждый переключатель; в своём режиме
-        // кнопок меньше, и место есть всегда
-        let lack = root.can-by-turn ? 1083px + toggles * 136px - root.width : 0px;
-        root.brief-find = toggles > 0 && lack > 0px;
-        root.squeeze = lack > 92px;
-        let given = toggles > 0 ? 92px + toggles * 66px : 0px;
-        root.brief-turn = lack > given;
-        root.keyless = lack > given + 62px;
-        root.brief-new = toggles > 1 && lack > given + 110px;
-    }
-    changed can-by-turn => {
-        root.fit();
-    }
-    changed width => {
-        root.fit();
-    }
-    // фокус был на переключателе, когда пропала его последняя отметка: кнопка ушла вместе с ним — клавиши снова слышит доска
-    property <bool> silent-focused;
-    property <bool> mine-focused;
-    changed silent-count => {
-        root.fit();
-        if root.silent-count == 0 && root.silent-focused {
-            root.silent-focused = false;
-            keys.focus();
-        }
-    }
-    changed mine-count => {
-        root.fit();
-        if root.mine-count == 0 && root.mine-focused {
-            root.mine-focused = false;
-            keys.focus();
-        }
     }
     // панель выбранной карточки
     in-out property <bool> panel-open;
@@ -615,7 +396,7 @@ export component MainWindow inherits Window {
                     }
                     return reject;
                 }
-                if event.text == Key.Escape && search.has-focus {
+                if event.text == Key.Escape && bar.searching {
                     root.search-text = "";
                     root.filter-text("");
                     keys.focus();
@@ -624,8 +405,7 @@ export component MainWindow inherits Window {
                 // Ctrl+F — в поиск и Ctrl+N — быстрое добавление отовсюду, и из полей; Ctrl+русская «а» и «т» — те же клавиши
                 if event.modifiers.control && !event.modifiers.alt {
                     if event.text == "f" || event.text == "F" || event.text == "а" || event.text == "А" {
-                        search.focus();
-                        search.select-all();
+                        bar.focus-search();
                         return accept;
                     }
                     if event.text == "n" || event.text == "N" || event.text == "т" || event.text == "Т" {
@@ -658,8 +438,7 @@ export component MainWindow inherits Window {
                 // `/` — в поле поиска, с выделением (в полях ввода это текст — сюда не доходит). У C# — клавиша, а не знак: на
                 // русской раскладке та же клавиша печатает «.», и она тоже ведёт в поиск
                 if event.text == "/" || event.text == "." {
-                    search.focus();
-                    search.select-all();
+                    bar.focus-search();
                     return accept;
                 }
                 if event.text == Key.Escape {
@@ -734,170 +513,58 @@ export component MainWindow inherits Window {
             }
 
             VerticalLayout {
-                // панель кнопок: как шапка окна у C# — поиск, приоритет, «+ Заявка», «Поиск заявок», значки
-                Rectangle {
-                    // на целых пикселях экрана: иначе перерисовка доски под ней стирает линию (docs/map/rust.md → «Repaint in place»)
-                    height: Math.ceil(48px / 1phx) * 1phx;
-                    accessible-role: navigation;
-                    accessible-label: "Панель кнопок";
-                    Rectangle {
-                        y: parent.height - 1px;
-                        height: 1px;
-                        background: Theme.divider;
+                bar := Toolbar {
+                    writable: root.writable;
+                    search-text <=> root.search-text;
+                    can-by-turn: root.can-by-turn;
+                    by-turn: root.by-turn;
+                    mine-count: root.mine-count;
+                    mine-only: root.mine-only;
+                    silent-count: root.silent-count;
+                    silent-only: root.silent-only;
+                    importing: root.importing;
+                    refreshing: root.refreshing;
+                    filter-text(text) => {
+                        root.filter-text(text);
                     }
-
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 12px;
-                        padding-top: 8px;
-                        padding-bottom: 8px;
-                        spacing: 8px;
-                        search := SearchField {
-                            min-width: 160px;
-                            preferred-width: 280px;
-                            max-width: 280px;
-                            text <=> root.search-text;
-                            placeholder: Mode.alone ? "Название" : "Номер или название";
-                            label: "Поиск по доске";
-                            changed has-focus => {
-                                if self.has-focus {
-                                    Reading.last = false;
-                                }
-                            }
-                            key: "/";
-                            edited(text) => {
-                                root.filter-text(text);
-                            }
-                            // Enter — те же слова в Интрасервисе (`ServerSearchRequested`)
-                            accepted(text) => {
-                                root.server-search(text);
-                            }
-                        }
-
-                        ComboBox {
-                            width: 160px;
-                            accessible-label: "Приоритет на доске";
-                            model: ["Все приоритеты", "Высокий", "Средний", "Низкий"];
-                            selected(value) => {
-                                root.filter-priority(self.current-index);
-                            }
-                        }
-
-                        if root.can-by-turn: KeyButton {
-                            quiet: true;
-                            checkable: true;
-                            icon: @image-url("icons/by-turn.svg");
-                            text: "По ходу";
-                            brief: root.brief-turn;
-                            label: "Доска по ходу (V)";
-                            checked: root.by-turn;
-                            clicked => {
-                                root.toggle-by-turn();
-                            }
-                        }
-
-                        if root.mine-count > 0: CountButton {
-                            icon: @image-url("icons/comment.svg");
-                            name: "Мой ход";
-                            count: root.mine-count;
-                            short: root.squeeze;
-                            checked: root.mine-only;
-                            changed focused => {
-                                root.mine-focused = self.focused;
-                            }
-                            clicked => {
-                                root.filter-mine(!root.mine-only);
-                            }
-                        }
-
-                        if root.silent-count > 0: CountButton {
-                            icon: @image-url("icons/clock.svg");
-                            name: "Молчат";
-                            count: root.silent-count;
-                            short: root.squeeze;
-                            checked: root.silent-only;
-                            changed focused => {
-                                root.silent-focused = self.focused;
-                            }
-                            clicked => {
-                                root.filter-silent(!root.silent-only);
-                            }
-                        }
-
-                        KeyButton {
-                            quiet: true;
-                            icon: @image-url("icons/search.svg");
-                            text: "Найти везде";
-                            brief: root.brief-find;
-                            key: root.keyless ? "" : "Ctrl+K";
-                            label: "Найти везде (Ctrl+K)";
-                            clicked => {
-                                root.open-palette();
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                        }
-
-                        KeyButton {
-                            text: Mode.alone ? "Задача" : "Заявка";
-                            brief: root.brief-new;
-                            key: "N";
-                            label: Mode.alone ? "Новая задача" : "Новая заявка";
-                            enabled: root.writable;
-                            clicked => {
-                                root.new-ticket();
-                            }
-                        }
-
-                        // окно поиска в Интрасервисе; доступно и с доской только для чтения. С подписью: это главное окно работы
-                        if !Mode.alone: Button {
-                            text: "Поиск заявок";
-                            icon: @image-url("icons/ticket-search.svg");
-                            icon-size: 16px;
-                            colorize-icon: true;
-                            clicked => {
-                                root.open-search();
-                            }
-                        }
-
-                        HorizontalLayout {
-                            spacing: 4px;
-                            if !Mode.alone: IconButton {
-                                icon: @image-url("icons/import.svg");
-                                label: "Импорт моих заявок";
-                                enabled: root.writable && !root.importing;
-                                clicked => {
-                                    root.import-mine();
-                                }
-                            }
-
-                            if !Mode.alone: IconButton {
-                                icon: @image-url("icons/sync.svg");
-                                label: "Обновить статусы (F5)";
-                                enabled: root.writable && !root.refreshing;
-                                clicked => {
-                                    root.refresh-all();
-                                }
-                            }
-
-                            IconButton {
-                                icon: @image-url("icons/base.svg");
-                                label: "База знаний";
-                                clicked => {
-                                    root.open-centre();
-                                }
-                            }
-
-                            IconButton {
-                                icon: @image-url("icons/settings.svg");
-                                label: "Настройки";
-                                clicked => {
-                                    root.open-settings();
-                                }
-                            }
-                        }
+                    server-search(text) => {
+                        root.server-search(text);
+                    }
+                    filter-priority(i) => {
+                        root.filter-priority(i);
+                    }
+                    toggle-by-turn => {
+                        root.toggle-by-turn();
+                    }
+                    filter-mine(on) => {
+                        root.filter-mine(on);
+                    }
+                    filter-silent(on) => {
+                        root.filter-silent(on);
+                    }
+                    open-palette => {
+                        root.open-palette();
+                    }
+                    new-ticket => {
+                        root.new-ticket();
+                    }
+                    open-search => {
+                        root.open-search();
+                    }
+                    import-mine => {
+                        root.import-mine();
+                    }
+                    refresh-all => {
+                        root.refresh-all();
+                    }
+                    open-centre => {
+                        root.open-centre();
+                    }
+                    open-settings => {
+                        root.open-settings();
+                    }
+                    lost-focus => {
+                        keys.focus();
                     }
                 }
 
@@ -957,82 +624,11 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // пустая доска (`MainWindow.xaml`): что делать, чтобы она перестала быть пустой
-                    if root.board-empty: VerticalLayout {
-                        alignment: center;
-                        HorizontalLayout {
-                            alignment: center;
-                            VerticalLayout {
-                                width: 380px;
-                                spacing: 8px;
-                                HorizontalLayout {
-                                    alignment: center;
-                                    Image {
-                                        source: @image-url("app.png");
-                                        width: 40px;
-                                        height: 40px;
-                                    }
-                                }
-
-                                Text {
-                                    text: Mode.alone ? "Задач пока нет" : "Заявок пока нет";
-                                    font-size: 20px;
-                                    font-weight: 600;
-                                    color: Theme.text-primary;
-                                    horizontal-alignment: center;
-                                }
-
-                                HorizontalLayout {
-                                    alignment: center;
-                                    spacing: 4px;
-                                    Text {
-                                        text: "Добавьте первую: нажмите";
-                                        font-size: 14px;
-                                        color: Theme.text-secondary;
-                                        vertical-alignment: center;
-                                    }
-
-                                    Kbd {
-                                        text: "N";
-                                    }
-                                }
-
-                                Text {
-                                    text: Mode.alone ? "или откройте быстрое добавление —" : "или вставьте ссылку из Интрасервиса через быстрое добавление —";
-                                    font-size: 14px;
-                                    color: Theme.text-secondary;
-                                    horizontal-alignment: center;
-                                    wrap: word-wrap;
-                                }
-
-                                HorizontalLayout {
-                                    alignment: center;
-                                    spacing: 4px;
-                                    Kbd {
-                                        text: root.hotkey-text;
-                                    }
-
-                                    Text {
-                                        text: "из любого окна.";
-                                        font-size: 14px;
-                                        color: Theme.text-secondary;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    alignment: center;
-                                    padding-top: 8px;
-                                    Button {
-                                        text: Mode.alone ? "Добавить задачу" : "Добавить заявку";
-                                        primary: true;
-                                        enabled: root.writable;
-                                        clicked => {
-                                            root.new-ticket();
-                                        }
-                                    }
-                                }
-                            }
+                    if root.board-empty: EmptyBoard {
+                        hotkey: root.hotkey-text;
+                        writable: root.writable;
+                        new-ticket => {
+                            root.new-ticket();
                         }
                     }
 
@@ -1206,22 +802,9 @@ export component MainWindow inherits Window {
                 }
 
                 // что с данными: доска только для чтения, сбой записи — красным
-                if root.notice-shown: VerticalLayout {
-                    padding-top: 1px;
-                    Line { }
-                }
-
-                if root.notice-shown: HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    padding-top: 6px;
-                    padding-bottom: 8px;
-                    Text {
-                        text: root.notice;
-                        font-size: 12px;
-                        color: root.notice-problem ? Theme.critical-fg : Theme.text-secondary;
-                        wrap: word-wrap;
-                    }
+                if root.notice-shown: NoticeBar {
+                    text: root.notice;
+                    problem: root.notice-problem;
                 }
             }
         }
@@ -1279,209 +862,20 @@ export component MainWindow inherits Window {
         }
 
         // вопрос или отчёт поверх доски
-        if root.dialog-open: Rectangle {
-            background: #00000060;
-            TouchArea { }
-
-            Rectangle {
-                width: min(520px, parent.width - 48px);
-                height: min(box.preferred-height, parent.height - 48px);
-                border-radius: 8px;
-                background: Theme.layer;
-                border-width: 1px;
-                border-color: Theme.card-stroke;
-                box := VerticalLayout {
-                    padding: 20px;
-                    spacing: 12px;
-                    Text {
-                        text: root.dialog-heading;
-                        font-size: 16px;
-                        font-weight: 600;
-                        color: Theme.text-primary;
-                        wrap: word-wrap;
-                    }
-
-                    ScrollView {
-                        min-height: 40px;
-                        preferred-height: min(report.preferred-height, 360px);
-                        report := TextInput {
-                            text: root.dialog-text;
-                            read-only: true;
-                            wrap: word-wrap;
-                            font-size: 13px;
-                            color: Theme.text-secondary;
-                            single-line: false;
-                        }
-                    }
-
-                    HorizontalLayout {
-                        alignment: end;
-                        spacing: 2px;
-                        // рамка вокруг кнопки — выбранная Tab
-                        if root.dialog-action != "": Rectangle {
-                            border-width: root.dialog-chosen == 1 ? 2px : 0px;
-                            border-color: Theme.accent;
-                            border-radius: 6px;
-                            HorizontalLayout {
-                                padding: 3px;
-                                Button {
-                                    text: root.dialog-action;
-                                    primary: true;
-                                    clicked => {
-                                        root.answer(true);
-                                    }
-                                }
-                            }
-                        }
-                        Rectangle {
-                            border-width: root.dialog-chosen == 2 ? 2px : 0px;
-                            border-color: Theme.accent;
-                            border-radius: 6px;
-                            HorizontalLayout {
-                                padding: 3px;
-                                Button {
-                                    text: root.dialog-action == "" ? "Закрыть" : root.dialog-decline-text != "" ? root.dialog-decline-text : "Отмена";
-                                    clicked => {
-                                        root.answer(false);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        if root.dialog-open: Question {
+            heading: root.dialog-heading;
+            text: root.dialog-text;
+            action: root.dialog-action;
+            decline: root.dialog-decline-text;
+            chosen: root.dialog-chosen;
+            answer(main) => {
+                root.answer(main);
             }
         }
     }
 
     // над окном файлы из Проводника — поверх всего, что в нём есть
-    if root.drop-hint != "": Rectangle {
-        background: #000000b3;
-        // на своей плашке: под словами — чужие карточки
-        Rectangle {
-            width: min(hint.preferred-width + 48px, 720px, parent.width - 64px);
-            height: hint.preferred-height + 32px;
-            border-radius: 8px;
-            background: Theme.accent;
-            hint := Text {
-                width: parent.width - 48px;
-                text: root.drop-hint;
-                font-size: 20px;
-                font-weight: 600;
-                // не чистый белый: на белом окне вопроса такие точки не отличались бы от того, что под ними (tests/paste_look.rs)
-                color: Theme.on-accent.with-alpha(0.94);
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                wrap: word-wrap;
-            }
-        }
-    }
-}
-
-export component Tray inherits SystemTrayIcon {
-    // значок рисует main.rs (глиф, число во «Входящих», точка перегруза); пока не нарисован — статичный
-    in property <image> picture: @image-url("app.png");
-    icon: root.picture;
-    in property <string> tip: "Заявки — входящих нет";
-    // подписи и серые пункты — из состояния приложения (`App::tray_menu`), main.rs обновляет их
-    in property <string> capture-title: "Быстрое добавление";
-    in property <bool> import-enabled: true;
-    in property <bool> refresh-enabled: true;
-    // Интрасервис выключен: пунктов, которым он нужен, нет
-    in property <bool> alone;
-    // запись автозапуска в реестре; щелчок по пункту переключает галочку сам, поэтому связь двусторонняя: одностороннюю он бы снял, и реестр больше не доходил бы до пункта
-    in-out property <bool> autostart: false;
-    tooltip: root.tip;
-    callback open();
-    callback capture();
-    callback import-mine();
-    callback refresh-all();
-    callback open-search();
-    callback data-folder();
-    callback toggle-autostart(bool);
-    callback open-centre();
-    callback open-settings();
-    callback quit();
-    clicked => {
-        root.open();
-    }
-
-    Menu {
-        MenuItem {
-            title: "Открыть";
-            activated => {
-                root.open();
-            }
-        }
-
-        MenuItem {
-            title: root.capture-title;
-            activated => {
-                root.capture();
-            }
-        }
-
-        if !root.alone: MenuItem {
-            title: "Импорт моих заявок";
-            enabled: root.import-enabled;
-            activated => {
-                root.import-mine();
-            }
-        }
-
-        if !root.alone: MenuItem {
-            title: "Обновить статусы\u{9}F5";
-            enabled: root.refresh-enabled;
-            activated => {
-                root.refresh-all();
-            }
-        }
-
-        if !root.alone: MenuItem {
-            title: "Поиск заявок и выгрузка…";
-            activated => {
-                root.open-search();
-            }
-        }
-
-        MenuItem {
-            title: "База знаний…";
-            activated => {
-                root.open-centre();
-            }
-        }
-
-        MenuSeparator { }
-
-        MenuItem {
-            title: "Запускать вместе с Windows";
-            checkable: true;
-            checked <=> root.autostart;
-            activated => {
-                root.toggle-autostart(self.checked);
-            }
-        }
-
-        MenuItem {
-            title: "Открыть папку с данными";
-            activated => {
-                root.data-folder();
-            }
-        }
-
-        MenuItem {
-            title: "Настройки…";
-            activated => {
-                root.open-settings();
-            }
-        }
-
-        MenuSeparator { }
-
-        MenuItem {
-            title: "Выход";
-            activated => {
-                root.quit();
-            }
-        }
+    if root.drop-hint != "": DropHint {
+        text: root.drop-hint;
     }
 }
