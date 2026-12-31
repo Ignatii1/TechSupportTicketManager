@@ -289,7 +289,10 @@ fn main() {
         ]))
         .into(),
     );
-    app.window.set_update_version("1.12.0".into()); // полоса «Вышла версия» внизу доски
+    // полоса «Вышла версия» внизу доски
+    app.window.set_update_version("1.12.0".into());
+    app.window.set_update_words("Вышла версия 1.12.0".into());
+    app.window.set_update_action("Обновить".into());
     marks(&app); // чей ход приносит заход выгрузки — здесь отметки ставятся прямо на карточки
     settle();
     save(&window, size, &out.join("board-light.png"));
@@ -990,6 +993,7 @@ fn remind_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size:
     w.set_can_reply(true);
     w.set_reply_draft(true);
     w.set_remind("Напомнить: #702180".into());
+    w.set_next_silent(11);
     for width in [960, 1280] {
         let tall = PhysicalSize::new(width * 2, 1900 * 2);
         window.set_size(tall);
@@ -997,6 +1001,7 @@ fn remind_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size:
         save(window, tall, &out.join(format!("remind-{width}.png")));
     }
     w.set_remind("".into());
+    w.set_next_silent(0);
     w.set_reply_draft(false);
     w.set_can_reply(false);
     window.set_size(size);
@@ -1414,8 +1419,12 @@ fn overlay_shots(app: &App, window: &MinimalSoftwareWindow, out: &Path, size: Ph
     shot("over-notice");
     w.set_notice_problem(true);
     w.set_update_version("9.9.0".into());
+    w.set_update_words("Версия 9.9.0 на месте — заработает после перезапуска".into());
+    w.set_update_action("Перезапустить".into());
+    w.set_update_ready(true);
     shot("over-update");
     w.set_update_version(version);
+    w.set_update_ready(false);
     w.set_notice_problem(false);
     w.set_writable(true);
     w.set_notice(notice);
