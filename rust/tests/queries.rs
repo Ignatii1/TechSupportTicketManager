@@ -66,7 +66,8 @@ fn document_numbers_are_told_from_everything_that_only_looks_like_them() {
     assert_eq!(docs("УПД ХИ123456, счёт ЭЛ1234567 и (ХИПМ-0220291)"), ["ХИ123456", "ЭЛ1234567", "ХИПМ-0220291"]);
     assert_eq!(docs("000198814 и снова 000198814"), ["000198814"], "без повторов");
     assert_eq!(docs("XИ123456"), ["ХИ123456"], "латинская X среди кириллицы");
-    assert_eq!(docs("SR12345678"), ["SR12345678"], "вся латиница — как написано");
+    assert_eq!(docs("PK12345678"), ["PK12345678"], "вся латиница — как написано");
+    assert_eq!(docs("-000198814 и -ХИ123456"), Vec::<String>::new(), "после дефиса");
     for (text, why) in [
         ("89161234567", "телефон"),
         ("00000000000", "одни нули"),
@@ -165,6 +166,15 @@ fn the_guide_for_the_agent_tells_what_works() {
     assert!(line.contains("`<номер> — о чём.md`") && line.contains("«Ответ 1С: …»"));
 }
 
+#[test]
+fn the_kinds_are_called_as_people_say() {
+    let kinds = [Kind::Orders, Kind::Packages, Kind::Codes, Kind::Documents];
+    assert_eq!(kinds.map(|k| k.counted(1)), ["1 заказ", "1 упаковка", "1 код", "1 документ"]);
+    assert_eq!(kinds.map(|k| k.counted(3)), ["3 заказа", "3 упаковки", "3 кода", "3 документа"]);
+    assert_eq!(kinds.map(|k| k.counted(12)), ["12 заказов", "12 упаковок", "12 кодов", "12 документов"]);
+    assert_eq!(kinds.map(Kind::missing), ["номера заказа", "упаковки", "кода маркировки", "номера документа"]);
+}
+
 // ---------- отбор ----------
 
 #[test]
@@ -235,6 +245,8 @@ fn a_long_answer_is_cut_and_says_how_much() {
     // и длинные строки: заметка живёт в tickets.json
     let wide = answer("Т", &format!("{}\r\n", "я".repeat(9_000)).repeat(4)).unwrap();
     assert_eq!(wide.lines().last(), Some("…и ещё 2 строки не вошли — сузьте запрос"));
+    let brim = answer("Т", &["я".repeat(9_000), "ю".repeat(11_000)].join("\n")).unwrap();
+    assert_eq!(brim.lines().count(), 3, "ровно предел — целиком");
     let huge = answer("Т", &"я".repeat(50_000)).unwrap();
     assert!(huge.chars().count() < 21_000, "одна строка длиннее предела — её начало");
     assert!(huge.ends_with('…'), "и видно, что обрезана");
