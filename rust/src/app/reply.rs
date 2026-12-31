@@ -454,6 +454,7 @@ impl App {
                 return;
             }
             let To { key, number, .. } = f.to;
+            App::pass_silent(st, &key);
             if let Some(status) = status {
                 let closed = st.settings.closed_names().with_flagged(&f.directory);
                 // после переноса рукой карточка уже там, где её хотят видеть
@@ -467,7 +468,6 @@ impl App {
             if w.get_selected_key() == key.as_str() {
                 st.reading.said = (key.clone(), line.to_string());
             }
-            App::answered_silent(st, &key);
             // всё, что о заявке прочитано раньше, — ещё без ответа: и переписка, и строка для захода базы
             st.conversations.forget(&key);
             st.reading.at.remove(&key);

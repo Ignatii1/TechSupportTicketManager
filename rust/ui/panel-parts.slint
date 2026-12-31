@@ -78,6 +78,14 @@ export component Field inherits HorizontalLayout {
     }
 }
 
+// обход молчащих: открыть следующую; число — сколько ещё не смотрели
+export component NextSilent inherits SmallButton {
+    in property <int> left;
+    height: 26px;
+    text: "Следующая · " + root.left;
+    accessible-label: "Следующая молчащая, ещё " + root.left;
+}
+
 // с каких пор ход и кто это сказал
 component TurnWords inherits Selectable {
     text: CardTurn.now.line;
@@ -191,10 +199,8 @@ export component TurnRow inherits VerticalLayout {
             }
         }
 
-        if root.next > 0: SmallButton {
-            height: 26px;
-            text: "Следующая · " + root.next;
-            accessible-label: "Следующая молчащая, ещё " + root.next;
+        if root.next > 0: NextSilent {
+            left: root.next;
             clicked => {
                 root.go-next();
             }

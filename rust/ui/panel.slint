@@ -4,7 +4,7 @@
 import { ComboBox, ScrollView } from "std-widgets.slint";
 import { AttachmentData, CommentData, CommentRow, IconButton, Mode, Reading, Segment, Selectable, SmallButton, Theme } from "common.slint";
 import { CardTurn } from "card.slint";
-import { Field, Ghost, Line, MarkingRow, MarkingSection, NoteField, NoteFile, NoteFileData, PageData, PageRow, QueryRow, QuerySection, RowLabel, SectionData, SectionHead, SimilarData, SimilarRow, TurnRow } from "panel-parts.slint";
+import { Field, NextSilent, Ghost, Line, MarkingRow, MarkingSection, NoteField, NoteFile, NoteFileData, PageData, PageRow, QueryRow, QuerySection, RowLabel, SectionData, SectionHead, SimilarData, SimilarRow, TurnRow } from "panel-parts.slint";
 
 export struct NoteData {
     id: string,
@@ -317,6 +317,19 @@ export component Panel inherits Rectangle {
                         }
                         leave-field => {
                             root.leave-field();
+                        }
+                    }
+
+                    // ответили и закрыли: строки «Ход» у «Готово» нет, а обход молчащих идёт дальше
+                    if !CardTurn.now.there && root.next-silent > 0: HorizontalLayout {
+                        padding-left: 96px;
+                        alignment: start;
+                        NextSilent {
+                            left: root.next-silent;
+                            clicked => {
+                                root.leave-field();
+                                root.go-next-silent();
+                            }
                         }
                     }
 

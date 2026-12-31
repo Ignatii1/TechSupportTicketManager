@@ -510,6 +510,7 @@ impl App {
             if st.store.is_none() {
                 return;
             }
+            App::pass_silent(&mut st, key);
             let moved = to.filter(|to| st.board.move_card(key, *to, now()).is_some());
             let named = match turn {
                 Some(Naming::Mine) => st.board.name_turn(key, true, None, now()),
@@ -665,6 +666,10 @@ impl App {
         let mut st = state.borrow_mut();
         change(&mut st.filter);
         App::refresh_in(&mut st, now());
+        // обход молчащих идёт по видимым
+        if let Some(w) = st.main.upgrade() {
+            App::show_next_silent(&w, &st);
+        }
     }
 
     /// Колонки и карточки — заново из доски на момент `now`. Модели те же: прокрутка колонок не сбрасывается.

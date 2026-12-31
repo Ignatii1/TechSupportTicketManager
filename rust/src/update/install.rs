@@ -1,5 +1,6 @@
 //! Новый exe на место прежнего (1.22.0): скачать, сверить с суммой выпуска, прежний отложить рядом. Начинает только нажатие (`app/update.rs`).
-//! Что бы ни случилось, на месте остаётся целая программа: новая встаёт, только когда скачана вся и сошлась.
+//! На месте всегда целая программа: новая встаёт, только когда скачана вся и сошлась. Одно исключение — питание пропало между двумя
+//! переименованиями: тогда программа лежит рядом, под именем «….old».
 
 use super::sha256::Sha256;
 use super::{Exe, NO_ANSWER};
@@ -32,8 +33,7 @@ fn beside(running: &Path, end: &str) -> PathBuf {
 /// Скачать новый exe рядом с работающим, сверить и поставить на его место. Прежний остаётся рядом — «….old». `told` — сколько байт уже есть.
 pub fn install(site: &str, exe: &Exe, running: &Path, stop: &AtomicBool, told: &mut dyn FnMut(u64)) -> Result<(), String> {
     let new = beside(running, ".new");
-    let go_on = || if stop.load(SeqCst) { Err(STOPPED.to_string()) } else { Ok(()) };
-    let done = load(site, exe, &new, stop, told).and_then(|()| go_on()).and_then(|()| swap(running, &new));
+    let done = load(site, exe, &new, stop, told).and_then(|()| swap(running, &new));
     if done.is_err() {
         // половина файла не нужна; не убралась — её перепишет следующая попытка
         let _ = fs::remove_file(&new);
@@ -44,15 +44,21 @@ pub fn install(site: &str, exe: &Exe, running: &Path, stop: &AtomicBool, told: &
 fn load(site: &str, exe: &Exe, to: &Path, stop: &AtomicBool, told: &mut dyn FnMut(u64)) -> Result<(), String> {
     let unwritten = |e: std::io::Error| format!("не записать в папку программы: {e}");
     let mut answer = ask(site, exe)?;
-    let mut file = File::create(to).map_err(unwritten)?;
+    // что бы под этим именем ни лежало, пишем в свой новый файл: у чужого остались бы его хозяин и права
+    match fs::remove_file(to) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(unwritten(e)),
+        _ => {}
+    }
+    let mut file = File::create_new(to).map_err(unwritten)?;
     // байтом больше обещанного — уже видно, что файл не тот; ureq отказывает на ровно `limit`
     let mut body = answer.body_mut().with_config().limit(exe.size + 2).reader();
     let (mut sum, mut got, mut piece) = (Sha256::default(), 0, vec![0; 64 * 1024]);
     loop {
+        let n = body.read(&mut piece).map_err(|_| "связь с GitHub оборвалась")?;
+        // после чтения: остановить могли, пока его ждали
         if stop.load(SeqCst) {
             return Err(STOPPED.into());
         }
-        let n = body.read(&mut piece).map_err(|_| "связь с GitHub оборвалась")?;
         if n == 0 {
             break;
         }

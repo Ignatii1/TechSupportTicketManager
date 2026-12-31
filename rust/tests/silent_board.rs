@@ -702,14 +702,22 @@ fn the_walk_keeps_to_what_is_shown(jobs: &Jobs) {
     let e = board("sb-walk-filter", jobs, &[(901, Some(6)), (902, Some(12)), (904, Some(9))]);
     pass(&e);
     select(&e, 901);
+    assert_eq!(next_button(&e), 2, "проверка сама");
     e.app.window.invoke_filter_text("904".into());
-    select(&e, 901);
-    assert_eq!(next_button(&e), 1, "видна одна");
+    assert_eq!(next_button(&e), 1, "видна одна — и число сразу другое");
+    e.app.window.invoke_filter_text("нет таких".into());
+    assert_eq!(next_button(&e), 0);
+    e.app.window.invoke_filter_text("904".into());
     e.app.window.invoke_go_next_silent();
     assert_eq!(selected(&e), card_key(904));
     e.app.window.invoke_filter_text("".into());
-    select(&e, 904);
     assert_eq!(next_button(&e), 1, "901 уже прошли, осталась 902");
+    let (_, forget, back) = CHANGES[2];
+    forget(&e);
+    assert_eq!(next_button(&e), 0, "другой логин: кто молчит, уже не известно");
+    back(&e);
+    pass(&e);
+    assert_eq!(next_button(&e), 1, "узнали снова — а пройденные остались пройденными");
 }
 
 // ---------- 7. доска только для чтения ----------

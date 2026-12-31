@@ -823,6 +823,11 @@ export component MainWindow inherits Window {
                         keys.focus();
                         root.update-go();
                     }
+                    leave => {
+                        if !root.palette-open && !root.reply-open {
+                            keys.focus();
+                        }
+                    }
                     changed held => {
                         root.update-held = self.held;
                         if self.held {

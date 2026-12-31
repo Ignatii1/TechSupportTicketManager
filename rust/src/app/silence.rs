@@ -130,8 +130,8 @@ impl App {
         w.set_next_silent(next.map_or(0, |next| next.left as i32));
     }
 
-    /// В молчащую карточку ответили: обход её прошёл, хотя молчать она вот-вот перестанет.
-    pub(super) fn answered_silent(st: &mut State, key: &str) {
+    /// В молчащую карточку ответили или сами сказали, чей ход: обход её прошёл, хотя молчать она вот-вот перестанет. Зовётся до перемены.
+    pub(super) fn pass_silent(st: &mut State, key: &str) {
         let today = now().date_naive();
         let silent = |t: &Ticket| st.silence.place(t, today, &st.settings).mark.as_ref().is_some_and(Mark::silent);
         if st.board.find(key).is_some_and(silent) {

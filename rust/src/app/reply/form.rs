@@ -235,6 +235,11 @@ pub(in crate::app) struct Replies {
 }
 
 impl Replies {
+    /// Есть набранный ответ, который ещё не ушёл: черновик или открытая форма со словами.
+    pub(in crate::app) fn unsent(&self) -> bool {
+        !self.drafts.is_empty() || self.forms.iter().any(|f| !f.form.words().is_empty())
+    }
+
     pub(super) fn find(&mut self, id: u64) -> Option<&mut Open> {
         self.forms.iter_mut().find(|f| f.id == id)
     }

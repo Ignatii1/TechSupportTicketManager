@@ -285,6 +285,63 @@ fn a_stopped_one_leaves_everything_as_it_was() {
     assert!(place.untouched());
 }
 
+/// Под именем скачанного мог уже лежать чужой файл: скачанное пишется в новый, а не поверх, — иначе хозяин чужого остался бы хозяином программы.
+#[test]
+fn a_file_planted_beside_is_not_written_over() {
+    let good = bytes(1000);
+    let sent = good.clone();
+    let site = served(move |_| file(&sent));
+    let place = Place::new("planted");
+    let other = place.exe.with_file_name("чужой");
+    fs::write(&other, "чужое").unwrap();
+    fs::hard_link(&other, place.exe.with_file_name("TicketBoard.exe.new")).unwrap();
+    run(&site, &exe_of(&good), &place).unwrap();
+    assert_eq!(fs::read(&place.exe).unwrap(), good);
+    assert_eq!(fs::read(&other).unwrap(), "чужое".as_bytes(), "в чужой файл ничего не попало");
+}
+
+/// Остановили, пока ждали следующего куска: пришедший уже не пишется.
+#[test]
+fn a_piece_that_comes_after_the_stop_is_not_taken() {
+    use std::io::{Read, Write};
+    let good = bytes(10_000);
+    let exe = exe_of(&good);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let site = format!("http://{}", listener.local_addr().unwrap());
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut head = [0; 1024];
+        let _ = stream.read(&mut head).unwrap();
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", good.len()).unwrap();
+        stream.write_all(&good[..5_000]).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !stopped.load(SeqCst) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let _ = stream.write_all(&good[5_000..]);
+    });
+    let place = Place::new("late-piece");
+    let mut told = Vec::new();
+    let waiting = stop.clone();
+    let done = install(&site, &exe, &place.exe, &stop, &mut |got| {
+        told.push(got);
+        if got == 5_000 {
+            // поток уже ждёт следующего куска
+            let waiting = waiting.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                waiting.store(true, SeqCst);
+            });
+        }
+    });
+    server.join().unwrap();
+    assert_eq!(done, Err("остановлено".into()));
+    assert_eq!(told.last(), Some(&5_000), "после остановки не взято ничего: {told:?}");
+    assert!(place.untouched());
+}
+
 #[test]
 fn a_folder_that_takes_no_files_is_named() {
     let good = bytes(1000);

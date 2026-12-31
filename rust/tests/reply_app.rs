@@ -2148,6 +2148,88 @@ fn after_a_reminder_the_next_silent_one_is_a_click_away(jobs: &Jobs) {
     e.puts(1, "ушло одно, то, что отправил человек");
 }
 
+/// Ответ закрыл молчавшую заявку, или её отложили до дня: она пройдена, и обход идёт дальше — и с карточки в «Готово», где строки «Ход» нет.
+fn the_walk_goes_on_from_a_closed_and_from_a_put_off_card(jobs: &Jobs) {
+    let silent = |name: &str| {
+        let e = waiting(name, jobs, ANNA);
+        e.world.edit(B, |t| t.life = vec![word(9, "10:05:00", ME, "Проверьте", true)]);
+        pass(&e);
+        e.select(A);
+        e.turn();
+        assert_eq!(e.w().get_next_silent(), 1, "проверка сама");
+        e
+    };
+    let goes_on = |e: &Env, what: &str| {
+        e.turn();
+        let button = look::named(e.w(), "Следующая молчащая, ещё 1");
+        assert_eq!(button.len(), 1, "{what}: кнопка на экране{}", e.dump());
+        button[0].invoke_accessible_default_action();
+        e.turn();
+        assert_eq!(e.w().get_selected_key(), key(B).as_str(), "{what}");
+    };
+    let e = silent("rem-walk-done");
+    e.open(A);
+    e.loaded();
+    e.write(WORDS);
+    e.choose("Выполнена");
+    e.send();
+    e.sent();
+    e.puts(1, "ответ — один");
+    assert_eq!(e.column(A), 3, "проверка сама: карточка в «Готово»");
+    goes_on(&e, "ответили и закрыли");
+
+    let e = silent("rem-walk-off");
+    let day = ticketboard::clock::now().date_naive() + chrono::Days::new(5);
+    let said = e.w().global::<ticketboard::CardTurn>().invoke_put_off(day.format("%d.%m").to_string().into());
+    assert_eq!(said, "", "проверка сама: отложили");
+    goes_on(&e, "отложили до дня");
+}
+
+/// «Перезапустить» после обновления (1.22.0) закрывает программу, а черновики живут до выхода: сначала сказать.
+fn a_restart_warns_of_an_unsent_answer(jobs: &Jobs) {
+    let sum = "b49f425a7e1f9cff3856329ada223f2f9d368f15a00cf48df16ca95986137fe8";
+    let site = "https://github.com/Ignatii1/TechSupportTicketManager/releases";
+    let answer = format!(
+        r#"{{"tag_name":"v999.0.0","html_url":"{site}/tag/v999.0.0","assets":[{{"name":"TicketBoard.exe","size":3,"digest":"sha256:{sum}","browser_download_url":"{site}/download/v999.0.0/TicketBoard.exe"}}]}}"#
+    );
+    let (url, _seen) = common::serve_paths(move |path| {
+        if path.contains("/download/") { common::Reply::new(200, "application/octet-stream", "bye") } else { common::Reply::json(&answer) }
+    });
+    let url = url.trim_end_matches('/');
+    let ready = |name: &str| {
+        let e = boot(name, jobs, json!({"CheckUpdates": true}));
+        let exe = e.dir.join("TicketBoard.exe");
+        std::fs::write(&exe, "прежняя").unwrap();
+        e.app.use_update_api(url);
+        e.app.use_update_site(url, &exe);
+        e.app.ask_updates_at(ticketboard::clock::now());
+        e.wait("предложена", || e.w().get_update_action() == "Обновить");
+        e.w().invoke_update_go();
+        e.wait("на месте", || e.w().get_update_ready());
+        (e, exe)
+    };
+    let (e, exe) = ready("restart-plain");
+    e.w().invoke_update_go();
+    assert_eq!(e.app.restart(), Some(exe), "терять нечего — сразу");
+
+    let (e, exe) = ready("restart-draft");
+    written(&e, A, WORDS);
+    e.w().invoke_reply_close();
+    e.turn();
+    e.w().invoke_update_go();
+    assert_eq!(e.app.restart(), None, "есть черновик — сначала сказано");
+    assert_eq!(e.w().get_update_words(), "Есть неотправленный ответ — при перезапуске он пропадёт");
+    assert_eq!(e.w().get_update_action(), "Всё равно перезапустить");
+    e.w().invoke_update_go();
+    assert_eq!(e.app.restart(), Some(exe));
+
+    let (e, _) = ready("restart-form");
+    written(&e, A, WORDS);
+    e.w().invoke_update_go();
+    assert_eq!(e.app.restart(), None, "форма со словами открыта");
+    e.puts(0, "ни один ответ сам не ушёл");
+}
+
 /// К кому обращаться, когда разбор никого не назвал: заявитель по «Фамилия Имя Отчество», кроме самого пользователя.
 fn the_requester_is_addressed_by_name(jobs: &Jobs) {
     let cases: [(&str, &str, &str, Option<Value>); 5] = [
@@ -3103,6 +3185,8 @@ fn reply_app() {
         ("напомнить: отправка", the_reminder_goes_only_by_the_button_of_the_form),
         ("напомнить: заявитель", the_requester_is_addressed_by_name),
         ("напомнить: следующая молчащая", after_a_reminder_the_next_silent_one_is_a_click_away),
+        ("обход: закрытая и отложенная", the_walk_goes_on_from_a_closed_and_from_a_put_off_card),
+        ("перезапуск и черновик", a_restart_warns_of_an_unsent_answer),
         ("напомнить: сам себе", the_user_is_not_addressed_as_the_requester),
         ("напомнить: кого назвал разбор", the_one_the_mark_names_is_addressed),
         ("напомнить: кого ждали до дня", on_the_day_the_one_we_waited_for_is_addressed),

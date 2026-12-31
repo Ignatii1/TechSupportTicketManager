@@ -33,8 +33,11 @@ enum Stage {
         percent: u64,
         stop: Arc<AtomicBool>,
     },
-    /// Новый exe на месте, работает ещё прежний.
-    Ready,
+    /// Новый exe на месте, работает ещё прежний — под именем «….old», и Windows его держит: следующую версию ставить некуда, пока не
+    /// перезапустились. `warned` — сказано, что пропадёт несохранённый ответ.
+    Ready {
+        warned: bool,
+    },
     Failed(String),
 }
 
@@ -68,7 +71,10 @@ impl Updates {
             stop.store(true, SeqCst);
         }
         self.installs.forget();
-        self.stage = Stage::Offered;
+        // поставленная остаётся поставленной, даже когда полосу убрали
+        if !matches!(self.stage, Stage::Ready { .. }) {
+            self.stage = Stage::Offered;
+        }
         self.shown.take()
     }
 }
@@ -141,7 +147,7 @@ impl App {
         }
         match answer {
             // уже ставится или стоит: разговор о следующей — после перезапуска
-            Ok(_) if matches!(st.updates.stage, Stage::Loading { .. } | Stage::Ready) => {}
+            Ok(_) if matches!(st.updates.stage, Stage::Loading { .. } | Stage::Ready { .. }) => {}
             Ok(found) => {
                 let skipped = &st.settings.skipped_version;
                 let shown = found.filter(|r| r.version != *skipped && r.version != st.updates.hidden);
@@ -171,10 +177,16 @@ impl App {
     /// «Обновить» — скачать и поставить; «Перезапустить» — выйти, а `main` запустит новую.
     fn update_go(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
         let mut guard = state.borrow_mut();
+        // черновики живут до выхода, а кнопка «Перезапустить» о выходе не напоминает
+        let unsent = guard.replies.unsent();
         let updates = &mut guard.updates;
         match updates.stage {
             Stage::Loading { .. } => return,
-            Stage::Ready => {
+            Stage::Ready { warned: false } if unsent => {
+                updates.stage = Stage::Ready { warned: true };
+                return show(w, &guard);
+            }
+            Stage::Ready { .. } => {
                 updates.restart = updates.exe.clone();
                 // цикл уже кончился — выходим и так
                 let _ = slint::quit_event_loop();
@@ -215,7 +227,7 @@ impl App {
         let failed = now.as_ref().and_then(|done| done.as_ref().err().cloned());
         match now {
             None => {}
-            Some(Ok(())) => updates.stage = Stage::Ready,
+            Some(Ok(())) => updates.stage = Stage::Ready { warned: false },
             Some(Err(why)) => updates.stage = Stage::Failed(why),
         }
         if let Some(why) = failed {
@@ -264,12 +276,15 @@ fn show(w: &MainWindow, st: &State) {
     let (words, action) = match &updates.stage {
         Stage::Offered => (format!("Вышла версия {version}"), if can { "Обновить".into() } else { String::new() }),
         Stage::Loading { percent, .. } => (format!("Вышла версия {version}"), format!("Скачиваю… {percent} %")),
-        Stage::Ready => (format!("Версия {version} на месте — заработает после перезапуска"), "Перезапустить".into()),
+        Stage::Ready { warned: false } => (format!("Версия {version} на месте — заработает после перезапуска"), "Перезапустить".into()),
+        Stage::Ready { warned: true } => {
+            ("Есть неотправленный ответ — при перезапуске он пропадёт".into(), "Всё равно перезапустить".into())
+        }
         Stage::Failed(why) => (format!("Версия {version} не поставлена: {why}"), "Обновить".into()),
     };
     w.set_update_words(words.into());
     w.set_update_action(action.into());
     w.set_update_loading(matches!(updates.stage, Stage::Loading { .. }));
-    w.set_update_ready(matches!(updates.stage, Stage::Ready));
+    w.set_update_ready(matches!(updates.stage, Stage::Ready { .. }));
     w.set_update_version(version.into());
 }

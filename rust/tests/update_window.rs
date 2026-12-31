@@ -646,6 +646,8 @@ struct Offer {
     exe: std::path::PathBuf,
     hold: Arc<AtomicBool>,
     downloads: Arc<Mutex<usize>>,
+    /// Какую версию GitHub называет последней.
+    version: Arc<Mutex<&'static str>>,
 }
 
 fn offer(name: &str, jobs: &Jobs, promised: &'static [u8], sent: &'static [u8]) -> Offer {
@@ -653,15 +655,20 @@ fn offer(name: &str, jobs: &Jobs, promised: &'static [u8], sent: &'static [u8]) 
     sum.update(promised);
     let sum: String = sum.finish().iter().map(|b| format!("{b:02x}")).collect();
     let site = "https://github.com/Ignatii1/TechSupportTicketManager/releases";
-    let answer = format!(
-        r#"{{"tag_name":"v{NEW}","html_url":"{site}/tag/v{NEW}","assets":[{{"name":"TicketBoard.exe","size":{},"digest":"sha256:{sum}","browser_download_url":"{site}/download/v{NEW}/TicketBoard.exe"}}]}}"#,
-        promised.len()
-    );
+    let version = Arc::new(Mutex::new(NEW));
+    let latest = version.clone();
+    let answer = move || {
+        let v = *latest.lock().unwrap();
+        format!(
+            r#"{{"tag_name":"v{v}","html_url":"{site}/tag/v{v}","assets":[{{"name":"TicketBoard.exe","size":{},"digest":"sha256:{sum}","browser_download_url":"{site}/download/v{v}/TicketBoard.exe"}}]}}"#,
+            promised.len()
+        )
+    };
     let (hold, downloads) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(0)));
     let (held, count) = (hold.clone(), downloads.clone());
     let (url, seen) = serve_paths(move |path| {
         if !path.contains("/download/") {
-            return Reply::json(&answer);
+            return Reply::json(&answer());
         }
         *count.lock().unwrap() += 1;
         let since = Instant::now();
@@ -680,7 +687,7 @@ fn offer(name: &str, jobs: &Jobs, promised: &'static [u8], sent: &'static [u8]) 
     let b = Board::launch(&dir, true, gh, jobs);
     b.k.app.use_update_site(&url, &exe);
     b.asked(0, 1);
-    Offer { b, exe, hold, downloads }
+    Offer { b, exe, hold, downloads, version }
 }
 
 impl Offer {
@@ -760,6 +767,72 @@ fn leaving_the_strip_stops_the_download(jobs: &Jobs) {
     }
 }
 
+/// Новая уже на месте, а полосу закрыли (или обновления выключали и включали): до перезапуска работает прежняя, и её файл — «….old» — Windows не
+/// заменит. О следующей версии говорить рано.
+fn a_version_in_place_waits_for_the_restart(jobs: &Jobs) {
+    type Leave = fn(&Offer);
+    let off_and_on: Leave = |o| {
+        o.b.change(|s| s.check_updates = false);
+        o.b.change(|s| s.check_updates = true);
+    };
+    for (name, leave, asked) in [("hide", (|o: &Offer| o.b.press(HIDE)) as Leave, 2), ("off-on", off_and_on, 2)] {
+        let o = offer(&format!("ready-{name}"), jobs, b"new program", b"new program");
+        o.b.press(GO);
+        o.until("новая на месте", || o.b.has(AGAIN, Role::Button));
+        leave(&o);
+        o.b.no_strip(name);
+        *o.version.lock().unwrap() = NEWER;
+        let paths = |o: &Offer| o.b.gh.seen.lock().unwrap().iter().filter(|p| p.contains("latest")).count();
+        let since = posted();
+        o.until("спросили ещё раз", || {
+            o.b.k.app.ask_updates_at(o.b.at(50));
+            paths(&o) == asked
+        });
+        wait_posted("ответ пришёл", since, 1, WAIT);
+        run_jobs(jobs);
+        o.b.no_strip(name);
+        assert_eq!(*o.downloads.lock().unwrap(), 1, "{name}");
+    }
+}
+
+/// Пока качалось, Tab дошёл до «Пропустить»; скачалось — кнопка ушла вместе с фокусом, а клавиши снова слышит доска.
+fn a_button_gone_from_under_the_focus_returns_the_keyboard(jobs: &Jobs) {
+    let mut lost = Vec::new();
+    // сколько раз нажать Tab, заранее не известно: где бы ни был фокус, глухим окно не остаётся
+    for n in 1..60 {
+        let o = offer(&format!("focus-{n}"), jobs, b"new program", b"new program");
+        o.b.select_first();
+        o.hold.store(true, SeqCst);
+        o.b.press(GO);
+        for _ in 0..n {
+            o.b.k.key(Key::Tab);
+        }
+        // фокус на «Пропустить»: пробел её нажал бы — видно по такой же доске
+        let on_skip = {
+            let twin = offer(&format!("focus-twin-{n}"), jobs, b"new program", b"new program");
+            twin.b.select_first();
+            twin.hold.store(true, SeqCst);
+            twin.b.press(GO);
+            (0..n).for_each(|_| twin.b.k.key(Key::Tab));
+            twin.b.k.key(Key::Space);
+            let skipped = read_settings(&twin.b.k.dir).0.skipped_version == NEW;
+            twin.hold.store(false, SeqCst);
+            skipped
+        };
+        o.hold.store(false, SeqCst);
+        o.until("новая на месте", || o.b.has(AGAIN, Role::Button));
+        if on_skip {
+            o.b.k.key(Key::DownArrow);
+            if o.b.k.selected() != id(2) {
+                lost.push(n);
+            }
+            assert!(lost.is_empty(), "после Tab ×{n} окно глухое");
+            return;
+        }
+    }
+    panic!("проверка сама: до «Пропустить» Tab не дошёл");
+}
+
 /// Файла в ответе нет — остаётся страница: так было до 1.22.0, и так будет у выпуска без суммы.
 fn without_a_file_there_is_only_the_page(jobs: &Jobs) {
     let b = Board::usual("no-file", Latest::Version(NEW), jobs);
@@ -816,6 +889,8 @@ fn the_new_version_notice() {
         ("«Обновить»", the_button_puts_the_new_version_in_place),
         ("не вышло", a_failure_is_said_and_can_be_tried_again),
         ("полосу убрали, пока качается", leaving_the_strip_stops_the_download),
+        ("на месте и ждёт перезапуска", a_version_in_place_waits_for_the_restart),
+        ("кнопка ушла из-под фокуса", a_button_gone_from_under_the_focus_returns_the_keyboard),
         ("файла нет", without_a_file_there_is_only_the_page),
         ("«Обновить» в узком окне", the_strip_with_all_its_words_fits_the_narrowest_window),
     ]);

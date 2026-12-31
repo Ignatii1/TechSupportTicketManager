@@ -381,10 +381,18 @@ export component UpdateStrip inherits VerticalLayout {
     in property <bool> loading;
     // новая уже на месте: пропускать нечего
     in property <bool> ready;
+    changed ready => {
+        if root.in-pass {
+            root.in-pass = false;
+            root.leave();
+        }
+    }
     property <bool> in-go;
     property <bool> in-pass;
     out property <bool> held: news.has-focus || root.in-go || root.in-pass || close.focused;
     callback go();
+    // кнопка ушла вместе с фокусом: клавиши должна слышать доска
+    callback leave();
     callback open();
     callback skip();
     callback hide();
