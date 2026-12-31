@@ -26,28 +26,18 @@ permissions:
   contents: read
 
 jobs:
-  # уязвимости (база RustSec), лицензии, источники — `rust/deny.toml`
-  deps:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: rust
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: cargo-deny
-        run: cargo install cargo-deny --version 0.22.3 --locked
-      - name: Зависимости
-        run: cargo deny --locked check
-
-  test:
-    if: github.event_name != 'schedule'
+  # временный опыт: сколько весит exe при разных настройках (раскрутка стека на MSVC стоит 11,5 МБ); вернуть прежний файл следующим коммитом
+  sizes:
     runs-on: windows-latest
     strategy:
-      fail-fast: false # первая красная часть не прячет вторую
+      fail-fast: false
       matrix:
-        part: [1, 2]
+        include:
+          - { name: all-s, config: "profile.release.opt-level='s'" }
+          - { name: all-2, config: "profile.release.opt-level=2" }
+          - { name: own-s, config: "profile.release.package.ticketboard-rs.opt-level='s'" }
+          - { name: own-z, config: "profile.release.package.ticketboard-rs.opt-level='z'" }
+          - { name: abort-s, config: "profile.release={panic='abort',opt-level='s'}" }
     defaults:
       run:
         working-directory: rust
@@ -55,58 +45,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # Rust берётся из rust-toolchain.toml (rustup на windows-latest ставит нужную версию сам)
-      # --no-fail-fast: первая упавшая цель не прячет остальные (на Windows раскладка окон своя — падать может не одна)
-      - name: Проверки
-        run: |
-          python ../tools/shard.py --check 2
-          $targets = (python ../tools/shard.py ${{ matrix.part }} 2) -split ' '
-          cargo test --locked --no-fail-fast @targets
-          exit $LASTEXITCODE
+      - run: cargo build --release --locked --config "${{ matrix.config }}"
+      - run: '"${{ matrix.name }}: {0:N0} байт" -f (Get-Item target/release/TicketBoard.exe).Length'
         shell: pwsh
-
-  build:
-    if: github.event_name != 'schedule'
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: rust
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Сборка
-        run: cargo build --release --locked
-      - name: Размер exe
-        run: '"TicketBoard.exe: {0:N0} байт" -f (Get-Item target/release/TicketBoard.exe).Length'
-        shell: pwsh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: TicketBoard
-          path: rust/target/release/TicketBoard.exe
-          if-no-files-found: error
-
-  release:
-    if: inputs.release_tag != ''
-    needs: [deps, test, build]
-    runs-on: windows-latest
-    permissions:
-      contents: write # gh release create
-      actions: read # gh run download: exe из этого же запуска
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      # тег — через окружение, а не подстановкой в команду; v* — полный выпуск («последний»), иначе пре-релиз
-      - name: Выпуск
-        run: |
-          gh run download "$env:RUN" --name TicketBoard --dir exe
-          $pre = if ($env:TAG -like 'v*') { @() } else { @('--prerelease') }
-          $title = if ($env:TAG -like 'v*') { "TicketBoard $env:TAG" } else { "TicketBoard на Rust ($env:TAG)" }
-          gh release create "$env:TAG" exe/TicketBoard.exe @pre --title $title --notes-file rust/RELEASE.md --target "$env:SHA"
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release_tag }}
-          SHA: ${{ github.sha }}
-          RUN: ${{ github.run_id }}
