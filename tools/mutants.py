@@ -86,7 +86,7 @@ CHECKS = {
     "src/intraservice/write.rs": ["write"],
     "src/app/reply.rs": ["reply_app", "reply_move", "work_reply"],
     "src/app/reply/look.rs": ["reply_app", "work_reply"],
-    "src/app/work.rs": ["work_jobs", "work_board", "work_card", "work_reply", "work_finder", "work_palette"],
+    "src/app/work.rs": ["finder_lists", "similar_window", "work_jobs", "work_board", "work_card", "work_reply", "work_finder", "work_palette"],
     "src/crash.rs": ["crash"],
     "src/clock.rs": ["lib", "turn_view", "silent_board", "ui"],
     "src/app/attach_note.rs": ["paste_app", "paste_rules", "paste_look"],
