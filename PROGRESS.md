@@ -10,7 +10,7 @@ its reasons are in `docs/HISTORY.md`, its rules in `docs/map/`. What stood here 
   1.8 `Ctrl+K` in the base · 1.9 the agent's texts on the card · 1.10 whose turn, in `OPEN.md` · 1.11 silent tickets, a new version · 1.12 words on screenshots · 1.13 whose turn, on the board; notes in the ticket's file ·
   1.14 «Ответить…» — the write to Intraservice · 1.15 files and letters onto a card · 1.16 the marking system is asked · 1.17 the board by turn, «Вернуться…», «Напомнить» · 1.18 phrases.
 - **Quality of the code — done**, three stages approved 2026-12-31 (`docs/ROADMAP.md` → «Качество кода», `docs/HISTORY.md`): a crash of a background job is an answer, one clock, the shape of the code held by a check (`tests/architecture.rs`), dependencies checked in CI (1.19.0); decisions apart from the window, short documents (1.20.0).
-- **Nothing is in progress.** Next — what the user finds or decides (below); from the open work the first is the replacement of `chrono`.
+- **Nothing is in progress.** The plan of 1.21–1.25 is proposed (`docs/ROADMAP.md` → «Дальше»), not approved yet; 1.21.0 (`chrono`) and the user's checks don't wait for each other.
 
 ## Waits for the user
 
