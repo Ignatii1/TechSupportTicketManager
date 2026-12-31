@@ -40,6 +40,7 @@ mod silence;
 mod similar;
 mod turns;
 mod update;
+pub mod work;
 use chrono::Local;
 use dialog::{Ask, Dialog};
 use panel::open_url;
