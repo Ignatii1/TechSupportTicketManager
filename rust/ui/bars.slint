@@ -374,8 +374,17 @@ export component Toolbar inherits Rectangle {
 
 // вышла новая версия — полоса внизу доски; фокус сама не берёт
 export component UpdateStrip inherits VerticalLayout {
-    in property <string> version;
-    out property <bool> held: news.has-focus || pass.has-focus || close.focused;
+    // «Вышла версия 1.22.0» и что с ней сейчас
+    in property <string> words;
+    // «Обновить», «Скачиваю… 40 %», «Перезапустить»; пусто — поставить нечего, остаётся страница выпуска
+    in property <string> action;
+    in property <bool> loading;
+    // новая уже на месте: пропускать нечего
+    in property <bool> ready;
+    property <bool> in-go;
+    property <bool> in-pass;
+    out property <bool> held: news.has-focus || root.in-go || root.in-pass || close.focused;
+    callback go();
     callback open();
     callback skip();
     callback hide();
@@ -391,7 +400,7 @@ export component UpdateStrip inherits VerticalLayout {
         padding-bottom: 6px;
         spacing: 8px;
         Text {
-            text: "Вышла версия " + root.version;
+            text: root.words;
             font-size: 13px;
             color: Theme.text-primary;
             vertical-alignment: center;
@@ -399,16 +408,31 @@ export component UpdateStrip inherits VerticalLayout {
             overflow: elide;
         }
 
+        if root.action != "": Button {
+            text: root.action;
+            primary: true;
+            enabled: !root.loading;
+            changed has-focus => {
+                root.in-go = self.has-focus;
+            }
+            clicked => {
+                root.go();
+            }
+        }
+
         news := Button {
             text: "Что нового";
-            primary: true;
+            primary: root.action == "";
             clicked => {
                 root.open();
             }
         }
 
-        pass := Button {
+        if !root.ready: Button {
             text: "Пропустить эту версию";
+            changed has-focus => {
+                root.in-pass = self.has-focus;
+            }
             clicked => {
                 root.skip();
             }

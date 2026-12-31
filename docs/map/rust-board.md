@@ -80,6 +80,11 @@ purpose is listed in `docs/HISTORY.md` 2026-12-22 1.3.0.
 - **The notice.** `update::check` — one `GET` to `api.github.com`, our two headers, 10 s, 256 KB, no redirect, no proxy; the page is accepted only if equal to the address composed from
   the tag. `app/update.rs`: once a day from the minute timer of `main.rs`, in a thread; `updates_applied` (from `apply_settings`) drops the strip and the answer on its way. The
   strip is at the bottom, so cards under the cursor don't move; `update-focused` gives the keyboard back to the board when it goes.
+- **«Обновить»** (1.22.0, `src/update/install.rs`, `src/update/sha256.rs`). `Release.exe` — the asset `TicketBoard.exe` with its size and `digest`; described in any other way → None, and only the page is offered. `install`: download beside the running exe (`.new`), redirects only to
+  `*.githubusercontent.com` over https (`trusted`), size and SHA-256 must match, then `swap`: running → `.old`, new → its place; the second rename failed → the first is taken back. A failure or a stop leaves the running exe where it was and no `.new`. The sum comes from the same account as the
+  file: it proves the file is whole and the one published, not who published it.
+  `app/update.rs`: `Stage` (offered, loading, ready, failed), a press for each step; × , «Пропустить» and switching off stop the download (`Updates::leave`). «Перезапустить» quits as the tray does, and `main` starts the exe after the board is saved and the mutex is free. The path of the exe is
+  taken at the start. Checks: `tests/update_install.rs` (also a really running exe — that one matters on Windows, CI), `tests/update_window.rs`, `work_board`.
 - Tests that open a card: a reading pause of zero makes the panel read twice (the choice and the panel's opening) — use `READING` as `silent_board.rs` does.
 
 ## 1.13.0: whose turn it is on the board, notes in the ticket's file (`src/pages.rs`, `src/knowledge.rs`, `src/export/notes.rs`, `src/app/silence.rs`)

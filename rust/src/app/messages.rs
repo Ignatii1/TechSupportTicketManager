@@ -42,6 +42,8 @@ pub(super) enum Message {
     Reply(Box<reply::Answer>),
     /// Вышла ли новая версия (`app/update.rs`).
     Update(update::Answered),
+    /// Ход обновления: скачано столько-то или кончилось.
+    Install(update::Step),
     Imported {
         run: u64,
         mine: Box<intraservice::MyOpen>,
@@ -143,6 +145,7 @@ impl App {
             Message::Reply(answer) => App::reply_answered(w, state, inbox, timer, *answer),
             Message::Similar(answer) => App::similar_answered(w, state, inbox, answer),
             Message::Update(answered) => App::update_answered(w, state, answered),
+            Message::Install(step) => App::install_stepped(w, state, step),
             Message::ExportEnded => App::show_centre_in(&state.borrow()),
             Message::Imported { mine, .. } => App::imported(w, state, timer, &mine),
             Message::Base(done) => App::base_done(w, state, done),

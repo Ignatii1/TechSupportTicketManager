@@ -50,6 +50,7 @@ Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every fi
   «Отправить в GitHub сейчас» of the window «База знаний»):
   only that folder's files, never `--force`, the password stays with git.
 - One more request leaves the PC (1.11.0): `GET api.github.com/…/releases/latest`, once a day, nothing about the user in it, `CheckUpdates`; never in the personal mode.
+  A second one only by the button «Обновить» (1.22.0, approved 2026-12-31): the exe of that release, from GitHub alone, checked against its SHA-256 before it takes the place of the running one.
 - The marking system (1.16.0) is only asked: one `POST` by the button «Спросить» of the card, or «Проверить» in the settings, one path (from the settings), one body with `"test": true` always; never by itself, never repeated.
   Its other methods change stock — a second question is the user's decision first. The raw answer, whole codes and the password stay out of files, logs and notes; the repository is public: no address, method name or real number of it here.
 - Credentials: the password stays DPAPI-encrypted; anything that can carry server text, a header or a URL goes through

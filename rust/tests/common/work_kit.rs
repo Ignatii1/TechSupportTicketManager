@@ -35,7 +35,8 @@ pub fn suite_of(job: Job) -> Suite {
         | Job::Marking
         | Job::CheckConnection
         | Job::CheckMarking
-        | Job::Update => Suite::Board,
+        | Job::Update
+        | Job::Install => Suite::Board,
         Job::SyncCard
         | Job::SyncNew
         | Job::QuietRead

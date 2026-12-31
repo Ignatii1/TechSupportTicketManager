@@ -210,6 +210,11 @@ export component MainWindow inherits Window {
     in property <bool> notice-problem;
     // вышла новая версия: полоса внизу доски; пусто — полосы нет (app/update.rs)
     in property <string> update-version;
+    in property <string> update-words;
+    in property <string> update-action;
+    in property <bool> update-loading;
+    in property <bool> update-ready;
+    callback update-go();
     callback update-open();
     callback update-skip();
     callback update-hide();
@@ -802,7 +807,15 @@ export component MainWindow inherits Window {
                 }
 
                 if root.update-version != "": UpdateStrip {
-                    version: root.update-version;
+                    words: root.update-words;
+                    action: root.update-action;
+                    loading: root.update-loading;
+                    ready: root.update-ready;
+                    go => {
+                        // кнопка гаснет, пока качается, — клавиши должна слышать доска
+                        keys.focus();
+                        root.update-go();
+                    }
                     changed held => {
                         root.update-held = self.held;
                         if self.held {

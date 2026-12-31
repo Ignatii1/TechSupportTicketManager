@@ -277,6 +277,38 @@ fn the_update_check(jobs: &Jobs) {
     turn(jobs);
 }
 
+/// Ответ GitHub, в котором есть и файл выпуска — слово «bye».
+fn with_a_file() -> Reply {
+    let site = "https://github.com/Ignatii1/TechSupportTicketManager/releases";
+    let sum = "b49f425a7e1f9cff3856329ada223f2f9d368f15a00cf48df16ca95986137fe8";
+    Reply::json(&format!(
+        r#"{{"tag_name":"v999.0.0","html_url":"{site}/tag/v999.0.0","assets":[{{"name":"TicketBoard.exe","size":3,"digest":"sha256:{sum}","browser_download_url":"{site}/download/v999.0.0/TicketBoard.exe"}}]}}"#
+    ))
+}
+
+fn installing(jobs: &Jobs) {
+    let (url, _seen) =
+        serve_paths(|path| if path.contains("/download/") { Reply::new(200, "application/octet-stream", "bye") } else { with_a_file() });
+    let url = url.trim_end_matches('/');
+    let e = start("wb-install", jobs, json!({}));
+    let exe = e.dir.join("TicketBoard.exe");
+    std::fs::write(&exe, "прежняя").unwrap();
+    e.app.use_update_api(url);
+    e.app.use_update_site(url, &exe);
+    let w = &e.app.window;
+    e.app.ask_updates_at(now());
+    until(jobs, "полоса о версии", || w.get_update_action() == "Обновить");
+    let crashed = crash(Job::Install, At::Start);
+    w.invoke_update_go();
+    until(jobs, "сбой или итог", || crashed.over() || !w.get_update_loading());
+    fell(jobs, crashed);
+    assert!(w.get_update_words().contains(CRASHED) && w.get_update_action() == "Обновить", "{}", w.get_update_words());
+    assert_eq!(std::fs::read(&exe).unwrap(), "прежняя".as_bytes());
+    w.invoke_update_go();
+    until(jobs, "со второго раза встала", || w.get_update_ready());
+    assert_eq!(std::fs::read(&exe).unwrap(), b"bye");
+}
+
 // ---------- упало после ответа: сказанное и сделанное остаются, второго ответа нет ----------
 
 fn import_answered(jobs: &Jobs) {
@@ -452,6 +484,7 @@ fn of(job: Job) -> Vec<Scenario> {
         Job::Marking => vec![("маркировка: «Спросить»", marking)],
         Job::Title => vec![("быстрое добавление: название", the_title_of_a_captured_ticket)],
         Job::Update => vec![("новая версия", the_update_check)],
+        Job::Install => vec![("«Обновить»", installing)],
         _ => Vec::new(),
     }
 }

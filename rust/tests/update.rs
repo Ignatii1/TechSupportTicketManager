@@ -83,7 +83,7 @@ fn good() -> String {
 }
 
 fn release() -> Release {
-    Release { version: "1.12.0".into(), url: PAGE.into() }
+    Release { version: "1.12.0".into(), url: PAGE.into(), exe: None }
 }
 
 /// Адреса страницы, с которыми вышло не то: `true` — выпуск с этим самым адресом, `false` — ничего.

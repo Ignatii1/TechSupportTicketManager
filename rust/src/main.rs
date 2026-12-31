@@ -91,21 +91,29 @@ fn main() {
     // запуск по этапам (строка цифр): до `main` — загрузка exe и библиотек, проверка антивирусом
     let started = since_start();
     crash::install(None, fail);
-    if let Err(e) = run(started) {
-        fail(&format!("Окно не открылось: {e}"));
+    match run(started) {
+        Err(e) => fail(&format!("Окно не открылось: {e}")),
+        // нажали «Перезапустить»: доска записана и отпущена — её возьмёт новая
+        Ok(Some(exe)) => {
+            if let Err(e) = std::process::Command::new(&exe).spawn() {
+                fail(&format!("Новая версия не запустилась: {e}\nЗапустите её сами: {}", exe.display()));
+            }
+        }
+        Ok(None) => {}
     }
 }
 
-fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
+/// Работа до выхода; ответ — что запустить после неё.
+fn run(started: Option<Duration>) -> Result<Option<std::path::PathBuf>, slint::PlatformError> {
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| ".".into());
     // порядок как у `App.OnStartup`: мьютекс → проба записи → `tickets.json`; доска своя, пока жив `owner`. Второй запуск
     // выходит молча, остальное — окном с причиной: доски «только для чтения» здесь больше нет
     let (owner, tickets) = match ticketboard::startup::prepare(&dir, ticketboard::single::take()) {
         Ok(started) => started,
-        Err(ticketboard::startup::Stop::Quiet) => return Ok(()),
+        Err(ticketboard::startup::Stop::Quiet) => return Ok(None),
         Err(ticketboard::startup::Stop::Box(text)) => {
             fail(&text);
-            return Ok(());
+            return Ok(None);
         }
     };
     let app = Rc::new(App::open_with(&dir, true, tickets)?);
@@ -149,7 +157,7 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     app.startup_stage("трей и клавиша", since_start());
     slint::run_event_loop_until_quit()?;
     app.finish(); // заход бросает работу, пришедшее от потоков разобрано (отметка выгрузки), правки последних 600 мс записаны
-    Ok(())
+    Ok(app.restart())
 }
 
 /// Память — раз в две секунды, день и вопрос о новой версии — раз в минуту. Таймеры живут, пока жив ответ.

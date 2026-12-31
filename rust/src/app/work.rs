@@ -94,6 +94,8 @@ pub enum Job {
     PaletteCommand,
     /// Вышла ли новая версия.
     Update,
+    /// «Обновить»: скачать и поставить новую версию.
+    Install,
 }
 
 impl Job {
@@ -140,6 +142,7 @@ impl Job {
         Job::PalettePreview,
         Job::PaletteCommand,
         Job::Update,
+        Job::Install,
     ];
 
     /// Коротко по-русски: имя потока в журнале.
@@ -187,6 +190,7 @@ impl Job {
             Job::PalettePreview => "просмотр в быстром поиске",
             Job::PaletteCommand => "команда быстрого поиска",
             Job::Update => "новая версия",
+            Job::Install => "обновление",
         }
     }
 }
@@ -297,6 +301,11 @@ impl Runs {
     /// Ответ захода `run`; false — на него уже ответили или его забыли.
     pub fn end(&mut self, run: u64) -> bool {
         self.going.remove(&run)
+    }
+
+    /// Ждут ли ещё заход `run`.
+    pub fn is(&self, run: u64) -> bool {
+        self.going.contains(&run)
     }
 
     pub fn on(&self) -> bool {

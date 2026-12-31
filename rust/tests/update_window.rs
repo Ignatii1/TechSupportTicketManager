@@ -635,6 +635,160 @@ fn the_strip_fits_the_narrowest_window(jobs: &Jobs) {
     }
 }
 
+// ---------- «Обновить» (1.22.0) ----------
+
+const GO: &str = "Обновить";
+const AGAIN: &str = "Перезапустить";
+
+/// Доска, которой GitHub предлагает версию с файлом: он отдаёт `sent`, а обещает `promised`. `hold` держит только файл.
+struct Offer {
+    b: Board,
+    exe: std::path::PathBuf,
+    hold: Arc<AtomicBool>,
+    downloads: Arc<Mutex<usize>>,
+}
+
+fn offer(name: &str, jobs: &Jobs, promised: &'static [u8], sent: &'static [u8]) -> Offer {
+    let mut sum = ticketboard::update::sha256::Sha256::default();
+    sum.update(promised);
+    let sum: String = sum.finish().iter().map(|b| format!("{b:02x}")).collect();
+    let site = "https://github.com/Ignatii1/TechSupportTicketManager/releases";
+    let answer = format!(
+        r#"{{"tag_name":"v{NEW}","html_url":"{site}/tag/v{NEW}","assets":[{{"name":"TicketBoard.exe","size":{},"digest":"sha256:{sum}","browser_download_url":"{site}/download/v{NEW}/TicketBoard.exe"}}]}}"#,
+        promised.len()
+    );
+    let (hold, downloads) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(0)));
+    let (held, count) = (hold.clone(), downloads.clone());
+    let (url, seen) = serve_paths(move |path| {
+        if !path.contains("/download/") {
+            return Reply::json(&answer);
+        }
+        *count.lock().unwrap() += 1;
+        let since = Instant::now();
+        while held.load(SeqCst) && since.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Reply::new(200, "application/octet-stream", sent)
+    });
+    let url = url.trim_end_matches('/').to_string();
+    let gh = Gh { url: url.clone(), seen, latest: Arc::new(Mutex::new(Latest::Version(NEW))), hold: Arc::new(AtomicBool::new(false)) };
+    let dir = folder(&format!("update-{name}"));
+    std::fs::write(dir.join("tickets.json"), tickets()).unwrap();
+    std::fs::write(dir.join("settings.json"), "{}").unwrap();
+    let exe = dir.join("TicketBoard.exe");
+    std::fs::write(&exe, "прежняя").unwrap();
+    let b = Board::launch(&dir, true, gh, jobs);
+    b.k.app.use_update_site(&url, &exe);
+    b.asked(0, 1);
+    Offer { b, exe, hold, downloads }
+}
+
+impl Offer {
+    #[track_caller]
+    fn until(&self, what: &str, done: impl Fn() -> bool) {
+        wait_for(&self.b.jobs, what, WAIT, done);
+    }
+
+    fn words(&self) -> String {
+        self.b.k.app.window.get_update_words().to_string()
+    }
+
+    fn is_former(&self) -> bool {
+        std::fs::read(&self.exe).unwrap() == "прежняя".as_bytes()
+    }
+}
+
+fn the_button_puts_the_new_version_in_place(jobs: &Jobs) {
+    let o = offer("go", jobs, b"new program", b"new program");
+    o.b.strip(NEW);
+    assert!(o.b.has(GO, Role::Button));
+    assert_eq!(*o.downloads.lock().unwrap(), 0, "сама программа ничего не качает");
+    o.b.select_first();
+    o.hold.store(true, SeqCst);
+    o.b.press(GO);
+    assert!(o.b.has("Скачиваю… 0 %", Role::Button), "видно, что качается");
+    o.b.board_hears_arrows("кнопка погасла");
+    // второй раз не начать
+    o.b.k.app.window.invoke_update_go();
+    o.until("файл попросили", || *o.downloads.lock().unwrap() > 0);
+    o.hold.store(false, SeqCst);
+    o.until("новая на месте", || o.b.has(AGAIN, Role::Button));
+    assert_eq!(*o.downloads.lock().unwrap(), 1);
+    assert_eq!(std::fs::read(&o.exe).unwrap(), b"new program");
+    assert_eq!(std::fs::read(o.exe.with_file_name("TicketBoard.exe.old")).unwrap(), "прежняя".as_bytes());
+    assert_eq!(o.words(), format!("Версия {NEW} на месте — заработает после перезапуска"));
+    assert!(!o.b.has(SKIP, Role::Button) && o.b.has(WHATS_NEW, Role::Button), "пропускать уже нечего");
+    // назавтра о той же версии не спорит
+    o.b.asked(25, 3);
+    assert!(o.b.has(AGAIN, Role::Button));
+    assert_eq!(o.b.k.app.restart(), None, "пока не нажали — не перезапускаемся");
+    o.b.press(AGAIN);
+    assert_eq!(o.b.k.app.restart(), Some(o.exe.clone()), "запустить тот же файл: он уже новый");
+}
+
+fn a_failure_is_said_and_can_be_tried_again(jobs: &Jobs) {
+    let o = offer("bad", jobs, b"new program", b"not the one");
+    o.b.press(GO);
+    o.until("сказано", || o.words().contains("не поставлена"));
+    assert_eq!(o.words(), format!("Версия {NEW} не поставлена: скачанный файл не сошёлся с выпуском"));
+    assert!(o.is_former() && o.b.has(GO, Role::Button) && o.b.has(SKIP, Role::Button));
+    let log = std::fs::read_to_string(o.b.k.dir.join("errors.log")).unwrap_or_default();
+    assert!(log.contains("Не обновиться: скачанный файл не сошёлся с выпуском"), "{log}");
+    o.b.press(GO);
+    o.until("ещё раз", || *o.downloads.lock().unwrap() == 2);
+}
+
+/// × и «Пропустить», пока качается, и выключенные обновления: файл не ставится.
+fn leaving_the_strip_stops_the_download(jobs: &Jobs) {
+    type Leave = fn(&Offer);
+    let ways: [(&str, Leave); 3] =
+        [("hide", |o| o.b.press(HIDE)), ("skip", |o| o.b.press(SKIP)), ("off", |o| o.b.change(|s| s.check_updates = false))];
+    for (name, leave) in ways {
+        let o = offer(&format!("stop-{name}"), jobs, b"new program", b"new program");
+        o.hold.store(true, SeqCst);
+        o.b.press(GO);
+        o.until("файл попросили", || *o.downloads.lock().unwrap() > 0);
+        let since = posted();
+        leave(&o);
+        o.b.no_strip(name);
+        o.hold.store(false, SeqCst);
+        wait_posted("поток кончил", since, 1, WAIT);
+        run_jobs(jobs);
+        o.b.no_strip(name);
+        assert!(o.is_former(), "{name}: прежняя на месте");
+        assert!(!o.exe.with_file_name("TicketBoard.exe.new").exists(), "{name}: недокачанного нет");
+    }
+}
+
+/// Файла в ответе нет — остаётся страница: так было до 1.22.0, и так будет у выпуска без суммы.
+fn without_a_file_there_is_only_the_page(jobs: &Jobs) {
+    let b = Board::usual("no-file", Latest::Version(NEW), jobs);
+    b.asked(0, 1);
+    b.strip(NEW);
+    assert!(!b.has(GO, Role::Button));
+    b.k.app.window.invoke_update_go();
+    b.strip(NEW);
+}
+
+fn the_strip_with_all_its_words_fits_the_narrowest_window(jobs: &Jobs) {
+    let o = offer("narrow-go", jobs, b"new program", b"not the one");
+    o.b.k.size(960, 480);
+    let w = &o.b.k.app.window;
+    let fits = |o: &Offer, buttons: &[&str]| {
+        let words = o.words();
+        let mut parts = vec![look::place(w, &words, Role::Text)];
+        parts.extend(buttons.iter().map(|name| look::place(w, name, Role::Button)));
+        for (i, r) in parts.iter().enumerate() {
+            assert!(r.x >= 0.0 && r.right() <= 960.0 && r.bottom() <= 480.0, "«{words}», часть {i} внутри окна: {r:?}");
+            assert!(parts[i + 1..].iter().all(|other| !r.overlaps(other)), "«{words}»: части не налезают друг на друга");
+        }
+    };
+    fits(&o, &[GO, WHATS_NEW, SKIP, HIDE]);
+    o.b.press(GO);
+    o.until("сказано", || o.words().contains("не поставлена"));
+    fits(&o, &[GO, WHATS_NEW, SKIP, HIDE]);
+}
+
 #[test]
 fn the_new_version_notice() {
     run_sections(&[
@@ -659,6 +813,11 @@ fn the_new_version_notice() {
         ("полоса ушла из-под фокуса", a_focused_strip_removed_by_settings_returns_the_keyboard),
         ("карточки не двигаются", cards_do_not_move),
         ("узкое окно", the_strip_fits_the_narrowest_window),
+        ("«Обновить»", the_button_puts_the_new_version_in_place),
+        ("не вышло", a_failure_is_said_and_can_be_tried_again),
+        ("полосу убрали, пока качается", leaving_the_strip_stops_the_download),
+        ("файла нет", without_a_file_there_is_only_the_page),
+        ("«Обновить» в узком окне", the_strip_with_all_its_words_fits_the_narrowest_window),
     ]);
 }
 
