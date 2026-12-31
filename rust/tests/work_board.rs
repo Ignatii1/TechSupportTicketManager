@@ -22,7 +22,7 @@ use slint::platform::Key;
 use slint::{ComponentHandle, Model};
 use std::time::Duration;
 use ticketboard::board::now;
-use work_kit::{At, CRASHED, Job, Scenario, Suite, crash, fell, retire_earlier, says, scenarios, settles, turn, until};
+use work_kit::{At, CRASHED, Job, Scenario, Suite, crash, fell, only, retire_earlier, says, scenarios, settles, turn, until};
 use world::{Env, card_key, row, run};
 
 fn start(name: &str, jobs: &Jobs, settings: serde_json::Value) -> Env {
@@ -277,6 +277,162 @@ fn the_update_check(jobs: &Jobs) {
     turn(jobs);
 }
 
+// ---------- упало после ответа: сказанное и сделанное остаются, второго ответа нет ----------
+
+fn import_answered(jobs: &Jobs) {
+    let e = start("ze-import", jobs, json!({}));
+    e.world.rows.lock().unwrap().push(row(910));
+    let w = &e.app.window;
+    let c = crash(Job::Import, At::End);
+    w.invoke_import_mine();
+    fell(jobs, c);
+    until(jobs, "добавлена", || titles(&e).contains(&"Заявка 910".to_string()) && !w.get_importing());
+    assert!(dialog(&e).contains("Добавлено") && !dialog(&e).contains(CRASHED), "{}", dialog(&e));
+    w.invoke_dialog_close();
+    assert!(!w.get_dialog_open(), "второго окна нет: {}", dialog(&e));
+}
+
+fn refresh_answered(jobs: &Jobs) {
+    let e = start("ze-f5", jobs, json!({}));
+    let w = &e.app.window;
+    let c = crash(Job::Refresh, At::End);
+    w.invoke_refresh_all();
+    fell(jobs, c);
+    until(jobs, "итог", || !w.get_refreshing() && w.get_dialog_open());
+    assert!(!dialog(&e).contains(CRASHED), "{}", dialog(&e));
+    w.invoke_dialog_close();
+    assert!(!w.get_dialog_open(), "второго окна нет: {}", dialog(&e));
+}
+
+fn auto_sync_answered(jobs: &Jobs) {
+    let e = start("ze-sync", jobs, json!({}));
+    let w = &e.app.window;
+    let c = crash(Job::AutoSync, At::End);
+    assert!(e.app.auto_sync_now());
+    fell(jobs, c);
+    until(jobs, "кончен", || !e.app.auto_sync_running());
+    assert!(w.get_sync_state().starts_with("обновлено"), "{}", w.get_sync_state());
+}
+
+fn the_look_answered(jobs: &Jobs) {
+    let e = start("ze-look", jobs, json!({}));
+    put_ticket(&e.base, 1);
+    let c = crash(Job::CentreLook, At::End);
+    open(&e);
+    fell(jobs, c);
+    loaded(&e);
+    assert_eq!(value(&e, 0), "1");
+}
+
+fn the_push_answered(jobs: &Jobs) {
+    let e = start("ze-push", jobs, json!({}));
+    let rig = Rig::new(&e);
+    rig.change("два");
+    open(&e);
+    loaded(&e);
+    until(jobs, "можно", || e.app.centre.get_can_push());
+    let c = crash(Job::Push, At::End);
+    e.app.centre.invoke_push();
+    fell(jobs, c);
+    until(jobs, "отправлено", || !e.app.centre.get_busy() && rig.remote_seed() == "два");
+    let all = said(&e).join("\n");
+    assert!(!all.contains(CRASHED) && all.contains("Отправлено в GitHub"), "{all}");
+}
+
+fn the_connection_checked(jobs: &Jobs) {
+    let e = start("ze-conn", jobs, json!({}));
+    e.app.window.invoke_open_settings();
+    let s = &e.app.settings;
+    let c = crash(Job::CheckConnection, At::End);
+    s.invoke_check_connection();
+    fell(jobs, c);
+    assert_eq!(s.get_check_result(), "Подключение есть");
+}
+
+fn the_marking_checked(jobs: &Jobs) {
+    let marks = Marks::new();
+    let e = start("ze-mcheck", jobs, marking_settings(&marks));
+    e.app.use_marking(maker);
+    e.app.window.invoke_open_settings();
+    let s = &e.app.settings;
+    let c = crash(Job::CheckMarking, At::End);
+    s.invoke_check_marking();
+    fell(jobs, c);
+    assert!(s.get_marking_check_result().contains("Адрес и пароль верны"), "{}", s.get_marking_check_result());
+}
+
+fn the_marking_answered(jobs: &Jobs) {
+    let marks = Marks::new();
+    let mut with_number = card(901, "InProgress");
+    with_number["Description"] = format!("Не приходит {ORDER}").into();
+    let e = boot("ze-marking", jobs, Setup { cards: vec![with_number], settings: marking_settings(&marks), owner: true });
+    e.app.use_panel_pause(Duration::from_secs(1_000_000));
+    retire_earlier(&e.app.window);
+    e.app.use_marking(maker);
+    let w = &e.app.window;
+    w.invoke_select(card_key(901).into());
+    until(jobs, "номер", || w.get_marking_rows().row_count() == 1);
+    let c = crash(Job::Marking, At::End);
+    w.invoke_ask_marking(ORDER.into());
+    fell(jobs, c);
+    let a = w.get_marking_rows().row_data(0).unwrap().answer.to_string();
+    assert!(!a.is_empty() && !a.contains(CRASHED), "{a}");
+}
+
+fn the_title_read(jobs: &Jobs) {
+    let e = start("ze-title", jobs, json!({}));
+    e.world.cards.lock().unwrap().push(row(7010));
+    let c = &e.app.capture;
+    e.app.show_capture();
+    let cr = crash(Job::Title, At::End);
+    c.invoke_edited("7010".into());
+    fell(jobs, cr);
+    assert!(c.get_preview().contains("Заявка 7010"), "{}", c.get_preview());
+}
+
+fn the_version_asked(jobs: &Jobs) {
+    let (url, _seen) = serve_paths(|_| {
+        Reply::json(r#"{"tag_name":"v999.0.0","html_url":"https://github.com/Ignatii1/TechSupportTicketManager/releases/tag/v999.0.0"}"#)
+    });
+    let e = start("ze-update", jobs, json!({}));
+    e.app.use_update_api(url.trim_end_matches('/'));
+    let c = crash(Job::Update, At::End);
+    e.app.ask_updates_at(now());
+    fell(jobs, c);
+    assert_eq!(e.app.window.get_update_version(), "999.0.0");
+    let log = std::fs::read_to_string(e.dir.join("errors.log")).unwrap_or_default();
+    assert!(!log.contains("Не спросить"), "{log}");
+}
+
+fn the_export_said(jobs: &Jobs) {
+    let e = start("ze-export", jobs, closed());
+    e.world.rows.lock().unwrap().push(closed_row(701));
+    let c = crash(Job::AutoExport, At::End);
+    assert!(e.app.auto_export_now());
+    fell(jobs, c);
+    until(jobs, "кончен", || !e.app.auto_export_running());
+    turn(jobs);
+    open(&e);
+    let all = format!("{}\n{}", e.app.tray_tip(), said(&e).join("\n"));
+    assert!(!all.contains(CRASHED), "{all}");
+}
+
+fn after_the_answer() -> Vec<Scenario> {
+    vec![
+        ("после ответа: импорт", import_answered),
+        ("после ответа: F5", refresh_answered),
+        ("после ответа: автообновление", auto_sync_answered),
+        ("после ответа: взгляд на папку базы", the_look_answered),
+        ("после ответа: отправка в GitHub", the_push_answered),
+        ("после ответа: «Проверить подключение»", the_connection_checked),
+        ("после ответа: «Проверить» маркировку", the_marking_checked),
+        ("после ответа: «Спросить» о маркировке", the_marking_answered),
+        ("после ответа: название заявки", the_title_read),
+        ("после ответа: новая версия", the_version_asked),
+        ("после ответа: автовыгрузка", the_export_said),
+    ]
+}
+
 fn of(job: Job) -> Vec<Scenario> {
     match job {
         Job::AutoExport => vec![
@@ -302,5 +458,5 @@ fn of(job: Job) -> Vec<Scenario> {
 
 #[test]
 fn work_board() {
-    run(&scenarios(Suite::Board, of));
+    run(&[scenarios(Suite::Board, of), only(after_the_answer())].concat());
 }

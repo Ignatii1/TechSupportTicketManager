@@ -24,7 +24,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use ticketboard::clipboard::Pasted;
 use ticketboard::shell::Shell;
-use work_kit::{At, CRASHED, Job, Scenario, Suite, crash, fell, fell_unheard, retire_earlier, says, scenarios, turn, until};
+use work_kit::{At, CRASHED, Job, Scenario, Suite, crash, fell, fell_unheard, only, retire_earlier, says, scenarios, turn, until};
 use world::{Env, card_key, row, run};
 
 const NEVER: Duration = Duration::from_secs(1_000_000);
@@ -408,6 +408,125 @@ fn the_stamp_of_the_analysis(jobs: &Jobs) {
     until(jobs, "следующий взгляд видит новое", || page(&e).contains("второе"));
 }
 
+// ---------- упало после ответа: сказанное и сделанное остаются, второго ответа нет ----------
+
+fn the_card_synced(jobs: &Jobs) {
+    let e = start("zc-sync", jobs, json!({}));
+    select(&e, 901);
+    let c = crash(Job::SyncCard, At::End);
+    e.app.window.invoke_sync();
+    fell(jobs, c);
+    assert!(line(&e).is_empty() && e.app.fresh(&card_key(901)), "{}", line(&e));
+}
+
+fn the_card_read_quietly(jobs: &Jobs) {
+    let cards = vec![card(901, "InProgress"), card(902, "InProgress")];
+    let e = boot("zc-quiet", jobs, Setup { cards, ..Setup::default() });
+    e.app.use_answer_watch(NEVER);
+    e.app.use_panel_pause(NEVER);
+    retire_earlier(&e.app.window);
+    talk(&e);
+    select(&e, 902);
+    turn(jobs);
+    e.app.use_panel_pause(Duration::ZERO);
+    let c = crash(Job::QuietRead, At::End);
+    select(&e, 901);
+    until(jobs, "сбой", || c.over());
+    fell(jobs, c);
+    assert!(e.app.fresh(&card_key(901)) && e.app.window.get_comments().row_count() == 1, "{}", comments_message(&e));
+}
+
+fn the_conversation_refreshed(jobs: &Jobs) {
+    let e = start("zc-talk", jobs, json!({}));
+    talk(&e);
+    select(&e, 901);
+    let c = crash(Job::Conversation, At::End);
+    e.app.window.invoke_refresh_comments();
+    fell(jobs, c);
+    assert!(e.app.window.get_comments().row_count() == 1 && !comments_message(&e).contains(CRASHED), "{}", comments_message(&e));
+}
+
+fn the_size_probed(jobs: &Jobs) {
+    let f = files("zc-probe", jobs);
+    let c = crash(Job::Probe, At::End);
+    select(&f.e, 901);
+    until(jobs, "сбой", || c.over());
+    fell(jobs, c);
+    until(jobs, "размеры", || !attached(&f, 0).size.is_empty() && !attached(&f, 1).size.is_empty());
+    assert_eq!((attached(&f, 0).status.as_str(), attached(&f, 1).status.as_str()), ("", ""));
+}
+
+fn the_files_stored(jobs: &Jobs) {
+    let e = start("zc-note", jobs, json!({}));
+    select(&e, 901);
+    let c = crash(Job::NoteFiles, At::End);
+    paste(&e, "замок.png");
+    fell(jobs, c);
+    assert!(notes(&e).len() == 1 && !e.app.window.get_note_message().contains(CRASHED));
+}
+
+fn the_base_asked(jobs: &Jobs) {
+    let e = start("zc-ask", jobs, json!({"KnowledgeOpenTickets": false}));
+    select(&e, 901);
+    let c = crash(Job::AskBase, At::End);
+    e.app.window.invoke_ask_base();
+    fell(jobs, c);
+    assert!(e.clip.borrow().len() == 1 && !line(&e).contains(CRASHED), "{}", line(&e));
+}
+
+fn the_card_exported(jobs: &Jobs) {
+    let e = start("zc-export", jobs, json!({"KnowledgeOpenTickets": false}));
+    select(&e, 901);
+    let c = crash(Job::ExportCard, At::End);
+    e.app.window.invoke_export_to_base();
+    fell(jobs, c);
+    assert!(!e.base_files().is_empty() && line(&e).contains("в базе знаний"), "{}", line(&e));
+}
+
+fn similar_found(jobs: &Jobs) {
+    let e = start("zc-similar", jobs, json!({"KnowledgeOpenTickets": false}));
+    similar_base(&e);
+    let c = crash(Job::Similar, At::End);
+    select(&e, 901);
+    until(jobs, "сбой", || c.over());
+    fell(jobs, c);
+    assert_eq!(rows(&e), 1);
+    let c = crash(Job::SimilarText, At::End);
+    let w = &e.app.window;
+    w.invoke_similar_toggle(1000);
+    fell(jobs, c);
+    assert!(w.get_similar_comments().row_count() > 0 && !w.get_similar_note().contains(CRASHED), "{}", w.get_similar_note());
+}
+
+fn the_answer_noticed(jobs: &Jobs) {
+    let e = start("zc-stamp", jobs, json!({"KnowledgeOpenTickets": false}));
+    similar_base(&e);
+    let answer = e.base.join("answers").join("901.md");
+    fs::create_dir_all(answer.parent().unwrap()).unwrap();
+    write_that_day(&answer, "# 901 — разбор\n\nСуть: первое.\n");
+    select(&e, 901);
+    until(jobs, "разбор на экране", || page(&e).contains("первое") && rows(&e) == 1);
+    write_that_day(&answer, "# 901 — разбор\n\nСуть: второе, подробнее.\n");
+    let c = crash(Job::AnswerStamp, At::End);
+    e.app.window.invoke_page_watch();
+    fell(jobs, c);
+    until(jobs, "новое", || page(&e).contains("второе"));
+}
+
+fn after_the_answer() -> Vec<Scenario> {
+    vec![
+        ("после ответа: ⟳ карточки", the_card_synced),
+        ("после ответа: тихое чтение", the_card_read_quietly),
+        ("после ответа: «Обновить переписку»", the_conversation_refreshed),
+        ("после ответа: размер вложения", the_size_probed),
+        ("после ответа: файлы заметкой", the_files_stored),
+        ("после ответа: «Спросить базу знаний»", the_base_asked),
+        ("после ответа: «В базу знаний»", the_card_exported),
+        ("после ответа: похожие и текст похожей", similar_found),
+        ("после ответа: новый разбор", the_answer_noticed),
+    ]
+}
+
 fn of(job: Job) -> Vec<Scenario> {
     match job {
         Job::SyncCard => vec![("⟳ карточки", refreshing_a_card)],
@@ -435,5 +554,5 @@ fn of(job: Job) -> Vec<Scenario> {
 
 #[test]
 fn work_card() {
-    run(&scenarios(Suite::Card, of));
+    run(&[scenarios(Suite::Card, of), only(after_the_answer())].concat());
 }

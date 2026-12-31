@@ -18,7 +18,7 @@ use slint::platform::Key;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
-use work_kit::{At, CRASHED, Job, Scenario, Suite, crash, fell, retire_earlier, says, scenarios, settles, turn, until};
+use work_kit::{At, CRASHED, Job, Scenario, Suite, crash, fell, only, retire_earlier, says, scenarios, settles, turn, until};
 use world::{Env, run};
 
 /// Две заявки «Картридж N» в базе знаний.
@@ -183,6 +183,70 @@ fn the_commands(jobs: &Jobs) {
     assert!(settles(jobs, || !e.base_files().is_empty()), "повтор: файл в базе; в слое «{}»", said(&e));
 }
 
+// ---------- упало после ответа: сказанное и сделанное остаются, второго ответа нет ----------
+
+fn the_server_searched(jobs: &Jobs) {
+    let e = start("zp-search", jobs, vec![900, 901], false);
+    let c = crash(Job::PaletteSearch, At::End);
+    open(&e);
+    paste(&e, "принтер");
+    until(jobs, "сбой", || c.over());
+    fell(jobs, c);
+    assert!(list(&e).contains("#900") && !list(&e).contains(CRASHED), "{}", list(&e));
+    let c = crash(Job::PalettePreview, At::End);
+    press(&e, Key::DownArrow);
+    until(jobs, "сбой", || c.over());
+    fell(jobs, c);
+    assert!(view(&e).description.contains("901") && view(&e).failed.is_empty(), "{}", view(&e).failed);
+    let c = crash(Job::PaletteCommand, At::End);
+    ctrl(&e, Key::Return);
+    fell(jobs, c);
+    assert!(e.clip.borrow().len() == 1 && !said(&e).contains(CRASHED), "{}", said(&e));
+}
+
+fn the_places_known(jobs: &Jobs) {
+    let e = start("zp-places", jobs, vec![900], false);
+    let mark = || rows(&e).iter().find(|r| r.number == "#900").map(|r| r.place.to_string()).unwrap_or_default();
+    open(&e);
+    paste(&e, "принтер");
+    answered(&e);
+    until(jobs, "пометка", || !mark().is_empty());
+    let c = crash(Job::PalettePlaces, At::End);
+    paste(&e, "сканер");
+    until(jobs, "сбой", || c.over());
+    fell(jobs, c);
+    until(jobs, "пометка", || !mark().is_empty());
+}
+
+fn the_base_searched(jobs: &Jobs) {
+    let e = start("zp-base", jobs, Vec::new(), true);
+    let found = |n: u32| shape(&e).iter().any(|s| s.starts_with(&format!("1 #{n} ")));
+    open(&e);
+    paste(&e, "картридж");
+    until(jobs, "обе", || found(501) && found(502));
+    let c = crash(Job::PaletteBase, At::End);
+    paste(&e, "картридж 501");
+    until(jobs, "сбой", || c.over());
+    fell(jobs, c);
+    assert!(found(501) && !found(502) && !list(&e).contains(CRASHED), "{}", list(&e));
+    until(jobs, "прочитана", || view(&e).description.contains("501"));
+    paste(&e, "картридж");
+    until(jobs, "обе", || found(501) && found(502));
+    let c = crash(Job::PaletteFile, At::End);
+    press(&e, Key::DownArrow);
+    until(jobs, "сбой", || c.over());
+    fell(jobs, c);
+    assert!(view(&e).failed.is_empty() && !view(&e).description.is_empty(), "{}", view(&e).failed);
+}
+
+fn after_the_answer() -> Vec<Scenario> {
+    vec![
+        ("после ответа: поиск, просмотр и команда", the_server_searched),
+        ("после ответа: что есть в базе", the_places_known),
+        ("после ответа: база и её файл", the_base_searched),
+    ]
+}
+
 fn of(job: Job) -> Vec<Scenario> {
     match job {
         Job::PaletteSearch => vec![("Ctrl+K: поиск на сервере", the_search_on_the_server)],
@@ -201,5 +265,5 @@ fn of(job: Job) -> Vec<Scenario> {
 
 #[test]
 fn work_palette() {
-    run(&scenarios(Suite::Palette, of));
+    run(&[scenarios(Suite::Palette, of), only(after_the_answer())].concat());
 }

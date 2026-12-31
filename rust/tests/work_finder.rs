@@ -14,7 +14,7 @@ mod world;
 use common::window::Jobs;
 use kit::put_ticket;
 use slint::{ComponentHandle, Model};
-use work_kit::{At, CRASHED, Job, Scenario, Suite, crash, fell, fell_unheard, says, scenarios, turn};
+use work_kit::{At, CRASHED, Job, Scenario, Suite, crash, fell, fell_unheard, only, says, scenarios, turn};
 use world::{Env, Opts, row, run};
 
 fn open(name: &str, jobs: &Jobs) -> Env {
@@ -221,6 +221,64 @@ fn asking_the_base(jobs: &Jobs) {
     e.wait("повтор: запрос в буфере", || e.clip.borrow().len() == 1);
 }
 
+// ---------- упало после ответа: сказанное и сделанное остаются, второго ответа нет ----------
+
+fn the_lists_loaded(jobs: &Jobs) {
+    let mut e = open("zf-refs", jobs);
+    kit::reopen(&mut e, true);
+    let c = crash(Job::FindReferences, At::End);
+    e.app.window.invoke_open_search();
+    fell(jobs, c);
+    let f = &e.app.finder;
+    assert!(f.get_status_choices().row_count() > 3 && f.get_service_choices().row_count() > 1);
+    let notes = format!("{}\n{}", f.get_reference_notes(), f.get_service_note());
+    assert!(!notes.contains(CRASHED), "{notes}");
+}
+
+fn the_pages_found(jobs: &Jobs) {
+    let e = open("zf-find", jobs);
+    *e.world.page2.lock().unwrap() = vec![row(905), row(906)];
+    let f = &e.app.finder;
+    put_ticket(&e.base, 900);
+    let c = crash(Job::Find, At::End);
+    f.set_words("".into());
+    f.invoke_search();
+    fell(jobs, c);
+    assert!(f.get_rows().row_count() == 5 && !f.get_busy() && !told(&e).contains(CRASHED), "{}", told(&e));
+    let c = crash(Job::FindMore, At::End);
+    f.invoke_more();
+    fell(jobs, c);
+    assert!(f.get_rows().row_count() == 7 && !f.get_busy() && !told(&e).contains(CRASHED), "{}", told(&e));
+    let c = crash(Job::FindPlaces, At::End);
+    f.invoke_search();
+    work_kit::until(jobs, "сбой", || c.over());
+    fell(jobs, c);
+    assert!(f.get_rows().row_data(0).unwrap().base != 0 && !told(&e).contains(CRASHED), "{}", told(&e));
+}
+
+fn the_ticket_viewed(jobs: &Jobs) {
+    let e = open("zf-view", jobs);
+    let f = &e.app.finder;
+    e.listed("", 5);
+    let c = crash(Job::FindPreview, At::End);
+    f.invoke_select(0);
+    work_kit::until(jobs, "сбой", || c.over());
+    fell(jobs, c);
+    assert!(!f.get_preview_failed() && f.get_preview_text().contains("Описание заявки 900"), "{}", f.get_preview_text());
+    let c = crash(Job::FindAsk, At::End);
+    f.invoke_ask_base();
+    fell(jobs, c);
+    assert!(e.clip.borrow().len() == 1 && !work_message(&e).contains(CRASHED), "{}", work_message(&e));
+}
+
+fn after_the_answer() -> Vec<Scenario> {
+    vec![
+        ("после ответа: справочники", the_lists_loaded),
+        ("после ответа: страницы и колонка «в базе»", the_pages_found),
+        ("после ответа: просмотр и «Спросить базу»", the_ticket_viewed),
+    ]
+}
+
 fn of(job: Job) -> Vec<Scenario> {
     match job {
         Job::FindReferences => vec![("поиск: справочники", the_reference_lists)],
@@ -243,5 +301,5 @@ fn of(job: Job) -> Vec<Scenario> {
 
 #[test]
 fn work_finder() {
-    run(&scenarios(Suite::Finder, of));
+    run(&[scenarios(Suite::Finder, of), only(after_the_answer())].concat());
 }

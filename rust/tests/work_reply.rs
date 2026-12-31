@@ -12,7 +12,7 @@ mod work_kit;
 use common::window::{Jobs, conversation_text};
 use kit::{A, Env, Put, boot, pass_time, run};
 use serde_json::json;
-use work_kit::{At, CRASHED, Job, Scenario, Suite, crash, fell, says, scenarios};
+use work_kit::{At, CRASHED, Job, Scenario, Suite, crash, fell, only, says, scenarios};
 
 const WORDS: &str = "Перезапустил службу печати, проверьте, пожалуйста.";
 
@@ -159,6 +159,23 @@ fn a_crash_after_a_refusal_keeps_the_refusal(jobs: &Jobs) {
     e.puts(1, "одна запись");
 }
 
+// ---------- упало после ответа: сказанное и сделанное остаются, второго ответа нет ----------
+
+fn the_ticket_checked(jobs: &Jobs) {
+    let e = written("zr-check", jobs);
+    let c = crash(Job::ReplyCheck, At::End);
+    e.send();
+    work_kit::until(jobs, "сбой", || c.over());
+    fell(jobs, c);
+    e.sent();
+    assert!(!e.said().contains("не отправлено") && !e.said().contains(CRASHED), "{}", e.said());
+    e.puts(1, "одна запись");
+}
+
+fn after_the_answer() -> Vec<Scenario> {
+    vec![("после ответа: сверка", the_ticket_checked)]
+}
+
 fn of(job: Job) -> Vec<Scenario> {
     match job {
         Job::ReplyRead => vec![
@@ -179,5 +196,5 @@ fn of(job: Job) -> Vec<Scenario> {
 
 #[test]
 fn work_reply() {
-    run(&scenarios(Suite::Reply, of));
+    run(&[scenarios(Suite::Reply, of), only(after_the_answer())].concat());
 }

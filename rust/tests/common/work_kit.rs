@@ -70,9 +70,8 @@ pub fn suite_of(job: Job) -> Suite {
 
 pub type Scenario = (&'static str, fn(&Jobs));
 
-/// Все сценарии этого файла по `Job::ALL`; у работы без сценариев — падение сразу. `WORK=часть названия` — только они: круг при работе.
+/// Все сценарии этого файла по `Job::ALL`; у работы без сценариев — падение сразу. О просьбе показать часть — `only`.
 pub fn scenarios(suite: Suite, of: fn(Job) -> Vec<Scenario>) -> Vec<Scenario> {
-    let only = std::env::var("WORK").unwrap_or_default();
     let mut all = Vec::new();
     for &job in Job::ALL.iter().filter(|job| suite_of(**job) == suite) {
         let these = of(job);
@@ -80,7 +79,13 @@ pub fn scenarios(suite: Suite, of: fn(Job) -> Vec<Scenario>) -> Vec<Scenario> {
         all.extend(these);
     }
     assert!(!all.is_empty(), "в Job::ALL нет ни одной работы этого файла");
-    all.retain(|(name, _)| name.contains(&only));
+    only(all)
+}
+
+/// Те, что просили: `WORK=часть названия`; не просили — все.
+pub fn only(mut all: Vec<Scenario>) -> Vec<Scenario> {
+    let part = std::env::var("WORK").unwrap_or_default();
+    all.retain(|(name, _)| name.contains(&part));
     all
 }
 
