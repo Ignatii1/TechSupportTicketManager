@@ -341,7 +341,7 @@ component FoldHead inherits Rectangle {
     in property <int> lines: 1;
     in property <bool> open;
     // ширина текста — числом от окна прокрутки: по ширине из раскладки высота переносимых строк в прокрутку не попадала, и до низа панели
-    // было не доехать (docs/map/rust.md → 1.6.0; tests/similar_layout.rs)
+    // было не доехать (docs/map/rust-card.md → 1.6.0; tests/similar_layout.rs)
     in property <length> text-width;
     out property <bool> focused: keys.has-focus;
     out property <bool> hovered: touch.has-hover;
