@@ -227,6 +227,40 @@ fn an_answer_becomes_a_note_named_by_the_query(jobs: &Jobs) {
     assert!(d.sees("Такой ответ уже есть в заметках"));
 }
 
+/// Номера из ответа в следующий запрос не попадают: иначе он спрашивал бы и о том, что ответил прежний. Нужен один из них — его вписывают сами.
+fn the_numbers_of_an_answer_do_not_go_into_the_next_query(jobs: &Jobs) {
+    let d = with("qa-again", jobs, &[("a", template("Документы", "", DOCS)), ("b", template("Упаковки", "", "В ({упаковки})"))]);
+    let (put, _) = clipboard_of(&d);
+    d.copy_text("Номер\r\n000199001\r\n0000460000000000000001AB\r\n");
+    d.click(PASTE, 0);
+    assert_eq!(d.notes(A).len(), 1, "проверка сама");
+    assert_eq!(titles(&d), ["Документы"], "упаковка из ответа — не номер заявки");
+    d.click(&button("Документы"), 0);
+    assert!(put.borrow().ends_with("(\"000198814\", \"000198815\")"), "{}", put.borrow());
+    d.write("нужен 000199001");
+    d.key(Key::Return);
+    d.click(&button("Документы"), 0);
+    assert!(put.borrow().contains("\"000199001\""), "вписали сами — в счёт: {}", put.borrow());
+}
+
+/// Своё дело без номера заявки: в базе у него файла нет — и заходу делать нечего.
+fn an_answer_in_a_card_without_a_number_starts_no_pass(jobs: &Jobs) {
+    let d = with("qa-own-note", jobs, &[("a", template("Документы", "", DOCS))]);
+    describe(&d, OWN, "Отгрузка 000198814");
+    open(&d, OWN);
+    pass_time(PAUSE);
+    d.e.wait("заход кончился", || !d.e.app.auto_sync_running() && !d.e.app.auto_export_running());
+    d.e.fence();
+    let before = d.e.paths().len();
+    d.copy_text("Номер\r\n1\r\n");
+    d.click(PASTE, 0);
+    assert_eq!(d.notes(OWN).len(), 1, "проверка сама");
+    pass_time(PAUSE);
+    assert!(!d.e.app.auto_sync_running() && !d.e.app.auto_export_running(), "заход не начат");
+    d.e.fence();
+    assert_eq!(d.e.paths().len(), before, "и сервер не спрошен");
+}
+
 fn what_is_not_an_answer_is_named_and_makes_no_note(jobs: &Jobs) {
     let d = with("qa-not", jobs, &[("a", template("Документы", "", DOCS))]);
     let says = |what: &str| {
@@ -370,6 +404,8 @@ fn queries_for_the_console_of_1c() {
         ("скопировать", the_copied_query_has_the_numbers_of_the_ticket),
         ("другая карточка", the_words_about_a_copy_do_not_come_along_to_another_card),
         ("ответ — заметкой", an_answer_becomes_a_note_named_by_the_query),
+        ("ответ — не номера заявки", the_numbers_of_an_answer_do_not_go_into_the_next_query),
+        ("ответ без номера заявки", an_answer_in_a_card_without_a_number_starts_no_pass),
         ("не ответ", what_is_not_an_answer_is_named_and_makes_no_note),
         ("ответ в файле заявки", the_answer_goes_to_the_file_of_the_ticket),
         ("только чтение", a_read_only_board_copies_and_does_not_paste),

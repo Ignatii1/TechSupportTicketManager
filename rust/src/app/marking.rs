@@ -91,10 +91,10 @@ fn text_of(number: &Number) -> &str {
     }
 }
 
-/// Всё, что сказано в карточке: название, описание, заметки, прочитанная переписка.
+/// Всё, что сказано в карточке: название, описание, заметки, прочитанная переписка. Ответы 1С — не в счёт: в них десятки чужих номеров.
 pub(super) fn texts_of(st: &State, t: &Ticket) -> String {
     let mut texts = vec![t.title.clone(), t.description.clone()];
-    texts.extend(t.notes.iter().map(|n| n.text.clone()));
+    texts.extend(t.notes.iter().filter(|n| !n.text.starts_with(crate::queries::ANSWER)).map(|n| n.text.clone()));
     if let Some(Ok(page)) = st.conversations.life_of(&t.id) {
         texts.extend(crate::conversation::to_rows(&page.events).into_iter().filter_map(|row| row.text));
     }
