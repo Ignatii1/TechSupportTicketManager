@@ -107,7 +107,7 @@ pub fn columns<'a>(board: &'a Board, now: Date, rules: Rules, filter: &Filter, p
     })
 }
 
-/// Обход молчащих (1.23.0): за кого взяться следующим и сколько ещё, с ним вместе.
+/// Обход молчащих (1.22.0): за кого взяться следующим и сколько ещё, с ним вместе.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Next {
     pub key: String,

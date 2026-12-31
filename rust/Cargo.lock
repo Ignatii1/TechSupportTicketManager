@@ -4298,7 +4298,7 @@ dependencies = [
 
 [[package]]
 name = "ticketboard-rs"
-version = "1.23.0"
+version = "1.22.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",

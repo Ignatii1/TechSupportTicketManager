@@ -660,7 +660,7 @@ fn the_days_go_on_without_a_pass(jobs: &Jobs) {
     assert_eq!(e.paths()[before..], [] as [String; 0], "сервер для этого не нужен");
 }
 
-// ---------- обход молчащих (1.23.0) ----------
+// ---------- обход молчащих (1.22.0) ----------
 
 fn next_button(e: &Env) -> i32 {
     slint::platform::update_timers_and_animations();

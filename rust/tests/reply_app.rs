@@ -2119,7 +2119,7 @@ fn the_reminder_goes_only_by_the_button_of_the_form(jobs: &Jobs) {
     assert_eq!(e.puts(1, "нажали кнопку формы"), [(path(A), words(ASK_ANNA, &stamp))], "уходит фраза заявителю, без статуса");
 }
 
-/// Обход молчащих (1.23.0): ответили — «Напомнить» ушла, а «Следующая молчащая» осталась и ведёт дальше; отправляет по-прежнему только кнопка формы.
+/// Обход молчащих (1.22.0): ответили — «Напомнить» ушла, а «Следующая молчащая» осталась и ведёт дальше; отправляет по-прежнему только кнопка формы.
 fn after_a_reminder_the_next_silent_one_is_a_click_away(jobs: &Jobs) {
     let e = waiting("rem-walk", jobs, ANNA);
     e.world.edit(B, |t| t.life = vec![word(9, "10:05:00", ME, "Проверьте", true)]);

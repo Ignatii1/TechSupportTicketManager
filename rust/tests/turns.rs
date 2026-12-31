@@ -1564,7 +1564,7 @@ fn a_day_is_spoken_with_its_month() {
     check(rows.map(|(d, want)| (d.to_string(), spoken(day(d)), want.to_string())));
 }
 
-// ---------- обход молчащих (1.23.0) ----------
+// ---------- обход молчащих (1.22.0) ----------
 
 fn on(day: u32) -> Option<NaiveDateTime> {
     NaiveDate::from_ymd_opt(2026, 12, day).unwrap().and_hms_opt(10, 0, 0)
