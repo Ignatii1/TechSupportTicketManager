@@ -13,6 +13,7 @@ use std::time::Duration;
 use ticketboard::Tray;
 use ticketboard::app::{App, show_board};
 use ticketboard::autoexport::FIRST_PASS;
+use ticketboard::crash;
 use ticketboard::metrics::since_start;
 use ticketboard::tray::{self, TrayAction};
 
@@ -89,7 +90,7 @@ fn fail(text: &str) {
 fn main() {
     // запуск по этапам (строка цифр): до `main` — загрузка exe и библиотек, проверка антивирусом
     let started = since_start();
-    std::panic::set_hook(Box::new(|info| fail(&format!("Ошибка — программа закроется:\n{info}"))));
+    crash::install(None, fail);
     if let Err(e) = run(started) {
         fail(&format!("Окно не открылось: {e}"));
     }
@@ -112,11 +113,7 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     app.startup_stage("доска и окна", since_start());
     let _owner = owner; // до конца `run`: после записи доски
     if app.writable() {
-        let journal = dir.clone();
-        std::panic::set_hook(Box::new(move |info| {
-            ticketboard::journal::append(&journal, &format!("Программа упала: {info}"));
-            fail(&format!("Ошибка — программа закроется:\n{info}"));
-        }));
+        crash::install(Some(dir.clone()), fail);
     }
     app.window.window().on_close_requested(|| CloseRequestResponse::HideWindow);
     // `--minimized` (автозапуск): доска остаётся в трее

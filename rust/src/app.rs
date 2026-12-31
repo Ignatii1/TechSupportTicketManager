@@ -57,6 +57,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 use turns::{Hand, Naming};
+use work::{Job, Runs, work};
 
 /// Сколько ждать ответа Интрасервиса — как обычный запрос C#-клиента.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -252,6 +253,11 @@ fn put<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
 fn post(inbox: &Arc<Mutex<Vec<Message>>>, weak: &slint::Weak<MainWindow>, message: Message) {
     inbox.lock().unwrap_or_else(|e| e.into_inner()).push(message);
     let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver());
+}
+
+/// Как поток отвечает доске (`deliver`): общий конец всех потоков, что читают сеть.
+fn teller(inbox: &Arc<Mutex<Vec<Message>>>, w: &MainWindow) -> impl Fn(Message) + Clone + Send + Sync + use<> {
+    work::teller(inbox, w, |w| w.invoke_deliver())
 }
 
 /// Как зашифровать пароль для `settings.json`.

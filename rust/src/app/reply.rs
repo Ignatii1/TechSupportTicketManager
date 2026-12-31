@@ -4,9 +4,11 @@
 //! Одна форма — одна заявка, а у формы — одна ступень (`Stage`). Запись начинается в одном месте (`App::put_reply`) и только со ступени «сверяется»;
 //! пока ответа на неё нет, форма жива, даже если её закрыли: открыть заявку снова — увидеть ту же форму, запертую, а не начать вторую запись.
 
+mod look;
+
 use super::*;
 use crate::conversation::{Row, to_rows};
-use crate::intraservice::{Client, Event, LifetimePage, Outcome};
+use crate::intraservice::{Event, LifetimePage, Outcome};
 use crate::knowledge::Mark;
 use crate::pages;
 use crate::reply::{
@@ -15,6 +17,7 @@ use crate::reply::{
 use crate::rules::same_name;
 use crate::turns::Side;
 use crate::{ReplyData, ReplyRecord};
+use look::{Look, look, look_after, same_depth};
 
 /// Столько выход ждёт ответа на запись, что уже ушла.
 const LEAVE_WAIT: Duration = Duration::from_secs(10);
@@ -62,28 +65,19 @@ enum Stage {
     Lost(String),
 }
 
-/// Заявка, как её отдал сервер.
-pub(super) struct Look {
-    task: intraservice::Task,
-    allowed: Option<Vec<i32>>,
-    page: LifetimePage,
+fn answers(inbox: &Arc<Mutex<Vec<Message>>>, w: &MainWindow) -> impl Fn(Answer) + Clone + Send + use<> {
+    let tell = teller(inbox, w);
+    move |answer| tell(Message::Reply(Box::new(answer)))
 }
 
-/// Сначала карточка, потом переписка: написали между ними — запись в переписке есть, и сверка её увидит. Наоборот — у карточки был бы уже новый
-/// `Changed`, и сервер принял бы ответ поверх записи, которой никто не видел.
-fn look(client: &Client, number: i32) -> Result<Look, String> {
-    let (task, allowed) = client.get_task_with_rights(number)?;
-    Ok(Look { task, allowed, page: client.get_lifetime_page(number, 1)? })
-}
-
-/// Ответы потоков; `id` — какой форме.
+/// Ответы потоков; `id` — какой форме и на какую её работу (`Replies::begin`).
 pub(super) enum Answer {
     Read {
         id: u64,
         read: Result<(Vec<intraservice::Status>, Look), String>,
     },
     Hint {
-        id: u64,
+        to: To,
         text: String,
     },
     Checked {
@@ -279,14 +273,6 @@ impl Open {
     }
 }
 
-/// Обе первые страницы — на одну глубину: запись, что ушла за край или пришла из-за него, — не новость.
-fn same_depth(shown: &LifetimePage, now: &LifetimePage) -> (Vec<Event>, Vec<Event>) {
-    let edge = |p: &LifetimePage| p.events.iter().filter_map(|e| e.date).min().filter(|_| p.has_more);
-    let from = edge(shown).max(edge(now));
-    let cut = |p: &LifetimePage| p.events.iter().filter(|e| e.date.is_none() || e.date >= from).cloned().collect();
-    (cut(shown), cut(now))
-}
-
 /// Все формы программы: та, что на экране, и те, чей ответ ещё в пути.
 #[derive(Default)]
 pub(super) struct Replies {
@@ -306,6 +292,17 @@ pub(super) struct Replies {
 impl Replies {
     fn find(&mut self, id: u64) -> Option<&mut Open> {
         self.forms.iter_mut().find(|f| f.id == id)
+    }
+
+    /// Форма начинает работу — и получает новый номер: ответ прежней работы и сбой, что пришёл после ответа, её уже не найдут.
+    fn begin(&mut self, id: u64, stage: Stage, said: &str) -> Option<(u64, To)> {
+        self.last_id += 1;
+        let next = self.last_id;
+        self.shown = self.shown.map(|shown| if shown == id { next } else { shown });
+        let f = self.find(id)?;
+        (f.id, f.stage) = (next, stage);
+        f.say(said);
+        Some((next, f.to.clone()))
     }
 
     fn on_screen(&self) -> Option<&Open> {
@@ -502,18 +499,17 @@ impl App {
     fn read_reply(st: &mut State, id: u64, w: &MainWindow, inbox: &Arc<Mutex<Vec<Message>>>) {
         let Ok(client) = st.client.clone() else { return };
         let dir = st.settings.knowledge_path(&st.data_dir);
-        let Some(f) = st.replies.find(id) else { return };
-        f.stage = Stage::Reading;
-        f.say("");
-        let (number, weak, inbox) = (f.to.number, w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let read = client.get_statuses().and_then(|statuses| Ok((statuses, look(&client, number)?)));
-            post(&inbox, &weak, Message::Reply(Box::new(Answer::Read { id, read })));
-            let text = pages::answer(&dir, Some(number)).ok().flatten().map(|page| hint(&page)).unwrap_or_default();
+        let Some((id, to)) = st.replies.begin(id, Stage::Reading, "") else { return };
+        let (tell, fell) = (answers(inbox, w), answers(inbox, w));
+        let read = move || {
+            let read = client.get_statuses().and_then(|statuses| Ok((statuses, look(&client, to.number)?)));
+            tell(Answer::Read { id, read });
+            let text = pages::answer(&dir, Some(to.number)).ok().flatten().map(|page| hint(&page)).unwrap_or_default();
             if !text.is_empty() {
-                post(&inbox, &weak, Message::Reply(Box::new(Answer::Hint { id, text })));
+                tell(Answer::Hint { to, text });
             }
-        });
+        };
+        work(Job::ReplyRead, read, move |why| fell(Answer::Read { id, read: Err(why) }));
     }
 
     /// Правка в форме: пока ответ в пути, поля заперты.
@@ -619,13 +615,9 @@ impl App {
             (Some(why), _) => f.trouble(format!("{NOT_SENT}: {why}")),
             (None, Err(why)) => f.trouble(format!("{NOT_SENT}: {why}")),
             (None, Ok(client)) => {
-                f.stage = Stage::Checking;
-                f.say("проверяю заявку…");
-                let (weak, inbox) = (w.as_weak(), inbox.clone());
-                std::thread::spawn(move || {
-                    let look = look(&client, number);
-                    post(&inbox, &weak, Message::Reply(Box::new(Answer::Checked { id, look })));
-                });
+                let Some((id, _)) = st.replies.begin(id, Stage::Checking, "проверяю заявку…") else { return };
+                let tell = answers(inbox, w);
+                work::ask(Job::ReplyCheck, move || look(&client, number), move |look| tell(Answer::Checked { id, look }));
             }
         }
         App::show_reply(w, st);
@@ -661,21 +653,26 @@ impl App {
     fn put_reply(w: &MainWindow, st: &mut State, inbox: &Arc<Mutex<Vec<Message>>>, id: u64, changed: Option<String>) {
         let Ok(client) = st.client.clone() else { return };
         let Some(f) = st.replies.find(id).filter(|f| f.stage == Stage::Checking) else { return };
-        f.stage = Stage::Sending;
-        f.say("отправляю…");
-        let (to, change, weak, inbox) = (f.to.clone(), f.form.change(changed), w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
+        let change = f.form.change(changed);
+        let Some((id, to)) = st.replies.begin(id, Stage::Sending, "отправляю…") else { return };
+        let (tell, fell, again) = (answers(inbox, w), answers(inbox, w), (client.clone(), to.clone()));
+        let send = move || {
             let outcome = client.change_task(to.number, &change);
             let lost = matches!(outcome, Outcome::Unknown(_));
-            let settled = matches!(outcome, Outcome::Refused { conflict: false, .. });
-            post(&inbox, &weak, Message::Reply(Box::new(Answer::Outcome { id, outcome })));
-            if settled {
-                return; // в заявке ничего не изменилось
+            let settled = matches!(outcome, Outcome::Refused { conflict: false, .. }); // в заявке ничего не изменилось
+            tell(Answer::Outcome { id, outcome });
+            if !settled {
+                let look = look_after(&client, to.number, lost);
+                tell(Answer::After { id, to, look });
             }
-            // кто я — узнать свой ответ среди чужих; без имени «дошёл» сказать нельзя
-            let me = if lost { client.get_current_user().map(|me| me.name) } else { Ok(String::new()) };
-            let look = me.and_then(|me| Ok((look(&client, to.number)?, me)));
-            post(&inbox, &weak, Message::Reply(Box::new(Answer::After { id, to, look })));
+        };
+        // запрос мог уйти: исход неизвестен, как при обрыве. Смотрит заявку своя работа: упадёт и она — форма не останется запертой
+        work(Job::ReplySend, send, move |why| {
+            fell(Answer::Outcome { id, outcome: Outcome::Unknown(why) });
+            let (client, to) = again;
+            let number = to.number;
+            let tell = move |look| fell(Answer::After { id, to: to.clone(), look });
+            work::ask(Job::ReplySend, move || look_after(&client, number, true), tell);
         });
         App::show_reply(w, st);
     }
@@ -920,9 +917,9 @@ impl App {
                 }
                 App::show_reply(w, &st);
             }
-            Answer::Hint { id, text } => {
+            Answer::Hint { to, text } => {
                 let mut st = state.borrow_mut();
-                if let Some(f) = st.replies.find(id) {
+                if let Some(f) = st.replies.forms.iter_mut().find(|f| f.to.same(&to)) {
                     f.hint = text;
                     App::show_reply(w, &st);
                 }

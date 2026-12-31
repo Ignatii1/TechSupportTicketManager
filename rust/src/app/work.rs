@@ -1,6 +1,11 @@
-//! Все фоновые работы окна идут через одну обёртку (1.19.0): упала — это ответ, как любой другой. Заглушка: тела напишет строитель.
-// ponytail: `allow` — пока работы не переведены на обёртку, она никем не зовётся; строитель его снимет
-#![allow(dead_code)]
+//! Все фоновые работы окна идут через одну обёртку (1.19.0): упала — это ответ, как любой другой: раздел говорит о сбое, «занято» снято, то же
+//! действие ещё раз работает. Потоки окна запускаются только здесь (`tests/architecture.rs`).
+
+use slint::ComponentHandle;
+use std::collections::HashSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex};
+use std::thread::{Builder, Scope, ScopedJoinHandle};
 
 /// Фоновая работа окна: по одной на каждый поток, который пользователь отличит.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -139,7 +144,50 @@ impl Job {
 
     /// Коротко по-русски: имя потока в журнале.
     pub fn name(self) -> &'static str {
-        ""
+        match self {
+            Job::AutoExport => "автовыгрузка",
+            Job::Title => "название заявки",
+            Job::Import => "импорт моих заявок",
+            Job::Refresh => "обновление по F5",
+            Job::AutoSync => "автообновление",
+            Job::SyncCard => "обновление карточки",
+            Job::SyncNew => "чтение новых карточек",
+            Job::QuietRead => "тихое чтение карточки",
+            Job::Conversation => "переписка",
+            Job::Probe => "размер вложения",
+            Job::Attachment => "вложение",
+            Job::NoteFiles => "файлы заметки",
+            Job::NoteDrop => "уборка файлов заметки",
+            Job::ReplyRead => "заявка для ответа",
+            Job::ReplyCheck => "сверка перед ответом",
+            Job::ReplySend => "ответ в заявку",
+            Job::AskBase => "запрос к базе знаний",
+            Job::ExportCard => "заявка в базу знаний",
+            Job::CentreLook => "взгляд на папку базы",
+            Job::Push => "отправка в GitHub",
+            Job::Marking => "вопрос о маркировке",
+            Job::Similar => "похожие заявки",
+            Job::SimilarText => "текст похожей заявки",
+            Job::AnswerStamp => "отметка разбора",
+            Job::CheckConnection => "проверка подключения",
+            Job::CheckMarking => "проверка маркировки",
+            Job::FindReferences => "справочники поиска",
+            Job::Find => "поиск заявок",
+            Job::FindMore => "поиск заявок: ещё",
+            Job::FindPreview => "просмотр в поиске",
+            Job::FindPlaces => "поиск: что есть в базе",
+            Job::FindCopy => "копирование заявок",
+            Job::FindExport => "выгрузка из поиска",
+            Job::FindAsk => "запрос к базе из поиска",
+            Job::PaletteIndex => "указатель базы",
+            Job::PaletteBase => "быстрый поиск по базе",
+            Job::PaletteFile => "быстрый поиск: файл из базы",
+            Job::PaletteSearch => "быстрый поиск на сервере",
+            Job::PalettePlaces => "быстрый поиск: что есть в базе",
+            Job::PalettePreview => "просмотр в быстром поиске",
+            Job::PaletteCommand => "команда быстрого поиска",
+            Job::Update => "новая версия",
+        }
     }
 }
 
@@ -153,13 +201,95 @@ pub enum At {
 /// Что сказано вместо причины, когда работа упала.
 pub const CRASHED: &str = "сбой программы — подробности в errors.log";
 
+/// Что устроено проверкой: какой работе и где упасть.
+static PLANTED: Mutex<Option<(Job, At)>> = Mutex::new(None);
+
 /// Только для проверок: следующий заход этой работы паникует.
 pub fn crash_next(job: Job, at: At) {
-    let _ = (job, at);
+    *PLANTED.lock().unwrap_or_else(|e| e.into_inner()) = Some((job, at));
 }
 
-/// Запустить тело в именованном потоке; паника — `fell(CRASHED)`.
+/// Система не дала потока: как у `thread::spawn`, это паника того, кто просил, — программе без потоков жить нечем.
+const NO_THREAD: &str = "поток не запустился";
+
+/// Запустить тело в именованном потоке; паника — `fell(CRASHED)`. Упасть тело может и после своего ответа, так что ответ `fell` должен быть
+/// безвреден, когда работа уже кончена: окно сверяет его с тем, что идёт сейчас (`Runs`, поколение, ступень). Сбой в самом `fell` — только
+/// строка в журнале.
 pub(super) fn work(job: Job, body: impl FnOnce() + Send + 'static, fell: impl FnOnce(String) + Send + 'static) {
-    let _ = (job.name(), fell);
-    std::thread::spawn(body);
+    let planted = PLANTED.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(planted, _)| *planted == job).map(|(_, at)| at);
+    let crash = move |at| assert!(planted != Some(at), "сбой устроен проверкой");
+    let run = move || {
+        crash(At::Start);
+        body();
+        crash(At::End);
+    };
+    let guarded = move || {
+        if catch_unwind(AssertUnwindSafe(run)).is_err() {
+            fell(CRASHED.to_string());
+        }
+    };
+    Builder::new().name(job.name().into()).spawn(guarded).expect(NO_THREAD);
+}
+
+/// Работа, у которой один ответ — `Result`: о сбое окно узнаёт тем же ответом, что и об отказе.
+pub(super) fn ask<T>(
+    job: Job,
+    read: impl FnOnce() -> Result<T, String> + Send + 'static,
+    tell: impl Fn(Result<T, String>) + Clone + Send + 'static,
+) {
+    let told = tell.clone();
+    work(job, move || tell(read()), move |why| told(Err(why)));
+}
+
+/// Поток внутри работы: зовётся так же, а его сбой — дело того, кто его ждёт.
+pub(super) fn beside<'scope, T: Send + 'scope>(
+    job: Job,
+    scope: &'scope Scope<'scope, '_>,
+    body: impl FnOnce() -> T + Send + 'scope,
+) -> ScopedJoinHandle<'scope, T> {
+    Builder::new().name(job.name().into()).spawn_scoped(scope, body).expect(NO_THREAD)
+}
+
+/// Как поток отвечает окну: ответ — в его очередь, окно — разбудить. Копия — ответу о сбое.
+pub(super) fn teller<M: Send + 'static, W: ComponentHandle + 'static>(
+    inbox: &Arc<Mutex<Vec<M>>>,
+    w: &W,
+    wake: fn(&W),
+) -> impl Fn(M) + Clone + Send + Sync + use<M, W> {
+    let (inbox, weak) = (inbox.clone(), w.as_weak());
+    move |answer| {
+        inbox.lock().unwrap_or_else(|e| e.into_inner()).push(answer);
+        // окна или цикла событий уже нет — говорить некому
+        let _ = weak.upgrade_in_event_loop(move |w| wake(&w));
+    }
+}
+
+/// Заходы одной работы, на которые ещё не ответили. Ответ на заход — один: второй (сбой после ответа) — ни о чём, и заход, что начат позже, он не
+/// кончит.
+#[derive(Clone, Default)]
+pub(super) struct Runs {
+    last: u64,
+    going: HashSet<u64>,
+}
+
+impl Runs {
+    pub fn start(&mut self) -> u64 {
+        self.last += 1;
+        self.going.insert(self.last);
+        self.last
+    }
+
+    /// Ответ захода `run`; false — на него уже ответили или его забыли.
+    pub fn end(&mut self, run: u64) -> bool {
+        self.going.remove(&run)
+    }
+
+    pub fn on(&self) -> bool {
+        !self.going.is_empty()
+    }
+
+    /// Что ещё в пути, уже не нужно.
+    pub fn forget(&mut self) {
+        self.going.clear();
+    }
 }
