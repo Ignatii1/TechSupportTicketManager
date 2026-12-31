@@ -669,6 +669,12 @@ pub fn format_with(
     let f = Found { name: mask(&one_line(&f.name)), description: f.description.as_deref().map(mask), ..f.clone() };
     let events: Vec<Event> = events.iter().map(|e| Event { comment: e.comment.as_deref().map(mask), ..e.clone() }).collect();
     let facts = facts(&f, &events, context);
+    let front = front_matter(&f, &facts, attachments, url, exported, truncated);
+    front + &body(&f, attachments, url) + &conversation(&events, truncated)
+}
+
+/// Свойства заявки в начале файла: их читают таблица базы, Obsidian и сама выгрузка (`revision` — неизменный ли файл).
+fn front_matter(f: &Found, facts: &Facts, attachments: &[Attachment], url: &str, exported: &Date, truncated: bool) -> String {
     let x = f.extra.as_ref();
     let text = |pick: fn(&Extra) -> &Option<String>| x.and_then(|x| pick(x).as_deref());
     let mut sb = String::from("---\n");
@@ -721,7 +727,14 @@ pub fn format_with(
     let _ = write!(sb, "source: {SOURCE_NAME}\nformat: {FORMAT_VERSION}\n");
     date_prop(&mut sb, "exported", &Some(*exported));
     sb.push_str("---\n\n");
+    sb
+}
 
+/// Заголовок, сведения строками, описание и вложения.
+fn body(f: &Found, attachments: &[Attachment], url: &str) -> String {
+    let x = f.extra.as_ref();
+    let text = |pick: fn(&Extra) -> &Option<String>| x.and_then(|x| pick(x).as_deref());
+    let mut sb = String::new();
     let _ = write!(sb, "# {} · {}\n\n", f.id, md(&f.name));
     line(
         &mut sb,
@@ -751,14 +764,18 @@ pub fn format_with(
             let _ = writeln!(sb, "- {}", attachment_line(a));
         }
     }
+    sb
+}
 
-    sb.push_str("\n## Переписка\n");
+/// Переписка по порядку времени.
+fn conversation(events: &[Event], truncated: bool) -> String {
+    let mut sb = String::from("\n## Переписка\n");
     if truncated {
         let _ = write!(sb, "\n_Переписка длиннее: показаны последние {} записей, более ранние не выгружены._\n", events.len());
     }
     let mut written = false;
     let mut previous: Option<&str> = None;
-    for e in in_time_order(&events) {
+    for e in in_time_order(events) {
         // статус меняется на этой записи — пишем его; смена полей без комментария — шум, пропускаем
         let status = (!e.status.is_empty() && previous != Some(e.status.as_str())).then_some(e.status.as_str());
         if !e.status.is_empty() {
