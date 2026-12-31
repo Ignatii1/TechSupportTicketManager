@@ -59,3 +59,69 @@ impl Default for Outside {
         }
     }
 }
+
+/// Швы проверок.
+impl App {
+    /// Куда «Копировать» кладёт текст (проверки окна — вместо буфера обмена Windows): true — положено, false — буфер занят.
+    pub fn use_clipboard(&self, write: impl Fn(&str) -> bool + 'static) {
+        self.state.borrow_mut().outside.clipboard = Rc::new(write);
+    }
+
+    /// Счётчик буфера обмена (`GetClipboardSequenceNumber`): сменился, пока готовился запрос, — кто-то скопировал своё; проверки
+    /// окна подставляют свой счётчик.
+    pub fn use_clipboard_sequence(&self, sequence: impl Fn() -> u32 + 'static) {
+        self.state.borrow_mut().outside.clipboard_sequence = Rc::new(sequence);
+    }
+
+    /// Что лежит в буфере обмена, когда нажали Ctrl+V (`clipboard::pasted`; проверки окна подставляют своё).
+    pub fn use_pasted(&self, read: impl Fn() -> clipboard::Pasted + 'static) {
+        self.state.borrow_mut().outside.pasted = Rc::new(read);
+    }
+
+    /// Вызовы Windows для вложений панели (открыть, показать в папке, окно «Сохранить», пометка): проверки подставляют свои;
+    /// боевые — `Shell::default()`.
+    pub fn use_shell(&self, shell: crate::shell::Shell) {
+        self.state.borrow_mut().attachments.shell = shell;
+    }
+
+    /// Пауза перед тихим чтением открытой карточки (`PANEL_PAUSE`; проверки окна — свой срок).
+    pub fn use_panel_pause(&self, pause: Duration) {
+        self.state.borrow_mut().reading.pause = Some(pause);
+    }
+
+    /// Как часто смотреть, не приехал ли разбор открытой карточки (`ANSWER_WATCH`; проверки окна — свой срок).
+    pub fn use_answer_watch(&self, every: Duration) {
+        self.state.borrow_mut().answer_watch = Some(every);
+    }
+
+    /// Окно выбора папки выгрузки («Выбрать…»): проверки окна подставляют своё; боевое — `finder::pick_folder`. Получает папку,
+    /// с которой начать; None — отмена.
+    pub fn use_folder_picker(&self, pick: impl Fn(&str) -> Option<String> + 'static) {
+        self.state.borrow_mut().outside.folder_picker = Rc::new(pick);
+    }
+
+    /// Другие настройки выгрузки (проверки окон: без трёх секунд ожидания перед проверкой файлов); боевые — `Options::default()`.
+    pub fn use_export_options(&self, options: crate::export::run::Options) {
+        self.state.borrow_mut().exports.options = options;
+    }
+
+    /// Другой клиент Интрасервиса (проверки — поддельный сервер; None — API нет): как `ApplySettings`.
+    pub fn use_client(&self, client: Option<intraservice::Client>) {
+        // шов проверок: поиск забывается всегда; настройки применяет `apply_settings` — он забывает только при смене учётной записи
+        let mut st = self.state.borrow_mut();
+        st.client = client.map(Arc::new).ok_or_else(|| NO_API.to_string());
+        st.capture.forget_lookup();
+        st.reading.at.clear(); // свежесть — у прежнего сервера
+        // клиента не было (запуск без пароля) — запомненные номера целы
+        let has_client = st.client.is_ok();
+        let replaced = std::mem::replace(&mut st.finder.had_client, has_client);
+        drop(st);
+        self.forget_found(replaced);
+        self.show_panel(false);
+        // открытая карточка — с нового сервера, тихо (`ForgetPanelLookups`)
+        let selected = self.window.get_selected_key().to_string();
+        if !selected.is_empty() {
+            App::look_up(&self.window, &self.state, &self.inbox, &self.lookup_timer, &selected);
+        }
+    }
+}

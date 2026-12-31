@@ -1,8 +1,5 @@
 //! Как устроен код `src/` и `ui/` — проверкой, а не договорённостью (1.19.0): правила не знают об окне; часы, потоки и окно Windows — в своих
 //! местах; функции и файлы не растут; потерянная ошибка объяснена. Читается текст программы, поэтому правила простые: что запрещено, где можно и почему.
-//!
-//! Кто уже длиннее предела, записан со своим числом (`LONG_FUNCTIONS`, `LONG_FILES`): оно только убывает. Стало больше — разделите; стало меньше —
-//! запишите новое.
 
 use std::fs;
 
@@ -142,24 +139,8 @@ fn the_readme_credits_slint() {
 
 const FUNCTION: usize = 100;
 const FILE: usize = 1000;
-/// Насколько записанное число может отстать: правка на пару строк не заставляет трогать список.
-const SLACK: usize = 15;
-
-const LONG_FUNCTIONS: &[(&str, usize)] = &[
-    ("src/app.rs::wire", 343),
-    ("src/app/finder.rs::found", 263),
-    ("src/app/finder.rs::wire_finder", 244),
-    ("src/main.rs::run", 221),
-    ("src/app.rs::open_loaded", 164),
-    ("src/app/apply.rs::apply_settings", 132),
-    ("src/app.rs::receive", 117),
-    ("src/app/palette.rs::arrange", 105),
-    ("src/app/autosync.rs::auto_synced", 104),
-];
-const LONG_FILES: &[(&str, usize)] =
-    &[("src/app/finder.rs", 2280), ("src/app.rs", 1883), ("src/app/palette.rs", 1137), ("src/app/reply.rs", 1023)];
 /// Полей у общего состояния окна: новое — в состояние своего раздела.
-const STATE_FIELDS: usize = 67;
+const STATE_FIELDS: usize = 36;
 
 /// Функции файла: имя и число строк. rustfmt ставит закрывающую скобку под `fn` — по отступу и считаем.
 fn functions(f: &Source) -> Vec<(String, usize)> {
@@ -184,39 +165,22 @@ fn functions(f: &Source) -> Vec<(String, usize)> {
     found
 }
 
-fn over(sizes: &[(String, usize)], limit: usize, known: &[(&str, usize)], what: &str) -> Vec<String> {
-    let mut wrong = Vec::new();
-    for (name, n) in sizes {
-        match known.iter().find(|(k, _)| k == name) {
-            None if *n > limit => wrong.push(format!("{name}: {n} строк, предел {limit} — разделите {what}")),
-            Some((_, was)) if n > was => wrong.push(format!("{name}: {n} строк, было {was} — длинное не растёт, разделите")),
-            Some((_, was)) if *n + SLACK < *was || *n <= limit => {
-                wrong.push(format!("{name}: теперь {n} строк — запишите новое число (не больше {limit} — уберите из списка)"))
-            }
-            _ => {}
-        }
-    }
-    wrong.extend(
-        known
-            .iter()
-            .filter(|(k, _)| !sizes.iter().any(|(name, _)| name == k))
-            .map(|(k, _)| format!("{k}: такого больше нет — уберите из списка")),
-    );
-    wrong
+fn over(sizes: &[(String, usize)], limit: usize) -> Vec<String> {
+    sizes.iter().filter(|(_, n)| *n > limit).map(|(name, n)| format!("{name}: {n} строк, предел {limit} — разделите")).collect()
 }
 
 #[test]
 fn functions_do_not_grow() {
     let sizes: Vec<(String, usize)> = sources("src", ".rs").iter().flat_map(functions).collect();
     assert!(sizes.len() > 1500, "проверка сама: функции находятся — {}", sizes.len());
-    clean(&over(&sizes, FUNCTION, LONG_FUNCTIONS, "функцию"), "длинную функцию не удержать в голове и не проверить по частям");
+    clean(&over(&sizes, FUNCTION), "длинную функцию не удержать в голове и не проверить по частям");
 }
 
 #[test]
 fn files_do_not_grow() {
     let sizes: Vec<(String, usize)> =
         sources("src", ".rs").into_iter().chain(sources("ui", ".slint")).map(|f| (f.path, f.lines.len())).collect();
-    clean(&over(&sizes, FILE, LONG_FILES, "файл"), "файл — одна забота");
+    clean(&over(&sizes, FILE), "файл — одна забота");
 }
 
 #[test]
@@ -282,10 +246,8 @@ fn every_rule_sees_what_it_forbids() {
         file("src/b.rs", "pub(super) fn long() {\n    a();\n    if b {\n    }\n}\n\nfn short() {}\npub const fn third() -> u8 {\n    1\n}");
     let sizes = functions(&long);
     assert_eq!(sizes, [("src/b.rs::long".to_string(), 5), ("src/b.rs::short".to_string(), 1), ("src/b.rs::third".to_string(), 3)]);
-    assert_eq!(over(&sizes, 4, &[], "функцию").len(), 1, "длиннее предела");
-    assert_eq!(over(&sizes, 4, &[("src/b.rs::long", 4)], "функцию").len(), 1, "выросла");
-    assert_eq!(over(&sizes, 2, &[("src/b.rs::long", 5), ("src/b.rs::third", 40)], "функцию").len(), 1, "стала короче");
-    assert_eq!(over(&sizes, 4, &[("src/b.rs::long", 5), ("src/b.rs::gone", 200)], "функцию").len(), 1, "такой нет");
+    assert_eq!(over(&sizes, 4).len(), 1, "длиннее предела");
+    assert!(over(&sizes, 5).is_empty(), "ровно предел");
     let lost = file(
         "src/c.rs",
         "let _ = a();\nb().ok();\nc().map_err(|_| 1)?;\n// причина\nlet _ = d();\nlet _ = e(); // причина\nlet f = g().ok();\nlet _ = w.hide();",

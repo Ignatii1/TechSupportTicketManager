@@ -19,6 +19,7 @@ use crate::{
     SearchWindow, SettingsWindow, clipboard, dpapi, intraservice, journal, metrics, sync,
 };
 
+mod adding;
 mod apply;
 mod ask;
 pub mod attach_note;
@@ -32,6 +33,7 @@ mod finder;
 mod header;
 mod links;
 pub mod marking;
+mod messages;
 mod outside;
 mod pages;
 mod palette;
@@ -47,11 +49,13 @@ mod turns;
 mod update;
 mod wire;
 pub mod work;
+pub use adding::toggle_capture_of;
 use chrono::Local;
 use dialog::Ask;
 use exports::*;
 use header::*;
 use links::Links;
+use messages::{Message, teller};
 use outside::*;
 use panel::open_url;
 use refresh::Refreshed;
@@ -81,94 +85,6 @@ const NOTES_PAUSE: Duration = Duration::from_secs(5);
 /// Сколько карточка считается свежей после чтения (⟳, F5, тихое чтение) — `CardFresh`.
 pub const CARD_FRESH: Duration = Duration::from_secs(120);
 
-/// Ответы потоков окну.
-enum Message {
-    Synced {
-        key: String,
-        n: i32,
-        card: Result<Box<intraservice::Task>, String>,
-        life: Option<Result<intraservice::LifetimePage, String>>,
-        mark: Mark,
-        /// Когда спросили: новее страница от «Обновить переписку» — эта её не затирает.
-        asked: Instant,
-        /// Выбор, когда чтение началось: сменился — ответ пробу размеров не начинает.
-        generation: u64,
-        client: Arc<intraservice::Client>,
-        /// Чья учётная запись спрашивала (`account_key`): у другой под этим номером — другая заявка.
-        account: String,
-    },
-    Title {
-        generation: u64,
-        result: Result<String, String>,
-    },
-    /// Заход автовыгрузки кончился.
-    AutoExport(exports::Passed),
-    /// Отправка по кнопке окна «База знаний» кончилась (`app/centre.rs`).
-    Pushed {
-        run: u64,
-        outcome: crate::git::GitOutcome,
-        started: ExportStart,
-    },
-    /// Заход или отправка упали.
-    ExportFell(centre::Fell),
-    /// Поток захода или отправки кончил (итог он уже прислал), и «занято» снято.
-    ExportEnded,
-    /// Итог «Спросить базу знаний» или «В базу знаний» (`app/ask.rs`).
-    Base(ask::Done),
-    /// Похожие решённые или комментарии раскрытой (`app/similar.rs`).
-    Similar(similar::Answer),
-    /// Форма «Ответить…»: прочитанное, сверка, исход (`app/reply.rs`).
-    Reply(Box<reply::Answer>),
-    /// Вышла ли новая версия (`app/update.rs`).
-    Update(update::Answered),
-    Imported {
-        run: u64,
-        mine: Box<intraservice::MyOpen>,
-        client: Arc<intraservice::Client>,
-    },
-    Refreshed(Box<Refreshed>),
-    /// Тихое чтение открытой карточки; `mark` — её отметка свежести (не прочиталась — прежняя обратно); `client` — кто
-    /// читал: сменили сервер, пока шёл запрос, — ответ не про эту доску.
-    QuietRead {
-        run: u64,
-        key: String,
-        card: Option<Result<Box<intraservice::Task>, String>>,
-        mark: Option<Mark>,
-        /// Переписка — когда её не было в памяти (`LoadComments` после паузы).
-        life: Option<Result<intraservice::LifetimePage, String>>,
-        client: Arc<intraservice::Client>,
-        /// Чтение начал человек (выбор, панель, щелчок по уведомлению) — тогда переписка «прочитана»; заход автообновления,
-        /// перечитавший открытую карточку сам, — нет.
-        by_person: bool,
-        /// Когда спросили: переписка, что пришла в память позже (заход, ⟳, F5), новее этой.
-        asked: Instant,
-        /// Выбор, когда чтение началось: сменился — ответ пробу размеров не начинает.
-        generation: u64,
-    },
-    /// Заход автообновления прочитан (`app/autosync.rs`): что прочитал и его память.
-    AutoSynced(Box<(crate::autosync::Fetched, crate::autosync::Memory, autosync::Started)>),
-    /// Размер вложения спрошен (`app/attachments.rs`); `generation` — чей выбор спрашивал: другой выбор ответ отбрасывает.
-    Probed {
-        row: attachments::RowKey,
-        generation: u64,
-        size: Result<Option<u64>, attachments::Failure>,
-    },
-    /// Ход скачивания вложения («скачиваю 40%», «повторяю: …»): пишется, только пока строка занята.
-    AttachmentStatus {
-        row: attachments::RowKey,
-        text: String,
-    },
-    /// Скачивание или копия вложения кончились: байты скачанного (None — копия) или чем не вышло.
-    Fetched {
-        job: attachments::Job,
-        result: Result<Option<u64>, attachments::Failure>,
-    },
-    /// Файлы заметки легли в базу или не легли (`app/attach_note.rs`).
-    Stored(attach_note::Stored),
-    /// Система маркировки ответила или нет (`app/marking.rs`).
-    Marking(marking::Answered),
-}
-
 /// Что перерисовать после правки: ничего (ссылка, описание — на карточке их нет), одну карточку, всю доску (перенос,
 /// удаление, новая).
 #[derive(Clone, Copy)]
@@ -176,11 +92,6 @@ enum Scope {
     Nothing,
     Card,
     Board,
-}
-
-/// Как поток отвечает доске (`deliver`): общий конец всех потоков, что читают сеть.
-fn teller(inbox: &Arc<Mutex<Vec<Message>>>, w: &MainWindow) -> impl Fn(Message) + Clone + Send + Sync + use<> {
-    work::teller(inbox, w, |w| w.invoke_deliver())
 }
 
 struct State {
@@ -321,16 +232,6 @@ pub fn show_board(w: &MainWindow, show_only: bool) {
     }
 }
 
-/// Хоткей над окнами: добавление видно — спрятать, нет — показать, как «N» (поле пустое). Отдельно от `App` — обработчик
-/// хоткея держит только слабые ссылки на окна.
-pub fn toggle_capture_of(main: &MainWindow, capture: &CaptureWindow) {
-    if capture.window().is_visible() {
-        let _ = capture.hide();
-    } else {
-        main.invoke_new_ticket();
-    }
-}
-
 pub struct App {
     pub window: MainWindow,
     pub capture: CaptureWindow,
@@ -349,94 +250,6 @@ pub struct App {
     lookup_timer: Rc<Timer>,
     /// Быстрый поиск: ответы его потоков и его паузы.
     palette_tools: Rc<palette::Tools>,
-}
-
-/// Номер на виду: у карточки без номера — «без номера», а Интрасервис выключен — ничего: своей задаче номер ни к чему.
-fn number_shown(t: &Ticket, settings: &Settings) -> SharedString {
-    if t.intraservice_id.is_none() && !settings.use_intraservice { SharedString::new() } else { t.number().into() }
-}
-
-/// `by_turn` — доска стоит по ходу: дни в углу тогда о ходе, а не о колонке, где карточка могла простоять и месяц.
-fn card_data(t: &Ticket, today: chrono::NaiveDate, settings: &Settings, silence: &silence::Silence, by_turn: bool) -> CardData {
-    let place = silence.place(t, today, settings);
-    let (age, age_state) = match place.age(today, settings.rules()) {
-        Some((days, state)) if by_turn => (age_label(days), state),
-        None if by_turn && t.status != Status::Done => (String::new(), AgeState::Neutral),
-        _ => (t.age_label(today), t.age_state(today, settings.rules())),
-    };
-    let mark = place.mark;
-    // имя — отдельно от слов перед ним: на карточке обрезается только оно
-    let (head, who) = match &mark {
-        Some(Turn::Waits { who, .. } | Turn::Wrote { who }) => {
-            let text = mark.as_ref().map_or_else(String::new, Turn::text);
-            (text.strip_suffix(who.as_str()).unwrap_or_default().trim_end().to_string(), who.clone())
-        }
-        _ => Default::default(),
-    };
-    CardData {
-        key: t.id.as_str().into(),
-        number: number_shown(t, settings),
-        has_number: t.intraservice_id.is_some(),
-        title: (if t.title.trim().is_empty() { "без названия" } else { t.title.as_str() }).into(),
-        context: t.context().into(),
-        priority: t.priority.title().into(),
-        priority_level: t.priority as i32,
-        age: age.into(),
-        age_state: match age_state {
-            AgeState::Neutral => 0,
-            AgeState::Warn => 1,
-            AgeState::Overdue => 2,
-        },
-        // переписки без Интрасервиса не видно — и звать к ней незачем; включат — число на месте
-        unread: if settings.use_intraservice { t.unread_comments } else { 0 },
-        files: t.files.as_ref().map_or(0, Vec::len) as i32,
-        notes: t.notes.len() as i32,
-        has_link: !t.url.trim().is_empty(),
-        mark: mark.as_ref().map_or_else(String::new, Turn::text).into(),
-        mark_short: mark.as_ref().map_or_else(String::new, Turn::short).into(),
-        mark_kind: match &mark {
-            None => 0,
-            Some(Turn::Ours | Turn::Due) => 1,
-            Some(Turn::Wrote { .. }) => 4,
-            Some(m) if m.silent() => 3,
-            Some(_) => 2,
-        },
-        mark_head: head.into(),
-        mark_who: who.into(),
-    }
-}
-
-/// Полупрозрачная «карточка» под курсором, пока карточку тащат, — цветом акцента темы.
-fn drag_image((cr, cg, cb): (u8, u8, u8)) -> Image {
-    let (w, h, r) = (200u32, 56u32, 8i64);
-    let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
-    for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
-        let (x, y) = ((i as u32 % w) as i64, (i as u32 / w) as i64);
-        // скруглённые углы: точка вне круга угла — прозрачная
-        let cx = if x < r {
-            r
-        } else if x >= w as i64 - r {
-            w as i64 - r - 1
-        } else {
-            x
-        };
-        let cy = if y < r {
-            r
-        } else if y >= h as i64 - r {
-            h as i64 - r - 1
-        } else {
-            y
-        };
-        let inside = (x - cx).pow(2) + (y - cy).pow(2) <= r * r;
-        let border =
-            inside && (x < 2 || y < 2 || x >= w as i64 - 2 || y >= h as i64 - 2 || (x - cx).pow(2) + (y - cy).pow(2) > (r - 2).pow(2));
-        *px = match (inside, border) {
-            (false, _) => Rgba8Pixel { r: 0, g: 0, b: 0, a: 0 },
-            (true, true) => Rgba8Pixel { r: cr, g: cg, b: cb, a: 0xff },
-            (true, false) => Rgba8Pixel { r: cr, g: cg, b: cb, a: 0x40 },
-        };
-    }
-    Image::from_rgba8(buf)
 }
 
 impl App {
@@ -650,69 +463,6 @@ impl App {
         crate::tray::menu(&st.settings.hotkey, st.settings.use_intraservice, st.going.import.on(), st.going.refresh.on(), autostart)
     }
 
-    /// Куда «Копировать» кладёт текст (проверки окна — вместо буфера обмена Windows): true — положено, false — буфер занят.
-    pub fn use_clipboard(&self, write: impl Fn(&str) -> bool + 'static) {
-        self.state.borrow_mut().outside.clipboard = Rc::new(write);
-    }
-
-    /// Счётчик буфера обмена (`GetClipboardSequenceNumber`): сменился, пока готовился запрос, — кто-то скопировал своё; проверки
-    /// окна подставляют свой счётчик.
-    pub fn use_clipboard_sequence(&self, sequence: impl Fn() -> u32 + 'static) {
-        self.state.borrow_mut().outside.clipboard_sequence = Rc::new(sequence);
-    }
-
-    /// Что лежит в буфере обмена, когда нажали Ctrl+V (`clipboard::pasted`; проверки окна подставляют своё).
-    pub fn use_pasted(&self, read: impl Fn() -> clipboard::Pasted + 'static) {
-        self.state.borrow_mut().outside.pasted = Rc::new(read);
-    }
-
-    /// Вызовы Windows для вложений панели (открыть, показать в папке, окно «Сохранить», пометка): проверки подставляют свои;
-    /// боевые — `Shell::default()`.
-    pub fn use_shell(&self, shell: crate::shell::Shell) {
-        self.state.borrow_mut().attachments.shell = shell;
-    }
-
-    /// Пауза перед тихим чтением открытой карточки (`PANEL_PAUSE`; проверки окна — свой срок).
-    pub fn use_panel_pause(&self, pause: Duration) {
-        self.state.borrow_mut().reading.pause = Some(pause);
-    }
-
-    /// Как часто смотреть, не приехал ли разбор открытой карточки (`ANSWER_WATCH`; проверки окна — свой срок).
-    pub fn use_answer_watch(&self, every: Duration) {
-        self.state.borrow_mut().answer_watch = Some(every);
-    }
-
-    /// Окно выбора папки выгрузки («Выбрать…»): проверки окна подставляют своё; боевое — `finder::pick_folder`. Получает папку,
-    /// с которой начать; None — отмена.
-    pub fn use_folder_picker(&self, pick: impl Fn(&str) -> Option<String> + 'static) {
-        self.state.borrow_mut().outside.folder_picker = Rc::new(pick);
-    }
-
-    /// Другие настройки выгрузки (проверки окон: без трёх секунд ожидания перед проверкой файлов); боевые — `Options::default()`.
-    pub fn use_export_options(&self, options: crate::export::run::Options) {
-        self.state.borrow_mut().exports.options = options;
-    }
-
-    /// Другой клиент Интрасервиса (проверки — поддельный сервер; None — API нет): как `ApplySettings`.
-    pub fn use_client(&self, client: Option<intraservice::Client>) {
-        // шов проверок: поиск забывается всегда; настройки применяет `apply_settings` — он забывает только при смене учётной записи
-        let mut st = self.state.borrow_mut();
-        st.client = client.map(Arc::new).ok_or_else(|| NO_API.to_string());
-        st.capture.forget_lookup();
-        st.reading.at.clear(); // свежесть — у прежнего сервера
-        // клиента не было (запуск без пароля) — запомненные номера целы
-        let has_client = st.client.is_ok();
-        let replaced = std::mem::replace(&mut st.finder.had_client, has_client);
-        drop(st);
-        self.forget_found(replaced);
-        self.show_panel(false);
-        // открытая карточка — с нового сервера, тихо (`ForgetPanelLookups`)
-        let selected = self.window.get_selected_key().to_string();
-        if !selected.is_empty() {
-            App::look_up(&self.window, &self.state, &self.inbox, &self.lookup_timer, &selected);
-        }
-    }
-
     /// Раз в минуту (main.rs): сменился день — возраст карточек и скрытые «Готово» пересчитать. Чаще не трогаем: пересчёт
     /// пересоздаёт карточки, а под курсором может быть перенос. И сказать о карточках, к которым пора вернуться.
     pub fn tick(&self) {
@@ -741,172 +491,6 @@ impl App {
     /// Карточку читали меньше двух минут назад или читают сейчас (⟳, F5, тихое чтение): открытие её не перечитывает.
     pub fn fresh(&self, key: &str) -> bool {
         self.state.borrow().fresh(key)
-    }
-
-    /// Быстрое добавление (клавиша из настроек, N, «+»): поле пустое, в нём ссылка из буфера, если она там.
-    pub fn show_capture(&self) {
-        App::show_capture_in(&self.capture, &self.state, &self.inbox, &self.window.as_weak());
-    }
-
-    /// Хоткей: окно добавления видно — спрятать, нет — показать (`ToggleCapture`).
-    pub fn toggle_capture(&self) {
-        toggle_capture_of(&self.window, &self.capture);
-    }
-
-    fn show_capture_in(
-        capture: &CaptureWindow,
-        state: &Rc<RefCell<State>>,
-        inbox: &Arc<Mutex<Vec<Message>>>,
-        main: &slint::Weak<MainWindow>,
-    ) {
-        if state.borrow().store.is_none() {
-            return;
-        }
-        {
-            let mut st = state.borrow_mut();
-            let parser = st.parser.clone();
-            st.capture.reset(&parser);
-        }
-        // скопировал ссылку в браузере → клавиша → Enter: самый частый случай
-        if let Some(text) = clipboard::text() {
-            let link = state.borrow().parser.parse(&text);
-            if link.has_url() {
-                App::capture_edited(state, inbox, main, &link.url);
-            }
-        }
-        App::show_capture_in_window(capture, &state.borrow());
-        let _ = capture.show(); // не показалось — нажмут ещё раз, говорить пока негде
-        capture.bump(); // целиком (`repaint.rs`)
-        capture.invoke_focus_input();
-    }
-
-    fn show_capture_in_window(w: &CaptureWindow, st: &State) {
-        let c = &st.capture;
-        w.set_text(c.text.as_str().into());
-        w.set_number_text(c.number_text().into());
-        w.set_preview(c.preview.as_str().into());
-        w.set_hint(c.hint.as_str().into());
-        w.set_priority_level(c.priority as i32);
-        w.set_digits_set_priority(c.digits_set_priority());
-        w.set_hotkey_text(st.settings.hotkey.as_str().into());
-    }
-
-    fn show_capture_state(&self) {
-        App::show_capture_in_window(&self.capture, &self.state.borrow());
-    }
-
-    /// Текст в окне добавления сменился: номер другой — после паузы спросить название (если ввод тот же).
-    fn capture_edited(state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, main: &slint::Weak<MainWindow>, text: &str) {
-        let lookup = {
-            let mut st = state.borrow_mut();
-            let api = st.client.is_ok();
-            let parser = st.parser.clone();
-            st.capture.set_text(text, &parser, api)
-        };
-        let Some(lookup) = lookup else { return };
-        let (state, inbox, main) = (state.clone(), inbox.clone(), main.clone());
-        Timer::single_shot(capture::PAUSE, move || {
-            let st = state.borrow();
-            let (Ok(client), Some(w)) = (st.client.clone(), main.upgrade()) else { return };
-            if !st.capture.current(lookup.generation) {
-                return;
-            }
-            let tell = teller(&inbox, &w);
-            let answer = move |result| tell(Message::Title { generation: lookup.generation, result });
-            work::ask(Job::Title, move || client.get_task(lookup.id).map(|t| t.name), answer);
-        });
-    }
-
-    /// Новая карточка (быстрое добавление, «+ На доску»): выбрана, панель открыта, читается из Интрасервиса. Поверх доски пишут ответ — только
-    /// встаёт на доску: выбор и панель остаются у заявки, в которую отвечают.
-    fn show_added(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, timer: &Rc<Timer>, key: &str) {
-        let readable = {
-            let st = state.borrow();
-            st.client.is_ok() && st.board.find(key).is_some_and(|t| t.intraservice_id.is_some())
-        };
-        if App::replying(&state.borrow()) {
-            App::changed(w, state, timer, Scope::Board, key);
-            if readable {
-                App::sync_new(w, state, inbox, &[key.to_string()]);
-            }
-            return;
-        }
-        App::select_key(w, state, key);
-        w.set_panel_open(true);
-        App::changed(w, state, timer, Scope::Board, key);
-        App::show_panel_in(w, &state.borrow(), true);
-        if readable {
-            App::sync_card(w, state, inbox, key, true);
-        }
-    }
-
-    /// Ответ потока — в доску и в окно.
-    fn receive(
-        w: &MainWindow,
-        c: &CaptureWindow,
-        state: &Rc<RefCell<State>>,
-        inbox: &Arc<Mutex<Vec<Message>>>,
-        timer: &Rc<Timer>,
-        m: Message,
-    ) {
-        // ответ, что мог принести новые вложения открытой карточки: размеры — сразу, без паузы панели (карточку уже открыли);
-        // только на ответ про выбранную карточку и только если выбор с начала чтения не менялся (`cts.IsCancellationRequested`)
-        let probe = match &m {
-            Message::Synced { key, generation, .. } | Message::QuietRead { key, generation, .. } => {
-                w.get_selected_key() == key.as_str() && state.borrow().attachments.generation() == *generation
-            }
-            _ => false,
-        };
-        // любой ответ (F5, заход автообновления…), поменявший вложения открытой карточки, — размеры сразу (`OnTicketChanged`:
-        // `Files` изменились → `LookupPanel` без паузы); иначе их спросит обычный путь выбора — после паузы панели
-        let files_of = |st: &State| st.board.find(&w.get_selected_key()).and_then(|t| t.files.clone());
-        let files_before = files_of(&state.borrow());
-        match m {
-            // на этот заход уже ответили: сбой после ответа ничего не меняет
-            Message::Imported { run, .. } if !state.borrow_mut().going.import.end(run) => {}
-            Message::Refreshed(r) if !state.borrow_mut().going.refresh.end(r.run) => {}
-            Message::AutoSynced(r) if !state.borrow_mut().sync.runs.end(r.2.run) => {}
-            Message::Synced { key, mark, .. } if !state.borrow_mut().end_reading(&key, mark) => {}
-            Message::QuietRead { run, .. } if !state.borrow_mut().conversations.reads.end(run) => {}
-            Message::Title { .. } if state.borrow().capture.preview != capture::LOOKING => {}
-            // Интрасервис выключили, пока ответ был в пути (даже если уже включили снова): доску он не меняет и окон не открывает —
-            // только «занято» снимается
-            Message::Imported { client, .. } if client.is_closed() => w.set_importing(false),
-            Message::Refreshed(r) if r.client.is_closed() => w.set_refreshing(false),
-            Message::Synced { key, mark, client, .. } if client.is_closed() => {
-                state.borrow_mut().unmark_read(&key, mark); // не прочлась: включат — прочтётся
-                App::show_panel_in(w, &state.borrow(), false);
-            }
-            Message::Title { generation, result } => {
-                state.borrow_mut().capture.answer(generation, result);
-                App::show_capture_in_window(c, &state.borrow());
-            }
-            Message::AutoExport(passed) => App::export_passed(state, passed),
-            Message::Pushed { run, outcome, started } => App::push_done(state, run, &outcome, &started),
-            Message::ExportFell(fell) => App::export_fell(state, &fell),
-            Message::Reply(answer) => App::reply_answered(w, state, inbox, timer, *answer),
-            Message::Similar(answer) => App::similar_answered(w, state, inbox, answer),
-            Message::Update(answered) => App::update_answered(w, state, answered),
-            Message::ExportEnded => App::show_centre_in(&state.borrow()),
-            Message::Imported { mine, .. } => App::imported(w, state, timer, &mine),
-            Message::Base(done) => App::base_done(w, state, done),
-            Message::Refreshed(r) => App::refreshed(w, state, timer, *r),
-            Message::QuietRead { key, card, mark, life, client, by_person, asked, .. } => {
-                App::quiet_read_answered(w, state, timer, key, card, mark, life, client, by_person, asked)
-            }
-            Message::AutoSynced(r) => App::auto_synced(w, state, inbox, timer, *r),
-            Message::Synced { key, n, card, life, mark, asked, account, .. } => {
-                App::synced(w, state, timer, key, n, card, life, mark, asked, &account)
-            }
-            Message::Probed { row, generation, size } => App::probed(w, state, inbox, row, generation, size),
-            Message::AttachmentStatus { row, text } => App::attachment_status(w, state, row, text),
-            Message::Fetched { job, result } => App::fetched(w, state, job, result),
-            Message::Stored(done) => App::stored(w, state, inbox, timer, done),
-            Message::Marking(done) => App::marking_answered(w, state, inbox, timer, done),
-        }
-        if probe || files_before != files_of(&state.borrow()) {
-            App::probe_next(w, state, inbox);
-        }
     }
 
     /// Перенос рукой («Статус» и «Ход» в панели, меню карточки, ←/→ и мышью — `App::dropped`): только своя доска; изменилось — доска заново, запись
