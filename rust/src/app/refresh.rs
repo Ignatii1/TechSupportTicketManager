@@ -7,6 +7,7 @@ const REFRESH_PARALLEL: usize = 4;
 
 /// Ответ F5: карточки (ключ, номер, ответ), справочник статусов, переписка открытой карточки — если её показывали.
 pub(super) struct Refreshed {
+    pub run: u64,
     pub client: Arc<intraservice::Client>,
     /// Чья учётная запись спрашивала (`account_key`).
     account: String,
@@ -26,21 +27,21 @@ impl App {
         if st.store.is_none() {
             return App::tell(w, &mut st, IMPORT_TITLE, READ_ONLY);
         }
-        if st.importing {
+        if st.importing.on() {
             return;
         }
         let client = match st.client.clone() {
             Ok(client) => client,
             Err(why) => return App::tell(w, &mut st, IMPORT_TITLE, &why),
         };
-        st.importing = true;
+        let run = st.importing.start();
         w.set_importing(true);
         let closed = st.settings.closed_names();
-        let (weak, inbox) = (w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let mine = client.my_open(&closed);
-            post(&inbox, &weak, Message::Imported { mine: Box::new(mine), client });
-        });
+        let (tell, asked) = (teller(inbox, w), client.clone());
+        let answer = move |mine| tell(Message::Imported { run, mine: Box::new(mine), client: asked.clone() });
+        let fell = answer.clone();
+        let nothing = |error| intraservice::MyOpen { error, ..Default::default() };
+        work(Job::Import, move || answer(client.my_open(&closed)), move |why| fell(nothing(why)));
     }
 
     /// F5 (`RefreshAll`): карточки с номером, кроме «Готово», — по четыре разом, справочник — параллельно; у открытой, если
@@ -53,7 +54,7 @@ impl App {
         if st.store.is_none() {
             return App::tell(w, &mut st, REFRESH_TITLE, READ_ONLY);
         }
-        if st.refreshing {
+        if st.refreshing.on() {
             return;
         }
         let client = match st.client.clone() {
@@ -64,22 +65,20 @@ impl App {
         if cards.is_empty() {
             return App::tell(w, &mut st, REFRESH_TITLE, NOTHING_TO_REFRESH);
         }
-        st.refreshing = true;
+        let run = st.refreshing.start();
         w.set_refreshing(true);
         let selected = w.get_selected_key().to_string();
         let open = st.conversations.is_shown(&selected).then_some(selected);
         let account = account_key(&st.settings);
-        let (weak, inbox) = (w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let statuses = {
-                let client = client.clone();
-                std::thread::spawn(move || client.get_statuses())
-            };
+        let (tell, fell) = (teller(inbox, w), teller(inbox, w));
+        let (unread, asked) = (cards.clone(), (client.clone(), account.clone()));
+        let read = move || {
             let queue = Mutex::new(cards.into_iter().enumerate());
             let results = Mutex::new(Vec::new());
-            std::thread::scope(|s| {
+            let statuses = std::thread::scope(|scope| {
+                let statuses = work::beside(Job::Refresh, scope, || client.get_statuses());
                 for _ in 0..REFRESH_PARALLEL {
-                    s.spawn(|| {
+                    work::beside(Job::Refresh, scope, || {
                         loop {
                             let next = queue.lock().unwrap_or_else(|e| e.into_inner()).next();
                             let Some((i, (key, n))) = next else { break };
@@ -88,6 +87,7 @@ impl App {
                         }
                     });
                 }
+                statuses.join().unwrap_or_else(|_| Err("справочник статусов не прочитан".into()))
             });
             // в порядке доски, а не ответов: «первая ошибка» от раза к разу та же
             let mut results = results.into_inner().unwrap_or_else(|e| e.into_inner());
@@ -98,9 +98,12 @@ impl App {
                 let life = card.is_ok().then(|| client.get_lifetime_page(*n, 1))?;
                 Some((key, life))
             });
-            let statuses = statuses.join().unwrap_or_else(|_| Err("справочник статусов не прочитан".into()));
-            let answer = Refreshed { client, account, results, statuses, life };
-            post(&inbox, &weak, Message::Refreshed(Box::new(answer)));
+            tell(Message::Refreshed(Box::new(Refreshed { run, client, account, results, statuses, life })));
+        };
+        // не прочитана ни одна — как при отказе сервера; о справочнике говорить уже не о чем
+        work(Job::Refresh, read, move |why| {
+            let (results, (client, account)) = (unread.into_iter().map(|(key, n)| (key, n, Err(why.clone()))).collect(), asked);
+            fell(Message::Refreshed(Box::new(Refreshed { run, client, account, results, statuses: Ok(Vec::new()), life: None })));
         });
     }
 
@@ -109,7 +112,6 @@ impl App {
         let r_life_key = r.life.as_ref().map(|(key, _)| key.clone());
         let (fresh, text, to_move) = {
             let mut st = state.borrow_mut();
-            st.refreshing = false;
             let (now, writable) = (now(), st.store.is_some());
             let (mut fresh, mut failed) = (Vec::new(), Vec::new());
             for (key, n, card) in &r.results {

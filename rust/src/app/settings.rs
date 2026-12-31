@@ -300,19 +300,15 @@ fn check_connection(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<
     let gen_ = st.settings_gen;
     w.set_check_result("Проверяю…".into());
     w.set_checking(true);
-    let (inbox, weak) = (inbox.clone(), w.as_weak());
-    std::thread::spawn(move || {
-        let result = client.check();
-        inbox.lock().unwrap_or_else(|e| e.into_inner()).push(Checked { gen_, form, result });
-        let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver());
-    });
+    let tell = work::teller(inbox, w, |w| w.invoke_deliver());
+    work::ask(Job::CheckConnection, move || client.check(), move |result| tell(Checked { gen_, form: form.clone(), result }));
 }
 
 /// Ответ потока: показан, только если окно то же, открыто и форма та, с которой спросили.
 fn deliver(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Checked>>>) {
     let answers = std::mem::take(&mut *inbox.lock().unwrap_or_else(|e| e.into_inner()));
     for a in answers {
-        if a.gen_ != state.borrow().settings_gen || !w.window().is_visible() {
+        if !taken(&mut state.borrow_mut().settings_gen, a.gen_) || !w.window().is_visible() {
             continue;
         }
         w.set_checking(false);
@@ -348,16 +344,12 @@ fn check_marking(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mut
             return;
         }
     };
-    // второй проверки в этом открытии нет, пока идёт первая, — номера открытия хватает
+    // второй проверки в этом открытии нет, пока идёт первая, а ответ номер расходует — номера открытия хватает
     let gen_ = st.marking_gen;
     w.set_marking_check_result("Проверяю…".into());
     w.set_marking_checking(true);
-    let (inbox, weak) = (inbox.clone(), w.as_weak());
-    std::thread::spawn(move || {
-        let result = client.check();
-        inbox.lock().unwrap_or_else(|e| e.into_inner()).push(MarkingChecked { gen_, form, result });
-        let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver_marking());
-    });
+    let tell = work::teller(inbox, w, |w| w.invoke_deliver_marking());
+    work::ask(Job::CheckMarking, move || client.check(), move |result| tell(MarkingChecked { gen_, form: form.clone(), result }));
 }
 
 /// Ответ о маркировке: показан, только если окно то же, открыто и в её полях то, с чем спросили.
@@ -365,7 +357,7 @@ fn deliver_marking(w: &SettingsWindow, state: &Rc<RefCell<State>>, inbox: &Arc<M
     let answers = std::mem::take(&mut *inbox.lock().unwrap_or_else(|e| e.into_inner()));
     let asked = |f: Form| (f.marking_url, f.marking_login, f.marking_password);
     for a in answers {
-        if a.gen_ != state.borrow().marking_gen || !w.window().is_visible() {
+        if !taken(&mut state.borrow_mut().marking_gen, a.gen_) || !w.window().is_visible() {
             continue;
         }
         w.set_marking_checking(false);

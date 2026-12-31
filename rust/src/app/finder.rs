@@ -51,7 +51,7 @@ pub(super) struct Finder {
     folder_note: String,
     /// Был ли клиент Интрасервиса при прошлой смене (`forget_found`): запомненные номера забываются, только если сменили его.
     pub(super) had_client: bool,
-    /// Номер поиска: новый поиск, «ещё» и смена клиента его меняют — ответы с прежним номером не нужны.
+    /// Номер поиска: новый поиск, ответ на него и смена клиента его меняют — ответы с прежним номером не нужны.
     generation: u64,
     resolved: Option<Resolved>,
     results: Results,
@@ -86,6 +86,8 @@ pub(super) struct Finder {
     preview_failed: bool,
     preview_busy: bool,
     preview_generation: u64,
+    /// Пауза перед чтением просмотра (`preview_pause`).
+    pause: Timer,
     /// Прочитанные заявки по номеру: её «изменена» по строке списка, что прочитано и когда. Просмотр и «Копировать» не читают её
     /// снова, пока она не менялась и текст не старше срока (`_texts`, `CachedText` у C#); новый поиск кэш не трогает, смена
     /// клиента стирает.
@@ -134,9 +136,9 @@ pub(super) struct Finder {
     /// Какие справочники не загрузились и почему («статусы», «типы», «сохранённые фильтры») — строка над условиями.
     failures: Vec<(&'static str, String)>,
     /// Справочники читаются — второй раз не спрашивать.
-    references_reading: bool,
-    /// Номер чтения справочников: смена клиента его меняет — ответ прежнего сервера не нужен.
-    references_generation: u64,
+    references: Runs,
+    /// Который это клиент: сменили — «кто я» прежнего не нужен.
+    client_generation: u64,
 }
 
 /// Прочитанная заявка: текст, каким его увидит агент, и она же для человека — описание, переписка, вложения.
@@ -279,7 +281,7 @@ impl Finder {
 
     /// Справочники ещё читаются: условие по ним подождёт их (и у быстрого поиска тоже).
     pub(super) fn waits_for(&self, line: &str) -> bool {
-        self.references_reading && conditions::waits_for_lists(line, &self.lists())
+        self.references.on() && conditions::waits_for_lists(line, &self.lists())
     }
 
     /// Пояснение про вложенные сервисы: список сервисов неполный — вошли не все (`children_note`).
@@ -326,6 +328,7 @@ impl Finder {
     /// Просмотр пуст: ни заявки, ни ошибки.
     fn clear_preview(&mut self) {
         next(&mut self.preview_generation);
+        self.pause.stop();
         self.preview_title.clear();
         self.preview_meta.clear();
         self.preview = Page::default();
@@ -597,17 +600,11 @@ impl Query {
     }
 }
 
-/// Следующий номер: всегда новый (только растёт) — ответ на любой прежний запрос с ним не совпадёт. Одно место, где
-/// номера меняются, — его и ловят проверки устаревших ответов.
-pub(super) fn next(n: &mut u64) {
-    *n += 1;
-}
-
 /// Ответ потока окна поиска.
 pub(super) enum Found {
     /// Справочники, которых не было (None — не спрашивали): статусы, сервисы, типы, сохранённые фильтры.
     References {
-        generation: u64,
+        run: u64,
         statuses: Option<Result<Vec<intraservice::Status>, String>>,
         services: Option<intraservice::Services>,
         types: Option<Result<Vec<Ref>, String>>,
@@ -622,10 +619,10 @@ pub(super) enum Found {
     },
     /// Заявка по номеру из строки: она одна и есть список.
     Number { generation: u64, row: Box<intraservice::Found> },
-    /// Что в базе знаний по строкам списка.
-    Bases { generation: u64, places: HashMap<i32, Place> },
+    /// Что в базе знаний по строкам списка — или почему не узнать.
+    Bases { generation: u64, places: Result<HashMap<i32, Place>, String> },
     /// «Спросить базу знаний»: запрос агенту и счётчик буфера в миг нажатия.
-    Asked { generation: u64, clipboard: u32, request: String },
+    Asked { generation: u64, clipboard: u32, answer: ask::Answer },
     /// Просмотр выбранной: «я» (если спрашивали) и она сама — или почему её нет.
     Preview {
         generation: u64,
@@ -634,15 +631,13 @@ pub(super) enum Found {
         me: Option<intraservice::User>,
         page: Box<Result<Page, String>>,
     },
-    /// Пауза перед чтением прошла: если выбор тот же (`generation`), строку `index` пора читать.
-    PreviewDue { generation: u64, index: usize },
     /// «Копировать»: «я» и текст выбранной заявки — или почему его нет.
     Copied { generation: u64, me: Option<intraservice::User>, texts: Vec<String>, read: Vec<CachedRead>, errors: Vec<String> },
     /// «Копировать»: готово столько из стольких.
     Copying { generation: u64, done: usize, total: usize },
     /// «Выгрузить выбранные»: строка хода и итог (или почему не начата).
     Exporting { generation: u64, line: String },
-    /// `client` — номер клиента (`references_generation`) на старте: «кто я» прежнего сервера новому не нужен.
+    /// `client` — номер клиента (`client_generation`) на старте: «кто я» прежнего сервера новому не нужен.
     Exported { generation: u64, client: u64, me: Option<intraservice::User>, summary: String, failed: bool },
     /// Выгрузка пошла — первая заявка легла в папку (`Options::started`): папку пора запомнить.
     Started { generation: u64 },
@@ -845,35 +840,43 @@ impl App {
             let st = &mut *st;
             let f = &mut st.finder;
             let missing = f.statuses.is_none() || f.services.is_none() || f.types.is_none() || f.filters.is_none();
-            match (&st.client, missing && !f.references_reading) {
+            match (&st.client, missing && !f.references.on()) {
                 (Ok(client), true) => {
-                    f.references_reading = true;
                     let ask = (f.statuses.is_none(), f.services.is_none(), f.types.is_none(), f.filters.is_none());
-                    Some((client.clone(), f.references_generation, ask))
+                    Some((client.clone(), f.references.start(), ask))
                 }
                 _ => None,
             }
         };
-        let Some((client, generation, (statuses, services, types, filters))) = ready else { return };
-        let (weak, inbox) = (s.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
+        let Some((client, run, (statuses, services, types, filters))) = ready else { return };
+        const JOB: Job = Job::FindReferences;
+        let (tell, fell) = (answers(inbox, s), answers(inbox, s));
+        let read = move || {
             let c = &client;
-            let found = std::thread::scope(|scope| {
-                let statuses = statuses.then(|| scope.spawn(|| c.get_statuses()));
-                let services = services.then(|| scope.spawn(|| c.get_services()));
-                let types = types.then(|| scope.spawn(|| c.get_task_types()));
-                let filters = filters.then(|| scope.spawn(|| c.get_saved_filters()));
+            tell(std::thread::scope(|scope| {
+                let statuses = statuses.then(|| work::beside(JOB, scope, || c.get_statuses()));
+                let services = services.then(|| work::beside(JOB, scope, || c.get_services()));
+                let types = types.then(|| work::beside(JOB, scope, || c.get_task_types()));
+                let filters = filters.then(|| work::beside(JOB, scope, || c.get_saved_filters()));
                 // поток упал — как отказ сервера: этот справочник не загрузился, окно спросит его снова
                 let fell = || "поток чтения упал".to_string();
                 Found::References {
-                    generation,
+                    run,
                     statuses: statuses.map(|h| h.join().unwrap_or_else(|_| Err(fell()))),
                     services: services.map(|h| h.join().unwrap_or_else(|_| intraservice::Services { error: fell(), ..Default::default() })),
                     types: types.map(|h| h.join().unwrap_or_else(|_| Err(fell()))),
                     filters: filters.map(|h| h.join().unwrap_or_else(|_| Err(fell()))),
                 }
-            });
-            send(&inbox, &weak, found);
+            }))
+        };
+        work(JOB, read, move |why| {
+            fell(Found::References {
+                run,
+                statuses: statuses.then(|| Err(why.clone())),
+                services: services.then(|| intraservice::Services { error: why.clone(), ..Default::default() }),
+                types: types.then(|| Err(why.clone())),
+                filters: filters.then(|| Err(why.clone())),
+            })
         });
     }
 
@@ -929,14 +932,14 @@ impl App {
         };
         App::show_finder_in(s, &state.borrow());
         let Some((query, generation)) = ready else { return };
-        let (weak, inbox) = (s.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let answer = match query.run() {
+        let (tell, fell) = (answers(inbox, s), answers(inbox, s));
+        let look = move || {
+            tell(match query.run() {
                 Looked::Number(row) => Found::Number { generation, row },
                 Looked::Page { statuses, resolved, page } => Found::Page { generation, statuses, resolved: Some(resolved), page },
-            };
-            send(&inbox, &weak, answer);
-        });
+            })
+        };
+        work(Job::Find, look, move |why| fell(Found::Page { generation, statuses: None, resolved: Some(Err(why)), page: None }));
     }
 
     /// «Показать ещё» (`ShowMore`): следующая страница того же запроса.
@@ -949,16 +952,14 @@ impl App {
             if f.busy || !f.results.has_more {
                 return;
             }
-            // номер поиска тот же: «ещё» обгоняют только новый поиск и смена клиента, и они меняют его сами
+            // номер свой: прежний израсходовал ответ (`taken`)
             f.busy = true;
             (client, line::sorted(&r.query, f.sort), f.results.pages + 1, f.generation)
         };
         App::show_finder_state(s, &state.borrow());
-        let (weak, inbox) = (s.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let page = client.find_tasks(&query, page);
-            send(&inbox, &weak, Found::Page { generation, statuses: None, resolved: None, page: Some(page) });
-        });
+        let tell = answers(inbox, s);
+        let answer = move |page| tell(Found::Page { generation, statuses: None, resolved: None, page: Some(page) });
+        work::ask(Job::FindMore, move || client.find_tasks(&query, page), answer);
     }
 
     /// Выбрали строку: просмотр — её карточка и переписка, в потоке.
@@ -984,20 +985,21 @@ impl App {
                 }
                 (Ok(_), None) => {
                     f.preview_busy = true;
-                    Some((f.preview_pause(), f.preview_generation))
+                    Some(f.preview_pause())
                 }
             }
         };
         App::show_finder_state(s, &state.borrow());
-        let Some((delay, generation)) = ready else { return };
+        let Some(delay) = ready else { return };
         if delay.is_zero() {
             return App::read_preview(s, state, inbox, index);
         }
-        // пауза: выбор сменили — `PreviewDue` с прежним номером отбросят, запроса не будет (`Task.Delay` с отменой у C#)
-        let (weak, inbox) = (s.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            std::thread::sleep(delay);
-            send(&inbox, &weak, Found::PreviewDue { generation, index });
+        // выбор сменят — паузу остановит `clear_preview`, запроса не будет (`Task.Delay` с отменой у C#)
+        let (weak, again, inbox) = (s.as_weak(), Rc::downgrade(state), inbox.clone());
+        state.borrow().finder.pause.start(TimerMode::SingleShot, delay, move || {
+            if let (Some(s), Some(state)) = (weak.upgrade(), again.upgrade()) {
+                App::read_preview(&s, &state, &inbox, index);
+            }
         });
     }
 
@@ -1021,11 +1023,9 @@ impl App {
             let (id, changed, generation) = (row.id, row.changed, st.finder.preview_generation);
             (TextJob::of(st, client, row), id, changed, generation)
         };
-        let (weak, inbox) = (s.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let (me, page) = job.run();
-            send(&inbox, &weak, Found::Preview { generation, id, changed, me, page: Box::new(page) });
-        });
+        let (tell, fell) = (answers(inbox, s), answers(inbox, s));
+        let of = move |(me, page)| Found::Preview { generation, id, changed, me, page: Box::new(page) };
+        work(Job::FindPreview, move || tell(of(job.run())), move |why| fell(of((None, Err(why)))));
     }
 
     /// Щелчок по строке: показать её; Ctrl и Shift — ещё и галочки (`Selection::choose`). Галочку сняли Ctrl — в просмотре
@@ -1169,8 +1169,8 @@ impl App {
         };
         App::show_finder_state(s, &state.borrow());
         let Some((texts, me, client, generation, stop)) = ready else { return };
-        let (weak, inbox) = (s.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
+        let (tell, fell) = (answers(inbox, s), answers(inbox, s));
+        let read = move || {
             let me = me.or_else(|| client.get_current_user().ok());
             let total = texts.len();
             let (queue, done) = (Mutex::new(texts.into_iter().enumerate().collect::<Vec<_>>()), AtomicUsize::new(0));
@@ -1179,7 +1179,7 @@ impl App {
             // по 4 запроса разом, как у C#: сервер общий
             std::thread::scope(|scope| {
                 for _ in 0..total.min(4) {
-                    scope.spawn(|| {
+                    work::beside(Job::FindCopy, scope, || {
                         loop {
                             // очередь — только на время «взять следующую»: читаются четыре разом, а не по одной
                             let next = queue.lock().unwrap_or_else(|e| e.into_inner()).pop();
@@ -1203,7 +1203,7 @@ impl App {
                                 Err(e) => errors.lock().unwrap_or_else(|e| e.into_inner()).push(e),
                             }
                             let done = done.fetch_add(1, Ordering::SeqCst) + 1;
-                            send(&inbox, &weak, Found::Copying { generation, done, total });
+                            tell(Found::Copying { generation, done, total });
                         }
                     });
                 }
@@ -1211,8 +1211,10 @@ impl App {
             let texts = results.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().flatten().collect();
             let errors = errors.into_inner().unwrap_or_else(|e| e.into_inner());
             let read = read.into_inner().unwrap_or_else(|e| e.into_inner());
-            send(&inbox, &weak, Found::Copied { generation, me, texts, read, errors });
-        });
+            tell(Found::Copied { generation, me, texts, read, errors });
+        };
+        let nothing = move |why| Found::Copied { generation, me: None, texts: Vec::new(), read: Vec::new(), errors: vec![why] };
+        work(Job::FindCopy, read, move |why| fell(nothing(why)));
     }
 
     /// «В базу знаний» (`ExportSelected`): файлы отмеченных заявок (или показанной) — в папку базы знаний. Доска только для чтения —
@@ -1328,28 +1330,26 @@ impl App {
                 f.me.clone(),
                 f.export_stop.clone(),
                 f.export_generation,
-                f.references_generation,
+                f.client_generation,
                 st.export_options.clone(),
             )
         };
         App::show_finder_state(s, &state.borrow());
-        let (weak, inbox) = (s.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
+        let (tell, fell) = (answers(inbox, s), answers(inbox, s));
+        let export = move || {
             let me = match me.map_or_else(|| client.get_current_user(), Ok) {
                 Ok(me) => me,
                 Err(e) => {
                     let summary = format!("Выгрузка не начата: {e}");
-                    return send(&inbox, &weak, Found::Exported { generation, client: epoch, me: None, summary, failed: true });
+                    return tell(Found::Exported { generation, client: epoch, me: None, summary, failed: true });
                 }
             };
             // «Вложения в базу знаний» — из settings.json, как у C# `ContextAsync`
             let context = export::Context { me: Some(me.clone()), closed, attachments: settings.knowledge_attachments };
-            let progress = |line: String| send(&inbox, &weak, Found::Exporting { generation, line });
+            let progress = |line: String| tell(Found::Exporting { generation, line });
             // папку запоминает окно, когда выгрузка и правда пошла — не раньше (`started` у `InTurnAsync`)
-            let started = {
-                let (inbox, weak) = (inbox.clone(), weak.clone());
-                export::run::Started::new(move || send(&inbox, &weak, Found::Started { generation }))
-            };
+            let started = tell.clone();
+            let started = export::run::Started::new(move || started(Found::Started { generation }));
             let options = export::run::Options { started: Some(started), ..options };
             let url = |id: i32| settings.ticket_url(id);
             let dir = Path::new(&dir);
@@ -1364,7 +1364,11 @@ impl App {
                 ),
             };
             let (summary, failed) = (export::run::summary(&r, what) + &tail, r.failed > 0 || !r.complete);
-            send(&inbox, &weak, Found::Exported { generation, client: epoch, me: Some(me), summary, failed });
+            tell(Found::Exported { generation, client: epoch, me: Some(me), summary, failed });
+        };
+        work::work(Job::FindExport, export, move |why| {
+            let summary = format!("Выгрузка прервана: {why}");
+            fell(Found::Exported { generation, client: epoch, me: None, summary, failed: true });
         });
     }
 
@@ -1408,7 +1412,7 @@ impl App {
             let mut remember = None;
             match m {
                 Found::Number { generation, row } => {
-                    if generation != f.generation {
+                    if !taken(&mut f.generation, generation) {
                         return;
                     }
                     // список из одной заявки — и сразу в просмотре; в «последний поиск» номер не идёт: это не условия
@@ -1424,23 +1428,27 @@ impl App {
                     return App::pick(s, state, inbox, 0, false, false);
                 }
                 Found::Bases { generation, places } => {
-                    if generation != f.base_generation {
+                    if !taken(&mut f.base_generation, generation) {
                         return;
                     }
-                    f.bases = places;
+                    f.bases = places.unwrap_or_else(|why| {
+                        let said = format!("{}\nЧто из найденного есть в базе знаний, не прочиталось: {why}", f.work_message);
+                        f.work_message = said.trim_start().into();
+                        HashMap::new()
+                    });
                 }
-                Found::Asked { generation, clipboard, request } => {
-                    if generation != f.ask_generation {
+                Found::Asked { generation, clipboard, answer } => {
+                    if !taken(&mut f.ask_generation, generation) {
                         return;
                     }
                     f.asking_base = false;
                     drop(st);
-                    let said = ask::put_request(state, clipboard, &request);
+                    let said = ask::said(state, clipboard, answer);
                     state.borrow_mut().finder.work_message = said;
                     return App::show_finder_state(s, &state.borrow());
                 }
                 Found::Page { generation, statuses, resolved, page } => {
-                    if generation != f.generation {
+                    if !taken(&mut f.generation, generation) {
                         return;
                     }
                     // пустой справочник не запоминаем: «открытые» и «закрытые» без него не определить — спросим снова; прочитанный
@@ -1486,13 +1494,12 @@ impl App {
                         }
                     }
                 }
-                Found::References { generation, statuses, services, types, filters } => {
-                    if generation != f.references_generation {
+                Found::References { run, statuses, services, types, filters } => {
+                    if !f.references.end(run) {
                         return;
                     }
                     // выбор в списках — номерами: списки сейчас заменятся, выбранное должно остаться выбранным
                     let wanted = wanted_of(s, f);
-                    f.references_reading = false;
                     match statuses {
                         // пока справочник читался, его прочитал поиск («Закрытые») — поздний отказ уже ни о чём
                         Some(Err(_)) if f.statuses.is_some() => {}
@@ -1547,7 +1554,7 @@ impl App {
                     return App::resume(s, state, inbox);
                 }
                 Found::Preview { generation, id, changed, me, page } => {
-                    if generation != f.preview_generation {
+                    if !taken(&mut f.preview_generation, generation) {
                         return;
                     }
                     f.me = f.me.take().or(me);
@@ -1565,13 +1572,6 @@ impl App {
                     drop(st);
                     return App::show_finder_state(s, &state.borrow());
                 }
-                Found::PreviewDue { generation, index } => {
-                    if generation != f.preview_generation {
-                        return;
-                    }
-                    drop(st);
-                    return App::read_preview(s, state, inbox, index);
-                }
                 Found::Copying { generation, done, total } => {
                     if generation != f.copy_generation || !f.copying || f.copy_stop.load(Ordering::SeqCst) {
                         return;
@@ -1581,7 +1581,7 @@ impl App {
                     return App::show_finder_state(s, &state.borrow());
                 }
                 Found::Copied { generation, me, texts, read, errors } => {
-                    if generation != f.copy_generation {
+                    if !taken(&mut f.copy_generation, generation) {
                         return;
                     }
                     f.me = f.me.take().or(me);
@@ -1608,11 +1608,11 @@ impl App {
                     return App::show_finder_state(s, &state.borrow());
                 }
                 Found::Exported { generation, client, me, summary, failed } => {
-                    if generation != f.export_generation {
+                    if !taken(&mut f.export_generation, generation) {
                         return;
                     }
                     // итог остановленной сменой клиента — показать, но «кто я» прежнего сервера не запоминать
-                    let same_client = client == f.references_generation;
+                    let same_client = client == f.client_generation;
                     if same_client {
                         f.me = f.me.take().or(me);
                     }
@@ -1790,9 +1790,9 @@ pub(super) fn open_folder_of(dir: &Path, writable: bool) -> Result<(), String> {
     opened.map_err(|e| format!("Не открыть папку: {e}"))
 }
 
-fn send(inbox: &Arc<Mutex<Vec<Found>>>, weak: &slint::Weak<SearchWindow>, m: Found) {
-    inbox.lock().unwrap_or_else(|e| e.into_inner()).push(m);
-    let _ = weak.upgrade_in_event_loop(|s| s.invoke_deliver());
+/// Как поток отвечает окну поиска.
+fn answers(inbox: &Inbox, s: &SearchWindow) -> impl Fn(Found) + Clone + Send + Sync + use<> {
+    work::teller(inbox, s, |s| s.invoke_deliver())
 }
 
 impl App {
@@ -2179,8 +2179,8 @@ impl App {
             f.copying = false;
             next(&mut f.copy_generation);
             f.me = None;
-            next(&mut f.references_generation);
-            f.references_reading = false;
+            next(&mut f.client_generation);
+            f.references.forget();
             f.statuses = None;
             f.services = None;
             f.services_partial = false;
@@ -2252,7 +2252,7 @@ pub(super) fn pick_folder(start: &str) -> Option<String> {
             dialog.SetOptions(dialog.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
             dialog.SetTitle(w!("Куда выгружать заявки")).ok()?;
             if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start), None) {
-                let _ = dialog.SetFolder(&item);
+                let _ = dialog.SetFolder(&item); // не вышло — выбор начнётся с другой папки
             }
             dialog.Show(None).ok()?; // «Отмена» — ошибка
             let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;

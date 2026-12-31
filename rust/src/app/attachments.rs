@@ -24,7 +24,7 @@ pub(super) type RowKey = (i32, i32, String);
 struct Row {
     size: String,
     status: String,
-    busy: bool,
+    busy: Runs,
     /// Длина в байтах — для хода в процентах.
     length: Option<u64>,
     /// Размер уже спрашивали и получили ответ (любой): раз за запуск.
@@ -37,11 +37,14 @@ pub(super) enum Failure {
     Disk(String),
     /// Скачано (столько байтов), но на место не встало — размер уже известен (`(Length, Size)` до `MoveWhenFreeAsync`).
     Placing(u64, String),
+    /// Поток упал.
+    Crashed(String),
     /// Интрасервис выключили посреди скачивания: не сбой, сказать нечего.
     Cut,
 }
 
 /// Что делает скачивание, когда кончится.
+#[derive(Clone)]
 pub(super) enum Kind {
     /// В папку временных и открыть.
     Open(PathBuf),
@@ -49,7 +52,9 @@ pub(super) enum Kind {
     Save { target: PathBuf, from: Option<PathBuf> },
 }
 
+#[derive(Clone)]
 pub(super) struct Job {
+    run: u64,
     row: RowKey,
     /// Адрес заявки как в её поле — в пометку «из интернета».
     ticket_url: String,
@@ -63,9 +68,9 @@ pub(super) struct Attachments {
     rows: HashMap<RowKey, Row>,
     /// Строки модели по порядку: по номеру строки из окна находится вложение.
     shown: RefCell<Vec<RowKey>>,
-    /// Чей выбор спрашивает размеры и идёт ли запрос сейчас.
+    /// Чей выбор спрашивает размеры и о какой строке запрос сейчас.
     generation: u64,
-    probing: bool,
+    probing: Option<RowKey>,
     pub(super) shell: Shell,
 }
 
@@ -77,13 +82,13 @@ impl Attachments {
 
     pub(super) fn restart(&mut self) {
         self.generation += 1;
-        self.probing = false;
+        self.probing = None;
     }
 
     /// Сменилась учётная запись: размеры прежней забыты, строки, что качаются, остаются (иначе второй щелчок по новой качал бы
     /// тот же файл второй раз).
     pub(super) fn forget_idle(&mut self) {
-        self.rows.retain(|_, r| r.busy);
+        self.rows.retain(|_, r| r.busy.on());
         self.restart();
     }
 
@@ -97,7 +102,7 @@ impl Attachments {
             .iter()
             .map(|k| {
                 let r = self.rows.get(k).cloned().unwrap_or_default();
-                AttachmentData { name: shown_name(k).into(), size: r.size.into(), status: r.status.into(), busy: r.busy }
+                AttachmentData { name: shown_name(k).into(), size: r.size.into(), status: r.status.into(), busy: r.busy.on() }
             })
             .collect();
         super::put(model, data);
@@ -153,7 +158,7 @@ impl App {
     /// начинается. Доска не своя или API нет — не спрашиваем (панель ничего не пишет и не ходит в сеть без причины).
     pub(super) fn probe_next(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
         let mut st = state.borrow_mut();
-        if st.attachments.probing || st.store.is_none() {
+        if st.attachments.probing.is_some() || st.store.is_none() {
             return;
         }
         let Ok(client) = st.client.clone() else { return };
@@ -165,12 +170,12 @@ impl App {
             .find(|k| st.attachments.rows.get(*k).is_none_or(|r| !r.asked && r.size.is_empty()))
             .cloned();
         let Some(row) = next else { return };
-        st.attachments.probing = true;
-        let (generation, weak, inbox) = (st.attachments.generation, w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let size = client.file_size(row.1, is_html(&visible(&row.2)));
-            post(&inbox, &weak, Message::Probed { row, generation, size });
-        });
+        st.attachments.probing = Some(row.clone());
+        let (generation, tell, of) = (st.attachments.generation, teller(inbox, w), row.clone());
+        let answer = move |size| tell(Message::Probed { row: of.clone(), generation, size });
+        let fell = answer.clone();
+        let ask = move || answer(client.file_size(row.1, is_html(&visible(&row.2))).map_err(Failure::Server));
+        work(work::Job::Probe, ask, move |why| fell(Err(Failure::Crashed(why))));
     }
 
     pub(super) fn probed(
@@ -179,21 +184,21 @@ impl App {
         inbox: &Arc<Mutex<Vec<Message>>>,
         key: RowKey,
         generation: u64,
-        size: Result<Option<u64>, String>,
+        size: Result<Option<u64>, Failure>,
     ) {
         {
             let mut st = state.borrow_mut();
             // выбрали другую карточку, пока шёл запрос: ответ отбрасывается, строка не «спрошена» — спросим, когда откроют снова
-            if generation != st.attachments.generation {
+            // — или о ней уже ответили
+            if generation != st.attachments.generation || st.attachments.probing.take_if(|row| *row == key).is_none() {
                 return;
             }
-            st.attachments.probing = false;
             let row = st.attachments.row(&key);
             row.asked = true; // любой ответ, и ошибка: не пришёл размер — скажет «Открыть»
-            if let Ok(Some(length)) = size
-                && row.size.is_empty()
-            {
-                (row.length, row.size) = (Some(length), human(length));
+            match size {
+                Ok(Some(length)) if row.size.is_empty() => (row.length, row.size) = (Some(length), human(length)),
+                Err(Failure::Crashed(why)) if !row.busy.on() => row.status = format!("не удалось: {why}"),
+                _ => {}
             }
             App::redraw_attachments(w, &st);
         }
@@ -204,7 +209,7 @@ impl App {
         let mut st = state.borrow_mut();
         let row = st.attachments.row(&key);
         // поздний ход не затирает итог
-        if row.busy {
+        if row.busy.on() {
             row.status = text;
             App::redraw_attachments(w, &st);
         }
@@ -214,7 +219,7 @@ impl App {
     fn begin(w: &MainWindow, state: &Rc<RefCell<State>>, key: Option<RowKey>) -> Option<RowKey> {
         let mut st = state.borrow_mut();
         let key = key?;
-        if st.attachments.row(&key).busy {
+        if st.attachments.row(&key).busy.on() {
             return None;
         }
         let refusal = match (st.store.is_some(), &st.client) {
@@ -254,7 +259,7 @@ impl App {
         let Some(target) = ask(&save_name(key.1, &key.2)) else { return };
         let (cached, busy) = {
             let mut st = state.borrow_mut();
-            (Some(cached_path(&st, &key)).filter(|p| p.exists()), st.attachments.row(&key).busy)
+            (Some(cached_path(&st, &key)).filter(|p| p.exists()), st.attachments.row(&key).busy.on())
         };
         if !busy {
             App::start(w, state, inbox, key, Kind::Save { target, from: cached });
@@ -274,13 +279,13 @@ impl App {
         let (length, shell_delays, move_file) =
             (st.attachments.row(&key).length, st.attachments.shell.retry_delays.clone(), st.attachments.shell.move_file);
         let row = st.attachments.row(&key);
-        row.busy = true; // прежний итог остаётся до первого хода или результата (C# ставит только IsBusy)
-        let job = Job { file_url: file_url(&st, key.1), row: key, ticket_url, kind };
+        let run = row.busy.start(); // прежний итог остаётся до первого хода или результата (C# ставит только IsBusy)
+        let job = Job { run, file_url: file_url(&st, key.1), row: key, ticket_url, kind };
         App::redraw_attachments(w, &st);
         drop(st);
-        let (weak, inbox) = (w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let said = |text: String| post(&inbox, &weak, Message::AttachmentStatus { row: job.row.clone(), text });
+        let (tell, fell, failed) = (teller(inbox, w), teller(inbox, w), job.clone());
+        let fetch = move || {
+            let said = |text: String| tell(Message::AttachmentStatus { row: job.row.clone(), text });
             let result = match &job.kind {
                 Kind::Save { target, from: Some(from) } => fs::copy(from, target).map(|_| None).map_err(|e| Failure::Disk(e.to_string())),
                 Kind::Save { target, from: None } => {
@@ -289,8 +294,9 @@ impl App {
                 Kind::Open(path) => download(&client, &job.row, path, true, length, &shell_delays, move_file, &said).map(Some),
             };
             let result = result.map_err(|failure| if client.is_closed() { Failure::Cut } else { failure });
-            post(&inbox, &weak, Message::Fetched { job, result });
-        });
+            tell(Message::Fetched { job, result });
+        };
+        work(work::Job::Attachment, fetch, move |why| fell(Message::Fetched { job: failed, result: Err(Failure::Crashed(why)) }));
     }
 
     /// Скачивание кончилось: итог — в строку; открытое — открыть, сохранённое — пометить.
@@ -298,7 +304,9 @@ impl App {
         let mut st = state.borrow_mut();
         let (mark, marks_matter) = (st.attachments.shell.mark.clone(), st.attachments.shell.marks_matter);
         let row = st.attachments.row(&job.row);
-        row.busy = false;
+        if !row.busy.end(job.run) {
+            return; // уже ответили
+        }
         let (path, saving) = match &job.kind {
             Kind::Open(path) => (path.clone(), false),
             Kind::Save { target, .. } => (target.clone(), true),
@@ -315,6 +323,7 @@ impl App {
                     Failure::Server(e) => format!("не скачалось: {}", intraservice::brief(&e)),
                     Failure::Disk(e) if saving => format!("не сохранилось: {e}"),
                     Failure::Disk(e) => format!("не записалось: {e}"),
+                    Failure::Crashed(why) => format!("не удалось: {why}"),
                     Failure::Cut => String::new(),
                 };
                 App::redraw_attachments(w, &st);
@@ -356,8 +365,10 @@ impl App {
             return;
         }
         let ticket_url = ticket_url_of(&st, key.0);
+        // не сменилось — пометка просто не встанет, и следующее «Открыть» поставит её снова
         let _ = set_readonly(path, false);
         (sh.mark)(path, &ticket_url, &file_url(&st, key.1));
+        // не сменилось — файл открывается и так, только на запись
         let _ = set_readonly(path, true);
     }
 
@@ -417,11 +428,11 @@ fn download(
         });
         let Err(Failure::Server(error)) = &result else {
             if result.is_err() {
-                let _ = fs::remove_file(&tmp);
+                let _ = fs::remove_file(&tmp); // остаток недокачанного: сказать надо о самой ошибке
             }
             return result;
         };
-        let _ = fs::remove_file(&tmp);
+        let _ = fs::remove_file(&tmp); // то же: следующая попытка пишет его заново
         let limit = if intraservice::http_code(error) == Some(500) { delays.len().min(1) } else { delays.len() };
         if !intraservice::is_transient(error) || attempt >= limit {
             return result;

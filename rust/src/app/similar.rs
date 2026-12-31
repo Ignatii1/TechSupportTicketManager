@@ -29,10 +29,10 @@ pub(super) enum Answer {
     /// Похожие; None — базы в папке нет; `unread` — а может, и есть, но не прочиталась (сетевой диск отвалился, таблица переписывается).
     /// `pages` — разбор и статьи (`app/pages.rs`); None — папки нет.
     Found { generation: u64, found: Option<Vec<Solved>>, unread: bool, pages: Option<Fresh> },
-    /// Сказанное в раскрытой; None — файла в базе уже нет.
-    Read { page: u64, said: Option<Said> },
+    /// Сказанное в раскрытой — или почему его нет.
+    Read { page: u64, said: Result<Said, String> },
     /// Отметка файла разбора сейчас.
-    Stamped { generation: u64, stamp: Stamp },
+    Stamped { run: u64, generation: u64, stamp: Result<Stamp, String> },
 }
 
 pub(super) struct Said {
@@ -54,14 +54,14 @@ struct Opened {
 pub(super) struct Similar {
     asked: Option<Asked>,
     base: u64,
-    /// Номера последних вопроса и чтения: ответ на прежний не показывается.
+    /// Номер последнего вопроса и чтения раскрытой: ответ на прежние не показывается.
     pub(super) generation: u64,
-    page: u64,
+    page: Runs,
     found: Option<Vec<Solved>>,
     /// Последнему вопросу ответа нет: базы не нашлось. Повторный выбор карточки спросит снова (`ask_anew`).
     unanswered: bool,
-    /// Поток читает базу: второй не начинается, пока диск отвечает первому.
-    reading: bool,
+    /// На какой вопрос поток читает базу: второй не начинается, пока диск отвечает первому.
+    reading: Option<u64>,
     opened: Option<Opened>,
     pause: Timer,
     rows: Rc<VecModel<SimilarData>>,
@@ -77,7 +77,7 @@ impl Similar {
 
     /// На последний вопрос ответили: ни паузы, ни чтения.
     pub(super) fn settled(&self) -> bool {
-        !self.reading && !self.pause.running()
+        self.reading.is_none() && !self.pause.running()
     }
 
     fn forget(&mut self) {
@@ -98,15 +98,14 @@ impl Similar {
 
     /// Последние комментарии раскрытой — из её файла, в потоке.
     fn read_opened(&mut self, w: &MainWindow, inbox: &Arc<Mutex<Vec<Message>>>) {
-        self.page += 1;
+        self.page.forget();
         let Some(solved) = self.opened.as_ref().and_then(|o| self.solved(o.id)) else { return };
         let Some(dir) = self.asked.as_ref().map(|a| a.dir.clone()) else { return };
         let (file, solution) = (solved.file.clone(), solved.solution.clone());
-        let (page, weak, inbox) = (self.page, w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let said = read::text(&dir, &file).map(|text| said_in(&text, &solution));
-            post(&inbox, &weak, Message::Similar(Answer::Read { page, said }));
-        });
+        let (page, tell) = (self.page.start(), teller(inbox, w));
+        let gone = || "файла заявки в базе уже нет".to_string();
+        let read = move || read::text(&dir, &file).map(|text| said_in(&text, &solution)).ok_or_else(gone);
+        work::ask(Job::SimilarText, read, move |said| tell(Message::Similar(Answer::Read { page, said })));
     }
 }
 
@@ -225,20 +224,20 @@ impl App {
         if !w.get_panel_open() {
             return similar.forget(); // закрыли, пока шла пауза: откроют — спросим
         }
-        let Some(asked) = similar.asked.clone().filter(|_| !similar.reading) else { return };
-        similar.reading = true;
-        let (generation, weak, inbox) = (similar.generation, w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            // паника потока оставила бы раздел «читающим» навсегда
-            let look = || {
-                let rows = table::read(&asked.dir);
-                let pages = asked.dir.is_dir().then(|| Fresh::read(&asked.dir, &asked.question, rows.as_deref().unwrap_or_default()));
-                (rows.map(|rows| similar::look(&asked.dir, &rows, &asked.question, &asked.closed)), pages)
-            };
-            let (found, pages) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(look)).unwrap_or_default();
+        let Some(asked) = similar.asked.clone().filter(|_| similar.reading.is_none()) else { return };
+        let generation = similar.generation;
+        similar.reading = Some(generation);
+        let (tell, fell) = (teller(inbox, w), teller(inbox, w));
+        let look = move || {
+            let rows = table::read(&asked.dir);
+            let pages = asked.dir.is_dir().then(|| Fresh::read(&asked.dir, &asked.question, rows.as_deref().unwrap_or_default()));
+            let found = rows.map(|rows| similar::look(&asked.dir, &rows, &asked.question, &asked.closed));
             let unread = found.is_none() && (!asked.dir.is_dir() || asked.dir.join(table::TABLE_FILE).exists());
-            post(&inbox, &weak, Message::Similar(Answer::Found { generation, found, unread, pages }));
-        });
+            tell(Message::Similar(Answer::Found { generation, found, unread, pages }));
+        };
+        // упал — как база, что не прочиталась: показанное остаётся, карточку выберут снова — спросит снова
+        let unread = Answer::Found { generation, found: None, unread: true, pages: None };
+        work(Job::Similar, look, move |_| fell(Message::Similar(unread)));
     }
 
     /// Щелчок по строке: раскрыть (прежняя закроется) или закрыть.
@@ -258,16 +257,17 @@ impl App {
 
     /// Ответ потока; о прежнем вопросе — не нужен.
     pub(super) fn similar_answered(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, answer: Answer) {
-        if let Answer::Stamped { generation, stamp } = answer {
-            return App::answer_stamped(state, generation, stamp);
+        if let Answer::Stamped { run, generation, stamp } = answer {
+            return App::answer_stamped(state, run, generation, stamp);
         }
         let mut late = false;
         {
             let st = state.borrow();
             let similar = &mut *st.similar.borrow_mut();
             match answer {
+                Answer::Found { generation, .. } if similar.reading != Some(generation) => {} // на этот вопрос уже ответили
                 Answer::Found { generation, found, unread, pages } => {
-                    similar.reading = false;
+                    similar.reading = None;
                     late = generation != similar.generation;
                     if !late {
                         similar.unanswered = found.is_none();
@@ -290,12 +290,12 @@ impl App {
                         }
                     }
                 }
-                Answer::Read { page, said } if page == similar.page => {
+                Answer::Read { page, said } if similar.page.end(page) => {
                     if let Some(o) = &mut similar.opened {
                         o.note = match &said {
-                            None => "файла заявки в базе уже нет",
-                            Some(said) if said.comments.is_empty() => "других комментариев нет",
-                            Some(_) => "",
+                            Err(why) => why.as_str(),
+                            Ok(said) if said.comments.is_empty() => "других комментариев нет",
+                            Ok(_) => "",
                         }
                         .into();
                         let said = said.unwrap_or(Said { answer: String::new(), comments: Vec::new() });

@@ -22,8 +22,16 @@ pub(super) enum Answer {
     Request(String),
 }
 
+/// Команды с карточки: на какие ещё не ответили и кто я на сервере — раз за запуск, пока не применили настройки (`_me`).
+#[derive(Default)]
+pub(super) struct Asks {
+    runs: Runs,
+    pub me: Option<intraservice::User>,
+}
+
 /// Ответ потока команды (`Message::Base`).
 pub(super) struct Done {
+    run: u64,
     client: Arc<intraservice::Client>,
     command: Command,
     key: String,
@@ -77,8 +85,8 @@ pub(super) fn keep(st: &mut State, n: i32, failure: Option<String>, me: Option<i
     if let Some(error) = failure {
         log(st, &format!("«В базу знаний» #{n}: {error}"));
     }
-    if st.me.is_none() && st.sync.generation == generation {
-        st.me = me;
+    if st.asks.me.is_none() && st.sync.generation == generation {
+        st.asks.me = me;
     }
 }
 
@@ -101,7 +109,7 @@ impl Job {
             url,
             dir: st.settings.knowledge_path(&st.data_dir),
             settings: st.settings.clone(),
-            me: st.me.clone(),
+            me: st.asks.me.clone(),
             options: st.export_options.clone(),
         }
     }
@@ -202,14 +210,18 @@ impl Job {
     }
 }
 
-/// Запрос агенту — в буфер, если там с мига нажатия (`clipboard` — счётчик буфера тогда) не появилось чужое; ответ — что вышло.
-/// Запись идёт без занятого состояния: писатель (буфер Windows с повторами) может к нему обратиться.
-pub(super) fn put_request(state: &Rc<RefCell<State>>, clipboard: u32, text: &str) -> String {
+/// Что сказать: готовое — как есть; запрос агенту — в буфер, если там с мига нажатия (`clipboard` — счётчик буфера тогда) не появилось чужое, и
+/// сказать, что вышло. Запись идёт без занятого состояния: писатель (буфер Windows с повторами) может к нему обратиться.
+pub(super) fn said(state: &Rc<RefCell<State>>, clipboard: u32, answer: Answer) -> String {
+    let text = match answer {
+        Answer::Text(text) => return text,
+        Answer::Request(text) => text,
+    };
     let (sequence, write) = (state.borrow().clipboard_sequence.clone(), state.borrow().clipboard.clone());
     if sequence() != clipboard {
         return COPIED_MEANWHILE.to_string();
     }
-    if !write(text) {
+    if !write(&text) {
         return CLIPBOARD_BUSY.to_string();
     }
     let length = i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX);
@@ -238,19 +250,25 @@ impl App {
             Command::Export => w.set_exporting_to_base(true),
         }
         st.sync_message = (key.clone(), started(command).into());
+        let run = st.asks.runs.start();
         drop(guard);
         App::show_panel_in(w, &state.borrow(), false);
-        let (weak, inbox) = (w.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let (me, answer, failure) = job.run(command);
-            let client = job.client();
-            post(&inbox, &weak, Message::Base(Done { client, command, key, n, clipboard, generation, base, me, answer, failure }));
-        });
+        let (tell, client) = (teller(inbox, w), job.client());
+        let answer = move |(me, answer, failure)| {
+            let (key, client) = (key.clone(), client.clone());
+            tell(Message::Base(Done { run, client, command, key, n, clipboard, generation, base, me, answer, failure }));
+        };
+        let fell = answer.clone();
+        let which = if command == Command::Ask { work::Job::AskBase } else { work::Job::ExportCard };
+        work(which, move || answer(job.run(command)), move |why| fell((None, Answer::Text(why), None)));
     }
 
     /// Ответ потока: «кто я» — в память доски; запрос — в буфер, если там не появилось чужое; сообщение — карточке, если она
     /// всё ещё выбрана.
     pub(super) fn base_done(w: &MainWindow, state: &Rc<RefCell<State>>, done: Done) {
+        if !state.borrow_mut().asks.runs.end(done.run) {
+            return; // на эту команду уже ответили
+        }
         if done.client.is_closed() {
             // Интрасервис выключили посреди команды: ни сообщения, ни буфера, ни строки в журнале — только «занято» снимается
             match done.command {
@@ -262,13 +280,8 @@ impl App {
         let message = {
             let mut st = state.borrow_mut();
             keep(&mut st, done.n, done.failure, done.me, done.generation);
-            match done.answer {
-                Answer::Text(text) => text,
-                Answer::Request(text) => {
-                    drop(st);
-                    put_request(state, done.clipboard, &text)
-                }
-            }
+            drop(st);
+            said(state, done.clipboard, done.answer)
         };
         match done.command {
             Command::Ask => w.set_asking_base(false),
