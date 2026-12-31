@@ -78,6 +78,20 @@ fn save_skip(st: &mut State, skip: Vec<i32>) {
     save_settings(st);
 }
 
+impl State {
+    /// Строки для открытой части захода автовыгрузки: по ним она не читает карточки.
+    fn keep_rows(&mut self, fetched: &Fetched) {
+        for row in &fetched.mine.rows {
+            self.known_rows.insert(row.id, row.clone());
+        }
+        for (_, task) in &fetched.rechecked {
+            if let Ok(task) = task {
+                self.known_rows.insert(task.id, crate::export::row_of(task));
+            }
+        }
+    }
+}
+
 impl App {
     /// Период таймера автообновления и автовыгрузки: None — не идёт ни то, ни другое (0 минут, нет сервера, доска только для
     /// чтения, автовыгрузка выключена) — таймер не нужен.
@@ -164,6 +178,41 @@ impl App {
         true
     }
 
+    /// Переписку, прочитанную заходом, панель покажет без запроса; у выбранной — сразу. true — открытую карточку пора перечитать.
+    fn hear_all(w: &MainWindow, st: &mut State, lifetimes: &[(String, intraservice::LifetimePage)], selected: &str) -> bool {
+        let mut reread = false;
+        for (key, page) in lifetimes {
+            let life = Ok(page.clone());
+            st.conversations.take(key, &life, key == selected);
+            App::hear(st, key, &life);
+            if key == selected {
+                // с комментарием часто приходит снимок: открытую в панели — перечитать; закрытая панель — карточка просто
+                // перестаёт быть свежей
+                if w.get_panel_open() {
+                    reread = true;
+                } else {
+                    st.reading.at.remove(key);
+                }
+            }
+        }
+        reread
+    }
+
+    /// Уведомление о новостях захода.
+    fn tell_news(state: &Rc<RefCell<State>>, note: &news::Note) {
+        let mut st = state.borrow_mut();
+        st.sync.click = note.click.clone();
+        let notify = st.sync.notify.clone();
+        drop(st);
+        if !notify(note) {
+            let mut st = state.borrow_mut();
+            if !st.sync.notify_failed {
+                st.sync.notify_failed = true;
+                log(&st, "Автообновление: уведомление не показалось — значок в трее не найден; новости — в заголовке доски");
+            }
+        }
+    }
+
     /// Ответ захода — на доску (`AutoSyncAsync` после запросов): применить, записать, перерисовать, сказать.
     pub(super) fn auto_synced(
         w: &MainWindow,
@@ -194,14 +243,7 @@ impl App {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
             // строки для открытой части захода автовыгрузки: apply отдаст `fetched` целиком, а они ещё нужны
-            for row in &fetched.mine.rows {
-                st.known_rows.insert(row.id, row.clone());
-            }
-            for (_, task) in &fetched.rechecked {
-                if let Ok(task) = task {
-                    st.known_rows.insert(task.id, crate::export::row_of(task));
-                }
-            }
+            st.keep_rows(&fetched);
             let closed = fetched.mine.closed.clone();
             let me = fetched.mine.me.clone(); // «кто я» самого захода: сохранение настроек посреди него память сбросило (`mine.Me`)
             let ctx = Context {
@@ -223,21 +265,7 @@ impl App {
             }
             // переписку, прочитанную заходом, панель покажет без запроса; у выбранной — сразу, но не «прочитано»: человек мог
             // и отойти от экрана (погасит значок его действие)
-            let mut reread = false;
-            for (key, page) in &applied.lifetimes {
-                let life = Ok(page.clone());
-                st.conversations.take(key, &life, *key == selected);
-                App::hear(st, key, &life);
-                if *key == selected {
-                    // с комментарием часто приходит снимок: открытую в панели — перечитать; закрытая панель — карточка просто
-                    // перестаёт быть свежей
-                    if w.get_panel_open() {
-                        reread = true;
-                    } else {
-                        st.reading.at.remove(key);
-                    }
-                }
-            }
+            let reread = App::hear_all(w, st, &applied.lifetimes, &selected);
             (applied, note, reread)
         };
         if applied.moved {
@@ -252,17 +280,7 @@ impl App {
             App::quiet_read(w, state, inbox, &selected, true);
         }
         if let Some(note) = note {
-            let mut st = state.borrow_mut();
-            st.sync.click = note.click.clone();
-            let notify = st.sync.notify.clone();
-            drop(st);
-            if !notify(&note) {
-                let mut st = state.borrow_mut();
-                if !st.sync.notify_failed {
-                    st.sync.notify_failed = true;
-                    log(&st, "Автообновление: уведомление не показалось — значок в трее не найден; новости — в заголовке доски");
-                }
-            }
+            App::tell_news(state, &note);
         }
         let export = std::mem::take(&mut state.borrow_mut().sync.export_after);
         if export {

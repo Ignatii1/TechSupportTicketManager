@@ -162,6 +162,13 @@ impl Outbox {
     }
 }
 
+/// Строка списка и что она открывает; None — заголовок или пояснение.
+type Row = (PaletteRow, Option<Pick>);
+
+fn line(kind: i32, title: String) -> Row {
+    (PaletteRow { kind, title: title.into(), ..Default::default() }, None)
+}
+
 /// Всё, что нужно быстрому поиску вокруг: окна, состояние, очереди. Обработчики окна держат свою копию; таймеры — только слабую ссылку
 /// на окно и зовут его обработчик.
 #[derive(Clone)]
@@ -212,10 +219,69 @@ impl Palette {
         self.server = Server::Failed(why);
     }
 
+    /// Что говорит сервер: ход, отказ или найденное (`found` — чего нет выше). `nothing` — и выше ничего нет.
+    fn server_rows(&self, alone: bool, nothing: bool, in_base: bool, found: Vec<Row>) -> Vec<Row> {
+        let mut rows = Vec::new();
+        match &self.server {
+            Server::Idle if alone && nothing && !self.line.trim().is_empty() => {
+                rows.push(line(
+                    NOTE,
+                    if self.base.is_empty() {
+                        "Ни на доске, ни в базе знаний нет"
+                    } else {
+                        "На доске нет"
+                    }
+                    .into(),
+                ));
+            }
+            Server::Idle if nothing && !self.line.trim().is_empty() => {
+                rows.push(line(
+                    NOTE,
+                    format!("На доске нет; в Интрасервисе ищу от {} букв", ["", "одной", "двух", "трёх"][search::MIN_WORDS]),
+                ));
+            }
+            Server::Idle => {}
+            Server::Waiting => {
+                rows.push(line(HEAD, "Интрасервис · ищу…".into()));
+                rows.extend(found);
+            }
+            Server::Failed(why) => {
+                rows.push(line(HEAD, "Интрасервис".into()));
+                rows.push(line(NOTE, why.clone()));
+            }
+            Server::Done => {
+                rows.push(line(HEAD, format!("Интрасервис · {}", search::found_num(self.results.total))));
+                rows.extend(self.notes.iter().map(|n| line(NOTE, n.clone())));
+                if self.results.rows.is_empty() {
+                    rows.push(line(NOTE, "Ничего не найдено".into()));
+                } else {
+                    if found.is_empty() {
+                        rows.push(line(
+                            NOTE,
+                            if in_base {
+                                "Все найденные — выше"
+                            } else {
+                                "Все найденные — выше, на доске"
+                            }
+                            .into(),
+                        ));
+                    }
+                    rows.extend(found);
+                    rows.push((
+                        PaletteRow {
+                            kind: ALL, title: "Все результаты — в окне поиска".into(), ..Default::default()
+                        },
+                        Some(Pick::All),
+                    ));
+                }
+            }
+        }
+        rows
+    }
+
     /// Список: группа «На доске», за ней «Интрасервис»; выбор — по нему.
     fn arrange(&mut self, st: &Around) {
-        let mut rows: Vec<(PaletteRow, Option<Pick>)> = Vec::new();
-        let line = |kind, title: String| (PaletteRow { kind, title: title.into(), ..Default::default() }, None);
+        let mut rows: Vec<Row> = Vec::new();
         let cards: Vec<&Ticket> = self.board.iter().filter_map(|key| st.board.find(key)).collect();
         if !cards.is_empty() {
             rows.push(line(HEAD, format!("На доске · {}", search::thousands(cards.len() as i32))));
@@ -259,60 +325,7 @@ impl Palette {
                 (row, Some(Pick::Ticket(f.id)))
             })
             .collect();
-        match &self.server {
-            Server::Idle if st.alone && nothing && !self.line.trim().is_empty() => {
-                rows.push(line(
-                    NOTE,
-                    if self.base.is_empty() {
-                        "Ни на доске, ни в базе знаний нет"
-                    } else {
-                        "На доске нет"
-                    }
-                    .into(),
-                ));
-            }
-            Server::Idle if nothing && !self.line.trim().is_empty() => {
-                rows.push(line(
-                    NOTE,
-                    format!("На доске нет; в Интрасервисе ищу от {} букв", ["", "одной", "двух", "трёх"][search::MIN_WORDS]),
-                ));
-            }
-            Server::Idle => {}
-            Server::Waiting => {
-                rows.push(line(HEAD, "Интрасервис · ищу…".into()));
-                rows.extend(found);
-            }
-            Server::Failed(why) => {
-                rows.push(line(HEAD, "Интрасервис".into()));
-                rows.push(line(NOTE, why.clone()));
-            }
-            Server::Done => {
-                rows.push(line(HEAD, format!("Интрасервис · {}", search::found_num(self.results.total))));
-                rows.extend(self.notes.iter().map(|n| line(NOTE, n.clone())));
-                if self.results.rows.is_empty() {
-                    rows.push(line(NOTE, "Ничего не найдено".into()));
-                } else {
-                    if found.is_empty() {
-                        rows.push(line(
-                            NOTE,
-                            if in_base.is_empty() {
-                                "Все найденные — выше, на доске"
-                            } else {
-                                "Все найденные — выше"
-                            }
-                            .into(),
-                        ));
-                    }
-                    rows.extend(found);
-                    rows.push((
-                        PaletteRow {
-                            kind: ALL, title: "Все результаты — в окне поиска".into(), ..Default::default()
-                        },
-                        Some(Pick::All),
-                    ));
-                }
-            }
-        }
+        rows.extend(self.server_rows(st.alone, nothing, !in_base.is_empty(), found));
         let (rows, picks) = rows.into_iter().unzip();
         put(&self.rows, rows);
         self.picks = picks;

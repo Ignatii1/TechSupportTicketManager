@@ -52,6 +52,21 @@ impl App {
         work(Job::Import, move || answer(client.my_open(&closed)), move |why| fell(nothing(why)));
     }
 
+    /// Ответ импорта: новые — на доску, итог — окном.
+    pub(super) fn imported(w: &MainWindow, state: &Rc<RefCell<State>>, timer: &Rc<Timer>, mine: &intraservice::MyOpen) {
+        let report = {
+            let st = &mut *state.borrow_mut();
+            st.store.is_some().then(|| crate::refresh::import(&mut st.board, mine, &st.settings, now()))
+        };
+        w.set_importing(false);
+        let Some(r) = report else { return };
+        if !r.added.is_empty() {
+            App::allow_on_sync(&mut state.borrow_mut(), &r.added);
+            App::changed(w, state, timer, Scope::Board, "");
+        }
+        App::tell(w, &mut state.borrow_mut(), IMPORT_TITLE, &r.text);
+    }
+
     /// F5 (`RefreshAll`): карточки с номером, кроме «Готово», — по четыре разом, справочник — параллельно; у открытой, если
     /// в панели её переписка, — и переписка. Ответ — `refreshed`.
     pub(super) fn refresh_all(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {

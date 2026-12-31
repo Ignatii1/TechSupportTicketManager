@@ -31,6 +31,21 @@ impl Exports {
     }
 }
 
+/// Итог захода автовыгрузки: строка в подсказку трея и отметка, что заход поставил, — её в `settings.json` пишет окно.
+pub(super) struct Passed {
+    pub(super) run: u64,
+    pub(super) line: Option<String>,
+    pub(super) mark: Option<autoexport::SavedMark>,
+    /// Флаг остановки захода: подняли (выгрузку выключили) — итог не пишется (`!stop.IsCancellationRequested`).
+    pub(super) stop: Arc<AtomicBool>,
+    /// Под чем заход начат: итог другой учётной записи или папки уже ни к чему (`StillExporting`).
+    pub(super) started: ExportStart,
+    /// Состояние, на котором заход шёл: после сохранения настроек оно уже не `st.export` — отметку надо отдать новому.
+    pub(super) ran: Arc<Mutex<AutoExport>>,
+    /// Что заход сделал — окну «База знаний».
+    pub(super) report: Box<autoexport::Report>,
+}
+
 /// Под чем начат заход автовыгрузки: учётная запись и папка из настроек (`StillExporting`).
 #[derive(Clone)]
 pub(super) struct ExportStart {
@@ -164,11 +179,49 @@ impl App {
             let (mark, report) = (export.take_unsent(), export.take_report());
             drop(export);
             // и когда сказать нечего: что знает автообновление, могло измениться — свежи ли файлы, окно смотрит заново
-            (ended.tell)(Message::AutoExport { run, line, mark, started: began, ran, stop, report: Box::new(report) });
+            (ended.tell)(Message::AutoExport(Passed { run, line, mark, started: began, ran, stop, report: Box::new(report) }));
         };
         let job = Job::AutoExport;
         work::work(job, pass, move |why| (fell.tell)(Message::ExportFell(centre::Fell { run, job, why, started: start })));
         answer.recv().unwrap_or(false)
+    }
+
+    pub(super) fn export_passed(state: &Rc<RefCell<State>>, passed: Passed) {
+        let Passed { run, line, mark, started, ran, stop, mut report } = passed;
+        {
+            let mut st = state.borrow_mut();
+            st.centre.runs.end(run);
+            // учётная запись или папка другие — итог захода уже ни к чему (`StillExporting`)
+            if !started.still(&st) {
+                return;
+            }
+            // что записано и отправлено — то сделано, даже если заход остановили (переключили галочку посреди него)
+            report.cut = stop.load(Ordering::SeqCst);
+            let known = std::mem::take(&mut report.known);
+            let me = report.me.take();
+            App::change_silence(&mut st, |silence| silence.learn(known, me, started.silence));
+            st.centre.passed(*report);
+            if stop.load(Ordering::SeqCst) || !export_can_run(&st) {
+                drop(st);
+                return App::base_changed(state);
+            }
+            // `settings.json` пишет одно окно: заход отдал отметку сюда (`KeepMark`)
+            // выгрузку закрытых выключили — отметка прежнего захода в настройки не возвращается
+            if let Some(mark) = mark.filter(|_| st.settings.auto_export_closed) {
+                mark.put_into(&mut st.settings);
+                autosync::save_settings(&mut st);
+                // сохранение настроек за время захода пересоздало состояние — читает отметку из настроек уже оно
+                if !Arc::ptr_eq(&ran, &st.exports.state) {
+                    let journal = if st.header.settings_problem.is_empty() { st.journal.clone() } else { None };
+                    st.exports.state = Arc::new(Mutex::new(AutoExport::new(&st.settings, &st.data_dir, journal)));
+                }
+            }
+            if let Some(line) = line {
+                st.exports.line = line;
+            }
+            st.feed_tray();
+        }
+        App::base_changed(state);
     }
 
     /// Выход: идущий заход автовыгрузки бросает работу.

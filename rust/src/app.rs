@@ -101,20 +101,8 @@ enum Message {
         generation: u64,
         result: Result<String, String>,
     },
-    /// Итог захода автовыгрузки: строка в подсказку трея и отметка, что заход поставил, — её в `settings.json` пишет окно.
-    AutoExport {
-        run: u64,
-        line: Option<String>,
-        mark: Option<autoexport::SavedMark>,
-        /// Флаг остановки захода: подняли (выгрузку выключили) — итог не пишется (`!stop.IsCancellationRequested`).
-        stop: Arc<AtomicBool>,
-        /// Под чем заход начат: итог другой учётной записи или папки уже ни к чему (`StillExporting`).
-        started: ExportStart,
-        /// Состояние, на котором заход шёл: после сохранения настроек оно уже не `st.export` — отметку надо отдать новому.
-        ran: Arc<Mutex<AutoExport>>,
-        /// Что заход сделал — окну «База знаний».
-        report: Box<autoexport::Report>,
-    },
+    /// Заход автовыгрузки кончился.
+    AutoExport(exports::Passed),
     /// Отправка по кнопке окна «База знаний» кончилась (`app/centre.rs`).
     Pushed {
         run: u64,
@@ -477,25 +465,10 @@ impl App {
         repaint::redraw_after_restore(&finder);
         repaint::redraw_after_restore(&settings_window);
         repaint::redraw_after_restore(&centre);
-        let started = crate::clock::instant();
-        let store = Store::new(dir);
-        let (board, loaded, unread) = match loaded {
-            Ok(tickets) => {
-                let n = tickets.len();
-                let took = started.elapsed().as_millis();
-                (
-                    Board::new(tickets),
-                    format!("tickets.json: {n} {} за {took} мс", plural(n as i64, "карточка", "карточки", "карточек")),
-                    None,
-                )
-            }
-            Err(e) => (Board::default(), e.clone(), Some(e)),
-        };
+        let (board, loaded, unread) = App::read_board(loaded);
         let writable = owner && unread.is_none();
         // доска только для чтения ничего не пишет и не откладывает, в том числе settings.json
         let (settings, problem) = if writable { load_settings(dir) } else { read_settings(dir) };
-        let journal = writable.then(|| dir.to_path_buf());
-        let client = client_for(journal.as_deref(), &settings, None);
         let rows = Rows::default();
         window.set_columns(ModelRc::from(rows.columns.clone()));
         window.set_notes(ModelRc::from(rows.notes.clone()));
@@ -510,18 +483,73 @@ impl App {
         window.set_notice_shown(notice != usual_notice(dir));
         window.set_writable(writable);
         window.set_hotkey_text(settings.hotkey.as_str().into());
+        let header = Header { loaded, notice, settings_problem: problem, exe_bytes: metrics::exe_size(), ..Header::default() };
+        let st = App::first_state(dir, writable, board, settings, header, rows, attachments, &window);
+        let app = App {
+            window,
+            capture,
+            finder,
+            settings: settings_window,
+            centre,
+            finder_inbox: Arc::default(),
+            state: Rc::new(RefCell::new(st)),
+            inbox: Arc::default(),
+            save_timer: Rc::default(),
+            lookup_timer: Rc::default(),
+            palette_tools: Rc::default(),
+        };
+        app.show_mode();
+        app.refresh();
+        app.show_panel(true);
+        app.show_capture_state();
+        app.update_metrics();
+        app.wire();
+        Ok(app)
+    }
+
+    /// Доска, строка о ней для «Настроек» и почему она не прочиталась.
+    fn read_board(loaded: Result<Vec<Ticket>, String>) -> (Board, String, Option<String>) {
+        let started = crate::clock::instant();
+        match loaded {
+            Ok(tickets) => {
+                let n = tickets.len();
+                let took = started.elapsed().as_millis();
+                (
+                    Board::new(tickets),
+                    format!("tickets.json: {n} {} за {took} мс", plural(n as i64, "карточка", "карточки", "карточек")),
+                    None,
+                )
+            }
+            Err(e) => (Board::default(), e.clone(), Some(e)),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "всё, что прочитано при запуске, — по одному")]
+    fn first_state(
+        dir: &Path,
+        writable: bool,
+        board: Board,
+        settings: Settings,
+        header: Header,
+        rows: Rows,
+        attachments: attachments::Attachments,
+        window: &MainWindow,
+    ) -> State {
+        let journal = writable.then(|| dir.to_path_buf());
+        let client = client_for(journal.as_deref(), &settings, None);
         let parser = LinkParser::new(&settings.id_pattern);
         // settings.json не прочитан — настройки по умолчанию, но это не «выключили»: автовыгрузка ничего не трогает (у C# отметка
         // остаётся в том же settings.json); отметку в настройки пишет окно, не поток захода
+        let readable = header.settings_problem.is_empty();
         let export_of = |settings: &Settings, journal: Option<PathBuf>| {
-            Arc::new(Mutex::new(AutoExport::new(settings, dir, if problem.is_empty() { journal } else { None })))
+            Arc::new(Mutex::new(AutoExport::new(settings, dir, journal.filter(|_| readable))))
         };
         let mut st = State {
             going: Default::default(),
             checks: Default::default(),
             dialogs: Default::default(),
             reading: Default::default(),
-            header: Header { loaded, notice, settings_problem: problem.clone(), exe_bytes: metrics::exe_size(), ..Header::default() },
+            header,
             rows,
             exports: Exports::new(export_of(&settings, journal.clone())),
             outside: Outside::default(),
@@ -531,7 +559,7 @@ impl App {
             board,
             settings,
             parser,
-            store: writable.then_some(store),
+            store: writable.then(|| Store::new(dir)),
             client,
             filter: Filter::default(),
             refreshed_on: now().date_naive(),
@@ -556,35 +584,16 @@ impl App {
         };
         // перенос прежних файлов, список «не возвращать на доску», смена учётной записи — только у своей доски с прочитанными
         // настройками: настройки по умолчанию — не «другая учётная запись»; отметку автовыгрузка берёт уже после этого
-        if writable && problem.is_empty() {
+        if writable && readable {
             App::start_state(&mut st);
             st.exports.state = export_of(&st.settings, st.journal.clone());
         }
-        if !problem.is_empty() {
-            log(&st, &problem);
+        if !readable {
+            log(&st, &st.header.settings_problem);
         }
         let parser = st.parser.clone();
         st.capture.set_alone(st.alone(), &parser);
-        let app = App {
-            window,
-            capture,
-            finder,
-            settings: settings_window,
-            centre,
-            finder_inbox: Arc::default(),
-            state: Rc::new(RefCell::new(st)),
-            inbox: Arc::default(),
-            save_timer: Rc::default(),
-            lookup_timer: Rc::default(),
-            palette_tools: Rc::default(),
-        };
-        app.show_mode();
-        app.refresh();
-        app.show_panel(true);
-        app.show_capture_state();
-        app.update_metrics();
-        app.wire();
-        Ok(app)
+        st
     }
 
     /// Выход (после цикла событий): заход бросает работу; что потоки уже прислали окну, разобрано — в том числе отметка
@@ -872,61 +881,14 @@ impl App {
                 state.borrow_mut().capture.answer(generation, result);
                 App::show_capture_in_window(c, &state.borrow());
             }
-            Message::AutoExport { run, line, mark, started, ran, stop, mut report } => {
-                {
-                    let mut st = state.borrow_mut();
-                    st.centre.runs.end(run);
-                    // учётная запись или папка другие — итог захода уже ни к чему (`StillExporting`)
-                    if !started.still(&st) {
-                        return;
-                    }
-                    // что записано и отправлено — то сделано, даже если заход остановили (переключили галочку посреди него)
-                    report.cut = stop.load(Ordering::SeqCst);
-                    let known = std::mem::take(&mut report.known);
-                    let me = report.me.take();
-                    App::change_silence(&mut st, |silence| silence.learn(known, me, started.silence));
-                    st.centre.passed(*report);
-                    if stop.load(Ordering::SeqCst) || !export_can_run(&st) {
-                        drop(st);
-                        return App::base_changed(state);
-                    }
-                    // `settings.json` пишет одно окно: заход отдал отметку сюда (`KeepMark`)
-                    // выгрузку закрытых выключили — отметка прежнего захода в настройки не возвращается
-                    if let Some(mark) = mark.filter(|_| st.settings.auto_export_closed) {
-                        mark.put_into(&mut st.settings);
-                        autosync::save_settings(&mut st);
-                        // сохранение настроек за время захода пересоздало состояние — читает отметку из настроек уже оно
-                        if !Arc::ptr_eq(&ran, &st.exports.state) {
-                            let journal = if st.header.settings_problem.is_empty() { st.journal.clone() } else { None };
-                            st.exports.state = Arc::new(Mutex::new(AutoExport::new(&st.settings, &st.data_dir, journal)));
-                        }
-                    }
-                    if let Some(line) = line {
-                        st.exports.line = line;
-                    }
-                    st.feed_tray();
-                }
-                App::base_changed(state);
-            }
+            Message::AutoExport(passed) => App::export_passed(state, passed),
             Message::Pushed { run, outcome, started } => App::push_done(state, run, &outcome, &started),
             Message::ExportFell(fell) => App::export_fell(state, &fell),
             Message::Reply(answer) => App::reply_answered(w, state, inbox, timer, *answer),
             Message::Similar(answer) => App::similar_answered(w, state, inbox, answer),
             Message::Update(answered) => App::update_answered(w, state, answered),
             Message::ExportEnded => App::show_centre_in(&state.borrow()),
-            Message::Imported { mine, .. } => {
-                let report = {
-                    let st = &mut *state.borrow_mut();
-                    st.store.is_some().then(|| crate::refresh::import(&mut st.board, &mine, &st.settings, now()))
-                };
-                w.set_importing(false);
-                let Some(r) = report else { return };
-                if !r.added.is_empty() {
-                    App::allow_on_sync(&mut state.borrow_mut(), &r.added);
-                    App::changed(w, state, timer, Scope::Board, "");
-                }
-                App::tell(w, &mut state.borrow_mut(), IMPORT_TITLE, &r.text);
-            }
+            Message::Imported { mine, .. } => App::imported(w, state, timer, &mine),
             Message::Base(done) => App::base_done(w, state, done),
             Message::Refreshed(r) => App::refreshed(w, state, timer, *r),
             Message::QuietRead { key, card, mark, life, client, by_person, asked, .. } => {
