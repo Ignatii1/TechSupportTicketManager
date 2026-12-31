@@ -70,6 +70,7 @@ fn refreshing_a_card(jobs: &Jobs) {
     e.app.window.invoke_sync();
     says(jobs, "⟳ упал — строка под заголовком", CRASHED, || line(&e));
     fell(jobs, crashed);
+    assert_eq!(line(&e), CRASHED, "сеть и прокси тут ни при чём");
     assert!(!e.app.fresh(&card_key(901)), "карточка не прочитана — «свежей» не стала");
     assert_eq!(e.count("/api/task/901?"), 0, "запрос не повторяется сам");
     e.app.window.invoke_sync();

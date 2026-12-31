@@ -414,6 +414,7 @@ impl App {
             let mut st = state.borrow_mut();
             let message = match &card {
                 Ok(_) => String::new(),
+                Err(e) if e == work::CRASHED => e.clone(), // сеть тут ни при чём
                 Err(e) => format!("{e}\n\nСеть: напрямую, без прокси; {}", intraservice::system_proxy()),
             };
             // ответ пишется, только пока заявка выбрана: у другой — своё сообщение
