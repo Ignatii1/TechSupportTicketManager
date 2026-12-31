@@ -165,6 +165,15 @@ fn the_guide_for_the_agent_tells_what_works() {
     assert!(line.contains("`<номер> — о чём.md`") && line.contains("«Ответ 1С: …»"));
 }
 
+#[test]
+fn the_kinds_are_called_as_people_say() {
+    let kinds = [Kind::Orders, Kind::Packages, Kind::Codes, Kind::Documents];
+    assert_eq!(kinds.map(|k| k.counted(1)), ["1 заказ", "1 упаковка", "1 код", "1 документ"]);
+    assert_eq!(kinds.map(|k| k.counted(3)), ["3 заказа", "3 упаковки", "3 кода", "3 документа"]);
+    assert_eq!(kinds.map(|k| k.counted(12)), ["12 заказов", "12 упаковок", "12 кодов", "12 документов"]);
+    assert_eq!(kinds.map(Kind::missing), ["номера заказа", "упаковки", "кода маркировки", "номера документа"]);
+}
+
 // ---------- отбор ----------
 
 #[test]

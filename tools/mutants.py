@@ -42,6 +42,10 @@ CHECKS = {
     "src/app/dialog.rs": ["ui", "keys", "lib", "autoexport_app", "autosync_app", "sync_message", "tray"],
     "src/app/silence.rs": ["silent_board", "silent_look", "turn_board", "turn_view"],
     "src/app/update.rs": ["update_window"],
+    "src/update.rs": ["update", "update_install"],
+    "src/update/install.rs": ["update_install"],
+    "src/update/sha256.rs": ["update_install"],
+    "src/app/queries.rs": ["queries_app"],
     "src/app/conversations.rs": ["ui", "autosync_app", "sync_message", "panel_conversation", "own_switch"],
     "src/app/autosync.rs": ["autosync_app", "autoexport_app", "settings_apply", "open_app", "centre_pass"],
     "src/autosync.rs": ["autosync_read", "autosync_apply", "autosync_app"],
@@ -94,7 +98,7 @@ CHECKS = {
     "src/app/attach_note.rs": ["paste_app", "paste_rules", "paste_look"],
     "src/marking.rs": ["marking"],
     "src/app/marking.rs": ["marking_app"],
-    "src/app/pages.rs": ["pages_window"],
+    "src/app/pages.rs": ["pages_window", "queries_app"],
     "src/export/solution.rs": ["solution"],
     "src/export/read.rs": ["export_back", "palette_base", "solution", "knowledge_open"],
     "src/app/similar.rs": ["similar_window", "similar_layout", "pages_window"],
@@ -184,8 +188,8 @@ def main():
     if a.warm and a.iterate:
         p.error("--warm runs shards, and a shard doesn't know what another one caught: no --iterate with it")
 
-    # пошаговая сборка включена: после первой сборки копии мутант пересобирает только свою библиотеку (4 с вместо 15-19 с)
-    env = dict(os.environ, CARGO_PROFILE_DEV_DEBUG="0", CARGO_TERM_COLOR="never")
+    # пошаговая сборка включена, что бы ни стояло в окружении: после первой сборки копии мутант пересобирает только своё (секунды; без неё - больше минуты)
+    env = dict(os.environ, CARGO_PROFILE_DEV_DEBUG="0", CARGO_TERM_COLOR="never", CARGO_INCREMENTAL="1")
     # неизвестная точка отсчёта дала бы «ничего не менялось» и зелёный итог
     git("rev-parse", "--verify", "--quiet", a.since + "^{commit}")
     diff = git("diff", "--relative", a.since, "--", "src")
