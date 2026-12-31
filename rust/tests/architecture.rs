@@ -156,12 +156,8 @@ const LONG_FUNCTIONS: &[(&str, usize)] = &[
     ("src/app/palette.rs::arrange", 105),
     ("src/app/autosync.rs::auto_synced", 104),
 ];
-const LONG_FILES: &[(&str, usize)] = &[
-    ("src/app/finder.rs", 2280),
-    ("src/app.rs", 1883),
-    ("src/app/palette.rs", 1137),
-    ("src/app/reply.rs", 1023),
-];
+const LONG_FILES: &[(&str, usize)] =
+    &[("src/app/finder.rs", 2280), ("src/app.rs", 1883), ("src/app/palette.rs", 1137), ("src/app/reply.rs", 1023)];
 /// Полей у общего состояния окна: новое — в состояние своего раздела.
 const STATE_FIELDS: usize = 67;
 
