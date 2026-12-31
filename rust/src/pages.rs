@@ -185,7 +185,7 @@ fn line(raw: &str, in_table: bool) -> Option<String> {
 }
 
 /// Ограда кода; «```команда```» одной строкой — не она, а код в строке.
-fn fence(raw: &str) -> bool {
+pub(crate) fn fence(raw: &str) -> bool {
     raw.trim_start().strip_prefix("```").is_some_and(|rest| !rest.contains('`'))
 }
 
@@ -222,7 +222,7 @@ pub fn page(file: &str, text: &str) -> Page {
     }
 }
 
-fn stem(file: &str) -> &str {
+pub(crate) fn stem(file: &str) -> &str {
     let name = file.rsplit('/').next().unwrap_or(file);
     name.strip_suffix(".md").unwrap_or(name)
 }

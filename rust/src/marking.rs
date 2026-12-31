@@ -25,7 +25,7 @@ pub fn numbers(text: &str) -> Vec<Number> {
     let text: Vec<char> = text.chars().collect();
     let (mut found, mut seen, mut at) = (Vec::new(), HashSet::new(), 0);
     while at < text.len() {
-        match code_at(&text, at).or_else(|| package_at(&text, at)).or_else(|| order_at(&text, at)) {
+        match number_at(&text, at) {
             Some((number, end)) => {
                 if seen.insert(number.clone()) {
                     found.push(number);
@@ -38,8 +38,13 @@ pub fn numbers(text: &str) -> Vec<Number> {
     found
 }
 
+/// Номер, который начинается здесь, и где он кончился.
+pub(crate) fn number_at(text: &[char], at: usize) -> Option<(Number, usize)> {
+    code_at(text, at).or_else(|| package_at(text, at)).or_else(|| order_at(text, at))
+}
+
 /// Сколько знаков подряд с `at` подходят.
-fn run(text: &[char], at: usize, fits: impl Fn(char) -> bool) -> usize {
+pub(crate) fn run(text: &[char], at: usize, fits: impl Fn(char) -> bool) -> usize {
     text[at.min(text.len())..].iter().take_while(|&&c| fits(c)).count()
 }
 
@@ -79,7 +84,7 @@ fn code_at(text: &[char], at: usize) -> Option<(Number, usize)> {
 }
 
 /// Код из ответа — таким, каким его пишут в заявке: без разделителя впереди (GS) и без криптохвоста.
-fn bare(sent: &str) -> &str {
+pub(crate) fn bare(sent: &str) -> &str {
     let code = sent.trim_start_matches(GS);
     let start: Vec<char> = code.chars().take(HEAD).collect();
     if head_at(&start, 0) != Some((start.iter().skip(2).take(14).collect(), HEAD)) {
@@ -149,7 +154,7 @@ fn order_at(text: &[char], at: usize) -> Option<(Number, usize)> {
 }
 
 /// Латинская буква, что на вид кириллическая, — кириллицей: раскладка не та, а сервер знает только одну.
-fn cyrillic(c: char) -> char {
+pub(crate) fn cyrillic(c: char) -> char {
     "ABCEHKMOPTX".chars().zip("АВСЕНКМОРТХ".chars()).find(|(latin, _)| *latin == c).map_or(c, |(_, cyrillic)| cyrillic)
 }
 

@@ -6,7 +6,7 @@
 import { Palette } from "std-widgets.slint";
 import { AttachmentData, CommentData, Mode, Reading, Theme } from "common.slint";
 import { CardData, CardTurn, Column, ColumnData, DayData, TurnData } from "card.slint";
-import { MarkingRow, NoteFileData, PageData, SectionData, SimilarData } from "panel-parts.slint";
+import { MarkingRow, NoteFileData, PageData, QueryRow, SectionData, SimilarData } from "panel-parts.slint";
 import { NoteData, Panel, PanelData } from "panel.slint";
 import { NoticeBar, Toolbar, UpdateStrip } from "bars.slint";
 import { DropHint, EmptyBoard, Question } from "overlays.slint";
@@ -19,7 +19,7 @@ import { ReplyData, ReplyForm, ReplyRecord } from "reply.slint";
 
 // окно «Поиск заявок» — в своём файле
 export * from "search.slint";
-export { AttachmentData, CaptureWindow, CardData, CardTurn, CentreWindow, ColumnData, CommentData, DayData, JournalData, MarkingRow, Mode, NoteData, NoteFileData, OpenRowData, PageData, PaletteData, PaletteRow, PanelData, ReplyData, ReplyRecord, SectionData, SettingsWindow, SimilarData, TileData, Tray, TurnData }
+export { AttachmentData, CaptureWindow, CardData, CardTurn, CentreWindow, ColumnData, CommentData, DayData, JournalData, MarkingRow, Mode, NoteData, NoteFileData, OpenRowData, PageData, QueryRow, PaletteData, PaletteRow, PanelData, ReplyData, ReplyRecord, SectionData, SettingsWindow, SimilarData, TileData, Tray, TurnData }
 
 // тема — для снимков без Windows (examples/shot.rs); окно само следует теме Windows
 export { Palette }
@@ -32,6 +32,13 @@ export component MainWindow inherits Window {
     in property <string> marking-codes;
     in property <[MarkingRow]> marking-rows;
     callback ask-marking(string);
+    // «Запросы 1С» у выбранной карточки (app/queries.rs)
+    in property <[QueryRow]> query-rows;
+    in property <string> query-more;
+    in property <string> query-note;
+    callback query-copy(string);
+    callback query-paste();
+    callback query-all();
     callback show-all-packages();
     // идут импорт или F5 — сказано в заголовке окна, как `BoardTitle` у C#; иначе — итог автообновления («обновлено 12:05»)
     title: root.importing ? "Заявки — импорт…" : root.refreshing ? "Заявки — обновляю статусы…"
@@ -657,6 +664,18 @@ export component MainWindow inherits Window {
                         }
                         show-all-packages => {
                             root.show-all-packages();
+                        }
+                        query-rows: root.query-rows;
+                        query-more: root.query-more;
+                        query-note: root.query-note;
+                        query-copy(file) => {
+                            root.query-copy(file);
+                        }
+                        query-paste => {
+                            root.query-paste();
+                        }
+                        query-all => {
+                            root.query-all();
                         }
                         x: parent.width - self.width;
                         width: root.panel-width;

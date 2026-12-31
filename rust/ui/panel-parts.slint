@@ -78,6 +78,13 @@ export component Field inherits HorizontalLayout {
     }
 }
 
+// с каких пор ход и кто это сказал
+component TurnWords inherits Selectable {
+    text: CardTurn.now.line;
+    font-size: 12px;
+    color: Theme.text-tertiary;
+}
+
 // строка «Ход»: чей ход — отрезками, как приоритет; под ними — с каких пор и кто это сказал, и дни, до которых отложить
 export component TurnRow inherits VerticalLayout {
     in property <bool> writable;
@@ -88,6 +95,9 @@ export component TurnRow inherits VerticalLayout {
     callback leave-field();
     // что не так с набранным днём
     property <string> wrong;
+    // место словам под отрезками — числом: сама раскладка у строки за условием высоты по ширине не знает
+    in property <length> words-width;
+    property <bool> unmarkable: CardTurn.now.by-hand && root.writable;
     spacing: 4px;
     HorizontalLayout {
         alignment: start;
@@ -129,18 +139,22 @@ export component TurnRow inherits VerticalLayout {
         }
     }
 
-    if CardTurn.now.line != "": HorizontalLayout {
+    // слова разбора бывают длинными и переносятся; отметка рукой короткая — за ней крестик
+    if CardTurn.now.line != "" && !root.unmarkable: VerticalLayout {
+        padding-left: 96px;
+        TurnWords {
+            width: root.words-width;
+        }
+    }
+
+    if CardTurn.now.line != "" && root.unmarkable: HorizontalLayout {
         padding-left: 96px;
         alignment: start;
         spacing: 4px;
-        Selectable {
-            text: CardTurn.now.line;
-            font-size: 12px;
-            color: Theme.text-tertiary;
-        }
+        TurnWords { }
 
         // крестик выше строки: строка с ним — той же высоты, что без него
-        if CardTurn.now.by-hand && root.writable: Rectangle {
+        Rectangle {
             width: 20px;
             IconButton {
                 y: -3px;
@@ -740,6 +754,89 @@ export component NoteField inherits Rectangle {
         edited(text) => {
             root.edited(text);
         }
+    }
+}
+
+// «Запросы 1С»: запрос, что он показывает, каких номеров ему не хватает и что подставлено в скопированный; пусто — строки нет
+export struct QueryRow { file: string, title: string, about: string, lacks: string, copied: string }
+
+export component QuerySection inherits VerticalLayout {
+    in property <[QueryRow]> rows;
+    // «Показать все · 12»; пусто — показаны все
+    in property <string> more;
+    in property <bool> writable;
+    // чем кончилась вставка ответа
+    in property <string> note;
+    callback copy(string);
+    callback paste();
+    callback show-all();
+    spacing: 4px;
+    Text {
+        text: "Запросы 1С";
+        font-size: 14px;
+        font-weight: 600;
+        color: Theme.text-primary;
+    }
+
+    for r in root.rows: VerticalLayout {
+        padding-bottom: 4px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: r.title;
+                color: Theme.text-primary;
+                wrap: word-wrap;
+                min-width: 0px;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                SmallButton {
+                    text: "Скопировать";
+                    accessible-label: "Скопировать запрос: " + r.title;
+                    enabled: r.lacks == "";
+                    clicked => {
+                        root.copy(r.file);
+                    }
+                }
+            }
+        }
+
+        for words in [r.about, r.lacks, r.copied]: VerticalLayout {
+            if words != "": Text {
+                text: words;
+                font-size: 12px;
+                color: Theme.text-tertiary;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        spacing: 6px;
+        if root.writable: SmallButton {
+            text: "Вставить ответ";
+            clicked => {
+                root.paste();
+            }
+        }
+
+        if root.more != "": SmallButton {
+            text: root.more;
+            clicked => {
+                root.show-all();
+            }
+        }
+    }
+
+    if root.note != "": Text {
+        text: root.note;
+        font-size: 12px;
+        color: Theme.text-tertiary;
+        wrap: word-wrap;
     }
 }
 

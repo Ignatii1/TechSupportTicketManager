@@ -27,6 +27,8 @@ pub(super) struct Outside {
     pub clipboard_sequence: Rc<dyn Fn() -> u32>,
     /// Что в буфере, когда нажали Ctrl+V: `clipboard::pasted`; проверки окна подменяют (`use_pasted`).
     pub pasted: Rc<dyn Fn() -> clipboard::Pasted>,
+    /// Слова из буфера обмена: `clipboard::text`; проверки окна подменяют (`use_clipboard_text`).
+    pub clipboard_text: Rc<dyn Fn() -> Option<String>>,
     /// Чем открывать ссылку: оболочка Windows (`open_url`); проверки подменяют.
     pub opener: Rc<dyn Fn(&str)>,
     /// Выбор папки выгрузки («Выбрать…»): начало — папка из поля; `finder::pick_folder`, проверки окна подменяют (`use_folder_picker`).
@@ -49,6 +51,7 @@ impl Default for Outside {
             clipboard: Rc::new(clipboard::set_text),
             clipboard_sequence: Rc::new(clipboard::sequence),
             pasted: Rc::new(clipboard::pasted),
+            clipboard_text: Rc::new(clipboard::text),
             opener: Rc::new(open_url),
             folder_picker: Rc::new(finder::pick_folder),
             client_maker: None,
@@ -76,6 +79,11 @@ impl App {
     /// Что лежит в буфере обмена, когда нажали Ctrl+V (`clipboard::pasted`; проверки окна подставляют своё).
     pub fn use_pasted(&self, read: impl Fn() -> clipboard::Pasted + 'static) {
         self.state.borrow_mut().outside.pasted = Rc::new(read);
+    }
+
+    /// Слова в буфере обмена для «Вставить ответ» (`clipboard::text`; проверки окна подставляют своё); None — не прочесть.
+    pub fn use_clipboard_text(&self, read: impl Fn() -> Option<String> + 'static) {
+        self.state.borrow_mut().outside.clipboard_text = Rc::new(read);
     }
 
     /// Вызовы Windows для вложений панели (открыть, показать в папке, окно «Сохранить», пометка): проверки подставляют свои;

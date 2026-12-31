@@ -5,6 +5,7 @@ use super::similar::Answer;
 use super::*;
 use crate::export::table::Row;
 use crate::pages::{self, Page};
+use crate::queries;
 use crate::similar::Question;
 use crate::{PageData, SectionData};
 use std::time::SystemTime;
@@ -12,8 +13,12 @@ use std::time::SystemTime;
 /// Как часто смотреть на файл разбора открытой карточки: агент кладёт его в git, а оттуда он приезжает, когда захочет.
 const ANSWER_WATCH: Duration = Duration::from_secs(20);
 
-/// Отметка файла разбора (`pages::stamp`); None — разбора нет.
-pub(super) type Stamp = Option<(SystemTime, u64)>;
+/// Отметка файла разбора (`pages::stamp`; None — его нет) и каковы файлы запросов: и то и другое привозит git.
+pub(super) type Stamp = (Option<(SystemTime, u64)>, queries::State);
+
+fn stamp_of(dir: &Path, id: Option<i32>) -> Stamp {
+    (pages::stamp(dir, id), queries::state(dir))
+}
 
 /// Прочитанное потоком.
 pub(super) struct Fresh {
@@ -26,7 +31,7 @@ pub(super) struct Fresh {
 
 impl Fresh {
     pub(super) fn read(dir: &Path, question: &Question, table: &[Row]) -> Fresh {
-        let stamp = pages::stamp(dir, question.id);
+        let stamp = stamp_of(dir, question.id);
         Fresh { answer: pages::answer(dir, question.id), stamp, articles: pages::look(dir, question, table) }
     }
 }
@@ -51,7 +56,7 @@ impl Pages {
     /// Другая карточка или панель закрыта: ничего не показано, на файл никто не смотрит.
     pub(super) fn forget(&mut self) {
         self.watch.stop();
-        (self.answer, self.stamp) = (None, None);
+        (self.answer, self.stamp) = (None, Stamp::default());
         self.articles.clear();
         self.close();
     }
@@ -129,7 +134,7 @@ impl App {
         };
         let (run, generation, tell) = (similar.pages.watching.start(), similar.generation, teller(inbox, w));
         let answer = move |stamp| tell(Message::Similar(Answer::Stamped { run, generation, stamp }));
-        work::ask(Job::AnswerStamp, move || Ok(pages::stamp(&dir, id)), answer);
+        work::ask(Job::AnswerStamp, move || Ok(stamp_of(&dir, id)), answer);
     }
 
     /// Отметка файла разбора; сменилась — база спрашивается снова (показанное остаётся, пока читают). Взгляд упал — посмотрит следующий.
@@ -137,7 +142,9 @@ impl App {
         let changed = {
             let st = state.borrow();
             let similar = &mut *st.similar.borrow_mut();
-            similar.pages.watching.end(run) && generation == similar.generation && stamp.is_ok_and(|stamp| stamp != similar.pages.stamp)
+            let ended = similar.pages.watching.end(run) && generation == similar.generation;
+            // базу как раз читают (пауза кончилась следом за взглядом) — отметка придёт с прочитанным, а новый вопрос выбросил бы его
+            ended && similar.settled() && stamp.is_ok_and(|stamp| stamp != similar.pages.stamp)
         };
         if changed {
             App::similar_again(state);

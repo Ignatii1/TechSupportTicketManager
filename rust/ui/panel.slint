@@ -4,7 +4,7 @@
 import { ComboBox, ScrollView } from "std-widgets.slint";
 import { AttachmentData, CommentData, CommentRow, IconButton, Mode, Reading, Segment, Selectable, SmallButton, Theme } from "common.slint";
 import { CardTurn } from "card.slint";
-import { Field, Ghost, Line, MarkingRow, MarkingSection, NoteField, NoteFile, NoteFileData, PageData, PageRow, RowLabel, SectionData, SectionHead, SimilarData, SimilarRow, TurnRow } from "panel-parts.slint";
+import { Field, Ghost, Line, MarkingRow, MarkingSection, NoteField, NoteFile, NoteFileData, PageData, PageRow, QueryRow, QuerySection, RowLabel, SectionData, SectionHead, SimilarData, SimilarRow, TurnRow } from "panel-parts.slint";
 
 export struct NoteData {
     id: string,
@@ -40,6 +40,12 @@ export component Panel inherits Rectangle {
     in property <string> marking-codes;
     in property <[MarkingRow]> marking-rows;
     callback ask-marking(string);
+    in property <[QueryRow]> query-rows;
+    in property <string> query-more;
+    in property <string> query-note;
+    callback query-copy(string);
+    callback query-paste();
+    callback query-all();
     callback show-all-packages();
     // заметки уходят в базу знаний и у карточки есть номер: сказать это у их заголовка
     in property <bool> notes-in-base;
@@ -296,6 +302,7 @@ export component Panel inherits Rectangle {
                     // у «Готово» хода нет
                     if CardTurn.now.there: TurnRow {
                         writable: root.writable;
+                        words-width: scroll.visible-width - 2 * 16px - 96px;
                         remind: root.remind;
                         reminder => {
                             root.reminder();
@@ -401,8 +408,9 @@ export component Panel inherits Rectangle {
                     }
 
                     // заявка и база знаний: файл в базу сейчас, запрос агенту — в буфер
-                    if root.panel.has-number && !Mode.alone: FlexboxLayout {
+                    if root.panel.has-number && !Mode.alone: HorizontalLayout {
                         padding-top: 4px;
+                        alignment: start;
                         spacing: 6px;
                         SmallButton {
                             text: "В базу знаний";
@@ -435,6 +443,24 @@ export component Panel inherits Rectangle {
                     show-all => {
                         root.leave-field();
                         root.show-all-packages();
+                    }
+                }
+
+                if root.query-rows.length > 0: QuerySection {
+                    rows: root.query-rows;
+                    more: root.query-more;
+                    note: root.query-note;
+                    writable: root.writable;
+                    copy(file) => {
+                        root.query-copy(file);
+                    }
+                    paste => {
+                        root.query-paste();
+                    }
+                    // кнопка уходит: клавиши должна слышать доска
+                    show-all => {
+                        root.leave-field();
+                        root.query-all();
                     }
                 }
 

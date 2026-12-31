@@ -40,6 +40,7 @@ impl App {
         self.wire_reply();
         self.wire_attach_note();
         self.wire_marking();
+        self.wire_queries();
         self.wire_turns();
     }
 

@@ -262,6 +262,7 @@ impl Desk {
         let copied = Rc::new(RefCell::new(Pasted::Nothing));
         let from = copied.clone();
         e.app.use_pasted(move || from.borrow().clone());
+        e.app.use_clipboard_text(crate::common::window::clipboard);
         let shell = Rc::new(Told::default());
         let (open, show, danger, mark, marked) = (shell.clone(), shell.clone(), shell.clone(), shell.clone(), shell.clone());
         e.app.use_shell(Shell {

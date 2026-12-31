@@ -1,5 +1,5 @@
 //! Снимки окна без экрана (программная отрисовка): `cargo run --example shot -- <папка>` пишет board-light.png,
-//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, reply-phrases-12.png, marking-light.png, board-empty.png, over-question.png, turns-1280-light.png, turn-row-waits-light.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
+//! board-dark.png, board-pages.png, palette-light.png, reply-ready-1280-light.png, centre-light.png, drag.png, capture.png, search.png, settings-light.png, settings-dark.png, settings-full.png, reply-phrases-12.png, marking-light.png, queries-light.png, board-empty.png, over-question.png, turns-1280-light.png, turn-row-waits-light.png и tray.png — вид прототипа до запуска на Windows. Данные — обезличенный образец доски.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -327,6 +327,7 @@ fn main() {
     remind_shots(&app, &window, out, size);
     note_shots(&app, &window, out, size);
     marking_shots(&app, &window, out, size);
+    query_shots(&app, &window, out, size);
     overlay_shots(&app, &window, out, size);
 
     // широкое окно (как у пользователя, ~1900 px): панель шире, длинное описание — целиком
@@ -946,6 +947,40 @@ fn marking_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size
     }
     w.global::<ticketboard::Palette>().set_color_scheme(ColorScheme::Light);
     w.set_marking_there(false);
+    window.set_size(size);
+}
+
+/// «Запросы 1С» (1.21.0) в карточке: скопированный, такой, которому не хватает номеров, и «Показать все» (имена выдуманы).
+fn query_shots(app: &App, window: &Rc<MinimalSoftwareWindow>, out: &Path, size: PhysicalSize) {
+    use slint::language::ColorScheme;
+    let w = &app.window;
+    let row = |title: &str, about: &str, lacks: &str, copied: &str| ticketboard::QueryRow {
+        file: title.into(),
+        title: title.into(),
+        about: about.into(),
+        lacks: lacks.into(),
+        copied: copied.into(),
+    };
+    let done = "Скопирован (2 документа, 1 заказ). Выполните его в консоли 1С, скопируйте ответ и вернитесь сюда";
+    let lacks = "В карточке нет упаковки и кода маркировки — впишите в заметку";
+    let rows = vec![
+        row("Почему коды не ушли в отгрузку", "Нужны даты последних движений по упаковкам этой заявки.", lacks, ""),
+        row("Документы: статус и дата", "Номер, дата, проведён ли, статус обмена.", "", done),
+        row("Заказ: сколько кодов получено", "", "", ""),
+        row("Последнее движение по каждому документу и кто его сделал", "Пустая дата — движений не было.", "", ""),
+    ];
+    w.set_query_rows(Rc::new(slint::VecModel::from(rows)).into());
+    w.set_query_more("Показать все · 9".into());
+    w.set_query_note("Ответ записан заметкой: 12 строк".into());
+    let tall = PhysicalSize::new(size.width, size.height * 3 / 2);
+    window.set_size(tall);
+    for (theme, name) in [(ColorScheme::Light, "light"), (ColorScheme::Dark, "dark")] {
+        w.global::<ticketboard::Palette>().set_color_scheme(theme);
+        settle();
+        save(window, tall, &out.join(format!("queries-{name}.png")));
+    }
+    w.global::<ticketboard::Palette>().set_color_scheme(ColorScheme::Light);
+    w.set_query_rows(slint::ModelRc::default());
     window.set_size(size);
 }
 

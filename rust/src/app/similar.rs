@@ -6,6 +6,7 @@ use super::panel::is_web;
 use super::*;
 use crate::SimilarData;
 use crate::export::{cut_at_word, read, table};
+use crate::queries::Query;
 use crate::similar::{self, Question, Similar as Solved};
 
 /// Сколько последних комментариев показать у раскрытой: чем кончилось — в них, а целиком заявка — в окне поиска.
@@ -27,8 +28,8 @@ struct Asked {
 /// Что поток принёс окну.
 pub(super) enum Answer {
     /// Похожие; None — базы в папке нет; `unread` — а может, и есть, но не прочиталась (сетевой диск отвалился, таблица переписывается).
-    /// `pages` — разбор и статьи (`app/pages.rs`); None — папки нет.
-    Found { generation: u64, found: Option<Vec<Solved>>, unread: bool, pages: Option<Fresh> },
+    /// `pages` — разбор со статьями (`app/pages.rs`) и шаблоны запросов; None — папки нет.
+    Found { generation: u64, found: Option<Vec<Solved>>, unread: bool, pages: Option<(Fresh, Vec<Query>)> },
     /// Сказанное в раскрытой — или почему его нет.
     Read { page: u64, said: Result<Said, String> },
     /// Отметка файла разбора сейчас.
@@ -67,6 +68,8 @@ pub(super) struct Similar {
     rows: Rc<VecModel<SimilarData>>,
     comments: Rc<VecModel<CommentData>>,
     pub(super) pages: Pages,
+    /// «Запросы 1С»: шаблоны читаются вместе с разбором.
+    pub(super) queries: super::queries::Queries,
 }
 
 impl Similar {
@@ -86,6 +89,7 @@ impl Similar {
         self.found = None;
         self.close();
         self.pages.forget();
+        self.queries.forget();
     }
 
     fn close(&mut self) {
@@ -197,6 +201,7 @@ impl App {
         w.set_similar_answer(opened.map_or("", |o| o.answer.as_str()).into());
         put(&similar.comments, opened.map_or(Vec::new(), |o| o.comments.clone()));
         similar.pages.show(w);
+        similar.queries.show(w, st);
     }
 
     /// Файлы базы сменились (заход, выгрузка, другая папка): открытой карточке ищется снова.
@@ -230,7 +235,8 @@ impl App {
         let (tell, fell) = (teller(inbox, w), teller(inbox, w));
         let look = move || {
             let rows = table::read(&asked.dir);
-            let pages = asked.dir.is_dir().then(|| Fresh::read(&asked.dir, &asked.question, rows.as_deref().unwrap_or_default()));
+            let fresh = || Fresh::read(&asked.dir, &asked.question, rows.as_deref().unwrap_or_default());
+            let pages = asked.dir.is_dir().then(|| (fresh(), crate::queries::look(&asked.dir)));
             let found = rows.map(|rows| similar::look(&asked.dir, &rows, &asked.question, &asked.closed));
             let unread = found.is_none() && (!asked.dir.is_dir() || asked.dir.join(table::TABLE_FILE).exists());
             tell(Message::Similar(Answer::Found { generation, found, unread, pages }));
@@ -271,7 +277,11 @@ impl App {
                     late = generation != similar.generation;
                     if !late {
                         similar.unanswered = found.is_none();
-                        let mut leaves = pages.is_some_and(|fresh| similar.pages.take(fresh, unread));
+                        let mut leaves = false;
+                        if let Some((fresh, queries)) = pages {
+                            leaves = similar.pages.take(fresh, unread);
+                            similar.queries.take(queries);
+                        }
                         // не прочиталась — показанное остаётся: ту же карточку и папку уже спрашивали
                         if !unread {
                             similar.found = found;

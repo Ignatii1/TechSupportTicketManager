@@ -299,6 +299,7 @@ fn schema_agrees_with_csharp() {
         "- Записи `IntraService`",
         "- Раздел «Мои заметки»",
         "- `answers/<номер>.md` — разбор заявки",
+        "- `queries/*.md` — запросы для консоли",
         "- `Knowledge Base/` — статьи",
         "- `texts/ГГГГ-ММ/<номер>.md` — ",
     ];

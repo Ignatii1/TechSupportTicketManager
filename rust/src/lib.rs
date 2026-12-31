@@ -35,6 +35,7 @@ pub mod metrics;
 pub mod notify;
 pub mod ocr;
 pub mod pages;
+pub mod queries;
 pub mod refresh;
 pub mod reply;
 pub mod rules;

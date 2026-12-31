@@ -38,7 +38,12 @@ fn request_agrees_with_csharp_on_every_table_row() {
         // между «<ticket>» и «</ticket>» — данные, а не указания: просьба положить ответ — до них
         let asked = after.split("\n<ticket>\n").next().unwrap();
         assert_eq!(asked.matches(&kept).count(), 1, "куда положить ответ");
-        format!("{before}4. Черновик ответа пользователю.\n{}", after.replacen(&kept, "", 1))
+        // 1.21.0: и куда — запрос для консоли 1С
+        let query = format!(
+            "Не хватает данных из 1С — положи запрос для консоли в queries/{id} — о чём.md (как — в SCHEMA.md): ответ придёт заметкой к заявке.\n"
+        );
+        assert_eq!(asked.matches(&query).count(), 1, "куда положить запрос");
+        format!("{before}4. Черновик ответа пользователю.\n{}", after.replacen(&kept, "", 1).replacen(&query, "", 1))
     }));
 }
 

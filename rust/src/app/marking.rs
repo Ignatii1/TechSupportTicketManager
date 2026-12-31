@@ -91,19 +91,24 @@ fn text_of(number: &Number) -> &str {
     }
 }
 
-/// Номера карточки: название, описание, заметки, прочитанная переписка. Спросить нельзя — пусто.
+/// Всё, что сказано в карточке: название, описание, заметки, прочитанная переписка.
+pub(super) fn texts_of(st: &State, t: &Ticket) -> String {
+    let mut texts = vec![t.title.clone(), t.description.clone()];
+    texts.extend(t.notes.iter().map(|n| n.text.clone()));
+    if let Some(Ok(page)) = st.conversations.life_of(&t.id) {
+        texts.extend(crate::conversation::to_rows(&page.events).into_iter().filter_map(|row| row.text));
+    }
+    texts.join("\n")
+}
+
+/// Номера карточки. Спросить нельзя — пусто.
 fn numbers_of(st: &State, t: &Ticket) -> Vec<Number> {
     let s = &st.settings;
     let set = [&s.marking_url, &s.marking_login, &s.marking_password_protected].iter().all(|field| !field.trim().is_empty());
     if !set || st.alone() || st.store.is_none() || t.intraservice_id.is_none() {
         return Vec::new();
     }
-    let mut texts = vec![t.title.clone(), t.description.clone()];
-    texts.extend(t.notes.iter().map(|n| n.text.clone()));
-    if let Some(Ok(page)) = st.conversations.life_of(&t.id) {
-        texts.extend(crate::conversation::to_rows(&page.events).into_iter().filter_map(|row| row.text));
-    }
-    numbers(&texts.join("\n"))
+    numbers(&texts_of(st, t))
 }
 
 /// «спрошено 14:05»; не сегодня — с числом: программа живёт в трее днями.

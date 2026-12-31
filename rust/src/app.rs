@@ -38,6 +38,7 @@ mod outside;
 mod pages;
 mod palette;
 mod panel;
+mod queries;
 mod refresh;
 pub mod repaint;
 mod reply;

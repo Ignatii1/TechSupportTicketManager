@@ -1,0 +1,263 @@
+//! Запросы для консоли 1С (1.21.0, docs/HISTORY.md «1.21.0»): шаблон из файла базы, номера заявки, подстановка, отбор и ответ консоли. Имена
+//! объектов здесь выдуманы: настоящие живут только в закрытой базе.
+
+use std::fs;
+use ticketboard::queries::{Kind, Numbers, Query, answer, documents, fitting, is_query, look, query, state};
+
+const GS: char = '\u{1d}';
+/// Выдуманные коды: контрольная цифра GTIN верная, серийный номер — 20 знаков.
+const CODE: &str = "010460000000001521aB%_c[d]e^f~g\"h12345";
+const PACKAGE: &str = "0000460000000000000001AB";
+
+fn numbers(text: &str) -> Numbers {
+    Numbers::of(text)
+}
+
+fn of(text: &str, kind: Kind) -> Vec<String> {
+    numbers(text).of_kind(kind).to_vec()
+}
+
+fn template(body: &str) -> Query {
+    query("queries/a.md", &format!("# Имя\n```\n{body}\n```\n")).expect("шаблон")
+}
+
+fn filled(body: &str, text: &str) -> String {
+    template(body).filled(&numbers(text)).expect("номера есть")
+}
+
+// ---------- файл → шаблон ----------
+
+#[test]
+fn a_file_is_a_title_words_and_the_first_block_of_code() {
+    let text = "---\nтеги: [x]\n---\r\n\r\n# Где **коды**\r\n\r\nПоказывает статус.\r\nСмотреть [[Статусы]].\r\n\r\n```bsl\r\nВЫБРАТЬ\r\n  К.Код -- {коды}\r\n```\r\n\r\nПотом слова.\r\n```\nвторой\n```\n";
+    let q = query("queries/Коды — где.md", text).unwrap();
+    assert_eq!(q.title, "Где коды");
+    assert_eq!(q.about, "Показывает статус. Смотреть Статусы.");
+    assert_eq!(q.text, "ВЫБРАТЬ\n  К.Код -- {коды}");
+    assert_eq!((q.file.as_str(), q.ticket), ("queries/Коды — где.md", None));
+}
+
+#[test]
+fn a_file_without_a_title_is_called_by_its_name_and_without_code_is_not_a_query() {
+    assert_eq!(query("queries/Статус кодов.md", "```\nВЫБРАТЬ 1\n```").unwrap().title, "Статус кодов");
+    assert_eq!(query("queries/a.md", "# Заголовок\n\nПросто слова"), None);
+    assert_eq!(query("queries/a.md", "# Заголовок\n```\n  \n```\n"), None, "пустой код");
+    assert_eq!(query("queries/a.md", "```\nВЫБРАТЬ 1").unwrap().text, "ВЫБРАТЬ 1", "ограду забыли закрыть");
+}
+
+#[test]
+fn a_file_named_by_a_ticket_belongs_to_it() {
+    let ticket = |name: &str| query(&format!("queries/{name}.md"), "```\nВЫБРАТЬ 1\n```").unwrap().ticket;
+    assert_eq!(ticket("702180 — что с кодами"), Some(702180));
+    assert_eq!(ticket("702180"), Some(702180));
+    assert_eq!(ticket("1702180, повтор"), Some(1702180));
+    for common in ["01 — статусы", "1. Статусы", "2026 год", "20261231 коды", "702180й заказ", "702180_1", "Заявка 702180"]
+    {
+        assert_eq!(ticket(common), None, "«{common}»");
+    }
+}
+
+// ---------- номера ----------
+
+#[test]
+fn document_numbers_are_told_from_everything_that_only_looks_like_them() {
+    let docs = |text: &str| documents(text);
+    assert_eq!(docs("Отгрузка 000198814 от 29.12, перемещение 0000079667; и 00000012345."), ["000198814", "0000079667", "00000012345"]);
+    assert_eq!(docs("УПД ХИ123456, счёт ЭЛ1234567 и (ХИПМ-0220291)"), ["ХИ123456", "ЭЛ1234567", "ХИПМ-0220291"]);
+    assert_eq!(docs("000198814 и снова 000198814"), ["000198814"], "без повторов");
+    assert_eq!(docs("XИ123456"), ["ХИ123456"], "латинская X среди кириллицы");
+    assert_eq!(docs("SR12345678"), ["SR12345678"], "вся латиница — как написано");
+    for (text, why) in [
+        ("89161234567", "телефон"),
+        ("00000000000", "одни нули"),
+        ("01019881", "восемь цифр"),
+        ("000198814000", "двенадцать цифр"),
+        ("04600000000017", "GTIN"),
+        ("ХИ12345", "пять цифр"),
+        ("ХИ1234567890", "десять цифр после букв"),
+        ("ХИ000000", "нули после букв"),
+        ("CIMU1234567", "контейнер"),
+        ("А1234567", "одна буква"),
+        ("АБВГД123456", "слово"),
+        ("хи123456", "строчные"),
+        ("код000198814", "вплотную к слову"),
+        ("a_000198814", "часть имени"),
+        ("000198814_1", "часть имени"),
+        ("7-000198814", "после дефиса"),
+        ("000198814-2", "перед дефисом и цифрой"),
+        ("ИР000123-ЗПМ-26", "заказ"),
+        ("ИР000123 - ЗПМ - 26", "заказ с пробелами"),
+        ("WMS0123456789", "заказ склада"),
+        (PACKAGE, "упаковка"),
+        (CODE, "код"),
+        ("80cc00155d000198814ff", "ссылка 1С"),
+    ] {
+        assert_eq!(docs(text), Vec::<String>::new(), "{why}: {text}");
+    }
+    assert_eq!(docs("000198814- нет"), ["000198814"], "тире после номера");
+    assert_eq!(docs("000198814."), ["000198814"]);
+}
+
+#[test]
+fn every_kind_of_number_goes_to_its_own_list() {
+    let text = format!("Заказ ИР000123-ЗПМ-26, упаковка {PACKAGE}, код {CODE}, документ 000198814");
+    assert_eq!(of(&text, Kind::Orders), ["ИР000123-ЗПМ-26"]);
+    assert_eq!(of(&text, Kind::Packages), [PACKAGE]);
+    assert_eq!(of(&text, Kind::Codes), [CODE]);
+    assert_eq!(of(&text, Kind::Documents), ["000198814"]);
+    assert_eq!(numbers("ничего"), Numbers::default());
+}
+
+// ---------- подстановка ----------
+
+#[test]
+fn a_placeholder_becomes_a_list_of_strings_of_1c() {
+    let text = "000198814 и ХИ123456";
+    assert_eq!(filled("ГДЕ Д.Номер В ({документы})", text), "ГДЕ Д.Номер В (\"000198814\", \"ХИ123456\")");
+    assert_eq!(filled("{Документы} {ДОКУМЕНТЫ}", "000198814"), "\"000198814\" \"000198814\"", "регистр не важен, мест может быть два");
+    assert_eq!(filled("{ документы }", "000198814"), "\"000198814\"");
+    assert_eq!(
+        filled("В ({упаковки}) И В ({заказы})", &format!("{PACKAGE} ИР000123-ЗПМ-26")),
+        format!("В (\"{PACKAGE}\") И В (\"ИР000123-ЗПМ-26\")")
+    );
+}
+
+#[test]
+fn a_quote_in_a_code_is_doubled() {
+    assert_eq!(filled("{коды}", CODE), "\"010460000000001521aB%_c[d]e^f~g\"\"h12345\"");
+}
+
+#[test]
+fn begins_with_is_written_for_every_number_and_its_signs_are_not_a_pattern() {
+    let one = "К.Имя ПОДОБНО \"010460000000001521aB~%~_c~[d~]e~^f~~g\"\"h12345%\" СПЕЦСИМВОЛ \"~\"";
+    assert_eq!(filled("ГДЕ {коды ПОДОБНО К.Имя}", CODE), format!("ГДЕ ({one})"));
+    assert_eq!(
+        filled("{документы  подобно  Д.Номер }", "000198814 000198815"),
+        "(Д.Номер ПОДОБНО \"000198814%\" СПЕЦСИМВОЛ \"~\" ИЛИ Д.Номер ПОДОБНО \"000198815%\" СПЕЦСИМВОЛ \"~\")"
+    );
+}
+
+#[test]
+fn other_braces_stay_as_they_are() {
+    let body = "{ГДЕ К.Склад} {} {коды из файла} {коды ПОДОБНО} {\n{документы}\n} {";
+    assert_eq!(filled(body, "000198814"), "{ГДЕ К.Склад} {} {коды из файла} {коды ПОДОБНО} {\n\"000198814\"\n} {");
+    assert_eq!(template("{ГДЕ К.Склад}").kinds(), []);
+}
+
+#[test]
+fn what_the_ticket_lacks_is_named_and_nothing_is_filled() {
+    let q = template("{коды} {документы} {коды ПОДОБНО К.Имя} {заказы}");
+    assert_eq!(q.kinds(), [Kind::Codes, Kind::Documents, Kind::Orders], "по порядку, без повторов");
+    assert_eq!(q.filled(&numbers("000198814")), Err(vec![Kind::Codes, Kind::Orders]));
+}
+
+/// Агент пишет запросы по `SCHEMA.md`: каждая подстановка, что там названа, работает, и пример имени файла — свой у заявки.
+#[test]
+fn the_guide_for_the_agent_tells_what_works() {
+    let schema = ticketboard::export::table::schema();
+    let line = schema.lines().find(|l| l.starts_with("- `queries/")).expect("строка о запросах");
+    let named: Vec<&str> = line.split('`').filter(|part| part.starts_with('{')).collect();
+    assert_eq!(named, ["{заказы}", "{упаковки}", "{коды}", "{документы}", "{коды ПОДОБНО Поле}"]);
+    let whole = numbers(&format!("ИР000123-ЗПМ-26 {PACKAGE} {CODE} 000198814"));
+    for part in named {
+        assert_ne!(template(part).filled(&whole).unwrap(), part, "{part}");
+    }
+    assert!(line.contains("`<номер> — о чём.md`") && line.contains("«Ответ 1С: …»"));
+}
+
+// ---------- отбор ----------
+
+#[test]
+fn a_common_query_is_shown_when_all_its_numbers_are_there_and_the_tickets_own_always() {
+    let make = |file: &str, title: &str, body: &str| query(&format!("queries/{file}.md"), &format!("# {title}\n```\n{body}\n```")).unwrap();
+    let all = [
+        make("b", "Б — документ", "{документы}"),
+        make("a", "а — документ и код", "{документы} {коды}"),
+        make("c", "А — документ", "{документы}"),
+        make("d", "Без номеров", "ВЫБРАТЬ 1"),
+        make("702180", "Я — свой", "{упаковки}"),
+        make("702181", "Чужой", "{документы}"),
+    ];
+    let titles = |ticket: Option<i32>, text: &str| -> Vec<String> {
+        fitting(&all, ticket, &numbers(text)).into_iter().map(|q| q.title.clone()).collect()
+    };
+    assert_eq!(titles(Some(702180), "000198814"), ["Я — свой", "А — документ", "Б — документ"]);
+    assert_eq!(titles(None, &format!("000198814 {CODE}")), ["А — документ", "а — документ и код", "Б — документ"]);
+    assert_eq!(titles(Some(5), "без номеров"), Vec::<String>::new());
+}
+
+#[test]
+fn the_folder_gives_its_queries_and_a_sign_that_changes_with_them() {
+    let dir = std::env::temp_dir().join(format!("tb-rs-queries-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    assert_eq!(look(&dir), [], "папки нет");
+    let empty = state(&dir);
+    let folder = dir.join("queries");
+    fs::create_dir_all(folder.join("вложенная.md")).unwrap();
+    let put = |name: &str, text: &str| fs::write(folder.join(name), text).unwrap();
+    put("a.md", "```\nВЫБРАТЬ 1\n```");
+    put("_b.md", "```\nВЫБРАТЬ 2\n```");
+    put(".c.md", "```\nВЫБРАТЬ 3\n```");
+    put("d.txt", "```\nВЫБРАТЬ 4\n```");
+    put("e.md", "слова");
+    let files: Vec<String> = look(&dir).into_iter().map(|q| q.file).collect();
+    assert_eq!(files, ["queries/a.md"]);
+    let one = state(&dir);
+    assert_ne!(one, empty);
+    assert_eq!(state(&dir), one, "ничего не менялось");
+    put("a.md", "```\nВЫБРАТЬ 11\n```");
+    assert_ne!(state(&dir), one, "другая длина");
+    fs::remove_file(folder.join("a.md")).unwrap();
+    put("я.md", "```\nВЫБРАТЬ 11\n```");
+    assert_ne!(state(&dir), one);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+// ---------- ответ ----------
+
+#[test]
+fn an_answer_is_a_note_with_a_row_on_a_line() {
+    let text = "\r\nНомер\tСтатус \t\r\n000198814\t  Проведён\t\r\n\r\n   \t \r\n000198815\t\tда\r\n\r\n";
+    assert_eq!(answer("Документы", text).unwrap(), "Ответ 1С: Документы\nНомер | Статус\n000198814 | Проведён\n000198815 |  | да");
+    assert_eq!(answer("", "1").unwrap(), "Ответ 1С\n1", "какой запрос, неизвестно");
+    assert_eq!(answer("Документы", " \r\n\t\r\n"), None);
+}
+
+#[test]
+fn a_long_answer_is_cut_and_says_how_much() {
+    let rows = |n: usize| (1..=n).map(|i| format!("{i}\r\n")).collect::<String>();
+    assert_eq!(answer("Т", &rows(200)).unwrap().lines().count(), 201, "двести — целиком");
+    let long = answer("Т", &rows(205)).unwrap();
+    assert_eq!(long.lines().nth(200), Some("200"));
+    assert_eq!(long.lines().last(), Some("…и ещё 5 строк не вошло — сузьте запрос"));
+    assert_eq!(long.lines().count(), 202);
+    // и длинные строки: заметка живёт в tickets.json
+    let wide = answer("Т", &format!("{}\r\n", "я".repeat(9_000)).repeat(4)).unwrap();
+    assert_eq!(wide.lines().last(), Some("…и ещё 2 строки не вошли — сузьте запрос"));
+    let huge = answer("Т", &"я".repeat(50_000)).unwrap();
+    assert!(huge.chars().count() < 21_000, "одна строка длиннее предела — её начало");
+    assert!(huge.ends_with('…'), "и видно, что обрезана");
+}
+
+#[test]
+fn a_code_in_the_answer_loses_its_secret_tail() {
+    let whole = format!("{CODE}{GS}91EE06{GS}92c2VjcmV0");
+    assert_eq!(
+        answer("Т", &format!("Код\tСтатус\r\n{whole}\tВ обороте")).unwrap(),
+        format!("Ответ 1С: Т\nКод | Статус\n{CODE} | В обороте")
+    );
+    // буфер теряет разделитель — хвост всё равно не наш
+    assert_eq!(answer("Т", &format!("{CODE}91EE0692c2VjcmV0")).unwrap(), format!("Ответ 1С: Т\n{CODE}"));
+}
+
+#[test]
+fn a_query_is_not_an_answer() {
+    for text in ["ВЫБРАТЬ\n 1", "  выбрать 1", "// Коды заявки\n\n// ещё\nВЫБРАТЬ РАЗЛИЧНЫЕ", "SELECT 1"]
+    {
+        assert!(is_query(text), "{text}");
+    }
+    for text in ["Выбрать всё\tда", "Номер\tСтатус", "", "// слова", "ВЫБРАТЬСЯ"] {
+        assert!(!is_query(text), "{text}");
+    }
+}
