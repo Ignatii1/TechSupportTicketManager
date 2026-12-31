@@ -121,6 +121,8 @@ purpose is listed in `docs/HISTORY.md` 2026-12-22 1.3.0.
 - **The day has come**: `App::remind` in the minute tick, by the notification auto-sync uses, once per card and day in a run; a day cancelled by a word is not announced.
 - **«Напомнить»** (`reply::{whom, first_name, reminder}`, `reminder_for`): the form of «Ответить…» with a phrase in it; the one send path is untouched (`tests/write.rs`). Whom: the one the named turn waits for, among the requester, the executors and the authors read, else the
   requester; two of the same surname, the user himself or not «Фамилия Имя Отчество» → no name. An untouched phrase (`Open::phrase`) is never a draft. The button follows the mark (`show_reply_button`, also from `change_silence`).
+- **From one silent ticket to the next** (1.23.0; `turns::{Walk, Next}`, `Silence.walk`, `next_silent`, `show_next_silent`, `answered_silent`): the button «Следующая · N» stands beside «Напомнить» on a silent card and on one passed today; the longest silence first, each card once a day, only cards the
+  filter shows. An answer sent into a silent card passes it (`reply_done`), so the walk goes on from it when it is silent no more. It only selects (`App::reveal`); nothing is sent.
 - **Slint traps**: a `DropArea` whose `can-drop` refuses still gets the drop — disable it; a text that depends on the window's width is a binding loop — count it in `fit()`; `Segment`/`SmallButton` widths are rounded to device pixels, or a partial repaint loses a border at 125 %.
 
 ## Layer 5: the board's auto-sync (`src/autosync.rs`, `src/autosync/*.rs`, `src/app/autosync.rs`, `src/notify.rs`)

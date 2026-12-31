@@ -29,15 +29,13 @@ its reasons are in `docs/HISTORY.md`, its rules in `docs/map/`. What stood here 
 | 0ц–0я | 1.2–1.10 | the look of the windows on the user's screen scale, `Ctrl+K`, similar tickets (is the first one the right one — the numbers in `src/similar.rs` were picked on invented tickets), `OPEN.md`. The program is in daily use, nothing has been reported against these |
 
 **Decisions.**
-- The second question to the marking system — the state of codes: needs the request's body and an answer with invented codes.
 - An idea: record finished work from a chat as a ticket (a new write to Intraservice — only with the user's yes).
 
 ## Open work
 
-- **Rust: `chrono` is no longer maintained** (RUSTSEC-2026-0543, accepted in `rust/deny.toml` with a reason): replace with `jiff` or `time` — a round of its own, all dates go through it.
+- **Rust: `chrono` is no longer maintained** (RUSTSEC-2026-0543, accepted in `rust/deny.toml`): Slint itself depends on it (checked up to 1.19.1), so it can go only when Slint drops it.
 - **Rust: a hot key accepts fewer names than C#** (`hotkey::parse`: Escape, Back, PrintScreen, media and `Oem*` keys, numbers) — «Не понял хоткей» for such a one from C#'s `settings.json`. Only if somebody runs into it.
 - **Rust: a backslash in the address of Intraservice**: .NET turns `\` into `/`; the form refuses `https://host\hd`, and lets `https:\\host` through while `has_api` calls it off. One rule for the form and the client, with a parity table.
-- **Rust: checks that wait for «the window's queue has grown»** — `finder_copy.rs`, `finder_export.rs` (may pass before the answer: a blind spot), `autosync_app.rs`, `settings_window.rs` (may fail on a slow machine). Wait for the sign of the answer itself.
 - **Search for a person by tickets** (from 0.26.0): «Я» as executor doesn't narrow the request for people; the page of people is read again for each role.
 - **C#, frozen — known and left:** the retry of a busy file isn't covered by a check; invisible signs outside the BMP stay in attachment names; a malformed `Location` drops the export. Rust has all three right.
 - Not covered by any check: drag&drop itself, focus, the tray, rendering on Windows — the user's PC only.
