@@ -5,14 +5,14 @@ its reasons are in `docs/HISTORY.md`, its rules in `docs/map/`. What stood here 
 
 ## State
 
-- **Product:** the Rust app, `TicketBoard.exe`. Last release **`v1.18.0`** (2026-12-30, 21 211 136 bytes): the user's own phrases in «Ответить…». **`v1.19.0`** is about to go out: a crash of a background job is an answer of its section, not the end of the program. The C# app is frozen at `v0.26.1`.
+- **Product:** the Rust app, `TicketBoard.exe`. Last release **`v1.19.0`** (2026-12-31, 32 736 768 bytes — unwinding costs 11.5 MB on MSVC; 1.20.0 gives most of it back): a crash of a background job is an answer of its section, not the end of the program. The C# app is frozen at `v0.26.1`.
 - **What it does now**, by version: 1.1 the base by itself (`OPEN.md`, `git push`) · 1.2 the search window · 1.3 the board's look · 1.4 `Ctrl+K` · 1.5 «База знаний» · 1.6 «Похожие решённые» · 1.7 the personal mode ·
   1.8 `Ctrl+K` in the base · 1.9 the agent's texts on the card · 1.10 whose turn, in `OPEN.md` · 1.11 silent tickets, a new version · 1.12 words on screenshots · 1.13 whose turn, on the board; notes in the ticket's file ·
   1.14 «Ответить…» — the write to Intraservice · 1.15 files and letters onto a card · 1.16 the marking system is asked · 1.17 the board by turn, «Вернуться…», «Напомнить» · 1.18 phrases.
 - **In progress: quality of the code**, three stages, approved by the user 2026-12-31 (`docs/ROADMAP.md` → «Качество кода»). No new features; a release after each stage.
-  1. `1.19.0` — a crash of a background job is an answer, not the end of the program; one clock; the shape of the code held by a check; stricter compiler rules; safe and faster CI. **Checked, going out.**
-  2. Decisions apart from the window: `State`, the long functions, `ui/board.slint` — one window at a time, nothing changes on the screen. **Written, being checked** (`v1.20.0`).
-  3. Random broken data for the parsers (done early: `rust/tests/broken_input.rs`), shorter working documents (this file — done; `docs/map/rust.md` by areas — left).
+  1. `1.19.0` — a crash of a background job is an answer, not the end of the program; one clock; the shape of the code held by a check; stricter compiler rules; safe and faster CI. **Released.**
+  2. Decisions apart from the window: `State`, the long functions, `ui/board.slint` — one window at a time, nothing changes on the screen. **Checked, going out** (`v1.20.0`): no file over 1 000 lines, no function over 100, `State` 67 → 36 fields.
+  3. Random broken data for the parsers (done early: `rust/tests/broken_input.rs`), shorter working documents (this file — done; the Rust map by areas — done; `docs/map/rust.md` says where things are).
 
 ## Waits for the user
 
