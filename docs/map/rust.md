@@ -28,6 +28,8 @@ A check that reads markup as text reads all of it: `common::markup()`, `common::
 
 **The export** — `src/export/run.rs` (the engine) with `run/ticket.rs` (one ticket), `run/found.rs` (`Pages`, `Walk`: the two passes over a list), `run/turn.rs` (the queue and the gate), `run/words.rs`; `files.rs` with `files/{names,index}.rs`. The client — `src/intraservice/mod.rs` (requests), `types.rs`, `body.rs`, `files.rs`, `write.rs` (the only write).
 
+**The size of the exe** is held by CI (25 MB, `rust.yml`): own code is built for size (`opt-level = "z"`, `rust/Cargo.toml`), the libraries for speed. Measure it on MSVC (a dispatched run without `release_tag` builds and says the size): the gnu target answers something else.
+
 **Moving code**: `cargo check` names every place of a renamed field (that is how `State` was regrouped); pictures of all windows before and after a change of markup must be the same bytes: `faketime -f '2027-03-17 12:00:00' target/debug/examples/shot <folder>` twice and `diff -rq` (only `settings-full.png` differs: it shows memory).
 
 ## 1.19.0: a crash is an answer, one clock, the shape of the code (`src/crash.rs`, `src/app/work.rs`, `src/clock.rs`, `tests/architecture.rs`)

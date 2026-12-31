@@ -78,7 +78,11 @@ jobs:
       - name: Сборка
         run: cargo build --release --locked
       - name: Размер exe
-        run: '"TicketBoard.exe: {0:N0} байт" -f (Get-Item target/release/TicketBoard.exe).Length'
+        # предел — чтобы рост не прошёл незамеченным: 1.19.0 прибавила 11,5 МБ, и узнали об этом после выпуска
+        run: |
+          $n = (Get-Item target/release/TicketBoard.exe).Length
+          "TicketBoard.exe: {0:N0} байт" -f $n
+          if ($n -gt 25000000) { "exe больше 25 МБ — найдите, что прибавило, или поднимите предел с причиной"; exit 1 }
         shell: pwsh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
