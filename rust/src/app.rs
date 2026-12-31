@@ -28,6 +28,7 @@ mod centre;
 mod conversations;
 mod dialog;
 mod finder;
+mod links;
 pub mod marking;
 mod pages;
 mod palette;
@@ -40,9 +41,11 @@ mod silence;
 mod similar;
 mod turns;
 mod update;
+mod wire;
 pub mod work;
 use chrono::Local;
 use dialog::{Ask, Dialog};
+use links::Links;
 use panel::open_url;
 use refresh::Refreshed;
 use repaint::Epoch;
@@ -769,16 +772,6 @@ impl App {
         app.show_capture_state();
         app.update_metrics();
         app.wire();
-        app.wire_finder();
-        app.wire_palette();
-        app.wire_settings();
-        app.wire_centre();
-        app.wire_similar();
-        app.wire_pages();
-        app.wire_reply();
-        app.wire_attach_note();
-        app.wire_marking();
-        app.wire_turns();
         Ok(app)
     }
 
@@ -1131,350 +1124,6 @@ impl App {
         });
     }
 
-    fn wire(&self) {
-        self.wire_updates();
-        // Ctrl+V, C, X, A, Z, Y на русской раскладке — в каждом окне (keys.rs)
-        let weak = self.window.as_weak();
-        self.window.on_latin_key(move |text| weak.upgrade().is_some_and(|w| keys::press_latin(w.window(), &text)));
-        let weak = self.capture.as_weak();
-        self.capture.on_latin_key(move |text| weak.upgrade().is_some_and(|w| keys::press_latin(w.window(), &text)));
-        let weak = self.finder.as_weak();
-        self.finder.on_latin_key(move |text| weak.upgrade().is_some_and(|w| keys::press_latin(w.window(), &text)));
-
-        self.window.on_payload(|key| {
-            let mut data = DataTransfer::default();
-            data.set_user_data(Rc::new(key.to_string()));
-            data
-        });
-
-        let (weak, state, inbox, lookup) = (self.window.as_weak(), self.state.clone(), self.inbox.clone(), self.lookup_timer.clone());
-        let timer = self.save_timer.clone();
-        self.window.on_select(move |key| {
-            let Some(w) = weak.upgrade() else { return };
-            App::reply_gives_way(&w, &state, &key);
-            let changed = App::select_key(&w, &state, &key);
-            // выбор «никакой» (Esc при закрытой панели) панель не открывает
-            w.set_panel_open(!key.is_empty());
-            // щелчок по выбранной карточке ничего не меняет: показанная переписка остаётся (`IsSelected = true` у выбранной)
-            if changed {
-                state.borrow_mut().conversations.select(&key);
-            }
-            App::ask_anew(&state.borrow());
-            App::show_panel_in(&w, &state.borrow(), true);
-            App::mark_seen(&w, &state, &timer); // выбрали — значит, смотрят: переписка, если уже на экране, прочитана
-            if changed && !key.is_empty() {
-                App::look_up(&w, &state, &inbox, &lookup, &key);
-            }
-        });
-
-        // любая клавиша на доске — «прочитано» открытой переписки; щелчок по уведомлению; двойной щелчок по карточке
-        let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
-        self.window.on_acted(move || {
-            if let Some(w) = weak.upgrade() {
-                App::mark_seen(&w, &state, &timer);
-            }
-        });
-        let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
-        let (inbox, lookup) = (self.inbox.clone(), self.lookup_timer.clone());
-        self.window.on_notification_clicked(move || {
-            if let Some(w) = weak.upgrade() {
-                App::clicked(&w, &state, &inbox, &timer, &lookup);
-            }
-        });
-        // панель открыли (`OnIsPanelOpenChanged`): «прочитано» и тихое чтение выбранной
-        let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
-        let (inbox, lookup) = (self.inbox.clone(), self.lookup_timer.clone());
-        self.window.on_panel_opened(move || {
-            let Some(w) = weak.upgrade() else { return };
-            // доску показало окно итога (`show_dialog`), пока состояние занято, — дочитать, как только оно освободится
-            if state.try_borrow_mut().is_err() {
-                let (state, timer, inbox, lookup) = (state.clone(), timer.clone(), inbox.clone(), lookup.clone());
-                slint::Timer::single_shot(Duration::ZERO, move || {
-                    App::mark_seen(&w, &state, &timer);
-                    let key = w.get_selected_key();
-                    App::look_up(&w, &state, &inbox, &lookup, &key);
-                    App::ask_anew(&state.borrow());
-                    App::show_similar(&w, &state.borrow());
-                });
-                return;
-            }
-            App::mark_seen(&w, &state, &timer);
-            let key = w.get_selected_key();
-            App::look_up(&w, &state, &inbox, &lookup, &key);
-            App::ask_anew(&state.borrow());
-            App::show_similar(&w, &state.borrow());
-        });
-        let state = self.state.clone();
-        self.window.on_open_card(move |key| App::open_card_url(&state, &key));
-
-        // название — одной строкой, как у C#: перевод строки (вставка) — пробел, и в поле тоже
-        let set_title = App::edit(self, Scope::Card, |st, key, text: String| st.board.find_mut(key).map(|t| t.title = text).is_some());
-        let weak = self.window.as_weak();
-        self.window.on_edit_title(move |text| {
-            let line = one_line(&text);
-            if line != text.as_str()
-                && let Some(w) = weak.upgrade()
-            {
-                w.set_title_text(line.as_str().into());
-            }
-            set_title(line);
-        });
-
-        // поиск по доске (`Matches`): не правка — файл не пишется, выбор остаётся
-        let (weak, state) = (self.window.as_weak(), self.state.clone());
-        self.window.on_filter_text(move |text| App::filter(&weak, &state, |f| f.text = text.into()));
-        let (weak, state) = (self.window.as_weak(), self.state.clone());
-        self.window.on_filter_priority(move |i| {
-            let priority = match i {
-                1 => Some(Priority::High),
-                2 => Some(Priority::Mid),
-                3 => Some(Priority::Low),
-                _ => None,
-            };
-            App::filter(&weak, &state, |f| f.priority = priority);
-        });
-        // пустой набор — «нажат»: номера подставит `sync_marked`. Нажата одна из двух
-        let (weak, state) = (self.window.as_weak(), self.state.clone());
-        self.window.on_filter_silent(move |on| {
-            App::filter(&weak, &state, |f| (f.silent, f.mine) = (on.then(Default::default), f.mine.take().filter(|_| !on)));
-        });
-        let (weak, state) = (self.window.as_weak(), self.state.clone());
-        self.window.on_filter_mine(move |on| {
-            App::filter(&weak, &state, |f| (f.mine, f.silent) = (on.then(Default::default), f.silent.take().filter(|_| !on)));
-        });
-        let (weak, state) = (self.window.as_weak(), self.state.clone());
-        self.window.on_toggle_old_done(move || App::filter(&weak, &state, |f| f.hide_old_done = !f.hide_old_done));
-        self.window.on_edit_url(App::edit(self, Scope::Nothing, |st, key, text: SharedString| {
-            st.board.find_mut(key).map(|t| t.url = text.into()).is_some()
-        }));
-        self.window.on_edit_description(App::edit(self, Scope::Nothing, |st, key, text: SharedString| {
-            st.board.find_mut(key).map(|t| t.description = text.into()).is_some()
-        }));
-        let (weak, state, timer, inbox) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone(), self.inbox.clone());
-        self.window.on_move_to(move |index| {
-            let Some(w) = weak.upgrade() else { return };
-            let key = w.get_selected_key().to_string();
-            if let Some(to) = Status::from_index(index as usize) {
-                App::move_by_hand(&w, &state, &inbox, &timer, &key, Hand { to: Some(to), turn: None });
-            }
-        });
-        let (weak, state, timer, inbox) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone(), self.inbox.clone());
-        self.window.on_shift(move |delta| {
-            let Some(w) = weak.upgrade() else { return };
-            let key = w.get_selected_key().to_string();
-            let hand = state.borrow().shifted(&key, delta);
-            if let Some(hand) = hand {
-                App::move_by_hand(&w, &state, &inbox, &timer, &key, hand);
-                w.set_reveal(true);
-            }
-        });
-
-        // ↑/↓, Home/End — к соседней карточке: тем же путём, что щелчок по ней
-        let (weak, state) = (self.window.as_weak(), self.state.clone());
-        self.window.on_walk(move |step| {
-            let Some(w) = weak.upgrade() else { return };
-            let step = [Step::Up, Step::Down, Step::First, Step::Last][step.clamp(0, 3) as usize];
-            let to = neighbour_in(&state.borrow().shown(now()), &w.get_selected_key(), step);
-            if let Some(key) = to {
-                w.invoke_select(key.as_str().into());
-                w.set_reveal(true);
-            }
-        });
-        // приоритет — доска целиком: при отборе по приоритету карточка может уйти с неё (`RefreshFilters` у C#)
-        self.window.on_set_priority(App::edit(self, Scope::Board, |st, key, level: i32| {
-            let p = Priority::ALL.get(level as usize).copied();
-            st.board.find_mut(key).filter(|t| p.is_some_and(|p| t.priority != p)).zip(p).map(|(t, p)| t.priority = p).is_some()
-        }));
-
-        let (weak, state, timer, inbox) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone(), self.inbox.clone());
-        self.window.on_drop_card(move |data, column, place| {
-            let Some(w) = weak.upgrade() else { return };
-            let Some(key) = data.user_data().and_then(|d| d.downcast::<String>().ok()) else { return };
-            App::dropped(&w, &state, &inbox, &timer, &key, column as usize, place.max(0) as usize);
-        });
-
-        let (weak, state) = (self.window.as_weak(), self.state.clone());
-        self.window.on_delete_card(move || {
-            let Some(w) = weak.upgrade() else { return };
-            let key = w.get_selected_key().to_string();
-            let mut st = state.borrow_mut();
-            let Some(t) = st.board.find(&key).filter(|_| st.store.is_some()) else { return };
-            let text = delete_question(t);
-            let title =
-                if st.alone() { "Удалить задачу с доски?" } else { "Удалить заявку с доски?" };
-            App::ask(&w, &mut st, Ask::Delete(key), title, &text, "Удалить", "Отмена");
-        });
-
-        // «Удалить» / «Перенести»
-        let (weak, state, inbox, timer) = (self.window.as_weak(), self.state.clone(), self.inbox.clone(), self.save_timer.clone());
-        self.window.on_dialog_accept(move || {
-            if let Some(w) = weak.upgrade() {
-                App::accept(&w, &state, &inbox, &timer);
-            }
-        });
-
-        // «Оставить» (у удаления — «Отмена»: ничего)
-        let (weak, state, timer) = (self.window.as_weak(), self.state.clone(), self.save_timer.clone());
-        self.window.on_dialog_decline(move || {
-            if let Some(w) = weak.upgrade() {
-                App::decline(&w, &state, &timer);
-            }
-        });
-
-        // Esc и «Закрыть»: ничего не решено
-        let (weak, state) = (self.window.as_weak(), self.state.clone());
-        self.window.on_dialog_close(move || {
-            let Some(w) = weak.upgrade() else { return };
-            let mut st = state.borrow_mut();
-            st.asking = Ask::Nothing;
-            w.set_dialog_open(false);
-            App::next_dialog(&w, &mut st);
-        });
-
-        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
-        self.window.on_import_mine(move || {
-            if let Some(w) = weak.upgrade() {
-                App::import_mine(&w, &state, &inbox);
-            }
-        });
-
-        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
-        self.window.on_refresh_all(move || {
-            if let Some(w) = weak.upgrade() {
-                App::refresh_all(&w, &state, &inbox);
-            }
-        });
-
-        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
-        self.window.on_sync(move || {
-            let Some(w) = weak.upgrade() else { return };
-            let key = w.get_selected_key().to_string();
-            App::sync_card(&w, &state, &inbox, &key, false);
-        });
-
-        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
-        self.window.on_refresh_comments(move || {
-            if let Some(w) = weak.upgrade() {
-                App::refresh_comments(&w, &state, &inbox);
-            }
-        });
-        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
-        self.window.on_export_to_base(move || {
-            if let Some(w) = weak.upgrade() {
-                App::base_command(&w, &state, &inbox, ask::Command::Export);
-            }
-        });
-        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
-        self.window.on_ask_base(move || {
-            if let Some(w) = weak.upgrade() {
-                App::base_command(&w, &state, &inbox, ask::Command::Ask);
-            }
-        });
-        let (weak, state) = (self.window.as_weak(), self.state.clone());
-        self.window.on_toggle_all_events(move || {
-            if let Some(w) = weak.upgrade() {
-                App::toggle_all_events(&w, &state);
-            }
-        });
-
-        let (weak, state) = (self.window.as_weak(), self.state.clone());
-        self.window.on_open_link(move || {
-            let Some(w) = weak.upgrade() else { return };
-            App::open_card_url(&state, &w.get_selected_key());
-        });
-
-        // «Копировать ссылку» (`CopyLink`): поле ссылки как есть — без обрезки и без адреса из настроек; пустое — ничего, и без слов
-        let (weak, state) = (self.window.as_weak(), self.state.clone());
-        self.window.on_copy_link(move || {
-            let Some(w) = weak.upgrade() else { return };
-            let st = state.borrow();
-            let Some(t) = st.board.find(&w.get_selected_key()) else { return };
-            if !t.url.trim().is_empty() {
-                let _ = (st.clipboard)(&t.url); // буфер занят другой программой — как в C#, без слов
-            }
-        });
-
-        let (capture, state, inbox, main) = (self.capture.as_weak(), self.state.clone(), self.inbox.clone(), self.window.as_weak());
-        self.window.on_new_ticket(move || {
-            if let Some(c) = capture.upgrade() {
-                App::show_capture_in(&c, &state, &inbox, &main);
-            }
-        });
-
-        let (weak, cw, state, inbox, timer) =
-            (self.window.as_weak(), self.capture.as_weak(), self.state.clone(), self.inbox.clone(), self.save_timer.clone());
-        self.window.on_deliver(move || {
-            let (Some(w), Some(c)) = (weak.upgrade(), cw.upgrade()) else { return };
-            let messages = std::mem::take(&mut *inbox.lock().unwrap_or_else(|e| e.into_inner()));
-            for m in messages {
-                App::receive(&w, &c, &state, &inbox, &timer, m);
-            }
-        });
-
-        // «Открыть» и «Сохранить…» у вложения
-        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
-        self.window.on_open_attachment(move |i| {
-            if let Some(w) = weak.upgrade() {
-                let key = state.borrow().attachments.key_at(i);
-                App::open_attachment(&w, &state, &inbox, key);
-            }
-        });
-        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
-        self.window.on_save_attachment(move |i| {
-            if let Some(w) = weak.upgrade() {
-                let key = state.borrow().attachments.key_at(i);
-                App::save_attachment(&w, &state, &inbox, key);
-            }
-        });
-
-        // окно быстрого добавления
-        let (state, inbox, main, cw) = (self.state.clone(), self.inbox.clone(), self.window.as_weak(), self.capture.as_weak());
-        self.capture.on_edited(move |text| {
-            App::capture_edited(&state, &inbox, &main, &text);
-            if let Some(c) = cw.upgrade() {
-                App::show_capture_in_window(&c, &state.borrow());
-            }
-        });
-
-        let (state, cw) = (self.state.clone(), self.capture.as_weak());
-        self.capture.on_set_priority(move |level| {
-            let Some(&p) = Priority::ALL.get(level as usize) else { return };
-            state.borrow_mut().capture.priority = p;
-            if let Some(c) = cw.upgrade() {
-                c.set_priority_level(level);
-            }
-        });
-
-        let cw = self.capture.as_weak();
-        let hide = move || {
-            if let Some(c) = cw.upgrade() {
-                let _ = c.hide();
-            }
-        };
-        self.capture.on_cancel(hide.clone());
-        self.capture.on_deactivated(hide.clone());
-
-        let (weak, state, inbox, timer) = (self.window.as_weak(), self.state.clone(), self.inbox.clone(), self.save_timer.clone());
-        self.capture.on_accepted(move || {
-            hide();
-            let Some(w) = weak.upgrade() else { return };
-            let key = {
-                let mut st = state.borrow_mut();
-                let text = st.capture.text.trim().to_string();
-                if text.is_empty() || st.store.is_none() {
-                    return;
-                }
-                let t = capture::add_from_capture(&text, st.capture.priority, &st.parser, &st.settings, now());
-                let key = t.id.clone();
-                let id = t.intraservice_id;
-                st.board.insert(t);
-                App::allow_on_sync(&mut st, &id.into_iter().collect::<Vec<_>>()); // вернули руками удалённую — снова ведём
-                key
-            };
-            App::show_added(&w, &state, &inbox, &timer, &key);
-        });
-    }
-
     /// Новая карточка (быстрое добавление, «+ На доску»): выбрана, панель открыта, читается из Интрасервиса. Поверх доски пишут ответ — только
     /// встаёт на доску: выбор и панель остаются у заявки, в которую отвечают.
     fn show_added(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, timer: &Rc<Timer>, key: &str) {
@@ -1803,10 +1452,7 @@ impl App {
     }
 
     /// Сменился отбор — колонки заново (модели те же: прокрутка не сбрасывается).
-    fn filter(weak: &slint::Weak<MainWindow>, state: &Rc<RefCell<State>>, change: impl FnOnce(&mut Filter)) {
-        if weak.upgrade().is_none() {
-            return;
-        }
+    fn filter(state: &Rc<RefCell<State>>, change: impl FnOnce(&mut Filter)) {
         let mut st = state.borrow_mut();
         change(&mut st.filter);
         App::refresh_in(&mut st, now());
