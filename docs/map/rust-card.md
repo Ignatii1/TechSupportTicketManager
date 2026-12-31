@@ -95,3 +95,16 @@ The rules word for word as the rounds left them; where the code is now — `docs
 - `ReplyPhrases` in `settings.json` (`Settings::phrases()`): none in the file → the usual six (`reply::usual`), an empty list → no row; a list equal to the usual isn't written, so a better usual one reaches everybody who hasn't changed it.
 - The settings field is a view of the list: `lines` out, `phrases` in; an untouched field leaves the list of the file alone. A name — up to the first colon within 24 characters, else the beginning of the words.
 - A press (`press_phrase`) changes the text by the path of typing (`edit_reply`): the draft, the button's words and the lock follow. `greeting`: the last public author who isn't the user, else the requester; before the first pass the user's name is unknown — nobody is named. `spoke_today` is shared with «Напомнить», whose phrase is the one of that name.
+
+## 1.21.0: queries for the console of 1C (`src/queries.rs`, `src/app/queries.rs`, `QuerySection` in `ui/panel-parts.slint`)
+
+- **The program never goes to 1C.** It copies a query with the numbers of the card, the user runs it in 1C's query console and pastes the answer back as a note. Names of 1C's objects live only in the user's base: none in this repository, its checks and docs use invented ones.
+- **A template** (`queries::query`) — `queries/*.md` of the base: `# title`, words, the first fenced block; no code → not a template; `_` and `.` in front → skipped. A name that begins with 5–7 digits is a query of that ticket alone: it is shown always and first, and says what it lacks.
+- **Numbers** (`Numbers::of`): orders, packages, codes — `marking::numbers`; documents — `documents`: 9–11 digits with a zero in front, or 2–4 capitals and 6–9 digits (measured on 519 tickets); not containers, not a piece of anything longer.
+- **Placeholders** (`pieces`): `{коды}` → a list of literals, `{коды ПОДОБНО Поле}` → «begins with» for each, `~` before `% _ [ ] ^ ~`. Any other braces are the text: queries for СКД have their own.
+- **The answer** (`queries::answer`): cells through « | », 200 rows and 20 000 signs at most and says how many are left out, the secret tail of a code is cut (`marking::bare`). `is_query`: the clipboard still holds the query itself.
+- **Read by the thread of «Похожие решённые»** with the agent's answer (`Answer::Found.pages`); the 20-second look compares `queries::state` too, so a new query appears in an open card. An answer of that look that comes while the base is being read is dropped (`answer_stamped`: it would
+  throw the reading away, and on a slow disk for ever).
+- `Queries.asked` — the title last copied from each card, till the exit: the answer comes back after other cards were opened.
+- **A long text under a condition needs its width as a number** (`TurnRow.words-width`, as `text-width` of the rows of the base): Slint 1.18.1 doesn't give the height of a wrapped text inside a conditional `VerticalLayout` component to the layout above, and the sections below climb onto each other.
+- Checks: `tests/queries.rs` (rules), `tests/queries_app.rs` (the window; on `paste_kit.rs`).

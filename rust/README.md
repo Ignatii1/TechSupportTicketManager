@@ -91,6 +91,8 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   отдаёт его компоновщику MSVC. Проверка — `tests/winres.rs` (golden `tests/golden/app.res` от `llvm-rc`).
 - **С 1.20.0 код окон разложен по темам** — коротко, где что лежит: `docs/map/rust.md` → «The shape of the code». Файл не длиннее 1 000 строк, функция — 100 (`tests/architecture.rs`);
   разметка — `ui/board.slint` (окно и клавиши) и файлы частей рядом. Менялась разметка — снимки до и после должны совпасть: `faketime -f '2027-03-17 12:00:00' target/debug/examples/shot <папка>`.
+- С 1.21.0: запросы для консоли 1С — правила `src/queries.rs` (шаблоны базы `queries/*.md`, номера, подстановка, ответ), раздел карточки —
+  `src/app/queries.rs`. Проверки — `tests/queries.rs`, `tests/queries_app.rs`.
 - С 1.19.0: сбой фоновой работы — ответ её раздела — `src/app/work.rs` (все потоки окна), `src/crash.rs` (обработчик паники, что из её слов идёт в журнал); время — только из
   `src/clock.rs`; устройство кода держит `tests/architecture.rs`. Проверки на другом дне — `TB_DAY=2028-02-29 cargo test`; сторонние библиотеки — `cargo deny check` (`deny.toml`).
   Проверки — `tests/{crash,work_*,architecture,broken_input}.rs`.
