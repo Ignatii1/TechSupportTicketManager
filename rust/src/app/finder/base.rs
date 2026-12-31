@@ -17,12 +17,9 @@ impl App {
             (f.results.rows.clone(), f.base_generation)
         };
         let dir = PathBuf::from(s.get_folder().trim());
-        let (weak, inbox) = (s.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
-            let places = places_in_base(&dir, &rows);
-            let places = rows.iter().map(|r| r.id).zip(places).collect();
-            send(&inbox, &weak, Found::Bases { generation, places });
-        });
+        let tell = answers(inbox, s);
+        let look = move || Ok(rows.iter().map(|r| r.id).zip(places_in_base(&dir, &rows)).collect());
+        work::ask(Job::FindPlaces, look, move |places| tell(Found::Bases { generation, places }));
     }
 
     /// В базе новое (кончился заход автовыгрузки или «В базу знаний» из панели) — строка о базе и колонка окна поиска, если оно показано.
@@ -100,12 +97,13 @@ impl App {
         };
         App::show_finder_state(s, &state.borrow());
         let dir = PathBuf::from(s.get_folder().trim());
-        let (weak, inbox) = (s.as_weak(), inbox.clone());
-        std::thread::spawn(move || {
+        let (tell, fell) = (answers(inbox, s), answers(inbox, s));
+        let of = move |answer| Found::Asked { generation, clipboard, answer };
+        let look = move || {
             let (file, place) = file_in_base(&dir, &row);
-            let request = request(row.id, &row.name, &url, &file, place, &text);
-            send(&inbox, &weak, Found::Asked { generation, clipboard, request });
-        });
+            tell(of(ask::Answer::Request(request(row.id, &row.name, &url, &file, place, &text))));
+        };
+        work(Job::FindAsk, look, move |why| fell(of(ask::Answer::Text(why))));
     }
 
     pub(super) fn wire_base(&self) {

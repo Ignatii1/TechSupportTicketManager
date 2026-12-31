@@ -37,7 +37,7 @@ epoch!(MainWindow => super::attach_note::heard, CaptureWindow, SearchWindow, Set
 
 /// Окно — на экран: спрятанное показать, свёрнутое развернуть, нарисовать целиком.
 pub fn on_screen<W: Epoch>(window: &W) {
-    let _ = window.show();
+    let _ = window.show(); // не показалось — говорить об этом негде: сказало бы само окно
     window.window().set_minimized(false);
     window.bump();
 }
@@ -46,7 +46,7 @@ pub fn on_screen<W: Epoch>(window: &W) {
 /// так и осталось бы, будто кнопка не работает. Окно без winit (проверки) — просто на экран.
 pub fn come_forward<W: Epoch>(window: &W) {
     on_screen(window);
-    let _ = window.window().with_winit_window(|w| w.focus_window());
+    let _ = window.window().with_winit_window(|w| w.focus_window()); // нет winit — нечего и поднимать
 }
 
 /// Следить за окном: после каждого `Resized` от winit — кадр целиком. Окно без winit (проверки) — ничего не делает.

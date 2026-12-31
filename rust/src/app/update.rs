@@ -4,12 +4,19 @@
 use super::*;
 use crate::update::{self, Release};
 
+/// Ответ на вопрос: на который и до какого «выключили».
+pub(super) struct Answered {
+    run: u64,
+    generation: u64,
+    answer: Result<Option<Release>, String>,
+}
+
 /// Что знаем о новой версии за этот запуск.
 pub(super) struct Updates {
     api: String,
     /// Когда спрашивали; неудачный вопрос — тоже спрашивали.
     asked: Option<Date>,
-    busy: bool,
+    busy: Runs,
     shown: Option<Release>,
     /// Убранная ×: до следующего запуска.
     hidden: String,
@@ -24,7 +31,7 @@ impl Default for Updates {
         Updates {
             api: "https://api.github.com".into(),
             asked: None,
-            busy: false,
+            busy: Runs::default(),
             shown: None,
             hidden: String::new(),
             failed: false,
@@ -51,26 +58,22 @@ impl App {
 
     /// То же с данным моментом.
     pub fn ask_updates_at(&self, now: Date) {
-        let (api, generation) = {
+        let (api, run, generation) = {
             let mut st = self.state.borrow_mut();
-            if !allowed(&st) || st.updates.busy || !update::due(st.updates.asked, now) {
+            if !allowed(&st) || st.updates.busy.on() || !update::due(st.updates.asked, now) {
                 return;
             }
             st.updates.asked = Some(now);
-            st.updates.busy = true;
-            (st.updates.api.clone(), st.updates.generation)
+            (st.updates.api.clone(), st.updates.busy.start(), st.updates.generation)
         };
-        let (inbox, weak) = (self.inbox.clone(), self.window.as_weak());
-        std::thread::spawn(move || {
-            let answer = update::check(&api, env!("CARGO_PKG_VERSION"));
-            post(&inbox, &weak, Message::Update { answer, generation });
-        });
+        let tell = teller(&self.inbox, &self.window);
+        let answered = move |answer| tell(Message::Update(Answered { run, generation, answer }));
+        work::ask(Job::Update, move || update::check(&api, env!("CARGO_PKG_VERSION")), answered);
     }
 
-    pub(super) fn update_answered(w: &MainWindow, state: &Rc<RefCell<State>>, answer: Result<Option<Release>, String>, generation: u64) {
+    pub(super) fn update_answered(w: &MainWindow, state: &Rc<RefCell<State>>, Answered { run, generation, answer }: Answered) {
         let mut st = state.borrow_mut();
-        st.updates.busy = false;
-        if generation != st.updates.generation {
+        if !st.updates.busy.end(run) || generation != st.updates.generation {
             return;
         }
         match answer {

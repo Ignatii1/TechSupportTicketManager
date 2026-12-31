@@ -40,6 +40,7 @@ mod silence;
 mod similar;
 mod turns;
 mod update;
+pub mod work;
 use chrono::Local;
 use dialog::{Ask, Dialog};
 use panel::open_url;
@@ -56,6 +57,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 use turns::{Hand, Naming};
+use work::{Job, Runs, next, taken, work};
 
 /// Сколько ждать ответа Интрасервиса — как обычный запрос C#-клиента.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -90,6 +92,7 @@ enum Message {
     },
     /// Итог захода автовыгрузки: строка в подсказку трея и отметка, что заход поставил, — её в `settings.json` пишет окно.
     AutoExport {
+        run: u64,
         line: Option<String>,
         mark: Option<autoexport::SavedMark>,
         /// Флаг остановки захода: подняли (выгрузку выключили) — итог не пишется (`!stop.IsCancellationRequested`).
@@ -103,9 +106,12 @@ enum Message {
     },
     /// Отправка по кнопке окна «База знаний» кончилась (`app/centre.rs`).
     Pushed {
+        run: u64,
         outcome: crate::git::GitOutcome,
         started: ExportStart,
     },
+    /// Заход или отправка упали.
+    ExportFell(centre::Fell),
     /// Поток захода или отправки кончил (итог он уже прислал), и «занято» снято.
     ExportEnded,
     /// Итог «Спросить базу знаний» или «В базу знаний» (`app/ask.rs`).
@@ -115,11 +121,9 @@ enum Message {
     /// Форма «Ответить…»: прочитанное, сверка, исход (`app/reply.rs`).
     Reply(Box<reply::Answer>),
     /// Вышла ли новая версия (`app/update.rs`).
-    Update {
-        answer: Result<Option<crate::update::Release>, String>,
-        generation: u64,
-    },
+    Update(update::Answered),
     Imported {
+        run: u64,
         mine: Box<intraservice::MyOpen>,
         client: Arc<intraservice::Client>,
     },
@@ -127,6 +131,7 @@ enum Message {
     /// Тихое чтение открытой карточки; `mark` — её отметка свежести (не прочиталась — прежняя обратно); `client` — кто
     /// читал: сменили сервер, пока шёл запрос, — ответ не про эту доску.
     QuietRead {
+        run: u64,
         key: String,
         card: Option<Result<Box<intraservice::Task>, String>>,
         mark: Option<Mark>,
@@ -147,7 +152,7 @@ enum Message {
     Probed {
         row: attachments::RowKey,
         generation: u64,
-        size: Result<Option<u64>, String>,
+        size: Result<Option<u64>, attachments::Failure>,
     },
     /// Ход скачивания вложения («скачиваю 40%», «повторяю: …»): пишется, только пока строка занята.
     AttachmentStatus {
@@ -166,6 +171,7 @@ enum Message {
 }
 
 /// Под чем начат заход автовыгрузки: учётная запись и папка из настроек (`StillExporting`).
+#[derive(Clone)]
 struct ExportStart {
     account: String,
     folder: String,
@@ -188,28 +194,24 @@ impl ExportStart {
     }
 }
 
-/// Снимает «заход идёт», как бы поток ни кончил, и говорит об этом окну.
+/// Снимает «заход идёт», как бы поток ни кончил, и говорит об этом окну. Держат его и заход, и ответ о его сбое: «занято» стоит, пока не сказано,
+/// чем кончилось, — иначе второй заход обогнал бы отметку первого.
 struct ExportEnd {
     busy: Arc<AtomicBool>,
-    inbox: Arc<Mutex<Vec<Message>>>,
-    weak: slint::Weak<MainWindow>,
+    tell: Box<dyn Fn(Message) + Send + Sync>,
 }
 
 impl ExportEnd {
-    fn new(busy: Arc<AtomicBool>, inbox: Arc<Mutex<Vec<Message>>>, weak: slint::Weak<MainWindow>) -> ExportEnd {
-        ExportEnd { busy, inbox, weak }
-    }
-
-    /// Итог — окну; «занято» ещё стоит: иначе второй заход обгонит отметку первого.
-    fn tell(&self, outcome: Message) {
-        post(&self.inbox, &self.weak, outcome);
+    fn begin(busy: Arc<AtomicBool>, inbox: &Arc<Mutex<Vec<Message>>>, w: &MainWindow) -> Arc<ExportEnd> {
+        busy.store(true, Ordering::SeqCst);
+        Arc::new(ExportEnd { busy, tell: Box::new(teller(inbox, w)) })
     }
 }
 
 impl Drop for ExportEnd {
     fn drop(&mut self) {
         self.busy.store(false, Ordering::SeqCst);
-        post(&self.inbox, &self.weak, Message::ExportEnded);
+        (self.tell)(Message::ExportEnded);
     }
 }
 
@@ -247,10 +249,9 @@ fn put<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
     }
 }
 
-/// Ответ потока — в очередь окна и разбудить его (`deliver`): общий конец всех потоков, что читают сеть.
-fn post(inbox: &Arc<Mutex<Vec<Message>>>, weak: &slint::Weak<MainWindow>, message: Message) {
-    inbox.lock().unwrap_or_else(|e| e.into_inner()).push(message);
-    let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver());
+/// Как поток отвечает доске (`deliver`): общий конец всех потоков, что читают сеть.
+fn teller(inbox: &Arc<Mutex<Vec<Message>>>, w: &MainWindow) -> impl Fn(Message) + Clone + Send + Sync + use<> {
+    work::teller(inbox, w, |w| w.invoke_deliver())
 }
 
 /// Как зашифровать пароль для `settings.json`.
@@ -320,14 +321,14 @@ struct State {
     clipboard_sequence: Rc<dyn Fn() -> u32>,
     /// Что в буфере, когда нажали Ctrl+V: `clipboard::pasted`; проверки окна подменяют (`use_pasted`).
     pasted: Rc<dyn Fn() -> clipboard::Pasted>,
-    /// Кто я на сервере — раз за запуск, пока не применили настройки; для «Спросить базу знаний» и «В базу знаний» (`_me`).
-    me: Option<intraservice::User>,
+    /// «Спросить базу знаний» и «В базу знаний» (`app/ask.rs`).
+    asks: ask::Asks,
     /// Выбор папки выгрузки («Выбрать…»): начало — папка из поля; `finder::pick_folder`, проверки окна подменяют (`use_folder_picker`).
     folder_picker: FolderPicker,
     /// Правки ещё не записаны.
     dirty: bool,
-    /// Карточки, которые сейчас читаются из Интрасервиса.
-    syncing: HashSet<String>,
+    /// Карточки, которые сейчас читаются из Интрасервиса, и когда начато (`start_reading`).
+    syncing: HashMap<String, Instant>,
     /// Сообщение ⟳ у карточки (`SyncMessage`): видно, пока она выбрана.
     sync_message: (String, String),
     /// Пауза перед тихим чтением открытой карточки; None — `PANEL_PAUSE`.
@@ -344,8 +345,8 @@ struct State {
     /// итог не теряются.
     waiting: VecDeque<Dialog>,
     /// Идут импорт и F5: второй раз не запускаются.
-    importing: bool,
-    refreshing: bool,
+    importing: Runs,
+    refreshing: Runs,
     /// Когда карточку читали (⟳, F5, тихое чтение): свежая — тихое чтение её не спрашивает (`CardReadAt`).
     card_read: HashMap<String, Instant>,
     /// Шапка: откуда доска и что с ней; не записалось — почему, впереди.
@@ -705,10 +706,10 @@ impl App {
             clipboard: Rc::new(clipboard::set_text),
             clipboard_sequence: Rc::new(clipboard::sequence),
             pasted: Rc::new(clipboard::pasted),
-            me: None,
+            asks: Default::default(),
             folder_picker: Rc::new(finder::pick_folder),
             dirty: false,
-            syncing: HashSet::new(),
+            syncing: HashMap::new(),
             sync_message: Default::default(),
             panel_pause: None,
             answer_watch: None,
@@ -718,8 +719,8 @@ impl App {
             updates: Default::default(),
             asking: Ask::Nothing,
             waiting: VecDeque::new(),
-            importing: false,
-            refreshing: false,
+            importing: Default::default(),
+            refreshing: Default::default(),
             card_read: HashMap::new(),
             notice,
             save_problem: String::new(),
@@ -836,28 +837,29 @@ impl App {
         }
         // замок берёт поток (его хранитель не переходит между потоками), а окну он сообщает, взял ли: ответ — не от времени
         let (started, answer) = std::sync::mpsc::channel();
-        busy.store(true, Ordering::SeqCst); // снимает поток, когда заход кончил (в том числе паникой — по `Drop`)
-        let ran = export.clone();
-        let ended = ExportEnd::new(busy, inbox.clone(), w.as_weak());
-        std::thread::spawn(move || {
+        let (run, ran) = (state.borrow_mut().centre.runs.start(), export.clone());
+        let ended = ExportEnd::begin(busy, inbox, w);
+        let (fell, start) = (ended.clone(), began.clone());
+        let pass = move || {
             let mut export = match export.try_lock() {
                 Ok(guard) => guard,
                 Err(TryLockError::Poisoned(e)) => e.into_inner(),
                 Err(TryLockError::WouldBlock) => {
-                    let _ = started.send(false);
+                    let _ = started.send(false); // вызвавший уже не ждёт — и говорить некому
                     return;
                 }
             };
-            let _ = started.send(export.any_can_run(true));
+            let _ = started.send(export.any_can_run(true)); // то же
             let closed = export.pass(&client, now(), &stop, &options);
             let open = export.open_pass(&client, &work, now(), &stop, &options);
             let line = autoexport::pass_line(closed, open, now());
             let (mark, report) = (export.take_unsent(), export.take_report());
             drop(export);
             // и когда сказать нечего: что знает автообновление, могло измениться — свежи ли файлы, окно смотрит заново
-            ended.tell(Message::AutoExport { line, mark, started: began, ran, stop, report: Box::new(report) });
-            drop(ended); // заход идёт, пока его итог не отправлен окну: иначе второй обгонит отметку первого
-        });
+            (ended.tell)(Message::AutoExport { run, line, mark, started: began, ran, stop, report: Box::new(report) });
+        };
+        let job = Job::AutoExport;
+        work::work(job, pass, move |why| (fell.tell)(Message::ExportFell(centre::Fell { run, job, why, started: start })));
         answer.recv().unwrap_or(false)
     }
 
@@ -922,7 +924,7 @@ impl App {
     /// Меню трея по состоянию: клавиша из настроек, идущие импорт и F5; `autostart` — запись в реестре (её читает main.rs).
     pub fn tray_menu(&self, autostart: bool) -> Vec<crate::tray::TrayItem> {
         let st = self.state.borrow();
-        crate::tray::menu(&st.settings.hotkey, st.settings.use_intraservice, st.importing, st.refreshing, autostart)
+        crate::tray::menu(&st.settings.hotkey, st.settings.use_intraservice, st.importing.on(), st.refreshing.on(), autostart)
     }
 
     /// Куда «Копировать» кладёт текст (проверки окна — вместо буфера обмена Windows): true — положено, false — буфер занят.
@@ -1087,7 +1089,7 @@ impl App {
             }
         }
         App::show_capture_in_window(capture, &state.borrow());
-        let _ = capture.show();
+        let _ = capture.show(); // не показалось — нажмут ещё раз, говорить пока негде
         capture.bump(); // целиком (`repaint.rs`)
         capture.invoke_focus_input();
     }
@@ -1119,14 +1121,13 @@ impl App {
         let (state, inbox, main) = (state.clone(), inbox.clone(), main.clone());
         Timer::single_shot(capture::PAUSE, move || {
             let st = state.borrow();
-            let Ok(client) = st.client.clone() else { return };
+            let (Ok(client), Some(w)) = (st.client.clone(), main.upgrade()) else { return };
             if !st.capture.current(lookup.generation) {
                 return;
             }
-            std::thread::spawn(move || {
-                let result = client.get_task(lookup.id).map(|t| t.name);
-                post(&inbox, &main, Message::Title { generation: lookup.generation, result });
-            });
+            let tell = teller(&inbox, &w);
+            let answer = move |result| tell(Message::Title { generation: lookup.generation, result });
+            work::ask(Job::Title, move || client.get_task(lookup.id).map(|t| t.name), answer);
         });
     }
 
@@ -1389,7 +1390,7 @@ impl App {
             let st = state.borrow();
             let Some(t) = st.board.find(&w.get_selected_key()) else { return };
             if !t.url.trim().is_empty() {
-                let _ = (st.clipboard)(&t.url);
+                let _ = (st.clipboard)(&t.url); // буфер занят другой программой — как в C#, без слов
             }
         });
 
@@ -1519,31 +1520,29 @@ impl App {
         let files_of = |st: &State| st.board.find(&w.get_selected_key()).and_then(|t| t.files.clone());
         let files_before = files_of(&state.borrow());
         match m {
+            // на этот заход уже ответили: сбой после ответа ничего не меняет
+            Message::Imported { run, .. } if !state.borrow_mut().importing.end(run) => {}
+            Message::Refreshed(r) if !state.borrow_mut().refreshing.end(r.run) => {}
+            Message::AutoSynced(r) if !state.borrow_mut().sync.runs.end(r.2.run) => {}
+            Message::Synced { key, mark, .. } if !state.borrow_mut().end_reading(&key, mark) => {}
+            Message::QuietRead { run, .. } if !state.borrow_mut().conversations.reads.end(run) => {}
+            Message::Title { .. } if state.borrow().capture.preview != capture::LOOKING => {}
             // Интрасервис выключили, пока ответ был в пути (даже если уже включили снова): доску он не меняет и окон не открывает —
             // только «занято» снимается
-            Message::Imported { client, .. } if client.is_closed() => {
-                state.borrow_mut().importing = false;
-                w.set_importing(false);
-            }
-            Message::Refreshed(r) if r.client.is_closed() => {
-                state.borrow_mut().refreshing = false;
-                w.set_refreshing(false);
-            }
+            Message::Imported { client, .. } if client.is_closed() => w.set_importing(false),
+            Message::Refreshed(r) if r.client.is_closed() => w.set_refreshing(false),
             Message::Synced { key, mark, client, .. } if client.is_closed() => {
-                {
-                    let mut st = state.borrow_mut();
-                    st.syncing.remove(&key);
-                    st.unmark_read(&key, mark); // не прочлась: включат — прочтётся
-                }
+                state.borrow_mut().unmark_read(&key, mark); // не прочлась: включат — прочтётся
                 App::show_panel_in(w, &state.borrow(), false);
             }
             Message::Title { generation, result } => {
                 state.borrow_mut().capture.answer(generation, result);
                 App::show_capture_in_window(c, &state.borrow());
             }
-            Message::AutoExport { line, mark, started, ran, stop, mut report } => {
+            Message::AutoExport { run, line, mark, started, ran, stop, mut report } => {
                 {
                     let mut st = state.borrow_mut();
+                    st.centre.runs.end(run);
                     // учётная запись или папка другие — итог захода уже ни к чему (`StillExporting`)
                     if !started.still(&st) {
                         return;
@@ -1576,16 +1575,15 @@ impl App {
                 }
                 App::base_changed(state);
             }
-            Message::Pushed { outcome, started } => App::push_done(state, &outcome, &started),
+            Message::Pushed { run, outcome, started } => App::push_done(state, run, &outcome, &started),
+            Message::ExportFell(fell) => App::export_fell(state, &fell),
             Message::Reply(answer) => App::reply_answered(w, state, inbox, timer, *answer),
             Message::Similar(answer) => App::similar_answered(w, state, inbox, answer),
-            Message::Update { answer, generation } => App::update_answered(w, state, answer, generation),
+            Message::Update(answered) => App::update_answered(w, state, answered),
             Message::ExportEnded => App::show_centre_in(&state.borrow()),
             Message::Imported { mine, .. } => {
                 let report = {
-                    let mut st = state.borrow_mut();
-                    st.importing = false;
-                    let st = &mut *st;
+                    let st = &mut *state.borrow_mut();
                     st.store.is_some().then(|| crate::refresh::import(&mut st.board, &mine, &st.settings, now()))
                 };
                 w.set_importing(false);

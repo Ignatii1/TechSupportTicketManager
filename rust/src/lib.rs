@@ -18,6 +18,7 @@ pub mod clipboard;
 pub mod clock;
 pub mod conditions;
 pub mod conversation;
+pub mod crash;
 pub mod disk;
 pub mod dpapi;
 pub mod export;

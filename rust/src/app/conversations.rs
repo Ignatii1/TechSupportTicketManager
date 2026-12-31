@@ -2,6 +2,7 @@
 //! и что сейчас показано в панели. Правило свежести и «в память и, если выбрана, в панель» — здесь, в одном месте.
 
 use super::autosync::COMMENT_CACHE;
+use super::work::Runs;
 use crate::autosync::apply;
 use crate::board::Date;
 use crate::intraservice::LifetimePage;
@@ -22,6 +23,8 @@ pub(super) struct Conversations {
     /// Ключ карточки → когда прочитана и страница; живёт `COMMENT_CACHE`.
     cache: HashMap<String, (Instant, LifetimePage)>,
     shown: Option<Shown>,
+    /// Тихие чтения и «Обновить переписку», на которые ещё не ответили.
+    pub reads: Runs,
 }
 
 impl Conversations {

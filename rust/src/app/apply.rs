@@ -37,7 +37,7 @@ impl App {
             self.show_mode_of(&st.settings); // раньше доски и панели: они рисуются уже по нему
             self.window.set_hotkey_text(st.settings.hotkey.as_str().into());
             self.capture.set_hotkey_text(st.settings.hotkey.as_str().into()); // подвал окна добавления
-            st.me = None;
+            st.asks.me = None;
             st.sync.generation += 1; // «кто я» — заново, и у захода, что идёт сейчас
             if let Some(memory) = &mut st.sync.memory {
                 memory.me = None;

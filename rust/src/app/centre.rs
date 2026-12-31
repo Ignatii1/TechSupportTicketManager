@@ -17,6 +17,14 @@ pub(super) struct Looked {
 
 type Inbox = Arc<Mutex<Vec<Looked>>>;
 
+/// Заход автовыгрузки или отправка упали: какая работа и почему.
+pub(super) struct Fell {
+    pub run: u64,
+    pub job: Job,
+    pub why: String,
+    pub started: ExportStart,
+}
+
 /// Окно «База знаний» в состоянии приложения.
 #[derive(Default)]
 pub(super) struct Centre {
@@ -24,6 +32,8 @@ pub(super) struct Centre {
     journal: Journal,
     look: Option<Look>,
     generation: u64,
+    /// Заходы и отправки: на какие ещё не ответили.
+    pub runs: Runs,
     /// Которая это база: растёт, когда сменилась папка или учётная запись.
     base: u64,
     /// Строки сервера, по которым заходы проверяли открытые заявки: про чужую карточку автообновление может ещё не знать.
@@ -145,16 +155,14 @@ impl App {
         {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
-            if st.centre.window().is_none() {
-                return;
-            }
-            let Some((weak, inbox)) = st.centre.handle.clone() else { return };
+            let (Some(w), Some((_, inbox))) = (st.centre.window(), &st.centre.handle) else { return };
+            let tell = work::teller(inbox, &w, |w| w.invoke_deliver());
             st.centre.generation += 1;
             let generation = st.centre.generation;
             let known = |id: &i32| st.known_rows.get(id).or_else(|| st.centre.rows.get(id)).cloned();
             let rows: Vec<intraservice::Found> = open_cards(&st.board).iter().filter_map(|c| known(&c.id)).collect();
             let (settings, data_dir) = (st.settings.clone(), st.data_dir.clone());
-            std::thread::spawn(move || {
+            let look = move || {
                 let dir = settings.knowledge_path(&data_dir);
                 let files = files_in_base(&dir, &rows).into_iter().map(|(path, place)| (place, path));
                 let look = Look {
@@ -162,9 +170,9 @@ impl App {
                     volume: volume(&dir),
                     git: autoexport::git_state(&settings, &data_dir),
                 };
-                inbox.lock().unwrap_or_else(|e| e.into_inner()).push(Looked { generation, look });
-                let _ = weak.upgrade_in_event_loop(|w| w.invoke_deliver());
-            });
+                tell(Looked { generation, look });
+            };
+            work(Job::CentreLook, look, |_| {}); // числа — какими были: откроют окно снова — прочтутся
         }
         App::show_centre_in(&state.borrow());
     }
@@ -221,33 +229,55 @@ impl App {
     /// «Отправить в GitHub сейчас»: только git, в потоке; занято — как у захода, чтобы они не встретились в одной папке.
     fn start_push(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) {
         {
-            let st = state.borrow();
+            let mut st = state.borrow_mut();
             if !can_push(&st) {
                 return;
             }
-            st.export_busy.store(true, Ordering::SeqCst);
-            let ended = ExportEnd::new(st.export_busy.clone(), inbox.clone(), w.as_weak());
+            let run = st.centre.runs.start();
+            let ended = ExportEnd::begin(st.export_busy.clone(), inbox, w);
             let (export, began) = (st.export.clone(), ExportStart::of(&st));
-            std::thread::spawn(move || {
+            let (fell, start) = (ended.clone(), began.clone());
+            let push = move || {
                 let outcome = export.lock().unwrap_or_else(|e| e.into_inner()).push(now());
                 if let Some(outcome) = outcome {
-                    ended.tell(Message::Pushed { outcome, started: began });
+                    (ended.tell)(Message::Pushed { run, outcome, started: began });
                 }
-            });
+            };
+            let job = Job::Push;
+            work(job, push, move |why| (fell.tell)(Message::ExportFell(Fell { run, job, why, started: start })));
         }
         App::show_centre_in(&state.borrow());
     }
 
     /// Отправка кончилась: журнал, строка трея, числа; папка или учётная запись за это время другие — итог не о них.
-    pub(super) fn push_done(state: &Rc<RefCell<State>>, outcome: &GitOutcome, started: &ExportStart) {
+    pub(super) fn push_done(state: &Rc<RefCell<State>>, run: u64, outcome: &GitOutcome, started: &ExportStart) {
         {
             let mut st = state.borrow_mut();
+            st.centre.runs.end(run);
             if !started.still(&st) {
                 return;
             }
             st.centre.pushed(outcome);
             st.export_line = autoexport::with_git(&st.export_line, outcome);
             st.feed_tray();
+        }
+        App::base_changed(state);
+    }
+
+    /// Заход или отправка упали: строка журнала, а о заходе — и в подсказке трея. Что успели записать, окно посмотрит заново.
+    pub(super) fn export_fell(state: &Rc<RefCell<State>>, Fell { run, job, why, started }: &Fell) {
+        {
+            let mut st = state.borrow_mut();
+            if !st.centre.runs.end(*run) || !started.still(&st) {
+                return;
+            }
+            let pass = *job == Job::AutoExport;
+            let said = format!("{}: {why}", if pass { "выгрузка" } else { "отправка" });
+            st.centre.tell(true, &said);
+            if pass && export_can_run(&st) {
+                st.export_line = said;
+                st.feed_tray();
+            }
         }
         App::base_changed(state);
     }

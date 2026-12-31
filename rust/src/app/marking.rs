@@ -179,11 +179,9 @@ impl App {
                 m.running = Some(Question { id, key, number: number.clone(), since: crate::clock::instant() });
                 let (weak, again) = (w.as_weak(), Rc::downgrade(state));
                 m.clock.start(TimerMode::Repeated, Duration::from_secs(1), move || App::show_marking_again(&weak, &again));
-                let (weak, inbox) = (w.as_weak(), inbox.clone());
-                std::thread::spawn(move || {
-                    let result = client.ask(&number).and_then(|bytes| answer(&bytes));
-                    post(&inbox, &weak, Message::Marking(Answered { id, result, at: now() }));
-                });
+                let tell = teller(inbox, w);
+                let ask = move || client.ask(&number).and_then(|bytes| answer(&bytes));
+                work::ask(Job::Marking, ask, move |result| tell(Message::Marking(Answered { id, result, at: now() })));
             }
         }
         App::show_marking(w, st);
