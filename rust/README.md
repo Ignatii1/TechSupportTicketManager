@@ -1,4 +1,4 @@
-# TicketBoard на Rust — прототип
+# TicketBoard на Rust — основное приложение (с 1.0)
 
 Зачем: размер, память и скорость (C#-exe — 65,6 МБ, самодостаточный .NET с WPF). Что умеет и чего нет — `RELEASE.md`;
 решения и проверки — `docs/HISTORY.md` (2026-11-06, 2026-11-07). Только Windows; на Linux собирается для проверок и снимков окна.
@@ -89,6 +89,9 @@ cargo build --release              # exe: target/release/TicketBoard(.exe)
   `tests/capture.rs`, `tests/finder_rows.rs`, `tests/finder_copy.rs`.
 - С 1.0.1: значок exe — `ui/app.ico` (тот же, что у C#); `src/winres.rs` делает из него `.res`, как `rc.exe`, `build.rs`
   отдаёт его компоновщику MSVC. Проверка — `tests/winres.rs` (golden `tests/golden/app.res` от `llvm-rc`).
+- С 1.19.0: сбой фоновой работы — ответ её раздела — `src/app/work.rs` (все потоки окна), `src/crash.rs` (обработчик паники, что из её слов идёт в журнал); время — только из
+  `src/clock.rs`; устройство кода держит `tests/architecture.rs`. Проверки на другом дне — `TB_DAY=2028-02-29 cargo test`; сторонние библиотеки — `cargo deny check` (`deny.toml`).
+  Проверки — `tests/{crash,work_*,architecture,broken_input}.rs`.
 - С 1.12.0: текст на снимках — `src/ocr.rs` (одна картинка, распознавание Windows), `src/export/texts.rs` (файл `texts/…`), `src/export/texts_queue.rs` (очередь за
   заход). Проверки — `tests/{ocr,texts,texts_queue,autoexport_texts,centre_texts}.rs`; само распознавание — только на Windows (CI, по-английски).
 - С 1.11.0: кто молчит после нас — `silent_days` в `src/knowledge.rs`, отметки доски — `src/app/silence.rs`; о новой версии — `src/update.rs` (вопрос GitHub) и

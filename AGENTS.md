@@ -28,6 +28,8 @@ Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every fi
 - WPF, .NET 10 (`net10.0-windows`), MVVM via CommunityToolkit.Mvvm (`[ObservableProperty]`, `[RelayCommand]`).
 - Libraries: WPF-UI (Fluent/Mica windows), gong-wpf-dragdrop, H.NotifyIcon.Wpf. Nothing else; don't add packages for
   what a few lines do. Rust: Slint, ureq, serde, chrono, `windows` — the same rule.
+- Rust, held by `tests/architecture.rs` since 1.19.0: rules don't know the window; time comes only from `src/clock.rs`; a thread of the window starts only through `app/work.rs`
+  (a crash is an answer); a dropped error says why next to it; long functions, files and `State` only shrink.
 - **Windows only, by decision.** Don't propose Avalonia/MAUI/Tauri/web ports.
 - **UI text and code comments are Russian.** Keep that. Commit messages are English.
 - Style: short, direct code, no one-implementation interfaces (an `IIntraserviceClient` was removed on purpose).
@@ -140,7 +142,7 @@ dependencies at `opt-level = 1` — don't override them per call (a second profi
 ```
 README.md                  user guide (Russian): install, usage, settings, data files, troubleshooting
 AGENTS.md                  this file
-PROGRESS.md                current state and open work
+PROGRESS.md                current state and open work, short (up to 1.18.0 — docs/PROGRESS-ARCHIVE.md)
 API-IDEAS.md               what the Intraservice API offers, ranked; what's done is marked in PROGRESS
 docs/map/                  the rules of each area (index below)
 docs/HISTORY.md            past rounds and their reasons (grep it when you need the why)
@@ -151,8 +153,8 @@ tools/                     gate.py (every mechanical check), mutants.py (Rust mu
 TicketBoard.SelfCheck/     console app that runs the C# checks on Linux (+ xamlcheck.py, mutants/, coverage.py)
 dotnet-tools.json          dev tools pinned for `dotnet tool restore` (dotnet-coverage)
 .github/workflows/build.yml   the C# app: SelfCheck, exe, a release by `release_tag` (v*)
-.github/workflows/rust.yml    the Rust prototype: cargo test, exe, a pre-release by `release_tag` (rust-*)
-rust/                      the Rust prototype (Slint): src/, ui/board.slint, tests/ (cargo test; the window headless),
+.github/workflows/rust.yml    the Rust app: dependencies, cargo test in two parts, exe, a release by `release_tag` (v*)
+rust/                      the Rust app (Slint): src/, ui/board.slint, tests/ (cargo test; the window headless),
                            examples/shot.rs (PNG of the windows)
 TicketBoard/
   README.md                developer notes (Russian): build, CI, short file list, Intraservice API notes
@@ -213,4 +215,4 @@ pin them. They are long on purpose — read the section you need (`grep -n '^## 
 - Build, structure, API notes → `TicketBoard/README.md`; the Rust side → `rust/README.md`.
 - New file, moved responsibility, a new rule of an area → that area's file in `docs/map/` (a new area → the index above).
 - A rule every agent needs → here, and keep this file under 20 KB.
-- Always → `PROGRESS.md` (state, open work) and a short entry at the top of `docs/HISTORY.md`.
+- Always → `PROGRESS.md` (state, open work; under 20 KB — the former release leaves it) and a short entry at the top of `docs/HISTORY.md`.

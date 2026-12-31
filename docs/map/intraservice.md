@@ -31,7 +31,7 @@ the body to `errors.log` via `LogUnparsed` — route any new parse failure throu
 - The API uses Basic auth only (no tokens). Warn on `http://` (that already exists); don't remove the DPAPI
   encryption.
 
-- Response shapes are verified against the live server only where `PROGRESS.md` says so; the parsers tolerate
+- Response shapes are verified against the live server only where `docs/PROGRESS-ARCHIVE.md` says so («Verified by the user», «Сверено»); the parsers tolerate
   several.
 
 - **The live server is an ASP.NET Core build that validates parameter types**, not quite the PDF: `count=all`

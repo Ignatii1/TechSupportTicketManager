@@ -573,6 +573,19 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 - The settings field is a view of the list: `lines` out, `phrases` in; an untouched field leaves the list of the file alone. A name — up to the first colon within 24 characters, else the beginning of the words.
 - A press (`press_phrase`) changes the text by the path of typing (`edit_reply`): the draft, the button's words and the lock follow. `greeting`: the last public author who isn't the user, else the requester; before the first pass the user's name is unknown — nobody is named. `spoke_today` is shared with «Напомнить», whose phrase is the one of that name.
 
+## 1.19.0: a crash is an answer, one clock, the shape of the code (`src/crash.rs`, `src/app/work.rs`, `src/clock.rs`, `tests/architecture.rs`)
+
+- **A crash in the background** (`app/work.rs`): the release unwinds. Every thread of the window starts through `work(job, body, fell)`: the body sends its answers as always, a panic calls `fell(CRASHED)`, which sends the answer that ends the job — the section's words of a failed request with «сбой программы — подробности в errors.log» in place of the reason.
+  An answer of `fell` must be harmless when the job has already ended: the window checks it against the state of the section (generation, stage, «busy»). A new job: a variant of `Job` with a name, a scenario in the file `suite_of` names (`tests/common/work_kit.rs`, no `_` there — it won't compile without one).
+  **Sending a reply is the exception by meaning**: a crash of `ReplySend` is an unknown outcome — said, the ticket is read again, never repeated, never «не отправлено».
+- **The panic hook** (`crash::install`): the window's thread — journal, box, `abort` (its state may be half changed); any other thread — one line «Сбой в фоне (<работа>): файл:строка: слова». `crash::words` keeps the first line up to the first quote: Rust quotes the data there (ticket text, server text).
+- **One clock** (`src/clock.rs`): `now()` for days, `instant()` for pauses and ages. A check moves it (`set`, `advance`), the program never. Window checks stand on one day (`common/window.rs::stand_on_day`, 2027-03-17), `TB_DAY=2028-02-29 cargo test …` puts them on another; the gate repeats those that draw days on three more.
+  A file the program compares by its time gets that time from the kit (`write_that_day`). `std::time::Instant` left: only where a check measures itself.
+- **The shape of the code** (`tests/architecture.rs`): what may use the window, the clock, threads; sizes of functions (100 lines) and files (1000) with a list of those that are longer and may only shrink; the fields of `State`; dropped errors explained; the release's text for the version. Red → split the thing or move it, don't raise the number.
+- **Lints**: `#![warn(…)]` at the top of `src/lib.rs` and `src/main.rs` (the gate runs clippy with `-D warnings`), not in `Cargo.toml`: there they would also hold for the checks, where `unwrap` is the check.
+- **Random broken data** (`tests/broken_input.rs`): 26 groups of parsers, 8 seconds, the same data every time; `BROKEN_SECS=600 BROKEN_SEED=7` — a longer look elsewhere.
+- **CI** (`rust.yml`): `deps` (`cargo deny`, also weekly), two halves of the checks (`tools/shard.py`), the exe — at the same time; only the job `release` may write. A new advisory turns `deps` red without a change of ours: update the package, or accept it in `rust/deny.toml` with a reason.
+
 ## Notes and gotchas
 
 - **A read-only text can go away with the focus** (1.8.1, `Reading` in `ui/board.slint`): Slint destroys the element and tells nobody, and then no one hears the keys.
