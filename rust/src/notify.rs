@@ -56,11 +56,14 @@ mod imp {
 
     /// Скрытое окно значка Slint в этом процессе: окна-сообщения других программ с тем же классом не наши.
     pub fn tray_window() -> Option<HWND> {
+        // SAFETY: вызов без указателей
         let me = unsafe { GetCurrentProcessId() };
         let mut after: Option<HWND> = None;
         loop {
+            // SAFETY: имя класса — строка программы; `after` — окно, что вернула Windows
             let hwnd = unsafe { FindWindowExW(Some(HWND_MESSAGE), after, w!("SlintSystemTrayWindow"), None) }.ok()?;
             let mut pid = 0u32;
+            // SAFETY: выходное число живёт до конца вызова
             unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
             if pid == me {
                 return Some(hwnd);
@@ -77,6 +80,7 @@ mod imp {
                 }
             });
         }
+        // SAFETY: те же значения, что дала Windows
         unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
     }
 
@@ -85,6 +89,7 @@ mod imp {
         let Some(hwnd) = tray_window() else { return false };
         CLICK.with(|c| *c.borrow_mut() = Some(click));
         // подкласс ставится раз: тот же номер — Windows просто обновит данные
+        // SAFETY: своё окно этого процесса, `subclass` живёт до его конца. Не вышло — уведомление будет, щелчок по нему нет
         let _ = unsafe { SetWindowSubclass(hwnd, Some(subclass), SUBCLASS_ID, 0) };
         let mut data = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -98,6 +103,7 @@ mod imp {
         data.szInfoTitle[..t.len()].copy_from_slice(&t);
         let b = fit(&clip(text, 250), data.szInfo.len() - 1);
         data.szInfo[..b.len()].copy_from_slice(&b);
+        // SAFETY: `data` заполнена и живёт до конца вызова
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool()
     }
 }

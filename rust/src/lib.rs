@@ -1,7 +1,10 @@
 //! TicketBoard (с 1.0 — основная версия; на Rust ради размера, памяти и скорости). Логика — здесь, её гоняют проверки (`cargo test`); окно —
 //! `ui/board.slint`; запуск, трей и глобальная клавиша — `main.rs`. Пишет `tickets.json`, `errors.log`, файлы базы знаний и
 //! отметку автовыгрузки `autoexport-rs.json`, список автообновления `autosync-rs.json` — только когда доска его (`single`);
-//! `settings.json` и Интрасервис — только читаются.
+//! `settings.json` — по «Сохранить» и отметке захода; в Интрасервис — только форма «Ответить…» (`tests/write.rs`).
+
+// паника закрывает раздел или программу: в `src` ошибку обрабатывают; небезопасное и послабления правил — с причиной
+#![warn(clippy::unwrap_used, clippy::undocumented_unsafe_blocks, clippy::allow_attributes_without_reason)]
 
 pub mod app;
 pub mod attachments;
@@ -48,4 +51,9 @@ pub mod update;
 pub mod winres;
 pub mod words;
 
-slint::include_modules!();
+/// Окна, собранные из `ui/`: код пишет Slint, правила этого крейта — не для него.
+mod ui {
+    #![allow(clippy::unwrap_used, clippy::allow_attributes_without_reason, reason = "код пишет сборка Slint")]
+    slint::include_modules!();
+}
+pub use ui::*;

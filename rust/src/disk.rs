@@ -158,6 +158,7 @@ pub fn write_atomic_with(
         match write(&tmp, bytes) {
             Ok(()) => break tmp,
             Err(e) => {
+                // временный не удалился — уберёт `sweep`; важна ошибка записи
                 let _ = fs::remove_file(&tmp);
                 if !is_busy(&e) || attempt >= pauses.len() {
                     return Err(e);
@@ -173,6 +174,7 @@ pub fn write_atomic_with(
             (Ok(()), _) => return Ok(()),
             (Err(e), Some(pause)) if is_busy(&e) => std::thread::sleep(*pause),
             (Err(e), _) => {
+                // временный не удалился — уберёт `sweep`; важна ошибка записи
                 let _ = fs::remove_file(&tmp);
                 // временный записался, подмена — нет: мешает то, что на месте самого файла (`PathBlockedException`)
                 return Err(io::Error::new(e.kind(), PathBlocked(e)));
@@ -206,6 +208,7 @@ pub fn sweep_with(folder: &Path, ours: impl Fn(&str) -> bool) {
             .and_then(|m| m.modified())
             .is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|age| age > STALE_TEMP));
         if stale {
+            // занят — удалится в другой заход
             let _ = fs::remove_file(entry.path());
         }
     }

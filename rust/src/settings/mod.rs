@@ -739,6 +739,7 @@ fn load(dir: &Path, may_write: bool, read: &dyn Fn(&Path) -> std::io::Result<Vec
     let defaults = |problem: String| {
         let mut s = Settings::default();
         if may_write {
+            // файла нет или он сломан — о том и `problem`; настройки запишутся с первой правкой
             let _ = s.save(dir);
         }
         (s, problem)

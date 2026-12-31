@@ -141,9 +141,11 @@ mod native {
         let limit = OcrEngine::MaxImageDimension().map_err(broken)?;
         let stream = in_memory(&bytes(path)?).map_err(broken)?;
         let bitmap = bitmap(&stream, limit);
+        // свой поток в памяти: закрывается без ошибок
         let _ = stream.Close();
         let bitmap = bitmap?;
         let lines = recognize(&engine, &bitmap);
+        // своя картинка в памяти
         let _ = bitmap.Close();
         lines.map_err(|e| Failure::Picture(format!("распознавание Windows не справилось со скриншотом{}", code(&e))))
     }

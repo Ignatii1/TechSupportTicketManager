@@ -12,6 +12,7 @@ pub fn unprotect(stored: &str) -> Result<String, String> {
     }
     let blob = B64.decode(stored.trim()).map_err(|e| format!("пароль в settings.json — не base64: {e}"))?;
     let plain = native::unprotect(&blob)?;
+    // ошибку не берём: в ней байты пароля
     String::from_utf8(plain).map_err(|_| "пароль расшифрован, но это не UTF-8".to_string())
 }
 

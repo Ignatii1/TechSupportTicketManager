@@ -131,6 +131,7 @@ impl<'de> Visitor<'de> for EnumIndex {
     }
 
     fn visit_i64<E: de::Error>(self, v: i64) -> Result<Option<usize>, E> {
+        // почему не подошло, говорит само число
         u64::try_from(v).map_err(|_| E::custom(format!("{v} — не {:?}", self.0))).and_then(|v| self.visit_u64(v))
     }
 

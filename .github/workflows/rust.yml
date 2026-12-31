@@ -2,14 +2,19 @@
 # Каждый push в main и PR с изменениями в rust/ — exe в артефактах запуска.
 # Выпуск — вручную: Actions → rust → Run workflow → тег в поле release_tag. Тег v* (v1.0.0) — полный выпуск, он же
 # «последний»; rust-* — пре-релиз. C#-версия (build.yml) заморожена на v0.26.1.
+#
+# Проверки двумя частями и сборка идут одновременно; выпуск ждёт всех. Писать в репозиторий может только выпуск, и он ничего не собирает: чужой
+# код (зависимости, их build.rs) с правом записи не встречается. Действия — по полному хешу: метку могут передвинуть, хеш — нет.
 name: rust
 
 on:
   push:
     branches: [main]
-    paths: ['rust/**', '.github/workflows/rust.yml']
+    paths: ['rust/**', '.github/workflows/rust.yml', 'tools/shard.py']
   pull_request:
-    paths: ['rust/**', '.github/workflows/rust.yml']
+    paths: ['rust/**', '.github/workflows/rust.yml', 'tools/shard.py']
+  schedule:
+    - cron: '17 5 * * 1' # раз в неделю — только зависимости: уязвимость находят и в том, что не менялось
   workflow_dispatch:
     inputs:
       release_tag:
@@ -18,43 +23,90 @@ on:
         default: ''
 
 permissions:
-  contents: write # для gh release create
+  contents: read
 
 jobs:
+  # уязвимости (база RustSec), лицензии, источники — `rust/deny.toml`
+  deps:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: cargo-deny
+        run: cargo install cargo-deny --version 0.22.3 --locked
+      - name: Зависимости
+        run: cargo deny --locked check
+
+  test:
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false # первая красная часть не прячет вторую
+      matrix:
+        part: [1, 2]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Rust берётся из rust-toolchain.toml (rustup на windows-latest ставит нужную версию сам)
+      # --no-fail-fast: первая упавшая цель не прячет остальные (на Windows раскладка окон своя — падать может не одна)
+      - name: Проверки
+        run: |
+          python ../tools/shard.py --check 2
+          $targets = (python ../tools/shard.py ${{ matrix.part }} 2) -split ' '
+          cargo test --locked --no-fail-fast @targets
+          exit $LASTEXITCODE
+        shell: pwsh
+
   build:
+    if: github.event_name != 'schedule'
     runs-on: windows-latest
     defaults:
       run:
         working-directory: rust
     steps:
-      - uses: actions/checkout@v7
-
-      # Rust берётся из rust-toolchain.toml (rustup на windows-latest ставит нужную версию сам)
-      # --no-fail-fast: первая упавшая цель не прячет остальные (на Windows раскладка окон своя — падать может не одна)
-      - name: Проверки
-        run: cargo test --locked --no-fail-fast
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Сборка
         run: cargo build --release --locked
-
       - name: Размер exe
         run: '"TicketBoard.exe: {0:N0} байт" -f (Get-Item target/release/TicketBoard.exe).Length'
         shell: pwsh
-
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: TicketBoard
           path: rust/target/release/TicketBoard.exe
+          if-no-files-found: error
 
+  release:
+    if: inputs.release_tag != ''
+    needs: [deps, test, build]
+    runs-on: windows-latest
+    permissions:
+      contents: write # gh release create
+      actions: read # gh run download: exe из этого же запуска
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # тег — через окружение, а не подстановкой в команду; v* — полный выпуск («последний»), иначе пре-релиз
       - name: Выпуск
-        if: inputs.release_tag != ''
-        # тег — через окружение, а не подстановкой в команду; v* — полный выпуск («последний»), иначе пре-релиз
         run: |
+          gh run download "$env:RUN" --name TicketBoard --dir exe
           $pre = if ($env:TAG -like 'v*') { @() } else { @('--prerelease') }
           $title = if ($env:TAG -like 'v*') { "TicketBoard $env:TAG" } else { "TicketBoard на Rust ($env:TAG)" }
-          gh release create "$env:TAG" target/release/TicketBoard.exe @pre --title $title --notes-file RELEASE.md --target "$env:SHA"
+          gh release create "$env:TAG" exe/TicketBoard.exe @pre --title $title --notes-file rust/RELEASE.md --target "$env:SHA"
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag }}
           SHA: ${{ github.sha }}
+          RUN: ${{ github.run_id }}

@@ -32,6 +32,8 @@ Releases); ответы в Интрасервис с 1.14.0 — снова в п
 - [Если что-то не работает](#если-что-то-не-работает)
 - [Для разработчика](#для-разработчика)
 
+[![Сделано на Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
+
 ## Установка
 
 Нужна Windows 10 или 11 (64-бит). Ставить .NET не нужно — всё внутри одного `TicketBoard.exe`.
@@ -986,3 +988,8 @@ No such host is known»). Текст можно выделить и скопир
 Сборка из исходников, устройство проекта, CI и выпуск версий — в [TicketBoard/README.md](TicketBoard/README.md).
 
 Лицензия — [MIT](LICENSE).
+
+### Чужой код
+
+Окна рисует [Slint](https://slint.dev) по бесплатной лицензии для настольных программ (Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0): её условие — значок «Made with Slint» на
+странице, откуда программу скачивают, поэтому он стоит выше, перед «Установкой», — не убирай его. Остальные библиотеки — MIT, Apache-2.0 и подобные; что именно допускается, записано в `rust/deny.toml` и сверяется при каждой сборке.

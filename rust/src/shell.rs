@@ -36,7 +36,7 @@ pub struct Shell {
 impl Default for Shell {
     // на Windows настоящие вызовы подставляет `win::install`; здесь — безопасное «ничего»
     fn default() -> Shell {
-        #[allow(unused_mut)]
+        #[allow(unused_mut, reason = "меняется только на Windows")]
         let mut shell = Shell {
             open: Rc::new(|_| Err("только Windows".into())),
             show_in_folder: Rc::new(|_| {}),
@@ -100,6 +100,7 @@ mod win {
 
     /// `explorer.exe /select,"путь"`; сбой молча, как у C#. Кавычки — как есть: обычное экранирование аргументов их портит.
     fn show_in_folder(path: &Path) {
+        // молча, как у C#: папку видно и без нас
         let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
     }
 

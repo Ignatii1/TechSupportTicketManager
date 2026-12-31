@@ -381,6 +381,7 @@ impl Client {
         // имя, соединение, ответ (у C# — один `CancelAfter`)
         let (tx, answer) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            // не дождались и ушли — ответ никому не нужен
             let _ = tx.send(request.call());
         });
         let deadline = std::time::Instant::now() + headers;
@@ -793,7 +794,7 @@ impl Client {
 
     /// Ответ с кодом ошибки (`RefusalAsync`): первая строка — фраза по коду, дальше — что сервер ответил; тело — в журнал.
     /// `what` — первые слова вызывающего вместо фраз по коду (`RefusalAsync(what:)`).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "как у C#: всё, от чего зависит заход, названо по одному")]
     fn refusal(&self, code: u16, what: Option<&str>, not_found: &str, path: &str, call: &str, text: &str, cut: bool) -> String {
         let what = what.unwrap_or(match code {
             401 => "неверный логин или пароль",

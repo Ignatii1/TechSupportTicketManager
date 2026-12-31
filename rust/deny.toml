@@ -1,0 +1,36 @@
+# cargo-deny (`rust.yml`, задание deps): чужой код в exe. Здесь — `cargo deny --locked check licenses bans sources`; базу уязвимостей
+# (advisories) из контейнера агента не достать, её сверяет CI — при каждой проверке и раз в неделю.
+
+[graph]
+# что собирается в TicketBoard.exe
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+# уязвимость — красное. Заброшенные — только свои прямые: чужие внутри Slint поправит Slint
+unmaintained = "workspace"
+yanked = "deny"
+# принятое — со словами почему и до какого срока: { id = "RUSTSEC-…", reason = "…" }
+ignore = []
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "Zlib",
+    "CC0-1.0",
+    # Slint: бесплатно для настольных программ, если о нём сказано (README → «Чужой код»)
+    "LicenseRef-Slint-Royalty-free-2.0",
+]
+
+[bans]
+# две версии одного пакета — вес exe, а не беда: их тянут чужие пакеты
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

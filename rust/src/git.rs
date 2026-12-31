@@ -139,6 +139,7 @@ impl Git {
             if !self.rebase_stopped(dir)? {
                 return Err(format!("git rebase: {}", first_line(&rebase)));
             }
+            // не отменился — человек разберёт сам: об этом и ответ
             let _ = self.run(dir, &["rebase", "--abort"]);
             return Err("на сервере свои правки тех же файлов — git не свёл их сам; разберите в папке базы: git pull".to_string());
         }
@@ -225,6 +226,7 @@ impl Git {
         }
         let range = self.range(dir)?;
         let count = self.local(dir, &["rev-list", "--count", &range], "git rev-list")?;
+        // важно, что git ответил, а не почему это не число
         count.trim().parse().map_err(|_| format!("git rev-list: странный ответ «{}»", count.trim()))
     }
 
@@ -246,6 +248,7 @@ impl Git {
         if let Some(secs) = run.killed {
             if args.contains(&"add") || args.contains(&"commit") {
                 let lock = self.run(dir, &["rev-parse", "--git-path", "index.lock"])?;
+                // не удалился — следующий git назовёт замок сам
                 let _ = std::fs::remove_file(dir.join(lock.out.trim()));
             }
             return Err(format!("git не ответил за {secs} с — остановлен"));
@@ -299,7 +302,9 @@ impl Git {
             match child.try_wait() {
                 Ok(Some(status)) => break status,
                 Ok(None) if started.elapsed() >= limit => {
+                    // уже кончился — тоже хорошо
                     let _ = child.kill();
+                    // ждём, чтобы не остался зомби; исход убитого не важен
                     let _ = child.wait();
                     return Ok(Run { ok: false, out: String::new(), err: String::new(), killed: Some(limit.as_secs()) });
                 }
@@ -317,6 +322,7 @@ fn drain<R: Read + Send + 'static>(stream: Option<R>) -> std::thread::JoinHandle
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
         if let Some(mut s) = stream {
+            // оборвалось — покажем, что успели прочесть
             let _ = s.read_to_end(&mut bytes);
         }
         String::from_utf8_lossy(&bytes).into_owned()

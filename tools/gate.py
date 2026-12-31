@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -108,7 +109,13 @@ def drop_old_checks(exes):
                 old.unlink(missing_ok=True)
 
 
-def rust_tests(targets, cwd):
+# проверки окон стоят на одном дне (`tests/common/window.rs`); те, что считают и рисуют дни, - ещё и на трудных: последний день года,
+# воскресенье конца февраля, 29 февраля. 1.18.0 сорвался от того, какого числа его выпускали
+DAYS = ("2026-12-31", "2027-02-28", "2028-02-29")
+DAY_TARGETS = ("board_panel", "finder_line", "marking_look", "settings_apply", "silent_", "turn_", "ui")
+
+
+def rust_tests(targets, cwd, exes_out=None):
     """Собрать все проверки одним cargo, запустить их исполняемые файлы по JOBS сразу (cargo test гонял их по одному)."""
     # json-render-diagnostics: исполняемые файлы - JSON в stdout, ошибки компилятора - обычным текстом в stderr
     ok, built = run_command(["cargo", "test", "--no-run", "--message-format=json-render-diagnostics", *targets], cwd)
@@ -123,7 +130,15 @@ def rust_tests(targets, cwd):
         return False, "\n".join(line for line in built.splitlines() if not line.startswith("{"))
     drop_old_checks(exes)
     exes.sort(key=lambda e: not e[0].startswith(WINDOWS))
+    if exes_out is not None:
+        exes_out.extend(exes)
     return parallel([(name, [exe]) for name, exe in exes], cwd)
+
+
+def other_days(exes, cwd):
+    """Проверки, что считают дни, - на каждом из DAYS."""
+    chosen = [(name, exe) for name, exe in exes if name == "ui" or name.startswith(DAY_TARGETS[:-1])]
+    return parallel([(f"{name} {day}", ["env", f"TB_DAY={day}", exe]) for day in DAYS for name, exe in chosen], cwd)
 
 
 class Gate:
@@ -218,6 +233,10 @@ def main():
 
     if rust:
         cwd = ROOT / "rust"
+        gate.step("rust: shards of the CI", [sys.executable, "../tools/shard.py", "--check", "2"], cwd)
+        # уязвимости сверяет CI (`rust.yml`, deps): базу RustSec отсюда не достать; лицензии и источники - и здесь, где поставлен cargo-deny
+        if shutil.which("cargo-deny"):
+            gate.step("rust: licences and sources", ["cargo", "deny", "--locked", "check", "licenses", "bans", "sources"], cwd)
         gate.step("rust: fmt", ["cargo", "fmt", "--check", "--", "--color", "never"], cwd)
         gate.step("rust: clippy", ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"], cwd)
         if not a.quick:
@@ -229,7 +248,10 @@ def main():
             )
         targets = [arg for t in a.tests for arg in ("--test", t)]
         # исполняемые файлы идут по четыре сразу и все до конца: первая красная цель не прячет следующие
-        gate.step("rust: tests" + (f" ({' '.join(a.tests)})" if a.tests else ""), work=lambda: rust_tests(targets, cwd), summary=cargo_tests)
+        exes = []
+        gate.step("rust: tests" + (f" ({' '.join(a.tests)})" if a.tests else ""), work=lambda: rust_tests(targets, cwd, exes), summary=cargo_tests)
+        if not a.quick and exes:
+            gate.step("rust: the same on other days", work=lambda: other_days(exes, cwd), summary=cargo_tests)
 
     if cs:
         if not a.quick:
