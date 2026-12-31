@@ -1,0 +1,443 @@
+// Окно поиска: что раскрывается поверх него — условия полями, «всё найденное», вопрос перед большой выгрузкой.
+
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "common.slint";
+import { Labeled, Note } from "search-parts.slint";
+
+// панель «Условия»: те же условия, что в строке, — полями; справочники — списками
+export component SearchForm inherits Rectangle {
+    // сколько места под строкой поиска
+    in property <length> room;
+    in property <string> reference-notes;
+    in-out property <bool> mine;
+    callback edited();
+    in-out property <string> executor;
+    callback find();
+    in-out property <string> creator;
+    in-out property <bool> observer-mine;
+    in-out property <string> observer;
+    in property <[string]> status-choices;
+    in-out property <int> status-index;
+    in-out property <string> service-search;
+    callback service-search-edited(string);
+    in property <[string]> service-choices;
+    in-out property <int> service-index;
+    in property <string> service-note;
+    in-out property <bool> with-children;
+    in property <[string]> type-choices;
+    in-out property <int> type-index;
+    in-out property <string> created-from;
+    in-out property <string> created-to;
+    in-out property <string> changed-from;
+    in-out property <string> changed-to;
+    in-out property <string> closed-from;
+    in-out property <string> closed-to;
+    in property <[string]> filter-choices;
+    in-out property <int> filter-index;
+    in-out property <bool> archived;
+    callback clear();
+    height: min(form.preferred-height + form-foot.height + 2px, root.room);
+    background: Theme.layer;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.divider;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000033;
+    // раскрыли — печатать и ходить по Tab можно сразу в ней
+    init => { mine-box.focus(); }
+    TouchArea { }
+
+    VerticalLayout {
+        padding: 1px;
+        ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: form.preferred-height;
+            form := VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+                alignment: start;
+                if root.reference-notes != "": Text {
+                    text: root.reference-notes;
+                    font-size: 12px;
+                    color: Theme.caution-fg;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 24px;
+                    // кто
+                    VerticalLayout {
+                        spacing: 14px;
+                        alignment: start;
+                        // три колонки поровну
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        Labeled {
+                            label: "Исполнитель";
+                            mine-box := CheckBox {
+                                text: "Я";
+                                checked <=> root.mine;
+                                toggled => { root.edited(); }
+                            }
+
+                            LineEdit {
+                                text <=> root.executor;
+                                placeholder-text: "и (или) часть фамилии";
+                                edited => { root.edited(); }
+                                accepted => { root.find(); }
+                            }
+                        }
+
+                        Labeled {
+                            label: "Заявитель";
+                            LineEdit {
+                                text <=> root.creator;
+                                placeholder-text: "Часть фамилии";
+                                edited => { root.edited(); }
+                                accepted => { root.find(); }
+                            }
+                        }
+
+                        Labeled {
+                            label: "Наблюдатель";
+                            CheckBox {
+                                text: "Я";
+                                checked <=> root.observer-mine;
+                                // у исполнителя «Я» стоит по умолчанию, а условия — по «И»: «Я» у наблюдателя его снимает
+                                // (`OnObserverMineChanged`; только рукой — код заполняет поля, не щёлкая)
+                                toggled => {
+                                    if self.checked { root.mine = false; }
+                                    root.edited();
+                                }
+                            }
+
+                            LineEdit {
+                                text <=> root.observer;
+                                placeholder-text: "и (или) часть фамилии";
+                                edited => { root.edited(); }
+                                accepted => { root.find(); }
+                            }
+                        }
+                    }
+
+                    // что
+                    VerticalLayout {
+                        spacing: 14px;
+                        alignment: start;
+                        // три колонки поровну
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        Labeled {
+                            label: "Статус";
+                            ComboBox {
+                                model: root.status-choices;
+                                current-index <=> root.status-index;
+                                selected => { root.edited(); }
+                            }
+                        }
+
+                        Labeled {
+                            label: "Сервис";
+                            LineEdit {
+                                text <=> root.service-search;
+                                placeholder-text: "часть названия";
+                                edited(text) => { root.service-search-edited(text); }
+                            }
+
+                            ComboBox {
+                                model: root.service-choices;
+                                current-index <=> root.service-index;
+                                selected => { root.edited(); }
+                            }
+
+                            if root.service-note != "": Note { text: root.service-note; }
+                            CheckBox {
+                                text: "С вложенными сервисами";
+                                checked <=> root.with-children;
+                                toggled => { root.edited(); }
+                            }
+                        }
+
+                        Labeled {
+                            label: "Тип заявки";
+                            ComboBox {
+                                model: root.type-choices;
+                                current-index <=> root.type-index;
+                                selected => { root.edited(); }
+                            }
+                        }
+                    }
+
+                    // когда и прочее
+                    VerticalLayout {
+                        spacing: 14px;
+                        alignment: start;
+                        // три колонки поровну
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        // поля дат — каждое своей двусторонней привязкой: односторонняя (`text: …`) рвётся первой же
+                        // правкой руками, и «Сбросить» больше не меняло бы то, что в поле видно (ревью 3.2)
+                        Labeled {
+                            label: "Создана";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                LineEdit { text <=> root.created-from; placeholder-text: "с дд.мм.гггг"; min-width: 60px; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.find(); } }
+                                LineEdit { text <=> root.created-to; placeholder-text: "по дд.мм.гггг"; min-width: 60px; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.find(); } }
+                            }
+                        }
+
+                        Labeled {
+                            label: "Изменена";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                LineEdit { text <=> root.changed-from; placeholder-text: "с дд.мм.гггг"; min-width: 60px; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.find(); } }
+                                LineEdit { text <=> root.changed-to; placeholder-text: "по дд.мм.гггг"; min-width: 60px; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.find(); } }
+                            }
+                        }
+
+                        Labeled {
+                            label: "Закрыта";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                LineEdit { text <=> root.closed-from; placeholder-text: "с дд.мм.гггг"; min-width: 60px; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.find(); } }
+                                LineEdit { text <=> root.closed-to; placeholder-text: "по дд.мм.гггг"; min-width: 60px; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.find(); } }
+                            }
+                        }
+
+                        Note { text: "Период включает оба дня целиком; пустое — без границы."; }
+                        Labeled {
+                            label: "Сохранённый фильтр Интрасервиса";
+                            ComboBox {
+                                model: root.filter-choices;
+                                current-index <=> root.filter-index;
+                                selected => { root.edited(); }
+                            }
+
+                            Note { text: "Отбор, которого здесь нет, собирают один раз в веб-интерфейсе и выбирают тут."; }
+                        }
+
+                        CheckBox {
+                            text: "Включая архивные сервисы";
+                            checked <=> root.archived;
+                            toggled => { root.edited(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        form-foot := VerticalLayout {
+            height: 57px;
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Note { text: "То же — прямо в строке: исп: я · заяв: Петрова · статус: закрытые · сервис: Печать · с: 01.11.2026 · по: 30.11.2026"; }
+                }
+
+                Button {
+                    text: "Сбросить";
+                    clicked => { root.clear(); }
+                }
+
+                Button {
+                    text: "Найти";
+                    primary: true;
+                    clicked => { root.find(); }
+                }
+            }
+        }
+    }
+}
+
+// «Всё найденное — в базу знаний»: сколько, куда, «Выгрузить найденные»
+export component FoundPanel inherits Rectangle {
+    in-out property <string> limit;
+    callback limit-edited(string);
+    in property <string> folder;
+    callback choose-folder();
+    in-out property <bool> found-refused;
+    in property <string> work-message;
+    in property <string> found-label;
+    in property <bool> can-export-found;
+    callback export-found();
+    in property <bool> working;
+    in property <bool> asking;
+    callback close-found();
+    width: 480px;
+    height: found-box.preferred-height;
+    background: Theme.layer;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.divider;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000033;
+    // Enter — «Выгрузить», а не новый поиск за панелью
+    init => {
+        limit-box.focus();
+        limit-box.select-all();
+    }
+    TouchArea { }
+
+    found-box := VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        Text {
+            text: "Всё найденное — в базу знаний";
+            font-size: 16px;
+            font-weight: 600;
+            color: Theme.text-primary;
+        }
+
+        Text {
+            text: "По файлу на заявку, папки по месяцам. Повторная выгрузка перепишет только изменившиеся. Телефоны и почта людей в файлы не попадают.";
+            font-size: 13px;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            limit-box := LineEdit {
+                width: 90px;
+                text <=> root.limit;
+                edited(text) => { root.limit-edited(text); }
+                accepted => { go.clicked(); }
+            }
+
+            Text {
+                text: "не больше, заявок (0 — все)";
+                font-size: 13px;
+                color: Theme.text-primary;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Папка: " + root.folder;
+                font-size: 13px;
+                color: Theme.text-primary;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                wrap: char-wrap;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Сменить…";
+                    clicked => { root.choose-folder(); }
+                }
+            }
+        }
+
+        if root.found-refused && root.work-message != "": Text {
+            text: root.work-message;
+            font-size: 12px;
+            color: Theme.critical-fg;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            go := Button {
+                text: root.found-label;
+                primary: true;
+                enabled: root.can-export-found;
+                clicked => {
+                    root.export-found();
+                    // началось или спрашивает — панель уходит; отказ — остаётся с причиной
+                    root.found-refused = !root.working && !root.asking;
+                    if !root.found-refused {
+                        root.close-found();
+                    }
+                }
+            }
+
+            Button {
+                text: "Отмена";
+                clicked => { root.close-found(); }
+            }
+        }
+    }
+}
+
+// вопрос перед большой выгрузкой (`AskWindow.Ask`: «Выгрузить» / «Отмена»)
+export component ExportQuestion inherits Rectangle {
+    in property <string> ask-title;
+    in property <string> ask-text;
+    callback ask-yes();
+    callback ask-no();
+    background: #00000060;
+    // фокус — тексту вопроса: Ctrl+C копирует его, а не поле под ним
+    init => {
+        ask-text.focus();
+    }
+    TouchArea { }
+
+    Rectangle {
+        width: min(520px, parent.width - 48px);
+        height: min(ask-box.preferred-height, parent.height - 48px);
+        border-radius: 8px;
+        background: Theme.layer;
+        border-width: 1px;
+        border-color: Theme.card-stroke;
+        ask-box := VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text {
+                text: root.ask-title;
+                font-size: 16px;
+                font-weight: 600;
+                color: Theme.text-primary;
+                wrap: word-wrap;
+            }
+
+            ScrollView {
+                min-height: 40px;
+                preferred-height: min(ask-text.preferred-height, 360px);
+                ask-text := TextInput {
+                    text: root.ask-text;
+                    read-only: true;
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    color: Theme.text-secondary;
+                    single-line: false;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Button {
+                    text: "Выгрузить";
+                    primary: true;
+                    clicked => { root.ask-yes(); }
+                }
+
+                Button {
+                    text: "Отмена";
+                    clicked => { root.ask-no(); }
+                }
+            }
+        }
+    }
+}

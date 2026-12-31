@@ -165,10 +165,8 @@ const LONG_FUNCTIONS: &[(&str, usize)] = &[
     ("src/export/run.rs::export_core", 101),
 ];
 const LONG_FILES: &[(&str, usize)] = &[
-    ("ui/board.slint", 4701),
     ("src/app/finder.rs", 2280),
     ("src/app.rs", 1883),
-    ("ui/search.slint", 1810),
     ("src/export/run.rs", 1204),
     ("src/app/palette.rs", 1137),
     ("src/intraservice/mod.rs", 1103),

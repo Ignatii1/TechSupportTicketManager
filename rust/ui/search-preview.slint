@@ -1,0 +1,263 @@
+// Окно поиска: просмотр выбранной заявки.
+
+import { Button, ScrollView } from "std-widgets.slint";
+import { AttachmentData, CommentData, Theme, Toggle } from "common.slint";
+import { Note, Tab } from "search-parts.slint";
+
+// просмотр выбранной: переписка, текст для агента, вложения
+export component SearchPreview inherits Rectangle {
+    in property <string> preview-title;
+    in property <string> preview-meta;
+    in property <int> preview-tab;
+    callback show-tab(int);
+    in property <[AttachmentData]> preview-files;
+    in property <bool> preview-busy;
+    in property <bool> preview-failed;
+    in property <string> preview-text;
+    in property <string> preview-description;
+    in property <[CommentData]> preview-comments;
+    callback open-file(int);
+    callback save-file(int);
+    in property <bool> writable;
+    in property <bool> preview-on-board;
+    callback focus-list();
+    callback add(int);
+    in property <int> selected;
+    callback open-on-board();
+    in property <bool> can-ask;
+    callback ask-base();
+    in property <bool> narrow;
+    callback open(int);
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 42;
+    background: Theme.layer;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.card-stroke;
+    clip: true;
+    if root.preview-title == "": VerticalLayout {
+        alignment: center;
+        padding: 24px;
+        Text {
+            text: "Выберите заявку в списке — здесь будут её переписка, вложения и текст для агента";
+            font-size: 13px;
+            color: Theme.text-tertiary;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.preview-title != "": VerticalLayout {
+        padding: 16px;
+        padding-bottom: 12px;
+        spacing: 6px;
+        TextInput {
+            text: root.preview-title;
+            read-only: true;
+            single-line: false;
+            wrap: word-wrap;
+            font-size: 16px;
+            font-weight: 600;
+            color: Theme.text-primary;
+        }
+
+        Text {
+            text: root.preview-meta;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+
+        Rectangle {
+            height: 33px;
+            Rectangle {
+                y: 32px;
+                height: 1px;
+                background: Theme.divider;
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                spacing: 20px;
+                Tab {
+                    text: "Переписка";
+                    active: root.preview-tab == 0;
+                    clicked => { root.show-tab(0); }
+                }
+
+                Tab {
+                    text: "Как увидит агент";
+                    active: root.preview-tab == 1;
+                    clicked => { root.show-tab(1); }
+                }
+
+                Tab {
+                    text: root.preview-files.length > 0 ? "Вложения (" + root.preview-files.length + ")" : "Вложения";
+                    active: root.preview-tab == 2;
+                    clicked => { root.show-tab(2); }
+                }
+            }
+        }
+
+        if root.preview-busy || root.preview-failed: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: start;
+            padding-top: 6px;
+            TextInput {
+                text: root.preview-busy ? "Читаю заявку…" : root.preview-text;
+                read-only: true;
+                single-line: false;
+                wrap: word-wrap;
+                font-size: 13px;
+                color: root.preview-busy ? Theme.text-tertiary : Theme.critical-fg;
+            }
+        }
+
+        if !root.preview-busy && !root.preview-failed && root.preview-tab == 0: ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            VerticalLayout {
+                alignment: start;
+                padding-top: 6px;
+                padding-right: 12px;
+                spacing: 10px;
+                if root.preview-description != "": TextInput {
+                    text: root.preview-description;
+                    read-only: true;
+                    single-line: false;
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    color: Theme.text-primary;
+                }
+
+                for c in root.preview-comments: Rectangle {
+                    border-radius: 6px;
+                    background: c.internal ? Theme.subtle-fill : transparent;
+                    VerticalLayout {
+                        padding: c.internal ? 8px : 0px;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            Text { text: c.author; font-size: 12px; font-weight: 600; color: Theme.text-primary; vertical-alignment: center; }
+                            Text { text: c.when; font-size: 12px; color: Theme.text-tertiary; vertical-alignment: center; }
+                            if c.internal: Text { text: "внутренний"; font-size: 12px; color: Theme.text-tertiary; vertical-alignment: center; }
+                            if c.status != "": Text { text: "→ " + c.status; font-size: 12px; color: Theme.accent; vertical-alignment: center; }
+                        }
+
+                        if c.text != "": TextInput {
+                            text: c.text;
+                            read-only: true;
+                            single-line: false;
+                            wrap: word-wrap;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                        }
+                    }
+                }
+
+                if root.preview-comments.length == 0: Note { text: "Переписки нет"; }
+            }
+        }
+
+        if !root.preview-busy && !root.preview-failed && root.preview-tab == 1: ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            VerticalLayout {
+                alignment: start;
+                padding-top: 6px;
+                padding-right: 12px;
+                spacing: 10px;
+                Note { text: "Файл этой заявки в базе знаний; пароли скрыты, телефонов и почты людей нет"; }
+                TextInput {
+                    text: root.preview-text;
+                    read-only: true;
+                    single-line: false;
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    color: Theme.text-primary;
+                }
+            }
+        }
+
+        if !root.preview-busy && !root.preview-failed && root.preview-tab == 2: ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            VerticalLayout {
+                alignment: start;
+                padding-top: 6px;
+                padding-right: 12px;
+                spacing: 10px;
+                if root.preview-files.length == 0: Note { text: "Вложений нет"; }
+                for a[i] in root.preview-files: VerticalLayout {
+                    spacing: 2px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: a.name;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+
+                        Text {
+                            text: a.size;
+                            font-size: 12px;
+                            color: Theme.text-tertiary;
+                            vertical-alignment: center;
+                        }
+
+                        Toggle {
+                            text: "Открыть";
+                            clicked => { root.open-file(i); }
+                        }
+
+                        Toggle {
+                            text: "Сохранить…";
+                            clicked => { root.save-file(i); }
+                        }
+                    }
+
+                    if a.status != "": Text {
+                        text: a.status;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            padding-top: 4px;
+            if root.writable && !root.preview-on-board: Button {
+                text: "+ На доску";
+                clicked => {
+                    root.focus-list();
+                    root.add(root.selected);
+                }
+            }
+
+            if root.preview-on-board: Button {
+                text: "Открыть на доске";
+                clicked => { root.open-on-board(); }
+            }
+
+            Button {
+                text: "Спросить базу знаний";
+                enabled: root.can-ask;
+                clicked => { root.ask-base(); }
+            }
+
+            Button {
+                text: root.narrow ? "↗" : "Интрасервис ↗";
+                clicked => { root.open(root.selected); }
+            }
+        }
+    }
+}
