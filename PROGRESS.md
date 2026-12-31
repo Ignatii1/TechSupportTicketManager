@@ -5,12 +5,13 @@ its reasons are in `docs/HISTORY.md`, its rules in `docs/map/`. What stood here 
 
 ## State
 
-- **Product:** the Rust app, `TicketBoard.exe`. Last release **`v1.20.0`** (2026-12-31, 22 171 136 bytes): the code of the windows laid out by subject, nothing changed on the screen; the exe is small again (1.19.0 — 32.7 MB). The C# app is frozen at `v0.26.1`.
+- **Product:** the Rust app, `TicketBoard.exe`. Last release **`v1.21.0`** (2026-12-31, 22 404 096 bytes): queries for the console of 1C from a card. The C# app is frozen at `v0.26.1`.
 - **What it does now**, by version: 1.1 the base by itself (`OPEN.md`, `git push`) · 1.2 the search window · 1.3 the board's look · 1.4 `Ctrl+K` · 1.5 «База знаний» · 1.6 «Похожие решённые» · 1.7 the personal mode ·
   1.8 `Ctrl+K` in the base · 1.9 the agent's texts on the card · 1.10 whose turn, in `OPEN.md` · 1.11 silent tickets, a new version · 1.12 words on screenshots · 1.13 whose turn, on the board; notes in the ticket's file ·
-  1.14 «Ответить…» — the write to Intraservice · 1.15 files and letters onto a card · 1.16 the marking system is asked · 1.17 the board by turn, «Вернуться…», «Напомнить» · 1.18 phrases.
+  1.14 «Ответить…» — the write to Intraservice · 1.15 files and letters onto a card · 1.16 the marking system is asked · 1.17 the board by turn, «Вернуться…», «Напомнить» · 1.18 phrases · 1.21 queries for the console of 1C.
 - **Quality of the code — done**, three stages approved 2026-12-31 (`docs/ROADMAP.md` → «Качество кода», `docs/HISTORY.md`): a crash of a background job is an answer, one clock, the shape of the code held by a check (`tests/architecture.rs`), dependencies checked in CI (1.19.0); decisions apart from the window, short documents (1.20.0).
-- **Nothing is in progress.** The plan of 1.21–1.25 is proposed (`docs/ROADMAP.md` → «Дальше»), not approved yet; 1.21.0 (`chrono`) and the user's checks don't wait for each other.
+- **In progress:** the plan of 1.21–1.23 (`docs/ROADMAP.md` → «Дальше»), approved 2026-12-31. `v1.22.0` — «Обновить» by a button and the walk through the silent tickets: written, reviewed, being checked. Then 1.23.0, work from a chat as a ticket — a new write, the user is asked first.
+- The user is away from the work PC till about 2027-01-11: checks there are not waited for.
 
 ## Waits for the user
 
@@ -20,6 +21,7 @@ its reasons are in `docs/HISTORY.md`, its rules in `docs/map/`. What stood here 
 |---|---|---|
 | **1д** | 1.14.0 | **The first real write, together with the user**, into a test ticket that only colleagues see: «Настройки» → «Запись в Интрасервис» on; an answer «только сотрудники» without a status; an answer with a status; a ticket changed in the browser while the form is open → must not be sent. Until then no answer has ever gone to the live server from the program |
 | **1ж** | 1.16.0 | «Маркировка»: «Проверить» in the settings; «Спросить» at an order, the numbers against Postman; an order that doesn't exist. No request has gone to the live system yet; better with a read-only account |
+| **1л** | 1.21.0 | Unpack `queries/` (sent in the chat 2026-12-31) into the base; a card with a document's number → «Запросы 1С» → «Скопировать» → the console of the test 1C → «Вставить ответ». None of the seven queries has been run yet; the field `Наименование` in «Код — движения» and «Упаковка — движения» is a guess (`queries/_О запросах.md` says how to find out) |
 | 1к | 1.19.0, 1.20.0 | Nothing special: work as usual. If a section ever says «сбой программы — подробности в errors.log» — send `errors.log`: that is a bug that used to close the whole program |
 | 1и | 1.18.0 | «Ответить…» → a phrase button: greeting, name, words; the list of phrases in the settings. Which phrases are missing or not needed |
 | 1з | 1.17.0 | `V`: are the tickets in «Мой ход» the right ones; dragging between «Мой ход» and «Ждём»; «Вернуться…» → tomorrow: the notification and its click; «Напомнить» |
