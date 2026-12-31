@@ -51,7 +51,7 @@ pub(super) struct Finder {
     folder_note: String,
     /// Был ли клиент Интрасервиса при прошлой смене (`forget_found`): запомненные номера забываются, только если сменили его.
     pub(super) had_client: bool,
-    /// Номер поиска: новый поиск, «ещё» и смена клиента его меняют — ответы с прежним номером не нужны.
+    /// Номер поиска: новый поиск, ответ на него и смена клиента его меняют — ответы с прежним номером не нужны.
     generation: u64,
     resolved: Option<Resolved>,
     results: Results,
@@ -952,7 +952,7 @@ impl App {
             if f.busy || !f.results.has_more {
                 return;
             }
-            // номер — следующий за ответом поиска (`taken`): «ещё» обгоняют только новый поиск и смена клиента, и они меняют его сами
+            // номер свой: прежний израсходовал ответ (`taken`)
             f.busy = true;
             (client, line::sorted(&r.query, f.sort), f.results.pages + 1, f.generation)
         };

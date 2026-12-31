@@ -60,6 +60,10 @@ pub(super) fn is_web(url: &str) -> bool {
     (u.starts_with("https://") || u.starts_with("http://")) && !u.contains(['"', '\n', '\r'])
 }
 
+/// Прочитанные карточка и переписка — или почему нет.
+type Card = Result<Box<intraservice::Task>, String>;
+type Life = Result<intraservice::LifetimePage, String>;
+
 impl State {
     /// Начать ⟳ карточки; None — уже идёт (AsyncRelayCommand не запускается второй раз).
     fn start_reading(&mut self, key: &str) -> Option<Mark> {
@@ -308,16 +312,12 @@ impl App {
     }
 
     /// Ответ ⟳ о карточке — ключ, номер, отметка: когда спросили, карточка, переписка.
-    #[allow(clippy::type_complexity, reason = "ответ `Message::Synced` по полям")]
     fn card_answer(
         w: &MainWindow,
         st: &State,
         inbox: &Arc<Mutex<Vec<Message>>>,
         client: &Arc<intraservice::Client>,
-    ) -> impl Fn((String, i32, Mark), Instant, Result<Box<intraservice::Task>, String>, Option<Result<intraservice::LifetimePage, String>>)
-    + Clone
-    + Send
-    + use<> {
+    ) -> impl Fn((String, i32, Mark), Instant, Card, Option<Life>) + Clone + Send + use<> {
         let (tell, client) = (teller(inbox, w), client.clone());
         let (generation, account) = (st.attachments.generation(), account_key(&st.settings));
         move |(key, n, mark), asked, card, life| {

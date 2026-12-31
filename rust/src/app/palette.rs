@@ -89,6 +89,7 @@ pub(super) struct Palette {
     page: Option<Result<Page, String>>,
     /// Просмотр заявки базы: прочитан — или почему нет.
     file: Option<Result<FilePage, &'static str>>,
+    /// Чтения файла, на которые ещё не ответили: ту же заявку перечитывают, не сбивая просмотра.
     files: Runs,
     /// Когда она прочитана.
     page_at: Option<Instant>,
