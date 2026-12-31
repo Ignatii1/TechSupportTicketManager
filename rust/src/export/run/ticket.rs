@@ -123,7 +123,10 @@ impl Job<'_> {
                 let error = locked(&self.file_errors).get(&(id, failed.file.id)).cloned().unwrap_or_else(|| note.clone());
                 self.landed(
                     id,
-                    format!("не скачалось вложение — файл заявки записан без него\n«{}»: {error}", crate::export::attachment_title(&failed.file)),
+                    format!(
+                        "не скачалось вложение — файл заявки записан без него\n«{}»: {error}",
+                        crate::export::attachment_title(&failed.file)
+                    ),
                 );
             }
             None => self.ready(id),
