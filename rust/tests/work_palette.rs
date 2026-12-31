@@ -109,11 +109,14 @@ fn the_preview_of_a_server_ticket(jobs: &Jobs) {
 
 fn the_index_of_the_base(jobs: &Jobs) {
     let e = start("wp-index", jobs, Vec::new(), true);
+    // справочники, что открытый слой просит у сервера, придут и попросят указатель ещё раз; раньше сбоя — и он перечитан сразу, а слов о сбое не видно
+    e.world.holds.lock().unwrap().push("/api/".into());
     let crashed = crash(Job::PaletteIndex, At::Start);
     open(&e);
     paste(&e, "картридж");
     says(jobs, "указатель базы упал — как непрочитанная база", &format!("База знаний не прочиталась: {CRASHED}"), || list(&e));
     fell(jobs, crashed);
+    e.world.holds.lock().unwrap().clear();
     press(&e, Key::Escape);
     until(jobs, "слой закрыт", || !is_open(&e));
     open(&e);
