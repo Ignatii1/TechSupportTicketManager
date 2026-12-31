@@ -19,8 +19,10 @@ impl Source {
 
     /// Строка без примечания: `//` внутри строки с адресом — не примечание.
     fn code(line: &str) -> &str {
-        let start =
-            line.match_indices("//").map(|(at, _)| at).find(|&at| !line[..at].ends_with(':') && line[..at].matches('"').count() % 2 == 0);
+        let start = line
+            .match_indices("//")
+            .map(|(at, _)| at)
+            .find(|&at| !line[..at].ends_with(':') && line[..at].matches('"').count().is_multiple_of(2));
         &line[..start.unwrap_or(line.len())]
     }
 }

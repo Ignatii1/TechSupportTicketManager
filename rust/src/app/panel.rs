@@ -298,7 +298,7 @@ impl App {
     }
 
     /// Ответ тихого чтения (`Message::QuietRead`): карточка и переписка — в доску и в память, панель — если карточка выбрана.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "поля ответа `Message` по одному")]
     pub(super) fn quiet_read_answered(
         w: &MainWindow,
         state: &Rc<RefCell<State>>,
@@ -354,7 +354,7 @@ impl App {
     }
 
     /// Ответ ⟳ (`Message::Synced`): сообщение под ⟳, переписка, карточка; потом — панель и «прочитано».
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "поля ответа `Message` по одному")]
     pub(super) fn synced(
         w: &MainWindow,
         state: &Rc<RefCell<State>>,
