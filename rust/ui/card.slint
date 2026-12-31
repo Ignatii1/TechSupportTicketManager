@@ -1,0 +1,792 @@
+// Карточка доски, колонка и то, что в них показано: данные колонок и карточек, ход выбранной карточки (меню и строка «Ход» панели),
+// карточка под мышью при переносе. Размеры и отступы — из TicketCard (MainWindow.xaml) и Themes/Styles.xaml.
+
+import { ScrollView } from "std-widgets.slint";
+import { Badge, Counter, IconButton, Kbd, Mode, Theme } from "common.slint";
+
+export struct CardData {
+    key: string,
+    // «#702180», а без него — «без номера» (в имени карточки для чтеца его тогда нет)
+    number: string,
+    has-number: bool,
+    title: string,
+    context: string,
+    priority: string,
+    // 0 — низкий, 1 — средний, 2 — высокий
+    priority-level: int,
+    age: string,
+    // 0 — нейтрально, 1 — внимание, 2 — просрочена
+    age-state: int,
+    unread: int,
+    files: int,
+    notes: int,
+    // у карточки есть ссылка — ↗ справа
+    has-link: bool,
+    // чей ход: «ваш ход», «ждём: Иванов И.И.», «молчат 12 д», «пишет: Травина Т.А.»; пусто — отметки нет
+    mark: string,
+    // она же в тесной карточке: «ход», «ждём», «до 12.01», «12 д», «пишет»
+    mark-short: string,
+    // «ждём: » и имя порознь — обрезается только имя; имени нет — оба пустые
+    mark-head: string,
+    mark-who: string,
+    // 0 — нет, 1 — наш ход или пора вернуться, 2 — ждём названного, 3 — молчат, 4 — пишет третий
+    mark-kind: int,
+}
+
+// ход выбранной карточки
+export struct TurnData {
+    // «Готово» — хода нет
+    there: bool,
+    // ждём (и когда молчат); нет — ход мой
+    waits: bool,
+    // чей ход и кто это сказал: «заявитель ждёт ответа с 26.12», «ждём — отмечено вами 29.12»; пусто — сказать нечего
+    line: string,
+    // назван рукой: можно снять
+    by-hand: bool,
+    // «до 12.01»; пусто — день не назван
+    until: string,
+}
+
+// день, до которого отложить: «завтра, ср 30.12» и он сам, как его набрали бы, — «30.12.2026»
+export struct DayData {
+    label: string,
+    day: string,
+}
+
+// Ход выбранной карточки: строка «Ход» панели и меню карточки (правая кнопка её сначала выбирает) показывают и называют одно и то же;
+// правила — src/app/turns.rs
+export global CardTurn {
+    in property <TurnData> now;
+    // открыты ли под строкой дни
+    in-out property <bool> days-open;
+    in property <[DayData]> days;
+    // дни — от сегодня: перед тем как их показать
+    callback offer-days();
+    // мой ли
+    callback name(bool);
+    // отложить до дня; что с ним не так, пусто — отложено, и дни закрыты
+    callback put-off(string) -> string;
+    callback forget();
+}
+
+export struct ColumnData {
+    title: string,
+    count: int,
+    hint: string,
+    overloaded: bool,
+    // «Входящих нет — всё в работе»: во «Входящих» карточек нет совсем, а на доске они есть
+    empty-hint: bool,
+    // свои слова вместо этих: у доски по ходу («Ваших ходов нет…»); пусто — эти
+    empty-text: string,
+    // берёт несомую карточку: в «Молчат» рукой не кладут
+    accepts: bool,
+    // порядок в колонке — программы: места между карточками не выбирают
+    ordered: bool,
+    cards: [CardData],
+}
+
+component Card inherits Rectangle {
+    in property <CardData> card;
+    in property <bool> selected;
+    in property <image> drag-image;
+    // узкая карточка: ноль заметок места не занимает; совсем узкая — при новых комментариях счётчиков нет вовсе (не обрезок значка)
+    in property <bool> tight;
+    in property <bool> cramped;
+    // чуть шире: рядом с новыми комментариями «молчат» — только числом
+    in property <bool> brief;
+    // место несомой карточке выбирает не рука (`ColumnData.ordered`): её берёт колонка целиком
+    in property <bool> ordered;
+    property <bool> room: !root.cramped || root.card.unread == 0;
+    // высота двух строк названия: её меряет колонка (высоту строки шрифта заранее не знаем)
+    in property <length> two-lines;
+    pure callback payload(string) -> data-transfer;
+    callback clicked;
+    // двойной щелчок — заявка в браузере (`OnCardDoubleClick`); первый щелчок её уже выбрал
+    callback double-clicked;
+    // меню по правой кнопке (`MainWindow.xaml`, ContextMenu карточки): пункты действуют на выбранную карточку, а правая кнопка её
+    // сначала выбирает (`OnCardRightClick`)
+    callback move-to(int);
+    callback open-link();
+    callback copy-link();
+    callback sync();
+    callback delete-card();
+    // ↗ справа в строке 3: ссылка ЭТОЙ карточки (`OpenTicketLinkCommand`), а не выбранной
+    callback open-url();
+    // несомую карточку отпустили над этой: 0 — положить перед ней, 1 — за ней
+    callback dropped(data-transfer, int);
+    // несут над этой карточкой: на какой высоте списка
+    callback carried(length);
+    out property <bool> has-drag: over.has-drag;
+    // колонке — подвести её под глаза: от какой высоты до какой. Таймером, а не сразу: после переноса карточка создаётся заново, и места у неё
+    // ещё нет
+    in property <bool> reveal;
+    callback revealed(length, length);
+    Timer {
+        running: root.reveal;
+        interval: 1ms;
+        triggered => {
+            root.revealed(root.y, root.y + root.height);
+        }
+    }
+
+
+    accessible-role: list-item;
+    accessible-label: root.card.has-number ? root.card.number + " " + root.card.title : root.card.title;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+    border-radius: 8px;
+    background: root.selected ? Theme.layer : touch.has-hover ? Theme.card-hover : Theme.card;
+    border-width: 1px;
+    // «застряла» — красная рамка, но у выбранной — акцент (порядок триггеров TicketCardItem)
+    border-color: root.selected ? Theme.accent : root.card.age-state == 2 ? Theme.critical-fg : Theme.card-stroke;
+    opacity: drag.dragging ? 0.4 : 1.0;
+
+    // место под мышью: верхняя половина — перед этой карточкой, нижняя — за ней; просвет между карточками — тоже их, пополам
+    over := DropArea {
+        property <int> after;
+        // мало отказать в `can-drop`: отказавшей Slint всё равно отдал бы отпущенную карточку, и колонка о ней не узнала бы. А вид сменили,
+        // пока над ней несли, — сперва она отпускает (`has-drag`), иначе осталась бы и линия места
+        enabled: !root.ordered || self.has-drag;
+        y: -4px;
+        height: parent.height + 8px;
+        can-drop(event) => {
+            if root.ordered {
+                return DragAction.none;
+            }
+            self.after = event.position.y < self.height / 2 ? 0 : 1;
+            root.carried(root.y + self.y + event.position.y);
+            return DragAction.move;
+        }
+        dropped(event) => {
+            root.dropped(event.data, event.position.y < self.height / 2 ? 0 : 1);
+            return DragAction.move;
+        }
+    }
+
+    drag := DragArea {
+        allow-move: true;
+        data: root.payload(root.card.key);
+        drag-image: root.drag-image;
+        drag-image-offset-x: 24;
+        drag-image-offset-y: 16;
+
+        // нажатие любой кнопки берёт TouchArea (и DragArea) — до самого меню правая кнопка не доходит: меню открывает она
+        menu := ContextMenuArea {
+            Menu {
+                // по ходу «Мой ход» и «Ждём» возвращают и из «Готово»: это колонки
+                if CardTurn.now.there || root.ordered: MenuItem {
+                    title: "Мой ход";
+                    activated => {
+                        CardTurn.name(true);
+                    }
+                }
+                if CardTurn.now.there || root.ordered: MenuItem {
+                    title: "Ждём";
+                    activated => {
+                        CardTurn.name(false);
+                    }
+                }
+                if CardTurn.now.there: Menu {
+                    title: "Вернуться";
+                    for d in CardTurn.days: MenuItem {
+                        title: d.label;
+                        activated => {
+                            CardTurn.put-off(d.day);
+                        }
+                    }
+                }
+                if CardTurn.now.by-hand: MenuItem {
+                    title: "Снять отметку";
+                    activated => {
+                        CardTurn.forget();
+                    }
+                }
+                if CardTurn.now.there || root.ordered: MenuSeparator { }
+                // этих колонок по ходу на доске нет
+                if !root.ordered: MenuItem {
+                    title: Mode.own[0] != "" ? Mode.own[0] : "Во входящие";
+                    activated => {
+                        root.move-to(0);
+                    }
+                }
+                if !root.ordered: MenuItem {
+                    title: Mode.own[1] != "" ? Mode.own[1] : "В работу";
+                    activated => {
+                        root.move-to(1);
+                    }
+                }
+                if !root.ordered: MenuItem {
+                    title: Mode.own[2] != "" ? Mode.own[2] : "Ждёт ответа";
+                    activated => {
+                        root.move-to(2);
+                    }
+                }
+                MenuItem {
+                    title: Mode.own[3] != "" ? Mode.own[3] : "Готово";
+                    activated => {
+                        root.move-to(3);
+                    }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    title: Mode.alone ? "Открыть ссылку" : "Открыть в Интрасервисе";
+                    activated => {
+                        root.open-link();
+                    }
+                }
+                MenuItem {
+                    title: "Копировать ссылку";
+                    activated => {
+                        root.copy-link();
+                    }
+                }
+                if !Mode.alone: MenuItem {
+                    title: "Обновить из Интрасервиса";
+                    activated => {
+                        root.sync();
+                    }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    title: "Удалить";
+                    activated => {
+                        root.delete-card();
+                    }
+                }
+            }
+
+            touch := TouchArea {
+                clicked => {
+                    root.clicked();
+                }
+                double-clicked => {
+                    root.double-clicked();
+                }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                        root.clicked();
+                        CardTurn.offer-days();
+                        menu.show({ x: self.mouse-x, y: self.mouse-y });
+                    }
+                }
+            }
+        }
+    }
+
+    // метка выбранной (Indicator у TicketCardItem)
+    if root.selected: Rectangle {
+        x: 0px;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+
+    // линия вставки: сюда встанет карточка
+    if over.has-drag && !drag.dragging: Rectangle {
+        y: over.after == 0 ? -5px : root.height + 3px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+
+        // строка 1: номер · возраст
+        HorizontalLayout {
+            height: 16px;
+            Text {
+                text: root.card.number;
+                font-family: "Consolas";
+                font-size: 12px;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            if root.card.age != "": Badge {
+                text: root.card.age;
+                fg: root.card.age-state == 2 ? Theme.critical-fg : root.card.age-state == 1 ? Theme.caution-fg : Theme.text-secondary;
+                bg: root.card.age-state == 2 ? Theme.critical-bg : root.card.age-state == 1 ? Theme.caution-bg : Theme.subtle-fill;
+            }
+        }
+
+        // строка 2: название, не больше двух строк — целиком оно в панели
+        VerticalLayout {
+            padding-top: 6px;
+            title := Text {
+                text: root.card.title;
+                font-size: 14px;
+                color: Theme.text-primary;
+                wrap: word-wrap;
+                overflow: elide;
+                height: min(self.preferred-height, root.two-lines);
+                accessible-role: none;
+            }
+        }
+
+        // строка 2б: сервис · организация
+        if root.card.context != "": VerticalLayout {
+            padding-top: 4px;
+            Text {
+                text: root.card.context;
+                font-size: 12px;
+                color: Theme.text-tertiary;
+                overflow: elide;
+            }
+        }
+
+        // строка 3: приоритет · непрочитанные · чей ход · заметки · вложения · ↗
+        HorizontalLayout {
+            padding-top: 6px;
+            height: 26px;
+            // в самой узкой — теснее к ↗: иначе «пишет» рядом с приоритетом остался бы без последней буквы
+            spacing: root.cramped ? 4px : 8px;
+            // левая группа занимает остаток и обрезается им (DockPanel у C#); ↗ — у правого края
+            Rectangle {
+                clip: true;
+                min-width: 0px;
+                horizontal-stretch: 1;
+                facts := HorizontalLayout {
+                    spacing: root.tight ? 6px : 8px;
+                    Badge {
+                        y: 1px;
+                        height: 18px;
+                        radius: 4px;
+                        text: root.card.priority;
+                        fg: root.card.priority-level == 2 ? Theme.critical-fg : root.card.priority-level == 1 ? Theme.caution-fg : Theme.text-secondary;
+                        bg: root.card.priority-level == 2 ? Theme.critical-bg : root.card.priority-level == 1 ? Theme.caution-bg : Theme.subtle-fill;
+                    }
+
+                    // новые чужие комментарии в Интрасервисе — первыми: в узкой колонке обрезаются счётчики за ними, а не они
+                    if root.card.unread > 0: Rectangle {
+                        height: 16px;
+                        width: unread.preferred-width;
+                        y: 2px;
+                        border-radius: 8px;
+                        background: Theme.accent;
+                        unread := HorizontalLayout {
+                            padding-left: 5px;
+                            padding-right: 6px;
+                            spacing: 3px;
+                            Image {
+                                source: @image-url("icons/comment.svg");
+                                colorize: Theme.on-accent;
+                                width: 12px;
+                                height: 12px;
+                                y: 2px;
+                                accessible-role: none;
+                            }
+
+                            Text {
+                                text: root.card.unread;
+                                font-size: 11px;
+                                color: Theme.on-accent;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    // чтец слышит полные слова и там, где на карточке только «12 д»; числу не поместиться — нет и отметки: обрезок «1» от
+                    // «14 д» соврал бы, а «до 12.01» длиннее чисел и в самую узкую не помещается никогда. Тесно — уступает имя, а не
+                    // приоритет и непрочитанные
+                    if root.card.mark != "" && root.room && !(root.cramped && root.card.mark-short.character-count > 6): mk := Rectangle {
+                        property <bool> brief: root.tight || (root.brief && root.card.unread > 0);
+                        property <bool> named: !self.brief && root.card.mark-who != "";
+                        horizontal-stretch: 0;
+                        min-width: self.named ? 0px : said.preferred-width;
+                        preferred-width: said.preferred-width;
+                        max-width: said.preferred-width;
+                        clip: self.named;
+                        accessible-role: text;
+                        accessible-label: root.card.mark;
+                        said := HorizontalLayout {
+                            spacing: 3px;
+                            if root.card.mark-kind != 1: Image {
+                                source: root.card.mark-kind == 4 ? @image-url("icons/comment.svg") : @image-url("icons/clock.svg");
+                                colorize: Theme.text-secondary;
+                                width: 12px;
+                                height: 12px;
+                                y: 4px;
+                                accessible-role: none;
+                            }
+
+                            Text {
+                                text: mk.brief ? root.card.mark-short : mk.named ? root.card.mark-head : root.card.mark;
+                                font-size: 12px;
+                                color: root.card.mark-kind == 1 ? Theme.accent : Theme.text-secondary;
+                                vertical-alignment: center;
+                                accessible-role: none;
+                            }
+
+                            if mk.named: Text {
+                                max-width: 130px;
+                                text: root.card.mark-who;
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                accessible-role: none;
+                            }
+                        }
+                    }
+                    // заметки — и 0 (как у C#), а в тесной карточке — только когда есть
+                    // рядом с «молчат» ноль не нужен, а в тесной счётчикам места нет вовсе; не поместился целиком — его нет, а не обрезок
+                    if root.room && (root.card.mark == "" ? (root.card.notes > 0 || !root.tight) : (root.card.notes > 0 && !root.tight))
+                        && !(root.brief && root.card.mark-who != ""): Counter {
+                        visible: self.x + self.width <= facts.width;
+                        icon: @image-url("icons/note.svg");
+                        count: root.card.notes;
+                    }
+                    if root.room && root.card.files > 0 && (root.card.mark == "" || !root.tight)
+                        && !(root.brief && root.card.mark-who != ""): Counter {
+                        visible: self.x + self.width <= facts.width;
+                        icon: @image-url("icons/attach.svg");
+                        count: root.card.files;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+
+            if root.card.has-link: Rectangle {
+                width: 18px;
+                IconButton {
+                    x: 0px;
+                    y: -2px;
+                    width: 24px;
+                    height: 24px;
+                    icon-size: 14px;
+                    icon: @image-url("icons/open.svg");
+                    tint: Theme.text-secondary;
+                    hover-tint: Theme.accent;
+                    label: Mode.alone ? "Открыть ссылку" : "Открыть в Интрасервисе";
+                    tab-stop: false;
+                    clicked => {
+                        root.open-url();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Column inherits Rectangle {
+    in property <ColumnData> column;
+    in property <string> selected-key;
+    in property <image> drag-image;
+    // подпись — переключатель («Готово»: скрыты старые или показаны все)
+    in property <bool> hint-toggles;
+    // просвет до соседней колонки: полоса прокрутки — в нём, а не на карточках
+    in property <length> gap;
+    // выбрали клавишей — карточку подвести под глаза; подвели — снять
+    in-out property <bool> reveal;
+    // положили мышью эту — и её, хоть она и не выбрана
+    in-out property <string> dropped-key;
+    pure callback payload(string) -> data-transfer;
+    callback select(string);
+    callback open-card(string);
+    // карточку отпустили: какую и на какое место среди видимых
+    callback dropped(data-transfer, int);
+    callback hint-clicked();
+    // меню карточки — дальше окну
+    callback move-to(int);
+    callback open-link();
+    callback copy-link();
+    callback sync();
+    callback delete-card();
+
+    property <bool> hint-hover;
+    // над какой карточкой несут (-1 — ни над какой): подсветка — у всей колонки
+    property <int> over: -1;
+    // вид сменили, пока несли: той карточки здесь может уже не быть, и сказать, что с неё ушли, некому
+    property <bool> ordered: root.column.ordered;
+    changed ordered => {
+        root.over = -1;
+    }
+    // на какой высоте списка держат карточку: у его края длинная колонка едет сама (как у C#), пока её держат.
+    // ponytail: линия вставки под неподвижной мышью стоит, где была, — место всё равно считает `dropped` по тому, что под курсором
+    property <length> carried-at;
+    Timer {
+        interval: 16ms;
+        running: (drop.has-drag || root.over >= 0) && cards.content-height > cards.visible-height
+            && (root.carried-at < 28px || root.carried-at > shelf.height - 28px);
+        triggered => {
+            cards.content-y = root.carried-at < 28px ? min(0px, cards.content-y + 12px)
+                : max(cards.visible-height - cards.content-height, cards.content-y - 12px);
+        }
+    }
+
+    // тесная колонка: «перегруз» и лимит — одним значком
+    property <bool> tight: self.width < 220px;
+
+    accessible-role: list;
+    accessible-label: root.column.title;
+
+    // подсветка — шире колонки на 4 px, как у C#
+    Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        visible: drop.has-drag || root.over >= 0;
+        border-radius: 8px;
+        background: Theme.accent-tint;
+        border-width: 1px;
+        border-color: Theme.accent;
+    }
+
+    drop := DropArea {
+        // над карточкой место назначает она сама (`Card.over`); мимо них — над списком первой, под ним — последней
+        can-drop(event) => {
+            if !root.column.accepts {
+                return DragAction.none;
+            }
+            root.carried-at = event.position.y - shelf.y;
+            return DragAction.move;
+        }
+        dropped(event) => {
+            root.dropped(event.data, event.position.y < shelf.y ? 0 : root.column.cards.length);
+            return DragAction.move;
+        }
+
+        VerticalLayout {
+            // шапка 32 px: название, счётчик в пилюле, «перегруз», подпись
+            HorizontalLayout {
+                height: 32px;
+                padding-left: 4px;
+                padding-right: 4px;
+                padding-bottom: 8px;
+                spacing: 8px;
+                Text {
+                    text: root.column.title;
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                    // своё длинное название обрезано, а счётчик и «перегруз» на месте
+                    min-width: 0px;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    y: 2px;
+                    height: 20px;
+                    width: max(20px, count.preferred-width + 12px);
+                    border-radius: 10px;
+                    background: root.column.overloaded ? Theme.caution-bg : Theme.subtle-fill;
+                    count := Text {
+                        text: root.column.count;
+                        font-size: 12px;
+                        color: root.column.overloaded ? Theme.caution-fg : Theme.text-secondary;
+                    }
+                }
+
+                if root.column.overloaded: HorizontalLayout {
+                    spacing: 4px;
+                    Rectangle {
+                        width: 12px;
+                        Image {
+                            source: @image-url("icons/warning.svg");
+                            colorize: Theme.caution-fg;
+                            width: 12px;
+                            height: 12px;
+                            accessible-label: "перегруз";
+                        }
+                    }
+
+                    if !root.tight: Text {
+                        text: "перегруз";
+                        font-size: 12px;
+                        color: Theme.caution-fg;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // лимит — подписью, пока есть место; у «Готово» подпись — переключатель, в тесной колонке — глазом
+                if !root.tight || !root.hint-toggles: Text {
+                    text: root.tight ? "" : root.column.hint;
+                    font-size: 12px;
+                    color: root.hint-hover ? Theme.accent : Theme.text-tertiary;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    if root.hint-toggles: TouchArea {
+                        mouse-cursor: pointer;
+                        accessible-role: button;
+                        accessible-label: root.column.hint;
+                        accessible-action-default => {
+                            root.hint-clicked();
+                        }
+                        changed has-hover => {
+                            root.hint-hover = self.has-hover;
+                        }
+                        clicked => {
+                            root.hint-clicked();
+                        }
+                    }
+                }
+
+                if root.tight && root.hint-toggles: Rectangle {
+                    horizontal-stretch: 1;
+                    IconButton {
+                        x: parent.width - self.width + 4px;
+                        width: 24px;
+                        height: 24px;
+                        icon-size: 14px;
+                        icon: @image-url("icons/eye.svg");
+                        tint: Theme.text-tertiary;
+                        hover-tint: Theme.accent;
+                        label: root.column.hint;
+                        clicked => {
+                            root.hint-clicked();
+                        }
+                    }
+                }
+            }
+
+            // «Входящих нет — всё в работе» (у C# рамка пунктирная — у Slint штриха нет, рамка сплошная); по ходу — «Ваших ходов нет…»
+            if root.column.empty-hint: VerticalLayout {
+                padding-bottom: 8px;
+                Rectangle {
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.control-stroke;
+                    VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 16px;
+                        padding-bottom: 16px;
+                        spacing: 4px;
+                        Text {
+                            text: root.column.empty-text != "" ? root.column.empty-text
+                                : Mode.own[0] != "" ? "В «" + Mode.own[0] + "» пусто." : "Входящих нет — всё в работе.";
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+
+                        if root.column.empty-text == "": HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text {
+                                text: Mode.alone ? "Новая задача:" : "Новая заявка:";
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                            }
+
+                            Kbd {
+                                text: "N";
+                            }
+                        }
+                    }
+                }
+            }
+
+            shelf := Rectangle {
+                vertical-stretch: 1;
+                // высота двух строк шрифта карточки
+                lines := Text {
+                    visible: false;
+                    text: "Ёу\nЁу";
+                    font-size: 14px;
+                    accessible-role: none;
+                }
+
+                cards := ScrollView {
+                    x: 0px;
+                    // на 6 px выше списка: линия вставки над первой карточкой — в этом просвете, иначе её срезал бы край
+                    y: -6px;
+                    width: parent.width + root.gap;
+                    height: parent.height + 6px;
+                    content-width: self.visible-width;
+                    VerticalLayout {
+                        // ширина карточек — колонки, остальное — просвет с полосой прокрутки
+                        padding-right: root.gap;
+                        // сверху и снизу — место под линию вставки у первой и последней карточки
+                        padding-top: 6px;
+                        padding-bottom: 8px;
+                        spacing: 8px;
+                        alignment: start;
+                        for card[index] in root.column.cards: Card {
+                            card: card;
+                            selected: card.key == root.selected-key;
+                            drag-image: root.drag-image;
+                            two-lines: lines.preferred-height;
+                            tight: root.tight;
+                            cramped: root.width < 190px;
+                            brief: root.width < 270px;
+                            ordered: root.ordered;
+                            payload(key) => {
+                                return root.payload(key);
+                            }
+                            clicked => {
+                                root.select(card.key);
+                            }
+                            double-clicked => {
+                                root.open-card(card.key);
+                            }
+                            move-to(column) => {
+                                root.move-to(column);
+                            }
+                            open-link => {
+                                root.open-link();
+                            }
+                            copy-link => {
+                                root.copy-link();
+                            }
+                            sync => {
+                                root.sync();
+                            }
+                            delete-card => {
+                                root.delete-card();
+                            }
+                            open-url => {
+                                root.open-card(card.key);
+                            }
+                            dropped(data, after) => {
+                                root.over = -1;
+                                root.dropped(data, index + after);
+                            }
+                            carried(at) => {
+                                root.carried-at = at + cards.content-y;
+                            }
+                            changed has-drag => {
+                                if self.has-drag {
+                                    root.over = index;
+                                } else if root.over == index {
+                                    root.over = -1;
+                                }
+                            }
+                            // окно свёрнуто или ещё не показано — карточка в колонку не влезает, и место вышло бы неверным: подвести, когда влезет
+                            reveal: ((root.reveal && self.selected) || card.key == root.dropped-key) && self.height <= cards.visible-height;
+                            revealed(top, bottom) => {
+                                root.reveal = false;
+                                root.dropped-key = "";
+                                if top - 6px < -cards.content-y {
+                                    cards.content-y = -(top - 6px);
+                                } else if bottom > cards.visible-height - cards.content-y {
+                                    cards.content-y = min(0px, cards.visible-height - bottom);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

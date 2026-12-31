@@ -1,0 +1,841 @@
+// Части панели карточки: поле без рамки, строка с подписью, «Ход», раскрывающиеся разделы, похожие и страницы базы, файлы и поле заметки,
+// «Маркировка». Сама панель — panel.slint.
+
+import { TextEdit } from "std-widgets.slint";
+import { CommentData, CommentRow, IconButton, LineInput, Mode, Reading, Segment, Selectable, SmallButton, Theme } from "common.slint";
+import { CardTurn } from "card.slint";
+
+// файл заметки: имя в базе, оно же для человека («скриншот 14:05») и что сказано под ним («файла нет»)
+export struct NoteFileData {
+    name: string,
+    shown: string,
+    message: string,
+}
+
+// Похожая решённая заявка из базы знаний: чем закрыли (`solution`), сколько ещё таких же, есть ли у неё ссылка.
+export struct SimilarData {
+    id: int,
+    number: string,
+    title: string,
+    closed: string,
+    repeats: string,
+    solution: string,
+    web: bool,
+}
+
+// Страница базы, написанная агентом: разбор заявки или статья; `file` — путь от корня базы, `beginning` — начало текста.
+export struct PageData {
+    file: string,
+    title: string,
+    beginning: string,
+}
+
+// Раздел раскрытой страницы: заголовок (у вступления — пусто) и текст.
+export struct SectionData {
+    head: string,
+    text: string,
+}
+
+// подпись слева в панели (96 px, CaptionTertiary)
+export component RowLabel inherits Text {
+    width: 96px;
+    font-size: 12px;
+    color: Theme.text-tertiary;
+}
+
+// подпись и значение в панели; второй строкой — пояснение к нему помельче
+export component Field inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <string> note;
+    in property <string> note2;
+    VerticalLayout {
+        // подпись мельче значения: опустить её на ту же базовую линию
+        padding-top: 2px;
+        alignment: start;
+        RowLabel {
+            text: root.label;
+        }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 1px;
+        Selectable {
+            text: root.value == "" ? "—" : root.value;
+        }
+
+        if root.note != "": Selectable {
+            text: root.note;
+            font-size: 12px;
+            color: Theme.text-tertiary;
+        }
+        if root.note2 != "": Selectable {
+            text: root.note2;
+            font-size: 12px;
+            color: Theme.text-tertiary;
+        }
+    }
+}
+
+// строка «Ход»: чей ход — отрезками, как приоритет; под ними — с каких пор и кто это сказал, и дни, до которых отложить
+export component TurnRow inherits VerticalLayout {
+    in property <bool> writable;
+    // доступное имя «Напомнить»; пусто — кнопки нет
+    in property <string> remind;
+    callback reminder();
+    // кнопка уходит вместе с фокусом — клавиши должна слышать доска
+    callback leave-field();
+    // что не так с набранным днём
+    property <string> wrong;
+    spacing: 4px;
+    HorizontalLayout {
+        alignment: start;
+        RowLabel {
+            text: "Ход";
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            for name[i] in ["Мой ход", "Ждём"]: Segment {
+                text: name;
+                name: "Ход: " + name;
+                checked: CardTurn.now.waits == (i == 1);
+                fg: i == 0 ? Theme.accent-text : Theme.text-secondary;
+                bg: i == 0 ? Theme.accent-fill : Theme.subtle-fill;
+                enabled: root.writable;
+                tab-stop: true;
+                clicked => {
+                    CardTurn.name(i == 0);
+                }
+            }
+
+            SmallButton {
+                height: 26px;
+                text: CardTurn.now.until != "" ? CardTurn.now.until : "Вернуться…";
+                enabled: root.writable;
+                clicked => {
+                    if CardTurn.days-open {
+                        CardTurn.days-open = false;
+                        root.leave-field();
+                    } else {
+                        root.wrong = "";
+                        CardTurn.offer-days();
+                        CardTurn.days-open = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if CardTurn.now.line != "": HorizontalLayout {
+        padding-left: 96px;
+        alignment: start;
+        spacing: 4px;
+        Selectable {
+            text: CardTurn.now.line;
+            font-size: 12px;
+            color: Theme.text-tertiary;
+        }
+
+        // крестик выше строки: строка с ним — той же высоты, что без него
+        if CardTurn.now.by-hand && root.writable: Rectangle {
+            width: 20px;
+            IconButton {
+                y: -3px;
+                width: 20px;
+                height: 20px;
+                icon-size: 10px;
+                icon: @image-url("icons/dismiss.svg");
+                tint: Theme.text-tertiary;
+                hover-tint: Theme.text-primary;
+                label: "Снять отметку";
+                clicked => {
+                    root.leave-field();
+                    CardTurn.forget();
+                }
+            }
+        }
+    }
+
+    // ждём, и отвечать из программы можно: спросить — там же, где видно, что молчат
+    if root.remind != "": HorizontalLayout {
+        padding-left: 96px;
+        alignment: start;
+        SmallButton {
+            height: 26px;
+            text: "Напомнить";
+            accessible-label: root.remind;
+            clicked => {
+                root.reminder();
+            }
+        }
+    }
+
+    // во всю ширину панели: под отрезками дни встали бы в три ряда
+    if CardTurn.days-open: VerticalLayout {
+        padding-top: 4px;
+        spacing: 4px;
+        FlexboxLayout {
+            spacing: 4px;
+            for d in CardTurn.days: SmallButton {
+                height: 26px;
+                text: d.label;
+                accessible-label: "Вернуться: " + d.label;
+                clicked => {
+                    root.wrong = CardTurn.put-off(d.day);
+                }
+            }
+
+            Rectangle {
+                width: 72px;
+                height: 26px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: day.has-focus ? Theme.accent : Theme.control-stroke;
+                background: Theme.layer;
+                day := LineInput {
+                    x: 6px;
+                    width: parent.width - 12px;
+                    font-size: 12px;
+                    placeholder: "дд.мм";
+                    label: "Вернуться: свой день";
+                    changed has-focus => {
+                        if self.has-focus {
+                            Reading.last = false;
+                        }
+                    }
+                    edited => {
+                        root.wrong = "";
+                    }
+                    accepted(text) => {
+                        root.wrong = CardTurn.put-off(text);
+                    }
+                }
+            }
+        }
+
+        if root.wrong != "": Text {
+            text: root.wrong;
+            font-size: 12px;
+            color: Theme.critical-fg;
+        }
+    }
+}
+
+// поле без рамки, как `GhostTextBox` у C#: читается как текст, под мышью и в фокусе — рамка; растёт по тексту (своей прокрутки нет —
+// прокручивается вся панель). `multiline` — Enter добавляет строку (описание); нет — Enter ничего не делает (название, ссылка)
+export component Ghost inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <length> font-size: 14px;
+    in property <int> font-weight: 400;
+    in property <color> text-color: Theme.text-primary;
+    // одной строкой: длинная ссылка не переносится, а уезжает за край (в фокусе — за курсором)
+    in property <bool> one-line;
+    in property <bool> multiline;
+    in property <bool> read-only;
+    callback edited(string);
+    // где курсор (от верха поля): панель прокручивается за ним — у поля своей прокрутки нет
+    callback caret-moved(length);
+
+    min-height: input.preferred-height + 4px;
+    min-width: 0px;
+    // рамка — на 4 px шире места поля: текст в нём стоит вровень с подписями
+    Rectangle {
+        x: -4px;
+        width: parent.width + 8px;
+        border-radius: 4px;
+        background: input.has-focus ? Theme.layer : hover.has-hover && !root.read-only ? Theme.subtle-fill : transparent;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent : hover.has-hover && !root.read-only ? Theme.card-stroke : transparent;
+    }
+
+    hover := TouchArea { }
+
+    // длинная ссылка обрезается полем, а не ложится на кнопку рядом
+    Rectangle {
+        clip: root.one-line;
+        FocusScope {
+            capture-key-pressed(event) => {
+                if !root.multiline && event.text == Key.Return {
+                    return accept;
+                }
+                reject
+            }
+            input := TextInput {
+                property <length> shift;
+                x: root.one-line && self.has-focus ? min(0px, max(root.width - self.width, self.shift)) : 0px;
+                y: 2px;
+                width: root.one-line ? max(root.width, self.preferred-width + self.text-cursor-width) : root.width;
+                text <=> root.text;
+                single-line: false;
+                wrap: root.one-line ? TextWrap.no-wrap : TextWrap.word-wrap;
+                font-size: root.font-size;
+                font-weight: root.font-weight;
+                color: root.text-color;
+                read-only: root.read-only;
+                changed has-focus => {
+                    if self.has-focus {
+                        Reading.last = false;
+                    }
+                }
+                edited => {
+                    root.edited(self.text);
+                }
+                cursor-position-changed(pos) => {
+                    root.caret-moved(self.y + pos.y);
+                    if pos.x + self.shift < 16px {
+                        self.shift = 16px - pos.x;
+                    } else if pos.x + self.shift > root.width - 16px {
+                        self.shift = root.width - pos.x - 16px;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.text == "": Text {
+        x: 0px;
+        y: 2px;
+        text: root.placeholder;
+        font-size: root.font-size;
+        color: Theme.text-tertiary;
+    }
+}
+
+// заголовок раздела панели с числом
+export component SectionHead inherits HorizontalLayout {
+    in property <string> text;
+    in property <int> count;
+    spacing: 8px;
+    alignment: start;
+    Text {
+        text: root.text;
+        font-size: 14px;
+        font-weight: 600;
+        color: Theme.text-primary;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: root.count;
+        font-size: 12px;
+        color: Theme.text-tertiary;
+        vertical-alignment: center;
+    }
+}
+
+export component Line inherits Rectangle {
+    height: 1px;
+    background: Theme.divider;
+}
+
+// строка панели, что раскрывается щелчком, пробелом и Enter: стрелка, название, начало текста (пока закрыта) и что дадут под ним
+component FoldHead inherits Rectangle {
+    in property <string> label;
+    in property <string> title;
+    in property <string> beginning;
+    // сколько строк начала текста показать
+    in property <int> lines: 1;
+    in property <bool> open;
+    // ширина текста — числом от окна прокрутки: по ширине из раскладки высота переносимых строк в прокрутку не попадала, и до низа панели
+    // было не доехать (docs/map/rust-card.md → 1.6.0; tests/similar_layout.rs)
+    in property <length> text-width;
+    out property <bool> focused: keys.has-focus;
+    out property <bool> hovered: touch.has-hover;
+    callback toggle();
+    // щёлкнули по строке: фокус из раскрытого (там выделяют текст) — доске, иначе он пропал бы вместе с полем, а с ним и клавиши
+    callback leave-field();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => {
+        root.toggle();
+    }
+    HorizontalLayout {
+        padding: 6px;
+        padding-right: 8px;
+        spacing: 6px;
+        VerticalLayout {
+            padding-top: 3px;
+            alignment: start;
+            Image {
+                source: root.open ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron.svg");
+                colorize: Theme.text-tertiary;
+                width: 12px;
+                height: 12px;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                width: root.text-width;
+                font-size: 14px;
+                color: Theme.text-primary;
+                wrap: root.open ? word-wrap : no-wrap;
+                overflow: elide;
+            }
+
+            // закрытая строка — начало текста: о чём он, видно не раскрывая
+            if !root.open && root.lines == 1: Text {
+                text: root.beginning;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                overflow: elide;
+                min-width: 0px;
+            }
+            if !root.open && root.lines > 1: Text {
+                text: root.beginning;
+                width: root.text-width;
+                height: min(self.preferred-height, root.lines * 16px);
+                font-size: 12px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+
+            @children
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.leave-field();
+            root.toggle();
+        }
+    }
+
+    keys := FocusScope {
+        x: 0;
+        width: 0px;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                root.toggle();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// похожая решённая: тема, номер, когда закрыта и чем; щелчок раскрывает — ответ целиком, последние комментарии, где посмотреть
+export component SimilarRow inherits Rectangle {
+    in property <SimilarData> data;
+    in property <bool> open;
+    in property <string> note;
+    // ответ целиком, когда файл прочитан: в строке он обрезан
+    in property <string> answer;
+    in property <[CommentData]> comments;
+    in property <length> text-width;
+    callback toggle();
+    callback find();
+    callback web();
+    callback leave-field();
+    border-radius: 4px;
+    border-width: head.focused ? 2px : root.open ? 1px : 0px;
+    border-color: head.focused ? Theme.text-primary : Theme.card-stroke;
+    background: root.open || head.hovered ? Theme.subtle-fill : transparent;
+    VerticalLayout {
+        alignment: start;
+        head := FoldHead {
+            label: root.data.number + " " + root.data.title;
+            title: root.data.title;
+            beginning: root.data.solution == "" ? "ответа в заявке нет" : root.data.solution;
+            open: root.open;
+            text-width: root.text-width;
+            toggle => {
+                root.toggle();
+            }
+            leave-field => {
+                root.leave-field();
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: root.data.number;
+                    font-family: "Consolas";
+                    font-size: 12px;
+                    color: Theme.accent;
+                }
+
+                if root.data.closed != "": Text {
+                    text: root.data.closed;
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                }
+                if root.data.repeats != "": Text {
+                    text: "· " + root.data.repeats;
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                }
+            }
+        }
+
+        if root.open: VerticalLayout {
+            padding-left: 24px;
+            padding-right: 8px;
+            padding-bottom: 8px;
+            spacing: 6px;
+            Text {
+                text: "Чем закрыли";
+                font-size: 12px;
+                color: Theme.text-tertiary;
+            }
+
+            Selectable {
+                width: root.text-width;
+                from-base: true;
+                text: root.answer != "" ? root.answer : root.data.solution == "" ? "ответа в заявке нет" : root.data.solution;
+            }
+
+            Text {
+                text: "Последние комментарии";
+                font-size: 12px;
+                color: Theme.text-tertiary;
+            }
+
+            for c in root.comments: CommentRow {
+                data: c;
+                from-base: true;
+            }
+
+            if root.note != "": Text {
+                text: root.note;
+                font-size: 12px;
+                color: Theme.text-tertiary;
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                if !Mode.alone: SmallButton {
+                    text: "В окне поиска";
+                    clicked => {
+                        root.find();
+                    }
+                }
+
+                if root.data.web: SmallButton {
+                    text: "В браузере";
+                    clicked => {
+                        root.web();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// страница базы — разбор заявки или статья: название и начало текста; щелчок раскрывает текст целиком
+export component PageRow inherits Rectangle {
+    in property <PageData> data;
+    in property <int> lines;
+    in property <bool> open;
+    in property <[SectionData]> sections;
+    // файл не открылся
+    in property <string> note;
+    in property <length> text-width;
+    callback toggle();
+    callback open-file();
+    callback leave-field();
+    border-radius: 4px;
+    border-width: head.focused ? 2px : root.open ? 1px : 0px;
+    border-color: head.focused ? Theme.text-primary : Theme.card-stroke;
+    background: root.open || head.hovered ? Theme.subtle-fill : transparent;
+    VerticalLayout {
+        alignment: start;
+        head := FoldHead {
+            label: root.data.title;
+            title: root.data.title;
+            beginning: root.data.beginning;
+            lines: root.lines;
+            open: root.open;
+            text-width: root.text-width;
+            toggle => {
+                root.toggle();
+            }
+            leave-field => {
+                root.leave-field();
+            }
+        }
+
+        if root.open: VerticalLayout {
+            padding-left: 24px;
+            padding-right: 8px;
+            padding-bottom: 8px;
+            spacing: 6px;
+            for s in root.sections: VerticalLayout {
+                spacing: 2px;
+                if s.head != "": Text {
+                    text: s.head;
+                    width: root.text-width;
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                    wrap: word-wrap;
+                }
+                if s.text != "": Selectable {
+                    width: root.text-width;
+                    from-base: true;
+                    text: s.text;
+                }
+            }
+
+            if root.note != "": Text {
+                text: root.note;
+                width: root.text-width;
+                font-size: 12px;
+                color: Theme.text-tertiary;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                SmallButton {
+                    text: "Открыть файл";
+                    clicked => {
+                        root.open-file();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// файл заметки: щелчок открывает; длинное имя обрезается, чтец экрана говорит его целиком
+export component NoteFile inherits Rectangle {
+    in property <string> name;
+    callback clicked();
+    height: 22px;
+    border-radius: 4px;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: Theme.text-primary;
+    background: touch.has-hover ? Theme.subtle-fill : transparent;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => {
+        root.clicked();
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("icons/attach.svg");
+                colorize: Theme.accent;
+                width: 14px;
+                height: 14px;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.name;
+            font-size: 14px;
+            color: Theme.accent;
+            overflow: elide;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    keys := FocusScope {
+        x: 0;
+        width: 0px;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                if !event.repeat {
+                    root.clicked();
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// поле новой заметки: растёт до шести строк, дальше прокручивается; Enter — заметка, Shift+Enter — новая строка
+export component NoteField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    // вставили слова, а курсора не было ни в одном поле
+    in-out property <bool> words-coming;
+    callback edited(string);
+    callback entered();
+    // поля `TextEdit` — по 12px со всех сторон
+    height: min(six.preferred-height, words.preferred-height) + 24px;
+    changed text => {
+        // очистили не клавишами — прокрутка осталась бы у последней строки
+        if root.text == "" {
+            input.content-y = 0px;
+        }
+    }
+    changed words-coming => {
+        if root.words-coming {
+            root.words-coming = false;
+            let before = root.text;
+            // в конец: начатое не затирается, даже выделенное
+            input.set-selection-offsets(1000000, 1000000);
+            input.paste();
+            if root.text != before {
+                input.focus();
+            }
+        }
+    }
+    // высота — по этим двум, их не видно: своей `TextEdit` не считает
+    // шесть строк — одной надписью: у шрифтов Windows они ниже, чем шесть раз по одной, и снизу выглядывала бы седьмая
+    six := Text {
+        visible: false;
+        text: "Щ\nЩ\nЩ\nЩ\nЩ\nЩ";
+        font-size: 14px;
+        accessible-role: none;
+    }
+
+    words := Text {
+        visible: false;
+        width: root.width - 24px;
+        text: root.text;
+        font-size: 14px;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+
+    input := TextEdit {
+        width: 100%;
+        height: 100%;
+        text <=> root.text;
+        font-size: 14px;
+        placeholder-text: root.placeholder;
+        accessible-label: "Новая заметка";
+        changed has-focus => {
+            if self.has-focus {
+                Reading.last = false;
+            }
+        }
+        key-pressed(event) => {
+            if event.text == Key.Return && !event.modifiers.shift {
+                root.entered();
+                return accept;
+            }
+            reject
+        }
+        edited(text) => {
+            root.edited(text);
+        }
+    }
+}
+
+// «Маркировка»: номер, о котором можно спросить, ход вопроса о нём и ответ; пусто — не спрашивают, не спрашивали
+export struct MarkingRow { number: string, asking: string, answer: string, when: string }
+
+export component MarkingSection inherits VerticalLayout {
+    in property <[MarkingRow]> rows;
+    // «и ещё 37 упаковок…» и сколько в заявке кодов; пусто — строки нет
+    in property <string> more;
+    in property <string> codes;
+    // вопрос один на всю программу: пока он идёт, не нажать ни одну
+    in property <bool> busy;
+    callback ask(string);
+    callback show-all();
+    spacing: 4px;
+    Text {
+        text: "Маркировка";
+        font-size: 14px;
+        font-weight: 600;
+        color: Theme.text-primary;
+    }
+
+    for r in root.rows: VerticalLayout {
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: r.number;
+                color: Theme.text-primary;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+
+            SmallButton {
+                text: "Спросить";
+                accessible-label: "Спросить: " + r.number;
+                enabled: !root.busy;
+                clicked => {
+                    root.ask(r.number);
+                }
+            }
+        }
+
+        if r.asking != "": Text {
+            text: r.asking;
+            font-size: 12px;
+            color: Theme.text-tertiary;
+        }
+
+        // ответ — под своим номером: туда и смотрит тот, кто нажал
+        if r.answer != "": VerticalLayout {
+            padding-top: 2px;
+            padding-bottom: 8px;
+            padding-left: 12px;
+            Selectable {
+                text: r.answer;
+                font-size: 13px;
+            }
+
+            Text {
+                text: r.when;
+                font-size: 12px;
+                color: Theme.text-tertiary;
+            }
+        }
+    }
+
+    if root.more != "": HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.more;
+            font-size: 12px;
+            color: Theme.text-tertiary;
+            wrap: word-wrap;
+            min-width: 0px;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            SmallButton {
+                text: "Показать все";
+                clicked => {
+                    root.show-all();
+                }
+            }
+        }
+    }
+
+    if root.codes != "": Text {
+        text: root.codes;
+        font-size: 12px;
+        color: Theme.text-tertiary;
+        wrap: word-wrap;
+    }
+}

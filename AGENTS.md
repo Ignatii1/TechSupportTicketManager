@@ -21,7 +21,7 @@ C# 0.26.1 does **without the Claude relay** (its settings stay in `settings.json
 rule the two share keeps the C# behaviour rule by rule, and its answers come from the parity tables and SelfCheck. The
 Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every field kept, plus its own fields after them)
 `base-index.tsv` (1.8.0: an index of the base for Ctrl+K; deleted — built again) and the knowledge base's files (the C# export's layout; since 1.1.0 also the board's open tickets and `OPEN.md`, and a
-`git commit` + `git push` of that folder by the user's own git — `docs/map/rust.md` § 1.1.0) only while it holds the single-instance mutex (held → it exits quietly; a broken
+`git commit` + `git push` of that folder by the user's own git — `docs/map/rust-base.md` § 1.1.0) only while it holds the single-instance mutex (held → it exits quietly; a broken
 `tickets.json` is set aside, an unreadable one is a message and an exit — as C#); Intraservice — only from the form «Ответить…» (1.14.0, below)
 (`docs/map/rust.md`, `rust/README.md`). **One app at a time**: both apps share the files in turn, never at once.
 
@@ -29,7 +29,7 @@ Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every fi
 - Libraries: WPF-UI (Fluent/Mica windows), gong-wpf-dragdrop, H.NotifyIcon.Wpf. Nothing else; don't add packages for
   what a few lines do. Rust: Slint, ureq, serde, chrono, `windows` — the same rule.
 - Rust, held by `tests/architecture.rs` since 1.19.0: rules don't know the window; time comes only from `src/clock.rs`; a thread of the window starts only through `app/work.rs`
-  (a crash is an answer); a dropped error says why next to it; long functions, files and `State` only shrink.
+  (a crash is an answer); a dropped error says why next to it; a function is at most 100 lines, a file 1000.
 - **Windows only, by decision.** Don't propose Avalonia/MAUI/Tauri/web ports.
 - **UI text and code comments are Russian.** Keep that. Commit messages are English.
 - Style: short, direct code, no one-implementation interfaces (an `IIntraserviceClient` was removed on purpose).
@@ -190,7 +190,7 @@ pin them. They are long on purpose — read the section you need (`grep -n '^## 
 | `docs/map/autoexport.md` | auto-export of closed tickets, the mirror, the mark |
 | `docs/map/ui.md` | windows, card look, colors, fonts, keys, dialogs; what can be checked without running the UI; WPF gotchas |
 | `docs/map/app.md` | tray, hotkey, autostart, saving and backups, settings and the password, error log, packaging, the Claude relay |
-| `docs/map/rust.md` | the Rust app file by file (the search window since 1.2.0 — § 1.2.0), its mutant runner |
+| `docs/map/rust.md` | the Rust app: where things are, what holds everywhere, gotchas, its mutant runner; its areas — `rust-{core,board,card,search,base}.md` |
 | `docs/map/selfcheck.md` | what `TicketBoard.SelfCheck` compiles and what each check file drives, the fake server, the C# mutant runner and its history, coverage |
 
 ## Gotchas that bite everywhere

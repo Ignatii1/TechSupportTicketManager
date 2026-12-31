@@ -84,18 +84,18 @@ impl Centre {
 
 /// Заход идёт — вместе с автообновлением, после которого он начнётся, — или идёт отправка.
 fn busy(st: &State) -> bool {
-    st.export_busy.load(Ordering::SeqCst) || st.sync.export_after
+    st.exports.busy.load(Ordering::SeqCst) || st.sync.export_after
 }
 
 /// Настройки базы можно менять, а базу — писать: доска своя и `settings.json` прочитан.
 fn writable(st: &State) -> bool {
-    st.store.is_some() && st.settings_problem.is_empty()
+    st.store.is_some() && st.header.settings_problem.is_empty()
 }
 
 /// Почему база не обновляется; пусто — обновляется.
 fn why_not(st: &State) -> String {
     let client = match &st.client {
-        _ if !st.settings_problem.is_empty() => Err(st.settings_problem.as_str()),
+        _ if !st.header.settings_problem.is_empty() => Err(st.header.settings_problem.as_str()),
         Err(why) => Err(why.as_str()),
         Ok(_) => Ok(()),
     };
@@ -234,8 +234,8 @@ impl App {
                 return;
             }
             let run = st.centre.runs.start();
-            let ended = ExportEnd::begin(st.export_busy.clone(), inbox, w);
-            let (export, began) = (st.export.clone(), ExportStart::of(&st));
+            let ended = ExportEnd::begin(st.exports.busy.clone(), inbox, w);
+            let (export, began) = (st.exports.state.clone(), ExportStart::of(&st));
             let (fell, start) = (ended.clone(), began.clone());
             let push = move || {
                 let outcome = export.lock().unwrap_or_else(|e| e.into_inner()).push(now());
@@ -258,7 +258,7 @@ impl App {
                 return;
             }
             st.centre.pushed(outcome);
-            st.export_line = autoexport::with_git(&st.export_line, outcome);
+            st.exports.line = autoexport::with_git(&st.exports.line, outcome);
             st.feed_tray();
         }
         App::base_changed(state);
@@ -275,7 +275,7 @@ impl App {
             let said = format!("{}: {why}", if pass { "выгрузка" } else { "отправка" });
             st.centre.tell(true, &said);
             if pass && export_can_run(&st) {
-                st.export_line = said;
+                st.exports.line = said;
                 st.feed_tray();
             }
         }

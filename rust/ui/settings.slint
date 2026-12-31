@@ -1,0 +1,664 @@
+// Окно «Настройки» (SettingsWindow.xaml) и его поля.
+
+import { Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView, TextEdit } from "std-widgets.slint";
+import { Mode, Theme } from "common.slint";
+
+// ---------- «Настройки» (SettingsWindow.xaml) ----------
+
+// поле с подписью, что переносится (три поля «Доски» в ряд)
+component SettingsLabeled inherits VerticalLayout {
+    in property <string> label;
+    spacing: 4px;
+    Text {
+        text: root.label;
+        font-size: 12px;
+        color: Theme.text-secondary;
+        wrap: word-wrap;
+    }
+
+    @children
+}
+
+component SectionTitle inherits VerticalLayout {
+    in property <string> text;
+    padding-top: 16px;
+    Text {
+        text: root.text;
+        font-size: 16px;
+        font-weight: 600;
+        color: Theme.text-primary;
+    }
+}
+
+// пояснение под полем (FieldNote)
+component FieldNote inherits Text {
+    font-size: 12px;
+    color: Theme.text-tertiary;
+    wrap: word-wrap;
+}
+
+// ошибка под полем (FieldError): пустая строка — места не занимает
+component FieldError inherits VerticalLayout {
+    in property <string> text;
+    in property <color> color: Theme.critical-fg;
+    if root.text != "": Text {
+        text: root.text;
+        font-size: 12px;
+        color: root.color;
+        wrap: word-wrap;
+    }
+}
+
+// поле пароля (PasswordBox у C#): `TextInput` без меню правой кнопки — у `LineEdit` в меню «Копировать», и пароль ушёл бы в
+// буфер открытым текстом (а с ним — в историю Windows и облако). Ctrl+C и Ctrl+X ловит окно. Вид — как у `LineEdit` Fluent,
+// без «глаза»
+component PasswordBox inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder-text;
+    out property <bool> has-focus: input.has-focus;
+    callback edited();
+    forward-focus: input;
+    min-width: 160px;
+    preferred-width: 160px;
+    min-height: 32px;
+    horizontal-stretch: 1;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.card-stroke;
+    background: Palette.control-background;
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+
+    if root.text == "": Text {
+        x: 12px;
+        width: root.width - 24px;
+        height: root.height;
+        vertical-alignment: center;
+        text: root.placeholder-text;
+        color: Theme.text-tertiary;
+        overflow: elide;
+    }
+
+    input := TextInput {
+        x: 12px;
+        width: root.width - 24px;
+        height: root.height;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: InputType.password;
+        color: Palette.foreground;
+        selection-background-color: Palette.selection-background;
+        selection-foreground-color: Palette.selection-foreground;
+        edited => { root.edited(); }
+    }
+
+    if input.has-focus: Rectangle {
+        x: root.border-radius;
+        y: root.height - self.height;
+        width: root.width - 2 * root.border-radius;
+        height: 2px;
+        background: Palette.accent-background;
+    }
+}
+
+// Настройки (SettingsWindow.xaml): поля — строками, ошибка — сразу под полем, как набрано (`edited`); «Сохранить» и «Отмена»,
+// Esc — отмена. Одно окно на программу: открывается заново, пока не показано (app/settings.rs).
+export component SettingsWindow inherits Window {
+    title: "Настройки";
+    icon: @image-url("app.png");
+    preferred-width: 560px;
+    preferred-height: 720px;
+    min-width: 460px;
+    min-height: 480px;
+    // окно снова показано — +1: нарисовать целиком (как у MainWindow, tests/shown_again.rs)
+    in-out property <int> repaint-epoch;
+    background: root.repaint-epoch < 0 ? transparent : Theme.window;
+    in-out property <string> hotkey;
+    in-out property <string> id-pattern;
+    in-out property <string> hide-done-days;
+    in-out property <string> wip-limit;
+    in-out property <string> overdue-days;
+    in-out property <string> silent-days;
+    in-out property <string> base-url;
+    in-out property <string> login;
+    in-out property <string> password;
+    in-out property <string> auto-sync-minutes;
+    in-out property <bool> auto-export-closed;
+    in-out property <bool> knowledge-open-tickets;
+    in-out property <bool> knowledge-git-push;
+    in-out property <bool> knowledge-image-text;
+    in-out property <bool> use-intraservice: true;
+    in-out property <bool> check-updates;
+    in-out property <bool> allow-reply;
+    in-out property <bool> allow-status-offer;
+    // свои фразы формы «Ответить…»: «Название: текст» на строке; `usual-phrases` — что ставит «Вернуть обычные»
+    in-out property <string> reply-phrases;
+    in property <string> usual-phrases;
+    in property <string> reply-phrases-error;
+    // «Маркировка»: система, которую спрашивают из карточки
+    in-out property <string> marking-url;
+    in-out property <string> marking-login;
+    in-out property <string> marking-password;
+    in property <string> marking-url-error;
+    in property <string> marking-url-warning;
+    in property <string> marking-password-error;
+    in property <string> marking-password-placeholder: "Пароль";
+    in property <string> marking-check-result;
+    in property <bool> marking-checking;
+    callback check-marking();
+    callback deliver-marking();
+    // поле её пароля под курсором: из него не копируют, как и из пароля Интрасервиса
+    property <bool> in-marking-password;
+    // свои названия колонок; пусто — обычное
+    in-out property <string> title-inbox;
+    in-out property <string> title-work;
+    in-out property <string> title-waiting;
+    in-out property <string> title-done;
+    // «Какие»: 0 — мои закрытые, 1 — все закрытые, 2 — все заявки; «Вложения»: 0 — моих, 1 — всех выгружаемых, 2 — не скачивать
+    in-out property <int> reach-index;
+    in-out property <int> attachments-index;
+    in property <string> hotkey-error;
+    in property <string> id-pattern-error;
+    in property <string> hide-done-days-error;
+    in property <string> wip-limit-error;
+    in property <string> overdue-days-error;
+    in property <string> silent-days-error;
+    in property <string> base-url-error;
+    in property <string> base-url-warning;
+    in property <string> auto-sync-minutes-error;
+    in property <string> password-placeholder: "Пароль";
+    in property <string> check-result;
+    in property <bool> checking;
+    in property <string> save-error;
+    in property <string> auto-export-note;
+    // версия и цифры (exe, память, запуск) — строкой внизу
+    in property <string> about;
+    callback edited();
+    callback save();
+    callback cancel();
+    callback check-connection();
+    // Ctrl+русская буква сочетания — подать её латиницей (keys.rs); true — подали
+    callback latin-key(string) -> bool;
+    // поток проверки прислал ответ — забрать (app/settings.rs)
+    callback deliver();
+    public function focus-first() {
+        hotkey-box.focus();
+    }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            // пароль в буфер не уходит: Ctrl+C и Ctrl+X в его поле — мимо (русские С и Ч — тоже, до перевода в латиницу; «C»
+            // заглавной Slint копированием не считает)
+            if (password-box.has-focus || root.in-marking-password) && event.modifiers.control && (event.text == "c" || event.text == "x" || event.text == "с"
+                    || event.text == "ч" || event.text == "С" || event.text == "Ч") {
+                return accept;
+            }
+            if event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && root.latin-key(event.text) {
+                return accept;
+            }
+            if event.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                VerticalLayout {
+                    padding: 24px;
+                    padding-top: 8px;
+                    spacing: 4px;
+                    alignment: start;
+
+                    // ===== Быстрое добавление =====
+                    SectionTitle { text: "Быстрое добавление"; }
+                    SettingsLabeled {
+                        label: "Глобальный хоткей";
+                        hotkey-box := LineEdit {
+                            text <=> root.hotkey;
+                            placeholder-text: "Ctrl+Alt+Space";
+                            edited => { root.edited(); }
+                        }
+                    }
+
+                    FieldError { text: root.hotkey-error; }
+                    SettingsLabeled {
+                        label: "Номер заявки в ссылке — регулярка, группа 1 = номер";
+                        LineEdit {
+                            text <=> root.id-pattern;
+                            font-size: 13px;
+                            edited => { root.edited(); }
+                        }
+                    }
+
+                    FieldError { text: root.id-pattern-error; }
+                    FieldNote { text: "Не совпало — берётся последнее число в ссылке."; }
+
+                    // ===== Доска =====
+                    SectionTitle { text: "Доска"; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: start;
+                            horizontal-stretch: 1;
+                            preferred-width: 0px; // поля двух строк — одно под другим
+                            SettingsLabeled {
+                                label: "Скрывать «" + Mode.titles[3] + "» старше, дней";
+                                LineEdit {
+                                    text <=> root.hide-done-days;
+                                    edited => { root.edited(); }
+                                }
+                            }
+
+                            FieldError { text: root.hide-done-days-error; }
+                        }
+
+                        VerticalLayout {
+                            alignment: start;
+                            horizontal-stretch: 1;
+                            preferred-width: 0px; // поля двух строк — одно под другим
+                            SettingsLabeled {
+                                label: "Лимит «" + Mode.titles[1] + "»";
+                                LineEdit {
+                                    text <=> root.wip-limit;
+                                    edited => { root.edited(); }
+                                }
+                            }
+
+                            FieldError { text: root.wip-limit-error; }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: start;
+                            horizontal-stretch: 1;
+                            preferred-width: 0px; // поля двух строк — одно под другим
+                            SettingsLabeled {
+                                label: "Просрочена через, дней";
+                                LineEdit {
+                                    text <=> root.overdue-days;
+                                    edited => { root.edited(); }
+                                }
+                            }
+
+                            FieldError { text: root.overdue-days-error; }
+                        }
+
+                        VerticalLayout {
+                            alignment: start;
+                            horizontal-stretch: 1;
+                            preferred-width: 0px; // поля двух строк — одно под другим
+                            SettingsLabeled {
+                                label: "Молчат, дней";
+                                LineEdit {
+                                    text <=> root.silent-days;
+                                    edited => { root.edited(); }
+                                }
+                            }
+
+                            FieldError { text: root.silent-days-error; }
+                        }
+                    }
+
+                    FieldNote { text: "За день до просрочки карточка желтеет. «" + Mode.titles[3] + "» не подсвечивается."; }
+                    FieldNote { text: "После нас никто не написал столько дней — заявка молчит."; }
+
+                    // свои названия колонок (1.7.0): смысл колонок прежний — последняя «готово», у второй лимит
+                    SettingsLabeled {
+                        label: "Названия колонок";
+                        // по два в ряд: четыре поля в ряд уходят за край окна (у LineEdit своя наименьшая ширина)
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit {
+                                text <=> root.title-inbox;
+                                placeholder-text: "Входящие";
+                                edited => { root.edited(); }
+                            }
+
+                            LineEdit {
+                                text <=> root.title-work;
+                                placeholder-text: "В работе";
+                                edited => { root.edited(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit {
+                                text <=> root.title-waiting;
+                                placeholder-text: "Ждёт ответа";
+                                edited => { root.edited(); }
+                            }
+
+                            LineEdit {
+                                text <=> root.title-done;
+                                placeholder-text: "Готово";
+                                edited => { root.edited(); }
+                            }
+                        }
+                    }
+
+                    FieldNote { text: "Пусто — обычное название. Меняются только слова: первая колонка — новое, у второй лимит, последняя — сделанное."; }
+
+                    // ===== API Интрасервиса =====
+                    SectionTitle { text: "API Интрасервиса"; }
+                    CheckBox {
+                        text: "Работать с Интрасервисом";
+                        checked <=> root.use-intraservice;
+                        toggled => { root.edited(); }
+                    }
+
+                    FieldNote { text: "Выключено — доска работает сама по себе, со своими задачами: ни запросов, ни кнопок для Интрасервиса. Адрес, логин и пароль остаются."; }
+                    FieldNote { text: "Название и статус заявки подтягиваются по номеру. Пустой адрес — API выключен."; }
+                    SettingsLabeled {
+                        label: "Адрес";
+                        LineEdit {
+                            text <=> root.base-url;
+                            placeholder-text: "https://helpdesk.company.ru";
+                            edited => { root.edited(); }
+                        }
+                    }
+
+                    FieldError { text: root.base-url-error; }
+                    FieldError { text: root.base-url-warning; color: Theme.caution-fg; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        SettingsLabeled {
+                            label: "Логин";
+                            LineEdit {
+                                text <=> root.login;
+                                edited => { root.edited(); }
+                            }
+                        }
+
+                        SettingsLabeled {
+                            label: "Пароль";
+                            password-box := PasswordBox {
+                                text <=> root.password;
+                                placeholder-text: root.password-placeholder;
+                                edited => { root.edited(); }
+                            }
+                        }
+                    }
+
+                    FieldNote {
+                        text: "У API Интрасервиса только вход по логину и паролю. Пароль хранится зашифрованным (Windows DPAPI) — прочитать его может только ваша учётная запись.";
+                    }
+
+                    HorizontalLayout {
+                        padding-top: 12px;
+                        spacing: 12px;
+                        alignment: start;
+                        Button {
+                            text: "Проверить подключение";
+                            enabled: !root.checking && root.use-intraservice;
+                            clicked => { root.check-connection(); }
+                        }
+
+                        // результат выделяется и копируется (SelectableText)
+                        TextInput {
+                            text: root.check-result;
+                            read-only: true;
+                            wrap: word-wrap;
+                            font-size: 13px;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                            max-width: 280px;
+                        }
+                    }
+
+                    SettingsLabeled {
+                        label: "Автообновление, минут";
+                        LineEdit {
+                            width: 120px;
+                            text <=> root.auto-sync-minutes;
+                            edited => { root.edited(); }
+                        }
+                    }
+
+                    FieldError { text: root.auto-sync-minutes-error; }
+                    FieldNote {
+                        text: "0 — выключено. Новые заявки на вас попадают " + (Mode.own[0] != "" ? "в «" + Mode.own[0] + "»" : "во «Входящие»") + ", статусы карточек обновляются сами, о закрытых в Интрасервисе — уведомление; щелчок по нему предложит перенести их в «" + Mode.titles[3] + "». Удалённую с доски заявку автообновление не вернёт.";
+                    }
+
+                    VerticalLayout {
+                        padding-top: 12px;
+                        CheckBox {
+                            text: "Выгружать заявки в базу знаний";
+                            checked <=> root.auto-export-closed;
+                            toggled => { root.edited(); }
+                        }
+                    }
+
+                    SettingsLabeled {
+                        label: "Какие";
+                        ComboBox {
+                            width: 300px;
+                            model: ["Мои закрытые", "Все закрытые — зеркало", "Все заявки, и открытые, — зеркало"];
+                            current-index <=> root.reach-index;
+                            selected => { root.edited(); }
+                        }
+                    }
+
+                    FieldNote { text: root.auto-export-note; }
+                    SettingsLabeled {
+                        label: "Вложения в базу знаний";
+                        ComboBox {
+                            width: 220px;
+                            model: ["Моих заявок", "Всех выгружаемых", "Не скачивать"];
+                            current-index <=> root.attachments-index;
+                            selected => { root.edited(); }
+                        }
+                    }
+
+                    FieldNote {
+                        text: "Скриншоты и документы заявок — при автовыгрузке и выгрузке из «Поиска заявок», в папку files рядом с tickets; файлы от 50 МБ — в files-lfs через Git LFS (в папке хранилища один раз выполните git lfs install). «Моих» — где вы исполнитель, инициатор, участник или наблюдатель. Зеркало (все закрытые, все заявки) качает только ваши, даже со «Всех выгружаемых». Скачанное повторно не качается.";
+                    }
+
+                    // база знаний сама (1.1.0): короткие подписи — CheckBox не переносит строку, подробности — пояснением
+                    VerticalLayout {
+                        padding-top: 12px;
+                        CheckBox {
+                            text: "Открытые заявки с доски — в базу знаний сами";
+                            checked <=> root.knowledge-open-tickets;
+                            toggled => { root.edited(); }
+                        }
+                    }
+                    FieldNote {
+                        text: "Каждым автообновлением: «" + Mode.titles[0] + "», «" + Mode.titles[1] + "», «" + Mode.titles[2] + "». В корне базы — OPEN.md, их список для агента.";
+                    }
+                    VerticalLayout {
+                        padding-top: 8px;
+                        CheckBox {
+                            text: "Отправлять базу в GitHub сами";
+                            checked <=> root.knowledge-git-push;
+                            toggled => { root.edited(); }
+                        }
+                    }
+                    FieldNote {
+                        text: "После захода — git commit и push папки базы, если она в git-репозитории. Пароль GitHub хранит git, не TicketBoard.";
+                    }
+                    VerticalLayout {
+                        padding-top: 8px;
+                        CheckBox {
+                            text: "Читать текст на скриншотах";
+                            checked <=> root.knowledge-image-text;
+                            toggled => { root.edited(); }
+                        }
+                    }
+                    FieldNote {
+                        text: "Распознаёт Windows, на этом компьютере: по словам со скриншотов заявка находится в Ctrl+K. Понемногу, после захода.";
+                    }
+
+                    // по галочке формы, не по Mode.alone: раздел уходит и появляется ещё до «Сохранить»
+                    if root.use-intraservice: VerticalLayout {
+                        spacing: 4px;
+                        SectionTitle { text: "Запись в Интрасервис"; }
+                        CheckBox {
+                            text: "Отвечать в заявки из программы";
+                            checked <=> root.allow-reply;
+                            toggled => { root.edited(); }
+                        }
+                        CheckBox {
+                            text: "Предлагать смену статуса, когда карточку переносят рукой";
+                            enabled: root.allow-reply;
+                            checked <=> root.allow-status-offer;
+                            toggled => { root.edited(); }
+                        }
+                        FieldNote { text: "Ответ уходит в Интрасервис только по кнопке в окне «Ответить…»: там видно, кто его увидит и какой станет статус. Сама программа ничего не пишет."; }
+                        if root.allow-reply: VerticalLayout {
+                            padding-top: 8px;
+                            spacing: 4px;
+                            Text {
+                                text: "Фразы для ответа";
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                            }
+
+                            TextEdit {
+                                height: 150px;
+                                text <=> root.reply-phrases;
+                                accessible-label: "Фразы для ответа";
+                                edited => { root.edited(); }
+                            }
+
+                            FieldError { text: root.reply-phrases-error; }
+                            FieldNote { text: "Фраза на строке: «Название: текст». Название — на кнопке в форме, текст встанет в ответ"; }
+                            HorizontalLayout {
+                                alignment: start;
+                                Button {
+                                    text: "Вернуть обычные";
+                                    clicked => {
+                                        root.reply-phrases = root.usual-phrases;
+                                        root.edited();
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.use-intraservice: VerticalLayout {
+                        spacing: 4px;
+                        SectionTitle { text: "Маркировка"; }
+                        SettingsLabeled {
+                            label: "Адрес запроса";
+                            LineEdit {
+                                text <=> root.marking-url;
+                                edited => { root.edited(); }
+                            }
+                        }
+
+                        FieldError { text: root.marking-url-error; }
+                        FieldError { text: root.marking-url-warning; color: Theme.caution-fg; }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            SettingsLabeled {
+                                label: "Логин";
+                                LineEdit {
+                                    text <=> root.marking-login;
+                                    edited => { root.edited(); }
+                                }
+                            }
+
+                            SettingsLabeled {
+                                label: "Пароль";
+                                PasswordBox {
+                                    text <=> root.marking-password;
+                                    placeholder-text: root.marking-password-placeholder;
+                                    edited => { root.edited(); }
+                                    changed has-focus => { root.in-marking-password = self.has-focus; }
+                                }
+                            }
+                        }
+
+                        FieldError { text: root.marking-password-error; }
+                        HorizontalLayout {
+                            padding-top: 8px;
+                            spacing: 12px;
+                            alignment: start;
+                            // слова сервера бывают в три строки: кнопка с ними не растёт
+                            VerticalLayout {
+                                alignment: start;
+                                Button {
+                                    text: "Проверить";
+                                    enabled: !root.marking-checking;
+                                    clicked => { root.check-marking(); }
+                                }
+                            }
+
+                            TextInput {
+                                text: root.marking-check-result;
+                                read-only: true;
+                                wrap: word-wrap;
+                                font-size: 13px;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                                max-width: 380px;
+                            }
+                        }
+
+                        FieldNote { text: "Программа спрашивает о заказе или упаковке по кнопке в карточке и ничего не записывает. Без адреса, логина или пароля раздела в карточке нет."; }
+                    }
+
+                    SectionTitle { text: "Новые версии"; }
+                    CheckBox {
+                        text: "Сообщать о новых версиях";
+                        checked <=> root.check-updates;
+                        toggled => { root.edited(); }
+                    }
+                    FieldNote { text: "Раз в день программа спрашивает GitHub, какой выпуск последний; о вас в вопросе ничего нет. Сама она ничего не скачивает. Без Интрасервиса не спрашивает."; }
+                }
+            }
+
+            // футер
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 12px;
+                padding-bottom: 16px;
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    FieldError { text: root.save-error; }
+                    Text {
+                        text: "Применяется сразу после сохранения.";
+                        font-size: 12px;
+                        color: Theme.text-tertiary;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: root.about;
+                        font-size: 11px;
+                        color: Theme.text-tertiary;
+                        wrap: word-wrap;
+                    }
+                }
+
+                Button {
+                    text: "Отмена";
+                    clicked => { root.cancel(); }
+                }
+
+                Button {
+                    text: "Сохранить";
+                    primary: true;
+                    clicked => { root.save(); }
+                }
+            }
+        }
+    }
+}

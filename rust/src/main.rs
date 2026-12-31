@@ -7,7 +7,7 @@
 #![warn(clippy::unwrap_used, clippy::undocumented_unsafe_blocks, clippy::allow_attributes_without_reason)]
 
 use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 use ticketboard::Tray;
@@ -124,6 +124,36 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     app.startup_stage("окно", since_start());
     let shown = app.clone();
     Timer::single_shot(Duration::ZERO, move || shown.mark_shown());
+    let _ticking = tick(&app);
+    let tray = Tray::new()?;
+    let autostart = show_autostart(&tray);
+    wire_tray(&tray, &app, &dir, &autostart);
+    let _menu = watch_tray(&tray, &app, &autostart);
+    // автообновление и автовыгрузка — один таймер (`timer.Tick` у C#): первый заход через 15 с после запуска, дальше — по
+    // периоду автообновления; сначала заход автообновления, после него — автовыгрузки (нет сервера, оба выключены, доска
+    // только для чтения — таймера нет)
+    let auto = Rc::new(Timer::default());
+    arm_auto(&app, &auto);
+    show_news(&app);
+    let mut start_notes: Vec<(String, String)> = Vec::new();
+    let _hotkey = take_hotkey(&app, &auto, &mut start_notes);
+    start_notes.extend(tray::http_note(app.has_client(), &app.base_url()));
+    start_notes.extend(tray::settings_problem_note(&app.settings_problem()));
+    // уведомления запуска (проблема настроек, клавиша, http) — как у C#; окно значка Slint появляется с циклом событий, так что
+    // показ — первым его делом
+    Timer::single_shot(Duration::ZERO, move || {
+        for (title, text) in &start_notes {
+            ticketboard::notify::show(title, text, Box::new(|| {}));
+        }
+    });
+    app.startup_stage("трей и клавиша", since_start());
+    slint::run_event_loop_until_quit()?;
+    app.finish(); // заход бросает работу, пришедшее от потоков разобрано (отметка выгрузки), правки последних 600 мс записаны
+    Ok(())
+}
+
+/// Память — раз в две секунды, день и вопрос о новой версии — раз в минуту. Таймеры живут, пока жив ответ.
+fn tick(app: &Rc<App>) -> [Timer; 2] {
     let memory = Timer::default();
     let watched = app.clone();
     memory.start(TimerMode::Repeated, Duration::from_secs(2), move || watched.update_metrics());
@@ -133,8 +163,11 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
         aged.tick();
         aged.ask_updates(); // не пора — ничего: раз в сутки, первый вопрос — через минуту после запуска
     });
+    [memory, day]
+}
 
-    let tray = Tray::new()?;
+/// Галочка «Запускать вместе с Windows» — по реестру.
+fn show_autostart(tray: &Tray) -> Rc<Cell<bool>> {
     // 1.0 положили рядом с прежним exe (пре-релиз или C#-версия под другим именем): запись автозапуска, что вела на него,
     // переходит на этот — иначе Windows запускала бы старый exe, а галочка в трее стояла бы как ни в чём не бывало
     if let (Some(stored), Ok(exe)) = (ticketboard::autostart::stored(), std::env::current_exe())
@@ -145,6 +178,11 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     }
     let autostart = Rc::new(Cell::new(ticketboard::autostart::is_enabled()));
     tray.set_autostart(autostart.get());
+    autostart
+}
+
+/// Пункты меню значка.
+fn wire_tray(tray: &Tray, app: &Rc<App>, dir: &std::path::Path, autostart: &Rc<Cell<bool>>) {
     let weak = app.window.as_weak();
     tray.on_open(move || {
         if let Some(w) = weak.upgrade() {
@@ -175,10 +213,10 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
     });
     let shown = app.clone();
     tray.on_open_centre(move || shown.show_centre());
-    let data = dir.clone();
+    let data = dir.to_path_buf();
     tray.on_data_folder(move || open_folder(&data));
     let toggled = autostart.clone();
-    let (journal, weak) = (dir.clone(), tray.as_weak());
+    let (journal, weak) = (dir.to_path_buf(), tray.as_weak());
     tray.on_toggle_autostart(move |on| {
         // запись не удалась — галочка встаёт по реестру, причина в журнале (как `LogError` у C#)
         if let Err(e) = ticketboard::autostart::set(on) {
@@ -195,6 +233,10 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
         // цикл уже кончился — выходим и так
         let _ = slint::quit_event_loop();
     });
+}
+
+/// Значок, подсказка и подписи меню — по состоянию приложения. Таймер живёт, пока жив ответ.
+fn watch_tray(tray: &Tray, app: &Rc<App>, autostart: &Rc<Cell<bool>>) -> Timer {
     // значок — число и точка с каждой сменой доски; размер и темы (панели задач, окна) могут смениться и без неё — их смотрит
     // таймер меню (`redraw_tray` рисует заново только при перемене)
     let (badge, drawn) = (Rc::new(Cell::new(app.tray_badge())), Rc::new(Cell::<Option<Drawn>>::new(None)));
@@ -210,7 +252,7 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
             redraw_tray(&t, &w, b, &last);
         }
     });
-    redraw_tray(&tray, &app.window, badge.get(), &drawn);
+    redraw_tray(tray, &app.window, badge.get(), &drawn);
     tray.set_tip(app.tray_tip().into());
     // ponytail: у `SystemTrayIcon` Slint нет сигнала «меню открывается» — подписи и серые пункты берутся из состояния
     // приложения каждые полсекунды (меню открыто дольше — оно обновится само); потолок — полсекунды отставания
@@ -243,12 +285,11 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
             t.set_tip(tip.into());
         }
     });
-    // автообновление и автовыгрузка — один таймер (`timer.Tick` у C#): первый заход через 15 с после запуска, дальше — по
-    // периоду автообновления; сначала заход автообновления, после него — автовыгрузки (нет сервера, оба выключены, доска
-    // только для чтения — таймера нет)
-    let auto = Rc::new(Timer::default());
-    arm_auto(&app, &auto);
-    // уведомление автообновления — у значка трея; щелчок — доска на экране, потом действие (`App.Notify` у C#)
+    menu
+}
+
+/// Уведомление автообновления — у значка трея; щелчок — доска на экране, потом действие (`App.Notify` у C#).
+fn show_news(app: &App) {
     let weak = app.window.as_weak();
     app.use_notify(move |note| {
         let weak = weak.clone();
@@ -263,55 +304,39 @@ fn run(started: Option<Duration>) -> Result<(), slint::PlatformError> {
             }),
         )
     });
+}
 
-    // уведомления запуска (проблема настроек, клавиша, http) — как у C#; окно значка Slint появляется с циклом событий, так что
-    // показ — первым его делом
-    let mut start_notes: Vec<(String, String)> = Vec::new();
+/// Клавиша, пока она занята.
+type Hotkey = Rc<RefCell<Option<hotkey::Held>>>;
 
-    // клавиша: менеджер живёт, пока клавиша занята; новую берём после того, как прежний снят (его `Drop` снимает клавишу)
-    #[cfg(windows)]
-    let hotkey = Rc::new(std::cell::RefCell::new(match hotkey::register(&app) {
+/// Клавиша — сейчас и после каждого «Сохранить» в «Настройках»: тогда же таймер заново и предупреждение об http (`App.ApplySettings`).
+fn take_hotkey(app: &Rc<App>, auto: &Rc<Timer>, start_notes: &mut Vec<(String, String)>) -> Hotkey {
+    let hotkey: Hotkey = Rc::new(RefCell::new(match hotkey::register(app) {
         Ok(h) => Some(h),
         Err(e) => {
             start_notes.push(tray::hotkey_failure_note(&e));
             None
         }
     }));
-    start_notes.extend(tray::http_note(app.has_client(), &app.base_url()));
-    start_notes.extend(tray::settings_problem_note(&app.settings_problem()));
-    Timer::single_shot(Duration::ZERO, move || {
-        for (title, text) in &start_notes {
-            ticketboard::notify::show(title, text, Box::new(|| {}));
-        }
-    });
-
-    // настройки применены (окно «Настройки»): таймер заново, клавиша заново, предупреждение об http — как `App.ApplySettings`
-    let (weak_app, auto) = (Rc::downgrade(&app), auto.clone());
-    #[cfg(windows)]
-    let hotkey = hotkey.clone();
+    let held = hotkey.clone();
+    let (weak, auto) = (Rc::downgrade(app), auto.clone());
     app.on_settings_applied(move |settings| {
-        let Some(app) = weak_app.upgrade() else { return };
+        let Some(app) = weak.upgrade() else { return };
         arm_auto(&app, &auto);
-        #[cfg(windows)]
-        {
-            hotkey.borrow_mut().take();
-            match hotkey::register(&app) {
-                Ok(h) => *hotkey.borrow_mut() = Some(h),
-                Err(e) => {
-                    let (title, text) = tray::hotkey_failure_note(&e);
-                    ticketboard::notify::show(&title, &text, Box::new(|| {}));
-                }
+        // новую берём после того, как прежняя снята: её снимает `Drop`
+        hotkey.borrow_mut().take();
+        match hotkey::register(&app) {
+            Ok(h) => *hotkey.borrow_mut() = Some(h),
+            Err(e) => {
+                let (title, text) = tray::hotkey_failure_note(&e);
+                ticketboard::notify::show(&title, &text, Box::new(|| {}));
             }
         }
         if let Some((title, text)) = tray::http_note(app.has_client(), &settings.base_url) {
             ticketboard::notify::show(&title, &text, Box::new(|| {}));
         }
     });
-
-    app.startup_stage("трей и клавиша", since_start());
-    slint::run_event_loop_until_quit()?;
-    app.finish(); // заход бросает работу, пришедшее от потоков разобрано (отметка выгрузки), правки последних 600 мс записаны
-    Ok(())
+    held
 }
 
 /// Папка данных — в проводнике (`Process.Start(DataDir)` с оболочкой у C#).
@@ -339,6 +364,15 @@ fn arm_auto(app: &Rc<App>, auto: &Rc<Timer>) {
     }
 }
 
+/// Клавиши всей системы — только у Windows.
+#[cfg(not(windows))]
+mod hotkey {
+    pub struct Held;
+    pub fn register(_app: &ticketboard::app::App) -> Result<Held, String> {
+        Ok(Held)
+    }
+}
+
 #[cfg(windows)]
 mod hotkey {
     use global_hotkey::hotkey::{Code, HotKey, Modifiers};
@@ -347,6 +381,8 @@ mod hotkey {
     use std::str::FromStr;
     use ticketboard::app::App;
     use ticketboard::hotkey::{Key, Route, parse};
+
+    pub type Held = GlobalHotKeyManager;
 
     /// Код клавиши для Windows — по имени W3C (`KeyA`, `Digit1`, `F5`, `Numpad0`…).
     fn code(key: Key) -> Option<Code> {

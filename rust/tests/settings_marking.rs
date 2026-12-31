@@ -712,7 +712,7 @@ fn the_password_is_not_copied(jobs: &Jobs) {
     if e.w().get_marking_password() != "вставленный" {
         wrong.push(format!("вставить пароль нельзя: «{}»", e.w().get_marking_password()));
     }
-    let markup = include_str!("../ui/board.slint");
+    let markup = common::markup();
     let opener = |at: usize| markup[..at].rfind('{').map(|i| markup[..i].trim_end()).unwrap_or("");
     match markup.find("text <=> root.marking-password;") {
         Some(at) if opener(at).ends_with("PasswordBox") => {}

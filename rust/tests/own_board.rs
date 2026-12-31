@@ -422,7 +422,7 @@ fn the_words_are_about_tasks(jobs: &Jobs) {
     assert_eq!(w.get_dialog_heading().as_str(), "Удалить задачу с доски?");
     w.invoke_dialog_close();
     // подпись кнопки скрыта от чтеца — её держит разметка
-    let markup = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
+    let markup = common::markup();
     assert!(markup.contains(r#"text: Mode.alone ? "Задача" : "Заявка";"#), "на кнопке — «+ Задача»");
 }
 

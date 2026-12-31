@@ -28,15 +28,34 @@ pub struct Note {
 /// «Заявки — …» из кратких; щелчок — первое действие по порядку разделов. Новостей нет — None. Карточку, которой уже нет
 /// на доске, пропускает. `closed` — закрытые названия захода (для щелчка по закрытым); `me` — себя в «кто теперь» не называем.
 pub fn note(news: &News, board: &Board, closed: &ClosedNames, me: Option<&User>, columns: &Columns) -> Option<Note> {
-    // сколько · заголовок для одной · для нескольких · кратко в общий заголовок · текст · щелчок
-    struct Section {
-        count: usize,
-        one: String,
-        many: String,
-        short: String,
-        text: String,
-        click: Option<Click>,
+    let sections = sections(news, board, closed, me, columns);
+    if sections.is_empty() {
+        return None;
     }
+
+    let title = if sections.len() == 1 {
+        let s = &sections[0];
+        if s.count == 1 { s.one.clone() } else { s.many.clone() }
+    } else {
+        format!("Заявки — {}", sections.iter().map(|s| s.short.as_str()).collect::<Vec<_>>().join(" · "))
+    };
+    let text = sections.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n");
+    let click = sections.into_iter().find_map(|s| s.click);
+    Some(Note { title, text, click })
+}
+
+/// Раздел уведомления: сколько в нём, заголовок для одной заявки и для нескольких, кратко — в общий заголовок, текст и щелчок.
+struct Section {
+    count: usize,
+    one: String,
+    many: String,
+    short: String,
+    text: String,
+    click: Option<Click>,
+}
+
+/// Разделы по важности щелчка; пустых нет.
+fn sections(news: &News, board: &Board, closed: &ClosedNames, me: Option<&User>, columns: &Columns) -> Vec<Section> {
     let found = |keys: &[String]| -> Vec<&Ticket> { keys.iter().filter_map(|k| board.find(k)).collect() };
     let with_comments = |list| with_comments(board, list);
     let mut sections: Vec<Section> = Vec::new();
@@ -122,19 +141,7 @@ pub fn note(news: &News, board: &Board, closed: &ClosedNames, me: Option<&User>,
             click: (n == 1).then(|| Click::Reveal(list[0].id.clone())),
         });
     }
-    if sections.is_empty() {
-        return None;
-    }
-
-    let title = if sections.len() == 1 {
-        let s = &sections[0];
-        if s.count == 1 { s.one.clone() } else { s.many.clone() }
-    } else {
-        format!("Заявки — {}", sections.iter().map(|s| s.short.as_str()).collect::<Vec<_>>().join(" · "))
-    };
-    let text = sections.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n");
-    let click = sections.into_iter().find_map(|s| s.click);
-    Some(Note { title, text, click })
+    sections
 }
 
 /// Карточки с их самым свежим комментарием; пропавших с доски и без комментариев нет.

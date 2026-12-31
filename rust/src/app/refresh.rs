@@ -5,6 +5,14 @@ use super::*;
 /// Сколько карточек F5 читает разом (`RecheckAsync`).
 const REFRESH_PARALLEL: usize = 4;
 
+/// Импорт и F5.
+#[derive(Default)]
+pub(super) struct Going {
+    /// Идут импорт и F5: второй раз не запускаются.
+    pub import: Runs,
+    pub refresh: Runs,
+}
+
 /// Ответ F5: карточки (ключ, номер, ответ), справочник статусов, переписка открытой карточки — если её показывали.
 pub(super) struct Refreshed {
     pub run: u64,
@@ -27,14 +35,14 @@ impl App {
         if st.store.is_none() {
             return App::tell(w, &mut st, IMPORT_TITLE, READ_ONLY);
         }
-        if st.importing.on() {
+        if st.going.import.on() {
             return;
         }
         let client = match st.client.clone() {
             Ok(client) => client,
             Err(why) => return App::tell(w, &mut st, IMPORT_TITLE, &why),
         };
-        let run = st.importing.start();
+        let run = st.going.import.start();
         w.set_importing(true);
         let closed = st.settings.closed_names();
         let (tell, asked) = (teller(inbox, w), client.clone());
@@ -42,6 +50,21 @@ impl App {
         let fell = answer.clone();
         let nothing = |error| intraservice::MyOpen { error, ..Default::default() };
         work(Job::Import, move || answer(client.my_open(&closed)), move |why| fell(nothing(why)));
+    }
+
+    /// Ответ импорта: новые — на доску, итог — окном.
+    pub(super) fn imported(w: &MainWindow, state: &Rc<RefCell<State>>, timer: &Rc<Timer>, mine: &intraservice::MyOpen) {
+        let report = {
+            let st = &mut *state.borrow_mut();
+            st.store.is_some().then(|| crate::refresh::import(&mut st.board, mine, &st.settings, now()))
+        };
+        w.set_importing(false);
+        let Some(r) = report else { return };
+        if !r.added.is_empty() {
+            App::allow_on_sync(&mut state.borrow_mut(), &r.added);
+            App::changed(w, state, timer, Scope::Board, "");
+        }
+        App::tell(w, &mut state.borrow_mut(), IMPORT_TITLE, &r.text);
     }
 
     /// F5 (`RefreshAll`): карточки с номером, кроме «Готово», — по четыре разом, справочник — параллельно; у открытой, если
@@ -54,7 +77,7 @@ impl App {
         if st.store.is_none() {
             return App::tell(w, &mut st, REFRESH_TITLE, READ_ONLY);
         }
-        if st.refreshing.on() {
+        if st.going.refresh.on() {
             return;
         }
         let client = match st.client.clone() {
@@ -65,7 +88,7 @@ impl App {
         if cards.is_empty() {
             return App::tell(w, &mut st, REFRESH_TITLE, NOTHING_TO_REFRESH);
         }
-        let run = st.refreshing.start();
+        let run = st.going.refresh.start();
         w.set_refreshing(true);
         let selected = w.get_selected_key().to_string();
         let open = st.conversations.is_shown(&selected).then_some(selected);
@@ -126,7 +149,7 @@ impl App {
                 }
             }
             for key in &fresh {
-                st.card_read.insert(key.clone(), crate::clock::instant());
+                st.reading.at.insert(key.clone(), crate::clock::instant());
             }
             st.conversations.clear();
             if let Some((key, life)) = &r.life {

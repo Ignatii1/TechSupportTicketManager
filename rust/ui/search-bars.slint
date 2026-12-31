@@ -1,0 +1,141 @@
+// Окно поиска: полосы под списком — ход работы и действия над отмеченными.
+
+import { Button } from "std-widgets.slint";
+import { Theme } from "common.slint";
+import { BarButton } from "search-parts.slint";
+
+// ход и итог работы: «Копировать», выгрузки, «На доску»
+export component WorkStrip inherits VerticalLayout {
+    in property <string> work-message;
+    in property <bool> working;
+    callback stop();
+    callback focus-list();
+    callback dismiss-work();
+    padding-left: 20px;
+    padding-right: 20px;
+    padding-top: 10px;
+    Rectangle {
+        background: Theme.layer;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.card-stroke;
+        HorizontalLayout {
+            padding: 8px;
+            padding-left: 16px;
+            spacing: 8px;
+            // выделяется — ошибку можно скопировать
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                TextInput {
+                    text: root.work-message;
+                    read-only: true;
+                    single-line: false;
+                    wrap: word-wrap;
+                    font-size: 12px;
+                    color: Theme.text-primary;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: root.working ? "Остановить" : "Убрать";
+                    clicked => {
+                        if root.working {
+                            root.stop();
+                        } else {
+                            root.focus-list();
+                            root.dismiss-work();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// действия над отмеченными, нет галочек — над показанной
+export component ActionBar inherits VerticalLayout {
+    // есть отмеченные — полоса тёмная
+    property <bool> dark: root.ticked > 0;
+    in property <string> picked-label;
+    in property <bool> can-export;
+    callback export-selected();
+    in property <bool> writable;
+    in property <bool> can-add;
+    callback add-picked();
+    in property <bool> can-copy;
+    callback copy();
+    in property <int> ticked;
+    callback untick();
+    in property <bool> can-export-found;
+    in-out property <bool> found-refused;
+    in-out property <bool> found-open;
+    padding-left: 20px;
+    padding-right: 20px;
+    padding-top: 10px;
+    Rectangle {
+        height: 48px;
+        border-radius: 8px;
+        background: root.dark ? Theme.bar : Theme.layer;
+        border-width: root.dark ? 0px : 1px;
+        border-color: Theme.card-stroke;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 8px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            Text {
+                text: root.picked-label == "" ? "Отметьте заявки галочками или откройте одну" : root.picked-label;
+                font-size: 13px;
+                font-weight: root.picked-label == "" ? 400 : 600;
+                color: root.dark ? #ffffff : root.picked-label == "" ? Theme.text-tertiary : Theme.text-primary;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 90px;
+            }
+
+            BarButton {
+                text: "В базу знаний";
+                dark: root.dark;
+                primary: root.can-export;
+                enabled: root.can-export;
+                clicked => { root.export-selected(); }
+            }
+
+            if root.writable: BarButton {
+                text: "На доску";
+                dark: root.dark;
+                enabled: root.can-add;
+                clicked => { root.add-picked(); }
+            }
+
+            BarButton {
+                text: "Копировать для агента";
+                dark: root.dark;
+                enabled: root.can-copy;
+                clicked => { root.copy(); }
+            }
+
+            if root.ticked > 0: BarButton {
+                text: "Снять выбор";
+                dark: true;
+                clicked => { root.untick(); }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            BarButton {
+                text: "Всё найденное…";
+                dark: root.dark;
+                enabled: root.can-export-found;
+                clicked => {
+                    root.found-refused = false;
+                    root.found-open = true;
+                }
+            }
+        }
+    }
+}

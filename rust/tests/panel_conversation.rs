@@ -782,7 +782,7 @@ fn close_of(text: &str, at: usize) -> usize {
 }
 
 fn source() -> String {
-    fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap()
+    common::markup()
 }
 
 /// Тело `component Panel`: от его `{` до парной `}`.

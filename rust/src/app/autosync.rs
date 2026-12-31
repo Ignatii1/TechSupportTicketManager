@@ -78,12 +78,26 @@ fn save_skip(st: &mut State, skip: Vec<i32>) {
     save_settings(st);
 }
 
+impl State {
+    /// Строки для открытой части захода автовыгрузки: по ним она не читает карточки.
+    fn keep_rows(&mut self, fetched: &Fetched) {
+        for row in &fetched.mine.rows {
+            self.known_rows.insert(row.id, row.clone());
+        }
+        for (_, task) in &fetched.rechecked {
+            if let Ok(task) = task {
+                self.known_rows.insert(task.id, crate::export::row_of(task));
+            }
+        }
+    }
+}
+
 impl App {
     /// Период таймера автообновления и автовыгрузки: None — не идёт ни то, ни другое (0 минут, нет сервера, доска только для
     /// чтения, автовыгрузка выключена) — таймер не нужен.
     pub fn auto_every(&self) -> Option<Duration> {
         let st = self.state.borrow();
-        let export = st.export.lock().unwrap_or_else(|e| e.into_inner()).any_can_run(st.client.is_ok());
+        let export = st.exports.state.lock().unwrap_or_else(|e| e.into_inner()).any_can_run(st.client.is_ok());
         (can_sync(&st) || export).then(|| autoexport::next_pass_in(st.settings.auto_sync_minutes))
     }
 
@@ -115,7 +129,7 @@ impl App {
     /// Заход автовыгрузки (или отправка по кнопке) идёт: поток снимает «занято», уже отдав итог окну (`ExportEnd`), — после этого итог, если
     /// он был, в очереди окна; за ним — `ExportEnded`.
     pub fn auto_export_running(&self) -> bool {
-        self.state.borrow().export_busy.load(Ordering::SeqCst)
+        self.state.borrow().exports.busy.load(Ordering::SeqCst)
     }
 
     /// Куда показывать уведомление (проверки — вместо `notify::show`): true — показано.
@@ -130,14 +144,14 @@ impl App {
 
     /// Чем открывать ссылку (проверки — вместо оболочки Windows); открывается только http(s).
     pub fn use_opener(&self, open: impl Fn(&str) + 'static) {
-        self.state.borrow_mut().opener = Rc::new(open);
+        self.state.borrow_mut().outside.opener = Rc::new(open);
     }
 
     /// Начать заход: снимок доски — здесь, запросы — в потоке; ответ — `Message::AutoSynced`.
     pub(super) fn start_sync(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, then_export: bool) -> bool {
         let (client, snap, closed, mut memory, started) = {
             let mut st = state.borrow_mut();
-            if !can_sync(&st) || st.importing.on() || st.refreshing.on() {
+            if !can_sync(&st) || st.going.import.on() || st.going.refresh.on() {
                 return false;
             }
             let Ok(client) = st.client.clone() else { return false };
@@ -162,6 +176,41 @@ impl App {
             fell(Message::AutoSynced(Box::new((Fetched { mine, ..Default::default() }, Memory::default(), start))));
         });
         true
+    }
+
+    /// Переписку, прочитанную заходом, панель покажет без запроса; у выбранной — сразу. true — открытую карточку пора перечитать.
+    fn hear_all(w: &MainWindow, st: &mut State, lifetimes: &[(String, intraservice::LifetimePage)], selected: &str) -> bool {
+        let mut reread = false;
+        for (key, page) in lifetimes {
+            let life = Ok(page.clone());
+            st.conversations.take(key, &life, key == selected);
+            App::hear(st, key, &life);
+            if key == selected {
+                // с комментарием часто приходит снимок: открытую в панели — перечитать; закрытая панель — карточка просто
+                // перестаёт быть свежей
+                if w.get_panel_open() {
+                    reread = true;
+                } else {
+                    st.reading.at.remove(key);
+                }
+            }
+        }
+        reread
+    }
+
+    /// Уведомление о новостях захода.
+    fn tell_news(state: &Rc<RefCell<State>>, note: &news::Note) {
+        let mut st = state.borrow_mut();
+        st.sync.click = note.click.clone();
+        let notify = st.sync.notify.clone();
+        drop(st);
+        if !notify(note) {
+            let mut st = state.borrow_mut();
+            if !st.sync.notify_failed {
+                st.sync.notify_failed = true;
+                log(&st, "Автообновление: уведомление не показалось — значок в трее не найден; новости — в заголовке доски");
+            }
+        }
     }
 
     /// Ответ захода — на доску (`AutoSyncAsync` после запросов): применить, записать, перерисовать, сказать.
@@ -194,20 +243,13 @@ impl App {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
             // строки для открытой части захода автовыгрузки: apply отдаст `fetched` целиком, а они ещё нужны
-            for row in &fetched.mine.rows {
-                st.known_rows.insert(row.id, row.clone());
-            }
-            for (_, task) in &fetched.rechecked {
-                if let Ok(task) = task {
-                    st.known_rows.insert(task.id, crate::export::row_of(task));
-                }
-            }
+            st.keep_rows(&fetched);
             let closed = fetched.mine.closed.clone();
             let me = fetched.mine.me.clone(); // «кто я» самого захода: сохранение настроек посреди него память сбросило (`mine.Me`)
             let ctx = Context {
                 settings: &st.settings,
                 saved_skip: st.settings.auto_sync_skip_ids.as_deref(),
-                refreshing: st.refreshing.on(),
+                refreshing: st.going.refresh.on(),
                 now: now(),
             };
             let applied = apply::apply(&mut st.board, fetched, &mut memory, &ctx);
@@ -223,21 +265,7 @@ impl App {
             }
             // переписку, прочитанную заходом, панель покажет без запроса; у выбранной — сразу, но не «прочитано»: человек мог
             // и отойти от экрана (погасит значок его действие)
-            let mut reread = false;
-            for (key, page) in &applied.lifetimes {
-                let life = Ok(page.clone());
-                st.conversations.take(key, &life, *key == selected);
-                App::hear(st, key, &life);
-                if *key == selected {
-                    // с комментарием часто приходит снимок: открытую в панели — перечитать; закрытая панель — карточка просто
-                    // перестаёт быть свежей
-                    if w.get_panel_open() {
-                        reread = true;
-                    } else {
-                        st.card_read.remove(key);
-                    }
-                }
-            }
+            let reread = App::hear_all(w, st, &applied.lifetimes, &selected);
             (applied, note, reread)
         };
         if applied.moved {
@@ -252,17 +280,7 @@ impl App {
             App::quiet_read(w, state, inbox, &selected, true);
         }
         if let Some(note) = note {
-            let mut st = state.borrow_mut();
-            st.sync.click = note.click.clone();
-            let notify = st.sync.notify.clone();
-            drop(st);
-            if !notify(&note) {
-                let mut st = state.borrow_mut();
-                if !st.sync.notify_failed {
-                    st.sync.notify_failed = true;
-                    log(&st, "Автообновление: уведомление не показалось — значок в трее не найден; новости — в заголовке доски");
-                }
-            }
+            App::tell_news(state, &note);
         }
         let export = std::mem::take(&mut state.borrow_mut().sync.export_after);
         if export {
@@ -282,7 +300,7 @@ impl App {
         match click {
             Some(Click::MoveClosed(keys, closed)) => {
                 let mut st = state.borrow_mut();
-                if st.refreshing.on() || st.store.is_none() {
+                if st.going.refresh.on() || st.store.is_none() {
                     return;
                 }
                 let to_move = crate::refresh::closed_to_move(&st.board, &keys, &closed);

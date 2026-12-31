@@ -1,0 +1,241 @@
+// Окно поиска: строки списков и мелкие части — фишка, галочка, вкладка, кнопка тёмной полосы, ссылка.
+
+import { Theme } from "common.slint";
+
+// Строка найденного: номер, название, «сервис · тип · автор → исполнители», статус и его вид, когда изменена, что в базе.
+export struct FoundRow {
+    id: int,
+    number: string,
+    title: string,
+    meta: string,
+    status: string,
+    // вид статуса: 0 — открыта, 1 — ждёт, 2 — закрыта
+    kind: int,
+    changed: string,
+    // файл в базе знаний: 0 — ещё не знаем, 1 — свежий, 2 — устарел, 3 — нет, 4 — не проверить
+    base: int,
+    on-board: bool,
+    // отмечена галочкой (показанная строка — `selected` окна, это другое)
+    picked: bool,
+}
+
+// условие поиска, что задано: чем его убрать (`conditions::Key`) и подпись
+export struct ChipData {
+    key: string,
+    text: string,
+}
+
+// готовый поиск: свой — запомненный человеком (его можно забыть); active — условия сейчас ровно такие
+export struct ReadyData {
+    name: string,
+    own: bool,
+    active: bool,
+}
+
+// поле условия с подписью сверху
+export component Labeled inherits VerticalLayout {
+    in property <string> label;
+    spacing: 4px;
+    alignment: start;
+    Text {
+        text: root.label;
+        font-size: 12px;
+        color: Theme.text-secondary;
+    }
+
+    @children
+}
+
+export component Note inherits Text {
+    font-size: 12px;
+    color: Theme.text-tertiary;
+    wrap: word-wrap;
+}
+
+// фишка: условие (с ×) или готовый поиск
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <color> fg: Theme.text-primary;
+    in property <color> bg: transparent;
+    in property <color> stroke: transparent;
+    in property <bool> closable;
+    in property <bool> clickable: true;
+    in property <string> close-label;
+    callback clicked;
+    callback closed;
+    height: 28px;
+    width: line.preferred-width;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: root.stroke;
+    background: root.bg;
+    // подсветка под мышью — поверх любой заливки
+    Rectangle {
+        border-radius: 14px;
+        background: root.clickable && touch.has-hover ? Theme.subtle-fill : transparent;
+    }
+
+    touch := TouchArea {
+        enabled: root.clickable;
+        mouse-cursor: root.clickable ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    line := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: root.closable ? 4px : 12px;
+        spacing: 2px;
+        Text {
+            text: root.text;
+            font-size: 13px;
+            color: root.fg;
+            vertical-alignment: center;
+        }
+
+        if root.closable: Rectangle {
+            width: 22px;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: cross.has-hover ? Theme.subtle-fill : transparent;
+                Text {
+                    text: "×";
+                    font-size: 14px;
+                    color: root.fg;
+                }
+            }
+
+            cross := TouchArea {
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: root.close-label;
+                accessible-action-default => { root.closed(); }
+                clicked => { root.closed(); }
+            }
+        }
+    }
+}
+
+// галочка строки: свой рисунок — на тысячу строк `CheckBox` тяжёл, а место щелчка — вся ячейка
+export component Tick inherits Rectangle {
+    in property <bool> checked;
+    in property <string> label;
+    callback toggled(bool);
+    width: 40px;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-label: root.label;
+    accessible-action-default => { root.toggled(false); }
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        border-width: root.checked ? 0px : 1px;
+        border-color: touch.has-hover ? Theme.text-secondary : Theme.text-tertiary;
+        background: root.checked ? Theme.accent : touch.has-hover ? Theme.subtle-fill : transparent;
+        if root.checked: Image {
+            source: @image-url("icons/check.svg");
+            colorize: Theme.on-accent;
+            width: 16px;
+            height: 16px;
+        }
+    }
+
+    touch := TouchArea {
+        property <bool> shift;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                self.shift = e.modifiers.shift;
+            }
+        }
+        clicked => { root.toggled(self.shift); }
+        // двойной щелчок по галочке — два щелчка, а не «открыть заявку»
+        double-clicked => { }
+    }
+}
+
+// вкладка просмотра
+export component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: 32px;
+    width: label.preferred-width;
+    label := Text {
+        text: root.text;
+        font-size: 13px;
+        font-weight: root.active ? 600 : 400;
+        color: root.active ? Theme.text-primary : touch.has-hover ? Theme.text-primary : Theme.text-secondary;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+
+    Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        border-radius: 1px;
+        background: root.active ? Theme.accent : transparent;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// кнопка полосы действий: на тёмной полосе обычная `Button` нечитаема
+export component BarButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> dark;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 32px;
+    width: label.preferred-width + 28px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: root.primary ? transparent : root.dark ? Theme.on-bar-stroke : Theme.divider;
+    background: root.primary ? (root.dark ? #4cc2ff : Theme.accent) : transparent;
+    opacity: root.enabled ? 1.0 : 0.4;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Rectangle {
+        border-radius: 4px;
+        background: touch.has-hover && root.enabled ? (root.dark ? #ffffff26 : Theme.subtle-fill) : transparent;
+    }
+
+    label := Text {
+        text: root.text;
+        font-size: 13px;
+        color: root.primary ? (root.dark ? #000000 : Theme.on-accent) : root.dark ? #ffffff : Theme.text-primary;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// надпись-ссылка
+export component Link inherits Text {
+    in property <bool> enabled: true;
+    callback clicked;
+    font-size: 12px;
+    color: touch.has-hover ? Theme.accent-text : Theme.accent;
+    vertical-alignment: center;
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.text;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}

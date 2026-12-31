@@ -3,7 +3,9 @@
 use super::*;
 
 /// Что спрошено в окне поверх доски.
+#[derive(Default)]
 pub(super) enum Ask {
+    #[default]
     Nothing,
     Delete(String),
     /// Заметку с файлами: чья она и её номер.
@@ -23,6 +25,16 @@ pub(super) struct Dialog {
     decline: String,
 }
 
+/// Окна поверх доски: открытое и те, что ждут.
+#[derive(Default)]
+pub(super) struct Dialogs {
+    /// Что спрошено в окне поверх доски.
+    pub asking: Ask,
+    /// Окна, пришедшие, пока открыто другое (итог импорта при вопросе об удалении): по одному, по порядку — ни вопрос, ни
+    /// итог не теряются.
+    pub waiting: VecDeque<Dialog>,
+}
+
 impl App {
     /// Итог поверх доски (`AskWindow.Tell`): заголовок, текст, «Закрыть».
     pub(super) fn tell(w: &MainWindow, st: &mut State, heading: &str, text: &str) {
@@ -34,7 +46,7 @@ impl App {
     pub(super) fn ask(w: &MainWindow, st: &mut State, asked: Ask, heading: &str, text: &str, action: &str, decline: &str) {
         let d = Dialog { asked, heading: heading.into(), text: text.into(), action: action.into(), decline: decline.into() };
         if w.get_dialog_open() {
-            st.waiting.push_back(d);
+            st.dialogs.waiting.push_back(d);
         } else {
             App::show_dialog(w, st, d);
         }
@@ -46,7 +58,7 @@ impl App {
         if !window.is_visible() || window.is_minimized() {
             repaint::on_screen(w); // вопрос пришёл сам (итог F5, импорта) — фокуса у чужой программы не отнимаем
         }
-        st.asking = d.asked;
+        st.dialogs.asking = d.asked;
         w.set_dialog_heading(d.heading.into());
         w.set_dialog_text(d.text.into());
         w.set_dialog_action(d.action.into());
@@ -56,7 +68,7 @@ impl App {
 
     /// Окно закрыли — следующее, если ждёт.
     pub(super) fn next_dialog(w: &MainWindow, st: &mut State) {
-        if let Some(d) = st.waiting.pop_front() {
+        if let Some(d) = st.dialogs.waiting.pop_front() {
             App::show_dialog(w, st, d);
         }
     }
@@ -64,7 +76,7 @@ impl App {
     /// «Удалить» / «Перенести»: что спрошено, то и делается; потом — следующее окно из очереди.
     pub(super) fn accept(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, timer: &Rc<Timer>) {
         w.set_dialog_open(false);
-        let asked = std::mem::replace(&mut state.borrow_mut().asking, Ask::Nothing);
+        let asked = std::mem::replace(&mut state.borrow_mut().dialogs.asking, Ask::Nothing);
         match asked {
             Ask::Delete(key) => {
                 let removed = {
@@ -97,7 +109,7 @@ impl App {
     /// «Оставить» (у удаления — «Отмена»: ничего).
     pub(super) fn decline(w: &MainWindow, state: &Rc<RefCell<State>>, timer: &Rc<Timer>) {
         w.set_dialog_open(false);
-        let asked = std::mem::replace(&mut state.borrow_mut().asking, Ask::Nothing);
+        let asked = std::mem::replace(&mut state.borrow_mut().dialogs.asking, Ask::Nothing);
         if let Ask::MoveClosed(keys) = asked {
             let kept = {
                 let mut st = state.borrow_mut();

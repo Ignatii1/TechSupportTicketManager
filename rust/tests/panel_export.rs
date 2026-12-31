@@ -421,12 +421,7 @@ fn the_to_the_knowledge_base_button_exports_the_ticket_now() {
 fn the_panel_markup_has_the_two_buttons_next_to_refresh() {
     // `TicketPanel.xaml` ~200-222: «В базу знаний» и «Спросить базу знаний» рядом с «⟳ Обновить»; каждая недоступна, пока идёт её команда;
     // окно передаёт панели свойства и вызовы
-    let source = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/board.slint")).unwrap();
-    let start = source.find("component Panel inherits").expect("Panel");
-    let end = source.find("\nexport component MainWindow").expect("MainWindow после Panel");
-    assert!(end > start, "Panel объявлен раньше MainWindow");
-    let panel = &source[start..end];
-    let main = &source[source.find("export component MainWindow").expect("MainWindow")..];
+    let (panel, main) = (common::component("Panel"), common::component("MainWindow"));
     let mut missing: Vec<&str> = Vec::new();
     for (what, found) in [
         ("кнопка «В базу знаний»", panel.contains("В базу знаний")),

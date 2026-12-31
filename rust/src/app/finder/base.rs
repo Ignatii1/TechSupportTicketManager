@@ -37,10 +37,10 @@ impl App {
 
     /// Шапка окна: чем кончился последний заход, а не было его — будет ли.
     pub(super) fn show_base_line(s: &SearchWindow, st: &State) {
-        let (line, state) = if !st.export_line.is_empty() {
-            let mut line = st.export_line.chars();
+        let (line, state) = if !st.exports.line.is_empty() {
+            let mut line = st.exports.line.chars();
             let first = line.next().into_iter().flat_map(char::to_uppercase);
-            (first.chain(line).collect(), if autoexport::in_trouble(&st.export_line) { 2 } else { 1 })
+            (first.chain(line).collect(), if autoexport::in_trouble(&st.exports.line) { 2 } else { 1 })
         } else if export_can_run(st) {
             ("База знаний обновляется сама".to_string(), 1)
         } else {
@@ -56,7 +56,7 @@ impl App {
         let field = s.get_folder().trim().to_string();
         let (pick, start) = {
             let st = state.borrow();
-            (st.folder_picker.clone(), if Path::new(&field).is_dir() { field } else { st.data_dir.display().to_string() })
+            (st.outside.folder_picker.clone(), if Path::new(&field).is_dir() { field } else { st.data_dir.display().to_string() })
         };
         // окно выбора идёт своим циклом сообщений: состояние за это время свободно
         let Some(dir) = pick(&start) else { return };
@@ -88,7 +88,7 @@ impl App {
         let (row, url, text, clipboard, generation) = {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
-            let clipboard = (st.clipboard_sequence)();
+            let clipboard = (st.outside.clipboard_sequence)();
             let f = &mut st.finder;
             let Some(row) = f.selected.and_then(|i| f.results.rows.get(i)).filter(|_| f.shown && !f.asking_base).cloned() else { return };
             f.asking_base = true;

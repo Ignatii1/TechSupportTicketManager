@@ -3,16 +3,23 @@
 //! `charset`, адрес списка — `query`. Ошибки — строкой и теми же фразами, что у C#: первая строка по-русски и коротко,
 //! дальше — что сервер ответил. Всё это — чтение; заявку меняет только `write`, в журнал пишет `Log`, если его дали.
 
+mod body;
 pub mod charset;
 pub mod errors;
+mod files;
 pub mod html;
 pub mod parse;
 pub mod query;
 mod redirect;
+mod types;
 mod write;
 
+use body::*;
+pub(crate) use body::{charset_of, head_text, in_html, in_json, is_timeout, no_answer, timed_out};
 pub use errors::{auto_title, brief, capped, evidence, headline, http_code, is_transient, redact};
+pub use files::{Downloaded, FILE_HEADERS_TIMEOUT, FILE_IDLE_TIMEOUT};
 pub use redirect::redirect_path;
+pub use types::*;
 pub(crate) use write::plain;
 pub use write::{Change, Outcome, Said};
 
@@ -28,174 +35,6 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 /// Дата, как её понимает разбор: момент и смещение (дата без пояса — по смещению этого компьютера, как `AssumeLocal`).
 pub type Date = DateTime<FixedOffset>;
-
-/// Заявка из `api/task/{id}` (`IntraserviceTask`). «Не прислал» — None; `executors`, `executor_group`, контакты — `Some("")`,
-/// когда поле есть, но пусто (синхронизация отличит «никого» от «не знаю»). `changed_text` — `Changed` строкой, как прислал
-/// сервер (уходит обратно с записью); `cut_description` — что сделал бы из описания разбор до 0.15.1.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Task {
-    pub id: i32,
-    pub name: String,
-    pub status: String,
-    pub description: Option<String>,
-    pub creator: Option<String>,
-    pub executors: Option<String>,
-    pub executor_group: Option<String>,
-    pub changed: Option<Date>,
-    pub creator_phone: Option<String>,
-    pub creator_email: Option<String>,
-    pub extra: Option<Extra>,
-    pub cut_description: Option<String>,
-    pub created: Option<Date>,
-    pub creator_position: Option<String>,
-    pub observer_ids: Option<Vec<i32>>,
-    pub observers: Option<String>,
-    pub changed_text: Option<String>,
-    pub status_id: Option<i32>,
-}
-
-/// Что ещё известно о заявке (`IntraserviceExtra`): сервис, тип, категории и оборудование через запятую, когда решена и
-/// закрыта, организация инициатора, вложения. None — поле не прислано.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Extra {
-    pub service: Option<String>,
-    pub task_type: Option<String>,
-    pub categories: Option<String>,
-    pub resolved: Option<Date>,
-    pub company: Option<String>,
-    pub assets: Option<String>,
-    pub files: Option<Vec<TaskFile>>,
-    pub closed: Option<Date>,
-}
-
-/// Вложение: номер файла (`api/taskfile/{id}`) и имя; None — имён не столько, сколько номеров.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TaskFile {
-    pub id: i32,
-    pub name: Option<String>,
-}
-
-/// Запись истории (`IntraserviceEvent`): `comment` — None у простой смены статуса; `is_final` — у статуса записи признак
-/// «выполнена» или «конечный» из блока Statuses ответа.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Event {
-    pub date: Option<Date>,
-    pub author: String,
-    pub status: String,
-    pub comment: Option<String>,
-    pub is_public: Option<bool>,
-    pub author_id: Option<i32>,
-    pub is_final: bool,
-}
-
-/// Страница истории: записи (свежие сверху), есть ли ещё, прислал ли сервер номера страниц (`paged`: без них `has_more`
-/// ничего не знает).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LifetimePage {
-    pub events: Vec<Event>,
-    pub has_more: bool,
-    pub paged: bool,
-}
-
-/// Строка списка заявок (`IntraserviceFound`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Found {
-    pub id: i32,
-    pub name: String,
-    pub status: String,
-    pub creator: Option<String>,
-    pub created: Option<Date>,
-    pub description: Option<String>,
-    pub executors: Option<String>,
-    pub executor_group: Option<String>,
-    pub changed: Option<Date>,
-    pub creator_phone: Option<String>,
-    pub creator_email: Option<String>,
-    pub extra: Option<Extra>,
-    pub creator_id: Option<i32>,
-    pub executor_ids: Option<Vec<i32>>,
-    pub cut_description: Option<String>,
-    pub observer_ids: Option<Vec<i32>>,
-    pub observers: Option<String>,
-}
-
-/// Страница списка: строки, общее число (`Paginator.Count`, нет его — сколько пришло; 1000 — «столько или больше»,
-/// `capped`) и есть ли следующая, если сервер сказал (`HasNextPage` при `count=false`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SearchPage {
-    pub found: Vec<Found>,
-    pub total: i32,
-    pub has_next: Option<bool>,
-}
-
-/// Текущий пользователь API.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct User {
-    pub id: i32,
-    pub name: String,
-}
-
-/// Строка справочника (`IntraserviceRef`): сервис, тип, фильтр, сотрудник.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Ref {
-    pub id: i32,
-    pub name: String,
-    pub path: Option<String>,
-    pub is_archive: bool,
-    pub is_default: bool,
-}
-
-/// Страница справочника: строки, общее число, есть ли следующая.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Refs {
-    pub items: Vec<Ref>,
-    pub total: i32,
-    pub has_more: bool,
-}
-
-/// Сервисы из блока Services списка заявок и сколько заявок на странице.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TaskServices {
-    pub services: Vec<Ref>,
-    pub rows: usize,
-}
-
-/// Сервисы для условия «сервис» окна поиска: список, ошибка (пусто — нет) и пояснение, если список не весь справочник.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Services {
-    pub items: Vec<Ref>,
-    pub error: String,
-    pub note: String,
-}
-
-/// Статус заявки (`IntraserviceStatus`): «Заявка выполнена» (`is_fixed`), «Конечный» (`is_final`), нужен ли комментарий.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Status {
-    pub id: i32,
-    pub name: String,
-    pub is_fixed: bool,
-    pub is_final: bool,
-    pub is_comment_required: bool,
-}
-
-impl Status {
-    /// Закрытый: по признаку или назван в `ClosedStatusNames` — одно правило у импорта, F5, поиска и автовыгрузки.
-    pub fn closed_by(&self, closed: &ClosedNames) -> bool {
-        self.is_fixed || self.is_final || closed.contains(&self.name)
-    }
-}
-
-/// Мои открытые заявки (`FetchMyOpenAsync` импорта): строки, общее число, целый ли список, ошибка, названия закрытых
-/// (из настроек и по признакам справочника) и кто я.
-#[derive(Clone, Debug, Default)]
-pub struct MyOpen {
-    pub rows: Vec<Found>,
-    pub total: i32,
-    pub complete: bool,
-    pub error: String,
-    pub closed: ClosedNames,
-    pub me: Option<User>,
-}
 
 /// Журнал ответов, которые не разобрались, и тел ошибок (`LogUnparsed` + `LogOnce`): один образец на ключ (метод и код)
 /// за запуск — F5 по двумстам карточкам не даёт двухсот одинаковых строк.
@@ -233,18 +72,6 @@ const REF_PAGE_SIZE: i32 = 1000;
 const TASK_SERVICE_ROWS: i32 = 1000;
 const TASK_SERVICES_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Сколько ждём заголовки ответа на файл и сколько — каждый следующий его кусок (`FileHeadersTimeout`, `FileIdleTimeout`).
-pub const FILE_HEADERS_TIMEOUT: Duration = Duration::from_secs(60);
-pub const FILE_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// Что скачали (`DownloadFileAsync`): сколько байт пришло, длина из Content-Length (нет его — None), ошибка текстом.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Downloaded {
-    pub bytes: u64,
-    pub length: Option<u64>,
-    pub error: String,
-}
-
 pub struct Client {
     base: String,
     auth: String,
@@ -260,14 +87,6 @@ pub struct Client {
     log: Option<Arc<Log>>,
     /// Интрасервис выключили (`close`): работа, что ещё идёт с этим клиентом, больше ничего не спросит.
     closed: AtomicBool,
-}
-
-/// Что пришло до тела файла (`Client::open_file`).
-struct Opened {
-    code: u16,
-    length: Option<u64>,
-    content_range: Option<String>,
-    rx: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
 }
 
 impl Client {
@@ -302,142 +121,6 @@ impl Client {
     pub fn with_file_timeouts(mut self, headers: Duration, idle: Duration) -> Client {
         self.file_timeouts = (headers, idle);
         self
-    }
-
-    /// `GET api/taskfile/{file_id}` потоком в `to` (`DownloadFileAsync`, без Range): `progress` — сколько байт пришло к этому
-    /// мигу; чтение кончается на `stop_at` байтах; `html_expected` — html у вложения-html есть файл, а не страница входа.
-    /// Беда сети или сервера — `Ok` с `error` теми же фразами, что у C#; ошибка записи в `to` — `Err`, как и остановка
-    /// (`Interrupted`, слушается и пока ждём кусок). Общего срока нет: файл в гигабайт по VPN качается долго, а замолчавший
-    /// сервер — сбой; запись куска на диск между чтениями в срок не входит.
-    /// ponytail: переадресацию не выполняем, а сообщаем её путь — за страницей входа C# идёт сам и пишет путь, куда пришёл.
-    pub fn download_file(
-        &self,
-        file_id: i32,
-        to: &mut dyn std::io::Write,
-        progress: &mut dyn FnMut(u64),
-        stop: &dyn Fn() -> bool,
-        stop_at: u64,
-        html_expected: bool,
-    ) -> std::io::Result<Downloaded> {
-        let stop = &|| stop() || self.is_closed();
-        let (idle, rx, length) = match self.open_file(file_id, None, stop, html_expected)? {
-            Ok(opened) => (self.file_timeouts.1, opened.rx, opened.length),
-            Err(error) => return Ok(Downloaded { error, ..Downloaded::default() }),
-        };
-        let mut done = Downloaded { length, ..Downloaded::default() };
-        let size = |bytes: u64| export::files::size(bytes);
-        loop {
-            let read = match next_chunk(&rx, idle, stop)? {
-                Chunk::Data(chunk) if chunk.is_empty() => return Ok(done),
-                Chunk::Data(chunk) => chunk,
-                Chunk::Silent => {
-                    done.error = format!("{}: файл перестал приходить на {}", no_answer(idle), size(done.bytes));
-                    return Ok(done);
-                }
-                Chunk::Broken(reason) => {
-                    let at = if done.bytes > 0 { format!(" на {}", size(done.bytes)) } else { String::new() };
-                    done.error = format!("соединение оборвалось{at}:\n{}", self.mask(&reason));
-                    return Ok(done);
-                }
-            };
-            to.write_all(&read)?;
-            done.bytes += read.len() as u64;
-            progress(done.bytes);
-            if done.bytes >= stop_at {
-                return Ok(done);
-            }
-        }
-    }
-
-    /// Запрос файла и разбор того, что пришло до тела (общий для `download_file` и `file_size`): отказ, переадресация, страница
-    /// входа и срок на заголовки — `Err` с фразой; иначе заголовки и поток тела. `range_to` — `Range: bytes=0-{n}`; тогда 416
-    /// не отказ (у пустого файла диапазона нет), его разбирает вызывающий.
-    fn open_file(
-        &self,
-        file_id: i32,
-        range_to: Option<u64>,
-        stop: &dyn Fn() -> bool,
-        html_expected: bool,
-    ) -> std::io::Result<Result<Opened, String>> {
-        const CALL: &str = "download_file";
-        let stop = &|| stop() || self.is_closed();
-        let (headers, idle) = self.file_timeouts;
-        let path = format!("api/taskfile/{file_id}");
-        let stopped = || std::io::Error::from(std::io::ErrorKind::Interrupted);
-        if stop() {
-            return Err(stopped());
-        }
-        let url = format!("{}/{path}", self.base);
-        // сроки ureq — лишь потолки для потока ниже, позже нашего срока (срок отмеряет он); общего срока у файла нет
-        let (request, ceiling) = (self.agent.get(&url).config().timeout_global(None), Some(headers + Duration::from_secs(2)));
-        let request = request.timeout_resolve(ceiling).timeout_connect(ceiling).timeout_recv_response(ceiling);
-        // per_read у ureq — каждое чтение сокета, и заголовков тоже: срок куска считает читающий поток ниже, а это — потолок
-        let request = request.timeout_per_read(Some(headers.max(idle))).build().header("Authorization", &self.auth);
-        let request = match range_to {
-            Some(n) => request.header("Range", &format!("bytes=0-{n}")),
-            None => request,
-        };
-        // заголовков ждёт свой поток, а здесь — «Остановить» (у C# `ct` связан с `SendAsync`) и один срок до заголовков на всё:
-        // имя, соединение, ответ (у C# — один `CancelAfter`)
-        let (tx, answer) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            // не дождались и ушли — ответ никому не нужен
-            let _ = tx.send(request.call());
-        });
-        let deadline = std::time::Instant::now() + headers;
-        let resp = loop {
-            if stop() {
-                return Err(stopped());
-            }
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            match answer.recv_timeout(left.min(Duration::from_millis(100))) {
-                Ok(Ok(r)) => break r,
-                Ok(Err(e)) => return Ok(Err(self.failure(e, headers))),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !left.is_zero() => {}
-                Err(_) => return Ok(Err(no_answer(headers))),
-            }
-        };
-        let fail = |error: String| Ok(Err(error));
-        let code = resp.status().as_u16();
-        let header = |name: &str| resp.headers().get(name).map(|v| v.as_bytes().to_vec());
-        let content_type = header("content-type").map(|v| String::from_utf8_lossy(&v).into_owned());
-        let charset = charset_of(content_type.as_deref());
-        if let Some(at) = redirected(code, header("location").as_deref(), &url) {
-            let at = self.mask(&at);
-            return fail(format!(
-                "сервер переадресовал запрос файла на {at} — похоже, на страницу входа: файл по логину и паролю API не отдан"
-            ));
-        }
-        let length = header("content-length").and_then(|v| String::from_utf8_lossy(&v).trim().parse::<u64>().ok());
-        let page = is_page(content_type.as_deref());
-        let content_range = header("content-range").map(|v| String::from_utf8_lossy(&v).trim().to_string());
-        let refused = !(200..300).contains(&code) && !(range_to.is_some() && code == 416);
-        let rx = chunks(resp.into_body());
-        if refused {
-            let (bytes, cut) = head_within(&rx, idle, stop)?;
-            return fail(self.refusal(code, None, "файл не найден", &path, CALL, &charset::decode(&bytes, charset.as_deref()), cut));
-        }
-        if page && !html_expected && code != 416 {
-            let (bytes, cut) = head_within(&rx, idle, stop)?;
-            let page = self.page(CALL, &path, "файла", &charset::decode(&bytes, charset.as_deref()), cut);
-            return fail(format!("сервер вернул страницу вместо файла:\n{page}"));
-        }
-        Ok(Ok(Opened { code, length, content_range, rx }))
-    }
-
-    /// Размер вложения без скачивания: `Range: bytes=0-0`, тело не читается (`DownloadFileAsync(stopAt: 1, rangeTo: 0)`).
-    /// 206 — общая длина из `Content-Range`; 416 — у пустого файла диапазона нет, длина там же (`bytes */0` — пустой, не отказ);
-    /// 200 — сервер Range не знает, длина из `Content-Length`; нет длины — `None`. Отказ и сбой — теми же фразами, что у
-    /// `download_file`; повторов нет.
-    pub fn file_size(&self, file_id: i32, html_expected: bool) -> Result<Option<u64>, String> {
-        let never = || false;
-        let opened = self.open_file(file_id, Some(0), &never, html_expected).map_err(|e| e.to_string())??;
-        // общая длина — после «/» в «bytes 0-0/N» и «bytes */N»; «*» — не известна
-        let total = || opened.content_range.as_deref().and_then(|r| r.rsplit('/').next()).and_then(|n| n.trim().parse::<u64>().ok());
-        Ok(match opened.code {
-            206 | 416 => total(),
-            _ => opened.length,
-        })
     }
 
     /// Ответы, которые не разобрались, и тела ошибок — в этот журнал (один образец на метод и код за запуск).
@@ -867,174 +550,6 @@ pub(crate) fn agent(timeout: Duration, pooled: bool) -> ureq::Agent {
         .tls_config(tls);
     let config = if pooled { config } else { config.max_idle_connections(0) };
     config.build().new_agent()
-}
-
-/// Путь, куда ведёт ответ: HttpClient идёт за 300, 301, 302, 303, 307, 308 — только с Location; без него (и 304, 305 …) это
-/// просто код ответа, отказ.
-fn redirected(code: u16, location: Option<&[u8]>, url: &str) -> Option<String> {
-    if !matches!(code, 300..=303 | 307 | 308) {
-        return None;
-    }
-    redirect_path(url, location?)
-}
-
-/// Тип содержимого — html (страница входа, а не данные).
-fn is_page(content_type: Option<&str>) -> bool {
-    content_type.is_some_and(|t| t.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("text/html"))
-}
-
-/// Начало тела ответа с ошибкой (`HeadAsync`): не больше `ERROR_BODY_BYTES`; cut — конца не видели: за пределом было ещё
-/// (проба — ещё байт), или оборвалось, или замолчало до срока. Тогда — что успело прийти.
-fn head_of(mut body: impl std::io::Read) -> (Vec<u8>, bool) {
-    let mut buf = vec![0u8; errors::ERROR_BODY_BYTES];
-    let mut n = 0;
-    while n < buf.len() {
-        match body.read(&mut buf[n..]) {
-            Ok(0) => break,
-            Ok(k) => n += k,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => {
-                buf.truncate(n);
-                return (buf, true);
-            }
-        }
-    }
-    buf.truncate(n);
-    let cut = n == errors::ERROR_BODY_BYTES && body.read(&mut [0u8; 1]).map_or(true, |k| k > 0);
-    (buf, cut)
-}
-
-/// Начало тела ответа с ошибкой текстом; урезано ли — как у `head_of`.
-pub(crate) fn head_text(body: &mut ureq::Body, charset: Option<&str>) -> (String, bool) {
-    let (bytes, cut) = head_of(body.as_reader());
-    (charset::decode(&bytes, charset), cut)
-}
-
-pub(crate) fn in_html(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
-}
-
-pub(crate) fn in_json(text: &str) -> String {
-    let quoted = serde_json::Value::from(text).to_string();
-    quoted[1..quoted.len() - 1].to_string()
-}
-
-/// Срок запроса вышел: по часам ureq или у самой системы.
-pub(crate) fn timed_out(e: &ureq::Error) -> bool {
-    match e {
-        ureq::Error::Timeout(_) => true,
-        ureq::Error::Io(io) => io.kind() == std::io::ErrorKind::TimedOut,
-        _ => false,
-    }
-}
-
-/// Срок чтения вышел: у ureq это `Error::Timeout` внутри `io::Error` (вид у него — Other, не TimedOut).
-pub(crate) fn is_timeout(e: &std::io::Error) -> bool {
-    e.get_ref().is_some_and(|i| matches!(i.downcast_ref::<ureq::Error>(), Some(ureq::Error::Timeout(_))))
-}
-
-/// Тело ответа кусками по 80 КБ из отдельного потока, через канал без запаса: ждущий кусок сам отмеряет его срок (у ureq срок
-/// чтения сокета один на заголовки и тело). Пустой кусок — конец. ponytail: замолчавший сервер держит поток до потолка
-/// `timeout_per_read` или до закрытия соединения.
-fn chunks(body: ureq::Body) -> std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>> {
-    use std::io::Read;
-    let (tx, rx) = std::sync::mpsc::sync_channel::<std::io::Result<Vec<u8>>>(0);
-    let mut reader = body.into_reader();
-    std::thread::spawn(move || {
-        let mut buffer = vec![0u8; 81920];
-        loop {
-            let chunk = match reader.read(&mut buffer) {
-                Ok(n) => Ok(buffer[..n].to_vec()),
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => Err(e),
-            };
-            let last = chunk.as_ref().map_or(true, |c| c.is_empty());
-            if tx.send(chunk).is_err() || last {
-                break;
-            }
-        }
-    });
-    rx
-}
-
-/// Что пришло за срок куска.
-enum Chunk {
-    Data(Vec<u8>),
-    Silent,
-    Broken(String),
-}
-
-/// Следующий кусок за `idle`; «Остановить» слушается раз в 100 мс (у C# отмена мгновенна). Поток чтения пропал (паника) —
-/// обрыв: недочитанный файл не должен сойти за целый.
-fn next_chunk(rx: &std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>, idle: Duration, stop: &dyn Fn() -> bool) -> std::io::Result<Chunk> {
-    use std::sync::mpsc::RecvTimeoutError;
-    let until = std::time::Instant::now() + idle;
-    loop {
-        if stop() {
-            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
-        }
-        let left = until.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
-            return Ok(Chunk::Silent);
-        }
-        return Ok(match rx.recv_timeout(left.min(Duration::from_millis(100))) {
-            Ok(Ok(chunk)) => Chunk::Data(chunk),
-            Ok(Err(e)) if is_timeout(&e) => Chunk::Silent,
-            Ok(Err(e)) => Chunk::Broken(e.to_string()),
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => Chunk::Broken("чтение ответа прервалось".into()),
-        });
-    }
-}
-
-/// Начало тела отказа или страницы (`HeadAsync` с `start.CancelAfter(idleLimit)`): не больше `ERROR_BODY_BYTES` за одно окно
-/// `idle` на всё тело; оборвалось, замолчало или окно кончилось — cut и что успело прийти; остановили — `Interrupted`.
-fn head_within(
-    rx: &std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
-    idle: Duration,
-    stop: &dyn Fn() -> bool,
-) -> std::io::Result<(Vec<u8>, bool)> {
-    let until = std::time::Instant::now() + idle;
-    let mut body = Vec::new();
-    loop {
-        let left = until.saturating_duration_since(std::time::Instant::now());
-        match next_chunk(rx, left, stop)? {
-            Chunk::Data(chunk) if chunk.is_empty() => return Ok((body, false)),
-            Chunk::Data(chunk) => {
-                body.extend_from_slice(&chunk);
-                // на пределе целым тело назовёт только конец сразу за ним: прочитано больше — cut
-                if body.len() > errors::ERROR_BODY_BYTES {
-                    body.truncate(errors::ERROR_BODY_BYTES);
-                    return Ok((body, true));
-                }
-            }
-            Chunk::Silent | Chunk::Broken(_) => return Ok((body, true)),
-        }
-    }
-}
-
-/// Кодировка из `Content-Type`: значение `charset=` (без учёта регистра имени), None — не указана.
-pub(crate) fn charset_of(content_type: Option<&str>) -> Option<String> {
-    content_type?.split(';').skip(1).find_map(|p| {
-        let (name, value) = p.split_once('=')?;
-        name.trim().eq_ignore_ascii_case("charset").then(|| value.trim().to_string())
-    })
-}
-
-/// Срок запроса истёк: фраза называет срок этого запроса (у страницы заявок для сервисов — свой, 30 с).
-pub(crate) fn no_answer(limit: Duration) -> String {
-    format!("сервер не ответил за {} с", seconds(limit))
-}
-
-/// Срок словами, как `{0:0.##}` C# на русской Windows: «10», «1,5», «0,25».
-fn seconds(d: Duration) -> String {
-    let hundredths = (d.as_millis() + 5) / 10;
-    let (whole, frac) = (hundredths / 100, hundredths % 100);
-    match frac {
-        0 => whole.to_string(),
-        f if f % 10 == 0 => format!("{whole},{}", f / 10),
-        f => format!("{whole},{f:02}"),
-    }
 }
 
 /// Настройки прокси Windows (реестр текущего пользователя, как их видит .NET): включён ли, сервер, исключения, PAC.

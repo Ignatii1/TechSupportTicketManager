@@ -248,7 +248,7 @@ fn find(dir: &Path, ticket: i32, name: &str) -> Option<PathBuf> {
 
 /// Файлы заметки — строками; у заметки, что уже в панели, модель прежняя: с новой `put` заменил бы всю строку, а с ней ушло бы выделение.
 pub(super) fn note_files(st: &State, note: &Note) -> ModelRc<NoteFileData> {
-    let old = st.notes.iter().find(|row| row.id == note.id.as_str()).map(|row| row.files);
+    let old = st.rows.notes.iter().find(|row| row.id == note.id.as_str()).map(|row| row.files);
     let model = old.unwrap_or_else(|| ModelRc::new(VecModel::default()));
     let (said_of, said) = &st.pastes.file_said;
     let row = |name: &String| NoteFileData {
@@ -328,7 +328,7 @@ impl App {
     fn paste(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>) -> bool {
         let (place, read) = {
             let st = state.borrow();
-            (App::place(w, &st), st.pasted.clone())
+            (App::place(w, &st), st.outside.pasted.clone())
         };
         if matches!(place, Place::Hidden(_)) {
             return false;

@@ -60,6 +60,19 @@ pub(super) fn is_web(url: &str) -> bool {
     (u.starts_with("https://") || u.starts_with("http://")) && !u.contains(['"', '\n', '\r'])
 }
 
+/// Чтение карточек из Интрасервиса: какие читаются сейчас, что сказано, когда прочитаны.
+#[derive(Default)]
+pub(super) struct Reading {
+    /// Карточки, которые сейчас читаются из Интрасервиса, и когда начато (`start_reading`).
+    pub now: HashMap<String, Instant>,
+    /// Сообщение ⟳ у карточки (`SyncMessage`): видно, пока она выбрана.
+    pub said: (String, String),
+    /// Когда карточку читали (⟳, F5, тихое чтение): свежая — тихое чтение её не спрашивает (`CardReadAt`).
+    pub at: HashMap<String, Instant>,
+    /// Пауза перед тихим чтением открытой карточки; None — `PANEL_PAUSE`.
+    pub pause: Option<Duration>,
+}
+
 /// Прочитанные карточка и переписка — или почему нет.
 type Card = Result<Box<intraservice::Task>, String>;
 type Life = Result<intraservice::LifetimePage, String>;
@@ -67,17 +80,17 @@ type Life = Result<intraservice::LifetimePage, String>;
 impl State {
     /// Начать ⟳ карточки; None — уже идёт (AsyncRelayCommand не запускается второй раз).
     fn start_reading(&mut self, key: &str) -> Option<Mark> {
-        if self.syncing.contains_key(key) {
+        if self.reading.now.contains_key(key) {
             return None;
         }
         let mark = self.mark_read(key);
-        self.syncing.insert(key.to_string(), mark.at);
+        self.reading.now.insert(key.to_string(), mark.at);
         Some(mark)
     }
 
     /// ⟳ с этой отметкой ответил; false — уже отвечал.
     pub(super) fn end_reading(&mut self, key: &str, mark: Mark) -> bool {
-        self.syncing.get(key) == Some(&mark.at) && self.syncing.remove(key).is_some()
+        self.reading.now.get(key) == Some(&mark.at) && self.reading.now.remove(key).is_some()
     }
 }
 
@@ -96,16 +109,16 @@ impl App {
         App::show_note_message(w, st);
         App::show_marking(w, st);
         let Some(t) = st.board.find(&key) else {
-            st.notes.set_vec(Vec::new());
-            st.comments.set_vec(Vec::new());
+            st.rows.notes.set_vec(Vec::new());
+            st.rows.comments.set_vec(Vec::new());
             App::show_attachments(st, None);
             App::show_similar(w, st);
             return;
         };
-        let other = st.panel_of.replace(key.clone()) != key;
+        let other = st.rows.panel_of.replace(key.clone()) != key;
         if other {
-            st.notes.set_vec(Vec::new());
-            st.comments.set_vec(Vec::new());
+            st.rows.notes.set_vec(Vec::new());
+            st.rows.comments.set_vec(Vec::new());
         }
         // открытые дни — о прежней карточке, а у «Готово» ждать нечего
         if other || t.status == Status::Done {
@@ -126,11 +139,11 @@ impl App {
             text: n.text.as_str().into(),
             files: attach_note::note_files(st, n),
         });
-        put(&st.notes, notes.collect());
-        let syncing = st.syncing.contains_key(&key);
+        put(&st.rows.notes, notes.collect());
+        let syncing = st.reading.now.contains_key(&key);
         w.set_syncing(syncing);
         w.set_can_sync(t.intraservice_id.is_some() && st.client.is_ok());
-        let message = if st.sync_message.0 == key { st.sync_message.1.as_str() } else { "" };
+        let message = if st.reading.said.0 == key { st.reading.said.1.as_str() } else { "" };
         w.set_sync_message(message.into());
         App::show_conversation(w, st, t);
         App::show_attachments(st, Some(t));
@@ -153,7 +166,7 @@ impl App {
                     let all = conversation::to_rows(&page.events);
                     hidden = all.iter().filter(|r| r.text.is_none()).count();
                     truncated = page.has_more;
-                    rows = all.iter().filter(|r| st.show_all_events || r.text.is_some()).map(comment_data).collect();
+                    rows = all.iter().filter(|r| st.rows.show_all_events || r.text.is_some()).map(comment_data).collect();
                     match (all.len(), hidden) {
                         (0, _) => "переписки нет",
                         (n, h) if n == h => "только смены статуса",
@@ -163,9 +176,9 @@ impl App {
                 }
             }
         };
-        put(&st.comments, rows);
+        put(&st.rows.comments, rows);
         w.set_hidden_events(hidden as i32);
-        w.set_show_all_events(st.show_all_events);
+        w.set_show_all_events(st.rows.show_all_events);
         w.set_comments_message(message.into());
         w.set_comments_truncated(truncated);
     }
@@ -193,7 +206,7 @@ impl App {
     pub(super) fn toggle_all_events(w: &MainWindow, state: &Rc<RefCell<State>>) {
         {
             let mut st = state.borrow_mut();
-            st.show_all_events = !st.show_all_events;
+            st.rows.show_all_events = !st.rows.show_all_events;
         }
         App::show_panel_in(w, &state.borrow(), false);
     }
@@ -203,7 +216,7 @@ impl App {
     /// своя, номер и API есть и карточка не свежая. Берутся люди, поля и вложения (`ApplyCard`), статус — нет; в панель —
     /// ни слова.
     pub(super) fn look_up(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, timer: &Timer, key: &str) {
-        let pause = state.borrow().panel_pause.unwrap_or(PANEL_PAUSE);
+        let pause = state.borrow().reading.pause.unwrap_or(PANEL_PAUSE);
         let (weak, state, inbox, key) = (w.as_weak(), state.clone(), inbox.clone(), key.to_string());
         timer.start(TimerMode::SingleShot, pause, move || {
             if let Some(w) = weak.upgrade()
@@ -275,7 +288,7 @@ impl App {
                 "обновляю…".to_string()
             }
         };
-        st.sync_message = (key.to_string(), message);
+        st.reading.said = (key.to_string(), message);
         drop(st);
         if w.get_selected_key() == key {
             App::show_panel_in(w, &state.borrow(), false);
@@ -334,7 +347,7 @@ impl App {
 
     /// Открыть ссылку, если она веб-адрес.
     pub(super) fn open_web(state: &Rc<RefCell<State>>, url: &str) {
-        let opener = state.borrow().opener.clone();
+        let opener = state.borrow().outside.opener.clone();
         if is_web(url) {
             opener(url.trim());
         }
@@ -419,7 +432,7 @@ impl App {
             };
             // ответ пишется, только пока заявка выбрана: у другой — своё сообщение
             if w.get_selected_key() == key.as_str() {
-                st.sync_message = (key.clone(), message);
+                st.reading.said = (key.clone(), message);
             }
             // страница новее («Обновить переписку» ответила, пока шёл ⟳) — эту не берём
             if let Some(life) = life.as_ref().filter(|_| !st.conversations.newer_than(&key, asked)) {
@@ -438,7 +451,7 @@ impl App {
                 _ => false,
             };
             if applied {
-                st.card_read.insert(key.clone(), crate::clock::instant());
+                st.reading.at.insert(key.clone(), crate::clock::instant());
             } else if card.is_err() {
                 st.unmark_read(&key, mark);
             }

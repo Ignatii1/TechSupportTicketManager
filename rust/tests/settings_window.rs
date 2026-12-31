@@ -763,7 +763,7 @@ fn the_password_is_not_copied(jobs: &Jobs) {
     press(win, "v", true);
     assert_eq!(w.get_password(), "me", "вставить в поле пароля можно (и буфер в проверке настоящий)");
     // меню правой кнопки: у `LineEdit` оно всегда есть и копирует выделенное — поле пароля не `LineEdit`
-    let markup = include_str!("../ui/board.slint");
+    let markup = common::markup();
     let at = markup.find("text <=> root.password;").expect("поле пароля в разметке");
     let opener = markup[..at].rfind('{').map(|i| markup[..i].trim_end()).unwrap_or("");
     let element = opener.rsplit(|c: char| c.is_whitespace()).next().unwrap_or("");

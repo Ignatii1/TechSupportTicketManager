@@ -6,14 +6,15 @@ use crate::export::ask::{Place, file_in_base};
 use crate::export::closed::{BUDGET, ExportFailures, ExportMark, ExportReach, ExportScope, due, mark_serves, took};
 use crate::export::files::ignore_temps_in_git;
 use crate::export::notes::{self, CardNotes};
-use crate::export::pass::run_pass;
+use crate::export::pass::{ClosedExportPass, run_pass};
 pub use crate::export::run::Written;
-use crate::export::run::{Options, export_rows};
+use crate::export::run::{ExportResult, Options, export_rows};
 use crate::export::texts_queue;
 use crate::git::{Git, GitOutcome, GitState};
 use crate::intraservice::{Client, Date, Found, User};
 use crate::journal;
 use crate::knowledge::{self, InBase, OPEN_FILE, Silent, Word};
+use crate::rules::ClosedNames;
 use crate::settings::Settings;
 pub use crate::settings::account_key; // одна функция на всех (`settings/mod.rs`); путь `autoexport::` остаётся для вызывающих
 use chrono::DateTime;
@@ -263,45 +264,25 @@ impl AutoExport {
         if stop.load(Ordering::SeqCst) {
             return None;
         }
-        // кто я — раз за запуск (`MeAsync`): не ответил — спросим снова
-        let me = match &self.me {
-            Some(me) => me.clone(),
-            None => match client.get_current_user() {
-                Ok(me) => self.me.insert(me).clone(),
-                Err(e) => return self.failed(e, end(), stop),
-            },
+        let me = match self.who_am_i(client) {
+            Ok(me) => me,
+            Err(e) => return self.failed(e, end(), stop),
         };
         if stop.load(Ordering::SeqCst) {
             return None;
         }
         // закрытые статусы — справочник каждый раз; «всем заявкам» он ни к чему
         let closed_names = settings.closed_names();
-        let mut closed = Vec::new();
-        if reach != ExportReach::All {
-            let statuses = client.get_statuses();
-            // остановили, пока ждали справочник (сохранили настройки: другая учётная запись или папка, выгрузку выключили) —
-            // дальше ни запроса, как `StillExporting` у C# сразу после `GetStatusesAsync`
-            if stop.load(Ordering::SeqCst) {
-                return None;
-            }
-            let statuses = match statuses {
-                Ok(statuses) => statuses,
-                Err(e) => return self.failed(e, end(), stop),
-            };
-            // пустой справочник и «ни одного закрытого» — разные беды: первая на сервере, вторую чинит сам пользователь
-            if statuses.is_empty() {
-                return self.failed("сервер не вернул ни одного статуса заявок".into(), end(), stop);
-            }
-            closed = statuses.iter().filter(|s| s.closed_by(&closed_names)).map(|s| s.id).collect();
-            if closed.is_empty() {
-                return self.failed(
-                    "ни один статус не считается закрытым — проверьте ClosedStatusNames в settings.json".into(),
-                    end(),
-                    stop,
-                );
-            }
+        let closed = if reach == ExportReach::All { Ok(Vec::new()) } else { closed_ids(client, &closed_names) };
+        // остановили, пока ждали справочник (сохранили настройки: другая учётная запись или папка, выгрузку выключили) —
+        // дальше ни запроса, как `StillExporting` у C# сразу после `GetStatusesAsync`
+        if stop.load(Ordering::SeqCst) {
+            return None;
         }
-
+        let closed = match closed {
+            Ok(closed) => closed,
+            Err(e) => return self.failed(e, end(), stop),
+        };
         self.report.everything = reach == ExportReach::All;
         let scope = ExportScope { closed_status_ids: closed, me, closed_names, attachments: settings.knowledge_attachments, reach };
         let clock = Instant::now();
@@ -316,9 +297,24 @@ impl AutoExport {
             self.report.closed = Part::cut(pass.written);
             return None;
         }
+        let took = took(clock.elapsed().saturating_sub(pass.waited));
+        self.conclude(pass, &mark, now, end(), &took, stop)
+    }
+
+    /// Запомнить, чем кончился заход по закрытым, и сказать это одной строкой. `began` — его начало, `ended` — конец.
+    fn conclude(
+        &mut self,
+        pass: ClosedExportPass,
+        mark: &ExportMark,
+        began: Date,
+        ended: Date,
+        took: &str,
+        stop: &AtomicBool,
+    ) -> Option<String> {
+        let reach = self.settings.auto_export_reach;
         // зеркало догнало без ошибок — следующий через час; порция кончилась или сбой — следующим заходом, как у моих: иначе одна
         // сломанная заявка замедлила бы догон до раза в час на часы
-        self.rest = (reach != ExportReach::Mine && !pass.more && pass.error.is_empty()).then_some((reach, now));
+        self.rest = (reach != ExportReach::Mine && !pass.more && pass.error.is_empty()).then_some((reach, began));
         self.not_mine = pass.not_mine;
         self.failures = pass.failures;
         for f in &pass.given_up {
@@ -332,22 +328,18 @@ impl AutoExport {
             ));
         }
         // отметка — с охватом этого захода: сменили охват посреди него — следующий решит, годится ли она (`MarkServes`)
-        if pass.next != mark {
+        if pass.next != *mark {
             self.keep_mark(pass.next, reach);
         }
         self.report.closed = Some(Part { written: pass.written, error: String::new(), skipped: pass.given_up.len(), more: pass.more });
         if !pass.error.is_empty() {
-            return self.failed(pass.error, end(), stop);
+            return self.failed(pass.error, ended, stop);
         }
         self.last_error.clear();
-        let done = if pass.exported > 0 {
-            format!("выгружено {}{}", pass.exported, took(clock.elapsed().saturating_sub(pass.waited)))
-        } else {
-            "новых нет".into()
-        };
+        let done = if pass.exported > 0 { format!("выгружено {}{took}", pass.exported) } else { "новых нет".into() };
         let given_up =
             if pass.given_up.is_empty() { String::new() } else { format!(", пропущено {} (errors.log)", pass.given_up.len()) };
-        Some(format!("база знаний: {}, {done}{given_up}{}", end().format("%H:%M"), if pass.more { ", догоняю" } else { "" }))
+        Some(format!("база знаний: {}, {done}{given_up}{}", ended.format("%H:%M"), if pass.more { ", догоняю" } else { "" }))
     }
 
     /// Отметку — в память и в `settings.json`, вместе с папкой и охватом, к которым она относится (`KeepMark`).
@@ -394,6 +386,72 @@ impl AutoExport {
             journal::append(dir, text);
         }
     }
+}
+
+/// Закрытые статусы — справочник каждый раз. Пустой справочник и «ни одного закрытого» — разные беды: первая на сервере, вторую
+/// чинит сам пользователь.
+fn closed_ids(client: &Client, names: &ClosedNames) -> Result<Vec<i32>, String> {
+    let statuses = client.get_statuses()?;
+    if statuses.is_empty() {
+        return Err("сервер не вернул ни одного статуса заявок".into());
+    }
+    let closed: Vec<i32> = statuses.iter().filter(|s| s.closed_by(names)).map(|s| s.id).collect();
+    if closed.is_empty() {
+        return Err("ни один статус не считается закрытым — проверьте ClosedStatusNames в settings.json".into());
+    }
+    Ok(closed)
+}
+
+/// Строки сервера открытых карточек: сколько не далось и на чём чтение встало.
+#[derive(Default)]
+struct OpenRows {
+    rows: Vec<Found>,
+    unreadable: usize,
+    error: String,
+}
+
+/// Сбой — как у `run_pass`: заявка, чей файл не стал актуальным; `result.error` несёт и справки («Вложения: уже были 2»). Пусто — все
+/// верны.
+fn not_current(result: &ExportResult, rows: &[Found]) -> String {
+    rows.iter().find(|r| !result.current.contains(&r.id)).map_or(String::new(), |row| {
+        let why = result.errors.get(&row.id).map_or("файл не записан", String::as_str);
+        format!("не выгружена #{}: {why}", row.id)
+    })
+}
+
+/// Что база знает об этих заявках: только те, чей файл лежит.
+fn in_base(dir: &Path, rows: &[Found], name: &str, closed: &ClosedNames) -> HashMap<i32, InBase> {
+    let known = |row: &Found| {
+        let (path, place) = file_in_base(dir, row);
+        let read = |outdated| InBase { outdated, ..InBase::read(dir, row.id, path, name, closed) };
+        match place {
+            Place::Present => Some((row.id, read(false))),
+            Place::Stale => Some((row.id, read(true))),
+            Place::Missing | Place::Unknown => None,
+        }
+    };
+    rows.iter().filter_map(known).collect()
+}
+
+/// `OPEN.md` — на диск, если он не такой же: лишняя запись была бы лишним коммитом.
+fn keep_index(dir: &Path, text: &str) -> Result<(), String> {
+    let file = dir.join(OPEN_FILE);
+    if std::fs::read_to_string(&file).ok().as_deref() == Some(text) {
+        return Ok(());
+    }
+    crate::disk::write_atomic(&file, text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Открытая часть одной строкой.
+fn open_line(none: bool, exported: usize, unreadable: usize) -> String {
+    let done = if none {
+        "открытых нет".to_string()
+    } else if exported > 0 {
+        format!("открытых обновлено {exported}")
+    } else {
+        "открытые свежие".to_string()
+    };
+    if unreadable > 0 { format!("{done}, не прочитано {unreadable} — подробности в errors.log") } else { done }
 }
 
 /// Что заход сделал с одной частью базы: закрытые или открытые.
@@ -521,66 +579,22 @@ impl AutoExport {
         if stop.load(Ordering::SeqCst) {
             return None;
         }
-        let me = match &self.me {
-            Some(me) => me.clone(),
-            None => match client.get_current_user() {
-                Ok(me) => self.me.insert(me).clone(),
-                Err(e) => return self.open_failed(e, stop),
-            },
+        let me = match self.who_am_i(client) {
+            Ok(me) => me,
+            Err(e) => return self.open_failed(e, stop),
         };
         if stop.load(Ordering::SeqCst) {
             return None;
         }
-        let (name, closed) = (me.name.clone(), settings.closed_names());
-        // ponytail: автообновление (`recheck_queue`) со временем заполняет известные строки, так что чтение карточек (до 30 за заход) —
-        // запасной путь; потолок — больше 30 чужих карточек доски без строки читались бы в том же порядке каждым заходом
-        let mut rows = Vec::new();
-        let mut first_error = String::new();
-        let mut unreadable = 0;
-        let mut reads = 0;
-        for c in &work.cards {
-            if let Some(row) = work.rows.iter().find(|r| r.id == c.id) {
-                rows.push(row.clone());
-            } else if reads < BUDGET && first_error.is_empty() {
-                reads += 1;
-                let read = client.get_task(c.id);
-                if stop.load(Ordering::SeqCst) {
-                    return None;
-                }
-                match read {
-                    Ok(task) => rows.push(crate::export::row_of(&task)),
-                    // заявки нет (404) или нет к ней доступа (403) — её беда, не захода: остальные идут, в лог — раз. 500 и
-                    // прочее — сбой сервера: иначе лежащий сервер выглядел бы списком «непрочитанных» заявок
-                    Err(e) if matches!(crate::intraservice::http_code(&e), Some(404 | 403)) => {
-                        unreadable += 1;
-                        if self.unreadable_logged.insert(c.id) {
-                            self.log(&format!("Открытые заявки: #{} не прочитана — {e}", c.id));
-                        }
-                    }
-                    // сервер или сеть лежат: карточки больше не спрашиваем, но известные строки собираем дальше — иначе в OPEN.md
-                    // пропали бы их ссылки
-                    Err(e) => first_error = e,
-                }
-            }
-        }
+        let OpenRows { rows, unreadable, error } = self.read_open(client, work, stop)?;
+        let mut first_error = error;
         let (mut exported, mut written) = (0, Vec::new());
         if !rows.is_empty() {
-            let context =
-                crate::export::Context { me: Some(me), closed: settings.closed_names(), attachments: settings.knowledge_attachments };
-            let url = |id: i32| settings.ticket_url(id);
-            let options = Options { listens: false, ..options.clone() };
-            let result = export_rows(client, &rows, dir, &url, &context, &|_| {}, stop, &options);
-            written = result.written_of(&rows);
-            for id in result.written.keys().chain(result.errors.keys()) {
-                self.noted.remove(id); // как у закрытых
-            }
+            let result = self.export_open(client, &me, &rows, dir, stop, options);
             exported = result.created + result.updated;
-            // сбой — как у `run_pass`: заявка, чей файл не стал актуальным; `result.error` несёт и справки («Вложения: уже были 2»)
-            if first_error.is_empty()
-                && let Some(row) = rows.iter().find(|r| !result.current.contains(&r.id))
-            {
-                let why = result.errors.get(&row.id).map_or("файл не записан", String::as_str);
-                first_error = format!("не выгружена #{}: {why}", row.id);
+            written = result.written_of(&rows);
+            if first_error.is_empty() {
+                first_error = not_current(&result, &rows);
             }
         }
         // заметки — в файлы, что уже лежат, и до OPEN.md: он читает их оттуда
@@ -593,24 +607,13 @@ impl AutoExport {
             first_error = unnoted.unwrap_or_default();
         }
         // OPEN.md — после выгрузки: ссылка только там, где файл заявки лежит. Файлы читаются один раз — и для него, и для доски
+        let mut known = in_base(dir, &rows, &me.name, &settings.closed_names());
         let silent = Silent { after: settings.silent_days, today: now.date_naive() };
-        let in_base = |row: &Found| {
-            let (path, place) = file_in_base(dir, row);
-            let read = |outdated| InBase { outdated, ..InBase::read(dir, row.id, path, &name, &closed) };
-            match place {
-                Place::Present => Some((row.id, read(false))),
-                Place::Stale => Some((row.id, read(true))),
-                Place::Missing | Place::Unknown => None,
-            }
-        };
-        let mut known: HashMap<i32, InBase> = rows.iter().filter_map(in_base).collect();
-        let text = knowledge::open_index(&work.cards, &self.settings.columns(), &|id| known.get(&id).cloned(), silent);
-        let file = dir.join(OPEN_FILE);
-        if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str())
-            && let Err(e) = crate::disk::write_atomic(&file, &text)
+        let text = knowledge::open_index(&work.cards, &settings.columns(), &|id| known.get(&id).cloned(), silent);
+        if let Err(e) = keep_index(dir, &text)
             && first_error.is_empty()
         {
-            first_error = format!("{}: {e}", file.display());
+            first_error = e;
         }
         // файл лежит, но не прочёлся: ссылка на него верна, а сказать доске нечего — у неё останется прежнее
         known.retain(|_, base| base.word != Word::Unknown);
@@ -621,18 +624,69 @@ impl AutoExport {
             return self.open_failed(first_error, stop);
         }
         self.last_open_error.clear();
-        let done = if work.cards.is_empty() {
-            "открытых нет".to_string()
-        } else if exported > 0 {
-            format!("открытых обновлено {exported}")
-        } else {
-            "открытые свежие".to_string()
-        };
-        Some(if unreadable > 0 {
-            format!("{done}, не прочитано {unreadable} — подробности в errors.log")
-        } else {
-            done
-        })
+        Some(open_line(work.cards.is_empty(), exported, unreadable))
+    }
+
+    /// Строки сервера карточек доски: известные автообновлению — как есть, прочие читаются; None — остановили.
+    /// ponytail: автообновление (`recheck_queue`) со временем заполняет известные строки, так что чтение карточек (до 30 за заход) —
+    /// запасной путь; потолок — больше 30 чужих карточек доски без строки читались бы в том же порядке каждым заходом.
+    fn read_open(&mut self, client: &Client, work: &OpenWork, stop: &AtomicBool) -> Option<OpenRows> {
+        let mut open = OpenRows::default();
+        let mut reads = 0;
+        for c in &work.cards {
+            if let Some(row) = work.rows.iter().find(|r| r.id == c.id) {
+                open.rows.push(row.clone());
+            } else if reads < BUDGET && open.error.is_empty() {
+                reads += 1;
+                let read = client.get_task(c.id);
+                if stop.load(Ordering::SeqCst) {
+                    return None;
+                }
+                match read {
+                    Ok(task) => open.rows.push(crate::export::row_of(&task)),
+                    // заявки нет (404) или нет к ней доступа (403) — её беда, не захода: остальные идут, в лог — раз. 500 и
+                    // прочее — сбой сервера: иначе лежащий сервер выглядел бы списком «непрочитанных» заявок
+                    Err(e) if matches!(crate::intraservice::http_code(&e), Some(404 | 403)) => {
+                        open.unreadable += 1;
+                        if self.unreadable_logged.insert(c.id) {
+                            self.log(&format!("Открытые заявки: #{} не прочитана — {e}", c.id));
+                        }
+                    }
+                    // сервер или сеть лежат: карточки больше не спрашиваем, но известные строки собираем дальше — иначе в OPEN.md
+                    // пропали бы их ссылки
+                    Err(e) => open.error = e,
+                }
+            }
+        }
+        Some(open)
+    }
+
+    fn export_open(
+        &mut self,
+        client: &Client,
+        me: &User,
+        rows: &[Found],
+        dir: &Path,
+        stop: &AtomicBool,
+        options: &Options,
+    ) -> ExportResult {
+        let settings = &self.settings;
+        let context =
+            crate::export::Context { me: Some(me.clone()), closed: settings.closed_names(), attachments: settings.knowledge_attachments };
+        let options = Options { listens: false, ..options.clone() };
+        let result = export_rows(client, rows, dir, &|id| settings.ticket_url(id), &context, &|_| {}, stop, &options);
+        for id in result.written.keys().chain(result.errors.keys()) {
+            self.noted.remove(id); // как у закрытых
+        }
+        result
+    }
+
+    /// Кто я — раз за запуск (`MeAsync`): не ответил — спросим снова.
+    fn who_am_i(&mut self, client: &Client) -> Result<User, String> {
+        match &self.me {
+            Some(me) => Ok(me.clone()),
+            None => Ok(self.me.insert(client.get_current_user()?).clone()),
+        }
     }
 
     /// Ошибка открытой части: в лог — только новая; остановленный заход молчит.
