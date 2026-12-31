@@ -79,6 +79,8 @@ export component MainWindow inherits Window {
     in property <bool> can-reply;
     in property <bool> reply-draft;
     in property <string> remind;
+    // сколько молчащих ещё не смотрели в этом обходе; ноль — кнопки «Следующая» нет
+    in property <int> next-silent;
     in-out property <bool> reply-open;
     in-out property <string> reply-text;
     in property <ReplyData> reply;
@@ -91,6 +93,7 @@ export component MainWindow inherits Window {
     callback reply-phrase(int);
     callback open-reply();
     callback open-reminder();
+    callback go-next-silent();
     callback reply-edited(string);
     callback reply-internal(bool);
     // место в reply-statuses, -1 — не менять
@@ -705,6 +708,10 @@ export component MainWindow inherits Window {
                             root.open-reply();
                         }
                         remind: root.remind;
+                        next-silent: root.next-silent;
+                        go-next-silent => {
+                            root.go-next-silent();
+                        }
                         reminder => {
                             root.open-reminder();
                         }

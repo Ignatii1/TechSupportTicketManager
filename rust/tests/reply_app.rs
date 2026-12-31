@@ -1812,10 +1812,12 @@ fn holding_enter_on_the_button_sends_once(jobs: &Jobs) {
         for _ in 0..16 {
             press(w.window(), Key::Tab, false);
             w.window().dispatch_event(WindowEvent::KeyPressed { text: hold.clone() });
+            // сверку нажатие начинает сразу; после `turn` сервер мог уже ответить, и сказано было бы другое
+            let started = e.note() == CHECKING;
             e.turn();
             if !e.is_open() {
                 e.open(A); // это была «Закрыть»
-            } else if e.note() == CHECKING {
+            } else if started {
                 let repeat = || w.window().dispatch_event(WindowEvent::KeyPressRepeated { text: hold.clone() });
                 e.wait("исход сказан, клавишу ещё держат", || {
                     repeat();
@@ -2115,6 +2117,35 @@ fn the_reminder_goes_only_by_the_button_of_the_form(jobs: &Jobs) {
     e.send();
     e.sent();
     assert_eq!(e.puts(1, "нажали кнопку формы"), [(path(A), words(ASK_ANNA, &stamp))], "уходит фраза заявителю, без статуса");
+}
+
+/// Обход молчащих (1.23.0): ответили — «Напомнить» ушла, а «Следующая молчащая» осталась и ведёт дальше; отправляет по-прежнему только кнопка формы.
+fn after_a_reminder_the_next_silent_one_is_a_click_away(jobs: &Jobs) {
+    let e = waiting("rem-walk", jobs, ANNA);
+    e.world.edit(B, |t| t.life = vec![word(9, "10:05:00", ME, "Проверьте", true)]);
+    pass(&e);
+    let marks = [A, B].map(|n| e.card(n).mark.to_string());
+    assert_eq!(marks, ["молчат 12 д", "молчат 9 д"], "проверка сама: обе молчат");
+    e.select(A);
+    let next = || {
+        e.turn();
+        e.w().get_next_silent()
+    };
+    assert_eq!(next(), 1);
+    press_reminder(&e, A);
+    e.loaded();
+    e.send();
+    e.sent();
+    e.wait("заявка перечитана", || e.card(A).mark.as_str() != "молчат 12 д");
+    assert_eq!(next(), 1, "ответили — обход идёт дальше");
+    let button = look::named(e.w(), "Следующая молчащая, ещё 1");
+    assert_eq!(button.len(), 1, "кнопка на экране{}", e.dump());
+    button[0].invoke_accessible_default_action();
+    e.turn();
+    assert_eq!(e.w().get_selected_key(), key(B).as_str(), "открыта следующая");
+    assert!(offers(&e, B) && !e.is_open(), "напомнить ей — снова своим нажатием");
+    assert_eq!(next(), 0, "других нет");
+    e.puts(1, "ушло одно, то, что отправил человек");
 }
 
 /// К кому обращаться, когда разбор никого не назвал: заявитель по «Фамилия Имя Отчество», кроме самого пользователя.
@@ -2429,6 +2460,16 @@ fn the_reminder_fits_the_narrowest_panel(jobs: &Jobs) {
         for (text, r) in look::placed_in(w, panel).into_iter().filter(|(text, _)| !text.contains("Напомнить")) {
             assert!(!button.overlaps(&r), "{width}: «Напомнить» {button:?} налезла на «{text}» {r:?}");
         }
+    }
+    // рядом — «Следующая молчащая» с двузначным числом: обе в панели и не одна на другой
+    for width in [960, 1280, 1920] {
+        e.w().window().set_size(slint::PhysicalSize::new(width, 1400));
+        e.w().set_next_silent(88);
+        e.turn();
+        let panel = look::place(e.w(), "Заявка", look::Role::Complementary);
+        let [remind, next] = ["Напомнить: #702180", "Следующая молчащая, ещё 88"].map(|name| look::place(e.w(), name, look::Role::Button));
+        assert!(remind.right() <= next.x && next.right() <= panel.right() + 0.5, "{width}: {remind:?} {next:?} {panel:?}");
+        assert!((remind.y - next.y).abs() < 0.5, "{width}: в один ряд");
     }
     let (x, y) = look::place(e.w(), "Напомнить: #702180", look::Role::Button).centre();
     look::click_at(e.w().window(), x, y);
@@ -3061,6 +3102,7 @@ fn reply_app() {
         ("напомнить: запросы те же", the_reminder_asks_the_server_what_reply_asks),
         ("напомнить: отправка", the_reminder_goes_only_by_the_button_of_the_form),
         ("напомнить: заявитель", the_requester_is_addressed_by_name),
+        ("напомнить: следующая молчащая", after_a_reminder_the_next_silent_one_is_a_click_away),
         ("напомнить: сам себе", the_user_is_not_addressed_as_the_requester),
         ("напомнить: кого назвал разбор", the_one_the_mark_names_is_addressed),
         ("напомнить: кого ждали до дня", on_the_day_the_one_we_waited_for_is_addressed),

@@ -66,7 +66,8 @@ fn document_numbers_are_told_from_everything_that_only_looks_like_them() {
     assert_eq!(docs("УПД ХИ123456, счёт ЭЛ1234567 и (ХИПМ-0220291)"), ["ХИ123456", "ЭЛ1234567", "ХИПМ-0220291"]);
     assert_eq!(docs("000198814 и снова 000198814"), ["000198814"], "без повторов");
     assert_eq!(docs("XИ123456"), ["ХИ123456"], "латинская X среди кириллицы");
-    assert_eq!(docs("SR12345678"), ["SR12345678"], "вся латиница — как написано");
+    assert_eq!(docs("PK12345678"), ["PK12345678"], "вся латиница — как написано");
+    assert_eq!(docs("-000198814 и -ХИ123456"), Vec::<String>::new(), "после дефиса");
     for (text, why) in [
         ("89161234567", "телефон"),
         ("00000000000", "одни нули"),
@@ -244,6 +245,8 @@ fn a_long_answer_is_cut_and_says_how_much() {
     // и длинные строки: заметка живёт в tickets.json
     let wide = answer("Т", &format!("{}\r\n", "я".repeat(9_000)).repeat(4)).unwrap();
     assert_eq!(wide.lines().last(), Some("…и ещё 2 строки не вошли — сузьте запрос"));
+    let brim = answer("Т", &["я".repeat(9_000), "ю".repeat(11_000)].join("\n")).unwrap();
+    assert_eq!(brim.lines().count(), 3, "ровно предел — целиком");
     let huge = answer("Т", &"я".repeat(50_000)).unwrap();
     assert!(huge.chars().count() < 21_000, "одна строка длиннее предела — её начало");
     assert!(huge.ends_with('…'), "и видно, что обрезана");

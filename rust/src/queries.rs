@@ -118,7 +118,7 @@ fn document_at(text: &[char], at: usize) -> Option<(String, usize)> {
         return None;
     }
     let letters = marking::run(text, at, |c| c.is_uppercase());
-    let from = at + letters + usize::from(letters > 0 && text.get(at + letters) == Some(&'-'));
+    let from = at + letters + usize::from(text.get(at + letters) == Some(&'-'));
     let digits = marking::run(text, from, |c| c.is_ascii_digit());
     let end = from + digits;
     let fits = match letters {

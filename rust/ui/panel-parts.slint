@@ -91,6 +91,9 @@ export component TurnRow inherits VerticalLayout {
     // доступное имя «Напомнить»; пусто — кнопки нет
     in property <string> remind;
     callback reminder();
+    // «Следующая · 11» — сколько молчащих ещё не смотрели; ноль — кнопки нет
+    in property <int> next;
+    callback go-next();
     // кнопка уходит вместе с фокусом — клавиши должна слышать доска
     callback leave-field();
     // что не так с набранным днём
@@ -174,15 +177,26 @@ export component TurnRow inherits VerticalLayout {
     }
 
     // ждём, и отвечать из программы можно: спросить — там же, где видно, что молчат
-    if root.remind != "": HorizontalLayout {
+    if root.remind != "" || root.next > 0: HorizontalLayout {
         padding-left: 96px;
         alignment: start;
-        SmallButton {
+        spacing: 4px;
+        // ответили — «Напомнить» уходит, и «Следующая» встаёт под ту же мышь
+        if root.remind != "": SmallButton {
             height: 26px;
             text: "Напомнить";
             accessible-label: root.remind;
             clicked => {
                 root.reminder();
+            }
+        }
+
+        if root.next > 0: SmallButton {
+            height: 26px;
+            text: "Следующая · " + root.next;
+            accessible-label: "Следующая молчащая, ещё " + root.next;
+            clicked => {
+                root.go-next();
             }
         }
     }

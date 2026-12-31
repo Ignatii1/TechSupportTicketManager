@@ -70,7 +70,7 @@ fn release(asset: Value) -> String {
 }
 
 fn asset() -> Value {
-    json!({"name": "TicketBoard.exe", "size": 22171136, "digest": format!("sha256:{}", "0a".repeat(32)),
+    json!({"name": "TicketBoard.exe", "size": 22171136, "digest": format!("sha256:{}", "f0a1".repeat(16)),
         "browser_download_url": format!("https://github.com{FILE}")})
 }
 
@@ -80,7 +80,7 @@ fn exe(asset: Value) -> Option<Exe> {
 
 #[test]
 fn the_file_of_the_release_is_taken_with_its_size_and_sum() {
-    assert_eq!(exe(asset()), Some(Exe { path: FILE.into(), size: 22_171_136, sum: [10; 32] }));
+    assert_eq!(exe(asset()), Some(Exe { path: FILE.into(), size: 22_171_136, sum: [[0xf0, 0xa1]; 16].concat().try_into().unwrap() }));
 }
 
 #[test]

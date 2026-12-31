@@ -660,6 +660,58 @@ fn the_days_go_on_without_a_pass(jobs: &Jobs) {
     assert_eq!(e.paths()[before..], [] as [String; 0], "сервер для этого не нужен");
 }
 
+// ---------- обход молчащих (1.23.0) ----------
+
+fn next_button(e: &Env) -> i32 {
+    slint::platform::update_timers_and_animations();
+    e.app.window.get_next_silent()
+}
+
+fn selected(e: &Env) -> String {
+    e.app.window.get_selected_key().to_string()
+}
+
+fn the_walk_goes_through_the_silent_ones(jobs: &Jobs) {
+    let e = board("sb-walk", jobs, &[(901, Some(6)), (902, Some(12)), (903, Some(1)), (904, Some(9))]);
+    select(&e, 901);
+    assert_eq!(next_button(&e), 0, "до захода никто не молчит");
+    pass(&e);
+    let before = e.paths().len();
+    assert_eq!(next_button(&e), 2, "заход узнал о молчащих — кнопка сразу");
+    select(&e, 903);
+    assert_eq!(next_button(&e), 0, "эта не молчит: обход начинают с молчащей");
+    select(&e, 901);
+    e.app.window.set_panel_open(false);
+    e.app.window.invoke_go_next_silent();
+    assert_eq!(selected(&e), card_key(902), "первая — та, что молчит дольше");
+    assert!(e.app.window.get_panel_open(), "и карточка на виду");
+    assert_eq!(next_button(&e), 1);
+    e.app.window.invoke_go_next_silent();
+    assert_eq!(selected(&e), card_key(904));
+    assert_eq!(next_button(&e), 0, "остальных уже посмотрели");
+    e.app.window.invoke_go_next_silent();
+    assert_eq!(selected(&e), card_key(904), "нажатие, что опередило перерисовку, никуда не ведёт");
+    // обход — это только показ: сервер ни при чём, доска не правлена
+    e.fence();
+    assert_eq!(e.paths()[before..], [] as [String; 0]);
+    check(&e, "отметки те же", &[(901, Some(6)), (902, Some(12)), (903, Some(1)), (904, Some(9))]);
+}
+
+/// Отобрали часть доски — обход только по ней; настройки, что забывают узнанное, пройденных не возвращают.
+fn the_walk_keeps_to_what_is_shown(jobs: &Jobs) {
+    let e = board("sb-walk-filter", jobs, &[(901, Some(6)), (902, Some(12)), (904, Some(9))]);
+    pass(&e);
+    select(&e, 901);
+    e.app.window.invoke_filter_text("904".into());
+    select(&e, 901);
+    assert_eq!(next_button(&e), 1, "видна одна");
+    e.app.window.invoke_go_next_silent();
+    assert_eq!(selected(&e), card_key(904));
+    e.app.window.invoke_filter_text("".into());
+    select(&e, 904);
+    assert_eq!(next_button(&e), 1, "901 уже прошли, осталась 902");
+}
+
 // ---------- 7. доска только для чтения ----------
 
 fn a_read_only_board_shows_nothing_and_asks_nothing(jobs: &Jobs) {
@@ -1239,6 +1291,8 @@ fn silent_board() {
         ("8: поздняя переписка прежнего сервера", a_late_conversation_of_the_former_server_is_not_heard),
         ("8: страница старше услышанного", an_older_page_does_not_take_the_answer_back),
         ("8: ответ пережил сохранение настроек", an_answer_that_outlived_the_settings_is_heard_only_from_the_same_account),
+        ("обход молчащих", the_walk_goes_through_the_silent_ones),
+        ("обход: только видимые", the_walk_keeps_to_what_is_shown),
         ("9: перерисованы только изменившиеся", a_pass_redraws_only_the_cards_whose_mark_changed),
         ("9: карточка под курсором", a_card_under_the_mouse_survives_the_end_of_a_pass),
         ("10: запросов столько же", a_pass_asks_what_it_asked_before),

@@ -92,6 +92,7 @@ impl App {
         });
         let remind = number.filter(|_| waits).map(|n| format!("Напомнить: #{n}"));
         w.set_remind(remind.unwrap_or_default().into());
+        App::show_next_silent(w, st);
         w.set_can_reply(number.is_some());
         w.set_reply_draft(number.is_some_and(|n| st.replies.drafts.contains_key(&n)));
     }
@@ -466,6 +467,7 @@ impl App {
             if w.get_selected_key() == key.as_str() {
                 st.reading.said = (key.clone(), line.to_string());
             }
+            App::answered_silent(st, &key);
             // всё, что о заявке прочитано раньше, — ещё без ответа: и переписка, и строка для захода базы
             st.conversations.forget(&key);
             st.reading.at.remove(&key);

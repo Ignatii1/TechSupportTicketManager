@@ -75,6 +75,8 @@ export component Panel inherits Rectangle {
     in property <bool> reply-draft;
     // доступное имя «Напомнить»; пусто — кнопки нет
     in property <string> remind;
+    in property <int> next-silent;
+    callback go-next-silent();
     callback reply();
     callback reminder();
     // две кнопки базы знаний (карточка Б2-3): каждая недоступна, пока идёт её команда
@@ -304,6 +306,12 @@ export component Panel inherits Rectangle {
                         writable: root.writable;
                         words-width: scroll.visible-width - 2 * 16px - 96px;
                         remind: root.remind;
+                        next: root.next-silent;
+                        go-next => {
+                            // кнопка может уйти вместе с фокусом — клавиши должна слышать доска
+                            root.leave-field();
+                            root.go-next-silent();
+                        }
                         reminder => {
                             root.reminder();
                         }

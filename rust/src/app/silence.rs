@@ -5,7 +5,7 @@ use super::*;
 use crate::export::read::Comment;
 use crate::intraservice::{Event, LifetimePage};
 use crate::knowledge::{Heard, InBase, Mark, Named, newer};
-use crate::turns::{self, Place};
+use crate::turns::{self, Next, Place};
 use chrono::NaiveDate;
 use std::collections::HashSet;
 
@@ -17,6 +17,8 @@ pub(super) struct Silence {
     heard: HashMap<i32, Vec<Heard>>,
     /// Как меня зовут на сервере: по имени видно, чьё слово. Его приносит заход, до первого — None.
     me: Option<String>,
+    /// Кого из молчащих сегодня уже посмотрели.
+    walk: turns::Walk,
     /// Сколько раз забывали: заход, начатый раньше, приносит уже не то, даже если настройки вернули.
     generation: u64,
 }
@@ -48,7 +50,8 @@ impl Silence {
 
     /// База или учётная запись другие, или читать файлы больше некому: прежнее — не о том или уже не обновится.
     pub fn forget(&mut self) {
-        *self = Silence { generation: self.generation + 1, ..Silence::default() };
+        let walk = std::mem::take(&mut self.walk);
+        *self = Silence { generation: self.generation + 1, walk, ..Silence::default() };
     }
 
     /// Место карточки по ходу и её отметка — отметки одни и в прежнем виде доски. Дни считаются здесь, при рисовании: полночь наступает и без
@@ -105,7 +108,57 @@ pub(super) fn has_words(e: &Event) -> bool {
     !record.text.trim().is_empty() && !record.automatic()
 }
 
+impl State {
+    /// Следующая молчащая после этой карточки: из тех, что видны при нынешнем отборе.
+    fn next_silent(&self, key: &str, now: Date) -> Option<Next> {
+        let (today, rules) = (now.date_naive(), self.settings.rules());
+        let silent = |t: &Ticket| {
+            let place = self.silence.place(t, today, &self.settings);
+            place.mark.as_ref().is_some_and(Mark::silent).then_some(place.order.1)
+        };
+        // выбранная из отбора могла и уйти: от неё обход идёт всё равно
+        let shown = |t: &&Ticket| t.id == key || t.matches(&self.filter, now, rules);
+        let silent: Vec<_> = self.board.all().filter(shown).filter_map(|t| Some((t.id.as_str(), silent(t)?))).collect();
+        self.silence.walk.next(key, &silent, today)
+    }
+}
+
 impl App {
+    /// Кнопка «Следующая · 11» у выбранной карточки: сколько молчащих ещё не смотрели; ноль — кнопки нет.
+    pub(super) fn show_next_silent(w: &MainWindow, st: &State) {
+        let next = st.next_silent(&w.get_selected_key(), now());
+        w.set_next_silent(next.map_or(0, |next| next.left as i32));
+    }
+
+    /// В молчащую карточку ответили: обход её прошёл, хотя молчать она вот-вот перестанет.
+    pub(super) fn answered_silent(st: &mut State, key: &str) {
+        let today = now().date_naive();
+        let silent = |t: &Ticket| st.silence.place(t, today, &st.settings).mark.as_ref().is_some_and(Mark::silent);
+        if st.board.find(key).is_some_and(silent) {
+            st.silence.walk.pass(key, today);
+        }
+    }
+
+    pub(super) fn wire_silence(&self) {
+        let (weak, state, inbox) = (self.window.as_weak(), self.state.clone(), self.inbox.clone());
+        let (timer, lookup) = (self.save_timer.clone(), self.lookup_timer.clone());
+        self.window.on_go_next_silent(move || {
+            let Some(w) = weak.upgrade() else { return };
+            let next = {
+                let mut st = state.borrow_mut();
+                let (key, now) = (w.get_selected_key(), now());
+                let next = st.next_silent(&key, now);
+                if next.is_some() {
+                    st.silence.walk.pass(&key, now.date_naive());
+                }
+                next
+            };
+            if let Some(next) = next {
+                App::reveal(&w, &state, &inbox, &timer, &lookup, &next.key);
+            }
+        });
+    }
+
     /// Узнали или забыли что-то о чьём-то ходе: перерисовать только карточки, у которых отметка или место стали другими, — под курсором
     /// может быть перенос. Отметка — не правка: доска не пишется.
     pub(super) fn change_silence(st: &mut State, change: impl FnOnce(&mut Silence)) {

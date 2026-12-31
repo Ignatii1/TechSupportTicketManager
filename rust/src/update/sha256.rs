@@ -39,7 +39,7 @@ impl Sha256 {
 
     pub fn finish(mut self) -> [u8; 32] {
         let bits = self.length * 8;
-        let zeros = (119 - self.rest.len() % 64) % 64;
+        let zeros = (119 - self.rest.len()) % 64; // начатый блок всегда короче 64
         self.update(&[&[0x80][..], &vec![0; zeros], &bits.to_be_bytes()].concat());
         let mut sum = [0; 32];
         for (four, word) in sum.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {

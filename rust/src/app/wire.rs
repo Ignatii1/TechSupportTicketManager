@@ -41,6 +41,7 @@ impl App {
         self.wire_attach_note();
         self.wire_marking();
         self.wire_queries();
+        self.wire_silence();
         self.wire_turns();
     }
 

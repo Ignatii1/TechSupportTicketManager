@@ -13,7 +13,7 @@ use ticketboard::intraservice::{Event, Found};
 use ticketboard::knowledge::{Heard, InBase, Mark, Named, in_text};
 use ticketboard::pages::Turn;
 use ticketboard::rules::ClosedNames;
-use ticketboard::turns::{Act, Place, Side, act, columns, days_ahead, place, said, spoken, stepped, typed_day};
+use ticketboard::turns::{Act, Next, Place, Side, Walk, act, columns, days_ahead, place, said, spoken, stepped, typed_day};
 
 const ME: &str = "Мастеров Олег Ильич";
 /// Второй исполнитель.
@@ -1562,4 +1562,53 @@ fn a_day_is_spoken_with_its_month() {
         ("31.12.2026", "31 декабря"),
     ];
     check(rows.map(|(d, want)| (d.to_string(), spoken(day(d)), want.to_string())));
+}
+
+// ---------- обход молчащих (1.23.0) ----------
+
+fn on(day: u32) -> Option<NaiveDateTime> {
+    NaiveDate::from_ymd_opt(2026, 12, day).unwrap().and_hms_opt(10, 0, 0)
+}
+
+const WALK: NaiveDate = NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+
+fn then(key: &str, left: usize) -> Option<Next> {
+    Some(Next { key: key.into(), left })
+}
+
+#[test]
+fn the_walk_goes_from_the_longest_silence_and_shows_each_card_once() {
+    let silent = [("b", on(20)), ("a", on(10)), ("none", None), ("c", on(5))];
+    let mut walk = Walk::default();
+    assert_eq!(walk.next("x", &silent, WALK), None, "с карточки, что не молчит, обход не начинается");
+    assert_eq!(walk.next("a", &silent, WALK), then("c", 3), "дольше всех молчит c; без даты — последняя");
+    walk.pass("a", WALK);
+    assert_eq!(walk.next("a", &silent, WALK), then("c", 3), "сама она уже не в счёт — и раньше не была");
+    walk.pass("c", WALK);
+    assert_eq!(walk.next("b", &silent, WALK), then("none", 1), "пройденные второй раз не предлагаются");
+    walk.pass("b", WALK);
+    assert_eq!(walk.next("none", &silent, WALK), None, "остальных уже посмотрели");
+    assert_eq!(walk.next("a", &silent, WALK), then("none", 1), "вернулись к пройденной — оставшиеся видны и с неё");
+}
+
+/// Ответили — карточка больше не молчит, а обход с неё продолжается.
+#[test]
+fn the_walk_goes_on_from_a_card_that_was_just_answered() {
+    let mut walk = Walk::default();
+    walk.pass("a", WALK);
+    assert_eq!(walk.next("a", &[("b", on(20))], WALK), then("b", 1));
+    assert_eq!(walk.next("a", &[], WALK), None);
+}
+
+#[test]
+fn the_walk_starts_anew_with_the_day() {
+    let (silent, tomorrow) = ([("a", on(10)), ("b", on(20))], WALK + Days::new(1));
+    let mut walk = Walk::default();
+    walk.pass("a", WALK);
+    walk.pass("b", WALK);
+    assert_eq!(walk.next("a", &silent, WALK), None);
+    assert_eq!(walk.next("a", &silent, tomorrow), then("b", 1), "назавтра о тех же пора спросить снова");
+    assert_eq!(walk.next("a", &silent[1..], tomorrow), None, "а вчерашнее «ответили» уже не в счёт");
+    walk.pass("b", tomorrow);
+    assert_eq!(walk.next("b", &silent, tomorrow), then("a", 1), "вчерашние пройденные забыты");
 }

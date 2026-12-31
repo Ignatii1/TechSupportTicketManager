@@ -7,6 +7,7 @@ use crate::knowledge::{InBase, Last, Mark, Named, Role, Whose, Word, short_name}
 use crate::reply::column_after;
 use crate::rules::ClosedNames;
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime};
+use std::collections::HashSet;
 
 /// Колонка доски по ходу.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +105,42 @@ pub fn columns<'a>(board: &'a Board, now: Date, rules: Rules, filter: &Filter, p
         side.sort_by_key(|(order, _)| *order);
         side.into_iter().map(|(_, t)| t).collect()
     })
+}
+
+/// Обход молчащих (1.23.0): за кого взяться следующим и сколько ещё, с ним вместе.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Next {
+    pub key: String,
+    pub left: usize,
+}
+
+/// Кого в этом обходе уже смотрели. Обход — на день: назавтра молчат уже другие, а кто и те же — о тех пора спросить снова.
+#[derive(Clone, Debug, Default)]
+pub struct Walk {
+    seen: HashSet<String>,
+    day: Option<NaiveDate>,
+}
+
+impl Walk {
+    /// Карточку посмотрели: ушли с неё дальше или ответили в неё.
+    pub fn pass(&mut self, key: &str, today: NaiveDate) {
+        if self.day != Some(today) {
+            *self = Walk { seen: HashSet::new(), day: Some(today) };
+        }
+        self.seen.insert(key.to_string());
+    }
+
+    /// Следующая после `current`: `silent` — молчащие и с какого времени. Предлагается с молчащей и с той, которую только что прошли; кто молчит
+    /// дольше, тот раньше. None — отсюда обход не идёт или остальных уже посмотрели.
+    pub fn next(&self, current: &str, silent: &[(&str, Option<NaiveDateTime>)], today: NaiveDate) -> Option<Next> {
+        let seen = |key: &str| self.day == Some(today) && self.seen.contains(key);
+        if !seen(current) && !silent.iter().any(|(key, _)| *key == current) {
+            return None;
+        }
+        let mut left: Vec<_> = silent.iter().filter(|(key, _)| *key != current && !seen(key)).collect();
+        left.sort_by_key(|(_, since)| (since.is_none(), *since));
+        left.first().map(|(key, _)| Next { key: key.to_string(), left: left.len() })
+    }
 }
 
 /// Что значит положить карточку в другую колонку.
