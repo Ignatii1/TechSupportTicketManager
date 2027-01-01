@@ -189,7 +189,10 @@ def main():
                         "build the checks first (cargo test --no-run); needs -j times the size of rust/target on disk")
     p.add_argument("--checks", nargs="+", default=[], metavar="T",
                    help="extra cargo test targets for every file (when a file's checks live elsewhere too; lib = unit tests in src)")
+    p.add_argument("--only", nargs="+", default=[], metavar="T", help="exactly these cargo test targets instead of the map's (a round's own checks: minutes)")
     a = p.parse_args()
+    if a.only:
+        CHECKS.update({source: a.only for source in a.file})
     if a.warm and a.iterate:
         p.error("--warm runs shards, and a shard doesn't know what another one caught: no --iterate with it")
 

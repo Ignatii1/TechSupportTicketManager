@@ -550,7 +550,7 @@ impl AutoExport {
         let board: Vec<i32> = work.cards.iter().map(|c| c.id).collect();
         let start = Instant::now();
         let texts = self.report.texts.insert(texts_queue::run(&dir, &board, &options.reader, options.texts, &stopped));
-        if !stop.load(Ordering::SeqCst) || !texts.problem.is_empty() {
+        if !stopped() {
             part_done("База: текст снимков и писем", start, &texts.problem);
         }
     }

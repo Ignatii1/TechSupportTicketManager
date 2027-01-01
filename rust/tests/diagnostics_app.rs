@@ -110,6 +110,18 @@ fn a_refusal_is_counted_where_it_happened(jobs: &Jobs) {
     w.invoke_export_to_base();
     e.wait("выгрузка не вышла", || runs("заявка в базу знаний").1 == failed + 1);
     e.world.card_fails.store(false, SeqCst);
+    // занято другой выгрузкой — не сбой, и удача — не сбой
+    let counted = |n: u32| e.wait("выгрузка ответила", || runs("заявка в базу знаний").0 == n);
+    let mut other = e.hold_the_turn();
+    w.invoke_export_to_base();
+    counted(2);
+    other.release();
+    w.invoke_export_to_base();
+    counted(3);
+    assert_eq!(runs("заявка в базу знаний"), (3, failed + 1, 0), "{:?}", last("заявка в базу знаний"));
+    w.invoke_ask_base();
+    e.wait("запрос готов", || runs("запрос к базе знаний").0 == 1);
+    assert_eq!(runs("запрос к базе знаний").1, 0);
     // нажали снова, и вышло
     w.invoke_refresh_comments();
     e.wait("переписка прочитана", || last("переписка").ok.is_some());
@@ -232,6 +244,7 @@ fn the_report_goes_to_the_base_even_when_the_server_is_down(_: &Jobs) {
     p.run();
     let report = fs::read_to_string(p.report()).unwrap();
     assert!(report.contains("| База: открытые заявки | 1 | 1 | 0 |"), "{report}");
+    assert_eq!(runs("База: текст снимков и писем"), (1, 0, 0), "снимки уже на диске: сервер им не нужен");
     assert!(report.contains("- «База: открытые заявки» не выходит 1 раз подряд"), "{report}");
     // пока нового нет, файл не трогают: каждая запись — коммит
     fs::write(p.report(), "нетронут").unwrap();
@@ -392,6 +405,21 @@ fn a_window_that_does_not_answer_is_noticed(jobs: &Jobs) {
     }
     e.app.look();
     assert!(diagnostics::tally().days.values().all(|day| day.most_memory > 1_000_000));
+    // раз в минуту: что сейчас — в отчёт, что посчитано — на диск
+    diagnostics::used(Use::Note);
+    assert!(!diagnostics::report().0.contains("**Доска:**"));
+    e.app.note_facts();
+    assert!(diagnostics::report().0.contains("**Доска:** Входящие 0"));
+    assert!(Tally::read(&e.dir).0.days.values().any(|day| day.used.contains_key("заметка")));
+    // память меряется каждые две секунды: на диск — только когда её стало больше, чем за весь день
+    let most = || Tally::read(&e.dir).0.days.values().map(|day| day.most_memory).max().unwrap_or_default();
+    diagnostics::memory(9_000_000_000_000);
+    diagnostics::save();
+    assert_eq!(most(), 9_000_000_000_000);
+    fs::write(e.dir.join(FILE), "{}").unwrap();
+    diagnostics::memory(1);
+    diagnostics::save();
+    assert_eq!(most(), 0, "меньшая — не новость: файл не переписан");
 }
 
 #[test]
