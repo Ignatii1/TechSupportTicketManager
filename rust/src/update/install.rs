@@ -21,7 +21,7 @@ const LOAD_TIME: Duration = Duration::from_secs(15 * 60);
 const HOPS: usize = 5;
 
 const WRONG: &str = "скачанный файл не сошёлся с выпуском";
-const STOPPED: &str = "остановлено";
+pub const STOPPED: &str = "остановлено";
 
 /// Почему не вышло с сетью — словами и причиной: по ней видно, прокси это, сертификат или обрыв. Подписанный адрес хранилища в них не нужен.
 fn told_by(words: &str, why: &dyn std::fmt::Display) -> String {

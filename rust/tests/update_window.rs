@@ -779,6 +779,9 @@ fn leaving_the_strip_stops_the_download(jobs: &Jobs) {
         assert!(!log.contains("Не обновиться"), "{name}: остановили сами — это не сбой: {log}");
         assert!(!o.exe.with_file_name("TicketBoard.exe.new").exists(), "{name}: недокачанного нет");
     }
+    // остановил человек: в отчёт о работе это не сбой (1.23.0)
+    let last = ticketboard::diagnostics::tally().last.remove("обновление").unwrap();
+    assert!(last.ok.is_some() && last.in_a_row == 0, "{last:?}");
 }
 
 /// Новая уже на месте, а полосу закрыли (или обновления выключали и включали): до перезапуска работает прежняя, и её файл — «….old» — Windows не

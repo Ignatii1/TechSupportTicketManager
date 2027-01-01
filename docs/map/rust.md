@@ -48,7 +48,7 @@ A check that reads markup as text reads all of it: `common::markup()`, `common::
 ## 1.23.0: the program reports about itself (`src/diagnostics.rs`, `src/diagnostics/report.rs`, `src/app/diagnosis.rs`, `src/session.rs`)
 
 - **Counted where everything passes**, so a new feature is counted by itself: every background job — in `app/work.rs` (its body returns `Done`: it won't compile without saying whether it went well; 403 and 404 are answers about a ticket, not
-  failures — `about_the_ticket`), every line of `errors.log` — in `journal::append`, every request to Intraservice — in `Client::get_within`, the parts of a pass — `part_done` in `autoexport.rs` (a stopped one says nothing), the hot key — `main.rs`.
+  failures — `harmless`), every line of `errors.log` — in `journal::append`, every request to Intraservice — in `Client::get_within`, the parts of a pass — `part_done` in `autoexport.rs` (a stopped one says nothing), the hot key — `main.rs`.
   Marked by hand is only what the user presses: `diagnostics::used(Use::…)`. **A new button worth knowing about → a new `Use`** (name + `ALL`; the name is the key in the file: don't rename).
 - One count per process (`KEEPER`, a static behind a lock). Until `start(dir)` it counts and writes nothing — so a read-only board and the checks leave no file. `diagnostics.json`: once a minute, after the report, on exit; the lock is not held while
   writing, nothing is retried (the window's thread calls it). The panic hook uses `fell` (`try_lock`): the lock may be held by the very code that fell. Broken or unreadable — set aside as `.corrupt`, begun anew.

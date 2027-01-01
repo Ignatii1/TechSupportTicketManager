@@ -225,8 +225,12 @@ pub(super) fn first<'e>(errors: impl IntoIterator<Item = Option<&'e String>>) ->
     errors.into_iter().flatten().next().map_or(Ok(()), |why| Err(why.clone()))
 }
 
-/// Такой заявки нет или её нельзя читать — ответ о заявке: работа сделана. Ответ в заявку и проверки в настройках — наоборот, не вышли.
-fn about_the_ticket(job: Job, why: &str) -> bool {
+/// Отказ, который не сбой. Такой заявки нет или её нельзя читать — ответ о заявке: работа сделана; ответ в заявку и проверки в настройках —
+/// наоборот, не вышли. Обновление остановил человек.
+fn harmless(job: Job, why: &str) -> bool {
+    if job == Job::Install {
+        return why == crate::update::install::STOPPED;
+    }
     let asked_to = matches!(job, Job::ReplySend | Job::CheckConnection | Job::CheckMarking | Job::Marking);
     !asked_to && matches!(crate::intraservice::http_code(why), Some(403 | 404))
 }
@@ -249,7 +253,7 @@ pub(super) fn work(job: Job, body: impl FnOnce() -> Done + Send + 'static, fell:
             diagnostics::crashed(job.name(), began.elapsed(), CRASHED);
             return fell(CRASHED.to_string());
         };
-        let why = done.as_ref().err().filter(|why| !about_the_ticket(job, why));
+        let why = done.as_ref().err().filter(|why| !harmless(job, why));
         diagnostics::done(job.name(), began.elapsed(), why.map_or(Ok(()), |why| Err(why)));
     };
     thread::Builder::new().name(job.name().into()).spawn(guarded).expect(NO_THREAD);
