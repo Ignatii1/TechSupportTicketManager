@@ -48,9 +48,14 @@ fn line(tone: Tone, text: impl Into<String>) -> Line {
     Line { tone, text: text.into() }
 }
 
-/// Письма названы, только если они в базе есть.
-fn and_letters(texts: &Outcome) -> &'static str {
-    if texts.letters > 0 { " и письма" } else { "" }
+/// Письма и таблицы названы, только если они в базе есть.
+fn and_others(texts: &Outcome) -> &'static str {
+    match (texts.letters > 0, texts.tables > 0) {
+        (false, false) => "",
+        (true, false) => " и письма",
+        (false, true) => " и таблицы",
+        (true, true) => ", письма и таблицы",
+    }
 }
 
 /// Что говорит журнал об итоге захода: записанное, беды, отправка — в этом порядке; ничего нового — одна серая строка.
@@ -69,7 +74,7 @@ pub fn lines(report: &Report) -> Vec<Line> {
     if let Some(o) = report.texts.as_ref().filter(|o| o.read > 0) {
         let left = o.total.saturating_sub(o.done);
         let rest = if left == 0 { " — это все".to_string() } else { format!(", осталось {}", count(left)) };
-        out.push(line(Tone::Quiet, format!("Скриншоты{}: прочитано {}{rest}", and_letters(o), count(o.read))));
+        out.push(line(Tone::Quiet, format!("Скриншоты{}: прочитано {}{rest}", and_others(o), count(o.read))));
     }
     // «всё свежее» — только когда заявки и правда смотрели, и до конца
     if out.is_empty() && !report.cut {
@@ -250,8 +255,8 @@ pub fn tiles(journal: &Journal, look: Option<&Look>, open: &[OpenCard], settings
     let pictures = || match journal.pictures(settings) {
         Some(o) if !o.problem.is_empty() => line(Tone::Trouble, "скриншоты не читаются"),
         Some(Outcome { total: 0, .. }) | None => nothing(),
-        Some(o) if o.done >= o.total => line(Tone::Quiet, format!("скриншоты{}: все {}", and_letters(o), count(o.total))),
-        Some(o) => line(Tone::Quiet, format!("скриншоты{}: {} из {}", and_letters(o), count(o.done), count(o.total))),
+        Some(o) if o.done >= o.total => line(Tone::Quiet, format!("скриншоты{}: все {}", and_others(o), count(o.total))),
+        Some(o) => line(Tone::Quiet, format!("скриншоты{}: {} из {}", and_others(o), count(o.done), count(o.total))),
     };
 
     let (value, note, detail) = match look.map(|l| &l.volume) {

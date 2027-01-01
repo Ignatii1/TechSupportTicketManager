@@ -4298,13 +4298,14 @@ dependencies = [
 
 [[package]]
 name = "ticketboard-rs"
-version = "1.23.0"
+version = "1.24.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
  "global-hotkey",
  "i-slint-backend-testing",
  "image",
+ "miniz_oxide 0.9.1",
  "regex-lite",
  "serde",
  "serde_json",

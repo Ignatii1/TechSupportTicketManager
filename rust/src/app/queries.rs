@@ -74,7 +74,7 @@ impl Queries {
 
 /// Что подставлено: «скопирован: 3 кода, 1 заказ»; запросу номера не нужны — просто «скопирован».
 fn copied(q: &Query, numbers: &Numbers) -> String {
-    let counts: Vec<String> = q.kinds().into_iter().map(|kind| kind.counted(numbers.of_kind(kind).len())).collect();
+    let counts: Vec<String> = q.kinds().into_iter().map(|kind| numbers.counted(kind)).collect();
     let with = if counts.is_empty() { String::new() } else { format!(" ({})", counts.join(", ")) };
     format!("Скопирован{with}. Выполните его в консоли 1С, скопируйте ответ и вернитесь сюда")
 }

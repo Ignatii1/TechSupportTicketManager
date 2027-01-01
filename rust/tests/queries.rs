@@ -99,11 +99,32 @@ fn document_numbers_are_told_from_everything_that_only_looks_like_them() {
         (PACKAGE, "упаковка"),
         (CODE, "код"),
         ("80cc00155d000198814ff", "ссылка 1С"),
+        ("0.012345678", "доля числа"),
+        ("125,012345678", "доля числа"),
     ] {
         assert_eq!(docs(text), Vec::<String>::new(), "{why}: {text}");
     }
+    assert_eq!(docs("000198814,000198815;.000198816"), ["000198814", "000198815", "000198816"], "через запятую — номера, а не доли");
     assert_eq!(docs("000198814- нет"), ["000198814"], "тире после номера");
     assert_eq!(docs("000198814."), ["000198814"]);
+}
+
+/// Из приложенных таблиц номеров приходят тысячи: в запрос идут первые двести каждого вида, и об этом сказано.
+#[test]
+fn a_query_takes_the_first_two_hundred_of_a_kind() {
+    let text = |count: usize| (1..=count).map(|i| format!("{i:09}\n")).collect::<String>() + "Заказ ИР000123-ЗПМ-26";
+    let (whole, more) = (numbers(&text(200)), numbers(&text(201)));
+    assert_eq!((whole.of_kind(Kind::Documents).len(), whole.counted(Kind::Documents)), (200, "200 документов".to_string()));
+    assert_eq!((more.of_kind(Kind::Documents).len(), more.counted(Kind::Documents)), (200, "первые 200 документов".to_string()));
+    assert_eq!(more.of_kind(Kind::Documents)[199], "000000200");
+    assert_eq!(more.counted(Kind::Orders), "1 заказ", "предел — у каждого вида свой");
+    // номера, что берутся из файла заявки к карточке: прочитанные снова — те же, и видно, что взяты не все
+    let again = |n: &Numbers| numbers(&n.sample());
+    assert_eq!(again(&whole), whole);
+    assert_eq!(again(&numbers(&text(5000))).counted(Kind::Documents), "первые 200 документов");
+    assert!(numbers(&text(5000)).sample().lines().count() < 210);
+    let kinds = numbers(&format!("{PACKAGE} {CODE} ХИПМ-0220291 WMS0123456789 XИ123456"));
+    assert_eq!(again(&kinds), kinds);
 }
 
 #[test]

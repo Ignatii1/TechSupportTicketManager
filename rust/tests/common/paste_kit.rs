@@ -337,6 +337,19 @@ impl Desk {
         path
     }
 
+    /// К заявке `n` приложены файлы с этими словами, и база их уже прочла: `texts/…` и строка в таблице базы.
+    pub fn attach(&self, n: i32, files: &[(&str, &str)]) {
+        use ticketboard::export::texts::{Owner, Shot, file_of, format};
+        let owner = Owner { id: n, month: "2026-12".into() };
+        let shot = |(k, (name, words)): (usize, &(&str, &str))| {
+            let file = k as i32 + 5;
+            Shot { file, name: format!("{file} — {name}"), size: 9, lines: Ok(words.lines().map(str::to_string).collect()) }
+        };
+        let shots: Vec<Shot> = files.iter().enumerate().map(shot).collect();
+        self.lay(&file_of(&owner), format(&owner, &shots));
+        self.lay("tickets.csv", format!("\u{FEFF}id;title;status;file\r\n{n};Отгрузки;Открыта;tickets/2026-12/{n} — Отгрузки.md\r\n"));
+    }
+
     /// Всё, что лежит в `files` этой папки базы: «2026-08/901/имя» → байты.
     pub fn files_in(&self, base: &Path) -> BTreeMap<String, Vec<u8>> {
         let (root, mut all) = (base.join("files"), Vec::new());

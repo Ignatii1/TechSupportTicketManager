@@ -7,6 +7,7 @@
 use super::*;
 use crate::MarkingRow;
 use crate::marking::{Answer, Client, Number, answer, numbers, summary};
+use crate::queries::MOST_NUMBERS;
 
 /// Больше упаковок строками не показываем, пока не попросят.
 const FEW: usize = 5;
@@ -51,6 +52,9 @@ pub(super) struct Marking {
     clock: Timer,
     rest: Timer,
     rows: Rc<VecModel<MarkingRow>>,
+    /// Номера из писем и таблиц заявок, чьи карточки открывали: их читает тот же поток, что ищет похожих. Не одна последняя: ответ о маркировке
+    /// приходит и когда открыли уже другую.
+    pub attached: HashMap<i32, String>,
 }
 
 impl Marking {
@@ -98,6 +102,7 @@ pub(super) fn texts_of(st: &State, t: &Ticket) -> String {
     if let Some(Ok(page)) = st.conversations.life_of(&t.id) {
         texts.extend(crate::conversation::to_rows(&page.events).into_iter().filter_map(|row| row.text));
     }
+    texts.extend(t.intraservice_id.and_then(|id| st.marking.attached.get(&id)).cloned());
     texts.join("\n")
 }
 
@@ -136,26 +141,34 @@ impl App {
         // о чём спросили, видно и среди лишних: ответ стоит под своей строкой
         let whole = m.whole == key.as_str();
         let seen = |(i, n): &(usize, &&Number)| whole || *i < FEW || asking(n).is_some() || answer(n).is_some();
+        let seen_orders: Vec<&Number> = orders.iter().enumerate().filter(seen).map(|(_, n)| *n).collect();
         let seen: Vec<&Number> = packages.iter().enumerate().filter(seen).map(|(_, n)| *n).collect();
-        let rest = packages.len() - seen.len();
-        let rows = orders.iter().chain(&seen).map(|n| MarkingRow {
+        let (rest_orders, rest) = (orders.len() - seen_orders.len(), packages.len() - seen.len());
+        let rows = seen_orders.iter().chain(&seen).map(|n| MarkingRow {
             number: text_of(n).into(),
             asking: asking(n).map_or(String::new(), |q| format!("спрашиваю… {} с", q.since.elapsed().as_secs())).into(),
             answer: answer(n).map_or("", |a| &a.text).into(),
             when: answer(n).map_or(String::new(), |a| asked_at(a.at, now())).into(),
         });
         put(&m.rows, rows.collect());
-        let where_ = match (rest, orders.is_empty()) {
-            (_, true) => "", // о заказе спросить нельзя — и обещать нечего
+        let where_ = match (rest, orders.is_empty() || rest_orders > 0) {
+            (_, true) => "", // о заказе спросить нельзя — и обещать нечего; а ждут строки и заказов — сказать надо о них
             (n, _) if n % 10 == 1 && n % 100 != 11 => " — найдётся в ответе о заказе",
             _ => " — найдутся в ответе о заказе",
         };
-        let more = format!("и ещё {rest} {}{where_}", plural(rest as i64, "упаковка", "упаковки", "упаковок"));
-        w.set_marking_more(if rest == 0 { "".into() } else { more.into() });
+        let hidden: Vec<String> = [(rest_orders, ["заказ", "заказа", "заказов"]), (rest, ["упаковка", "упаковки", "упаковок"])]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, [one, few, many])| format!("{n} {}", plural(n as i64, one, few, many)))
+            .collect();
+        w.set_marking_more(if hidden.is_empty() { "".into() } else { format!("и ещё {}{where_}", hidden.join(" и ")).into() });
+        let count = if codes > MOST_NUMBERS { format!("больше {MOST_NUMBERS}") } else { codes.to_string() };
         w.set_marking_codes(match codes {
             0 => "".into(),
-            n if all.len() == n => format!("Кодов в заявке: {n}. Спросить можно о заказе или упаковке — впишите номер в заметку.").into(),
-            n => format!("Кодов в заявке: {n} — найдутся в ответе о заказе или упаковке").into(),
+            _ if all.len() == codes => {
+                format!("Кодов в заявке: {count}. Спросить можно о заказе или упаковке — впишите номер в заметку.").into()
+            }
+            _ => format!("Кодов в заявке: {count} — найдутся в ответе о заказе или упаковке").into(),
         });
 
         w.set_marking_busy(m.busy());

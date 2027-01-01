@@ -105,6 +105,21 @@ The fifth window of the app (created last: checks count windows by five). Decisi
 - The quality on 36 real pictures of the user (2026-12-28): both words of the main line found in 32; codes and numbers exact in 22 only — never build on a number read from a picture.
 - In the windows the word is «скриншоты» (the user did not understand «снимки»); the files of the base keep «снимки».
 
+## 1.24.0: words of tables (`src/tables.rs`, `src/tables/{xlsx,xls}.rs`, `src/compound.rs`)
+
+- `tables::words(name, bytes)` beside `mail::words`: the same queue, the same file, the section «[Таблица](<…». `texts::is_exact` = a letter or a table: no recognition needed, and **numbers from them may be believed** (`exact_words_of`), from pictures not.
+- The kind of a file is told by its first bytes, not by its name. `.xlsx` — an archive read by its directory at the end (`Zip`), `miniz_oxide` with a limit (64 MB unpacked; over it — the beginning), then a small scanner of markup (`Pieces`): prefixes, CDATA, `>` in quotes.
+  `.xls` — records of BIFF8 in a compound file (`compound.rs`, shared with Outlook's letters); the shared strings are torn between records anywhere, each continuation has its own width of a sign (`Parts`).
+- Excel writes control characters as words: `_x001D_` is the separator in a marking code, and the crypto tail is behind it. Decoded first, cut after (`without_tails` in `Sheet::add`).
+- A number is shown by the format of its cell (`Look`): a date, zeros in front, or as it is. From 10¹⁵ up — with an exponent: Excel doesn't keep the last digits, and it must not pass for a package's number.
+- **The file comes from a stranger and is read by itself**, so memory is taken for what goes into the words, never for what the file promises: shared strings are borrowed (`Cow`), a full sheet only counts its rows (`Sheet::full`), one limit of unpacking for the
+  whole archive, zeros of a format at most 30. A failed allocation would end the program, and at every start again. A panic in one file is caught in the queue (`catch_unwind`): it is written down as unread, the rest go on.
+- **A cell stands under its own heading**: by the address in the file, inner empty cells stay, columns empty in the whole sheet go (`Sheet::lines`). A password is hidden in the next cell and under its heading in the first row (`is_password`).
+- The separator of a marking code is written in a dozen ways (`<GS>`, `^]`, `_x001D_`…): `clean` turns them into the sign itself, and the tail is cut from the whole joined line — its fields stand in the next cells too (`marking::field_at`).
+- Limits: 500 rows of a sheet, 60 KB of words of a file (`ROWS`, `SIZE`), letters and tables share `FOR_EXACT` in the texts' file. Lost shared strings are «?», a file read not to the end says so.
+- **The card** (`app/similar.rs::attached`): the thread that looks for similar tickets also takes the numbers from the letters and tables of the open ticket (`Numbers::sample`: the first 201 of each kind — by the 201st «первые 200» is said) into `marking.attached`, by ticket: an answer of the marking system comes when another card is open; `marking::texts_of` adds them — so «Запросы 1С» and «Маркировка» see them.
+- Checks: `tests/tables.rs` (files written by real programs: `tests/golden/tables`, `make.py`), `tests/tables_base.rs` (the queue), `tests/queries_app.rs` (the card).
+
 ## Layer 4.1: the ticket's text as the agent gets it (`src/export.rs`; the search window's preview and «Копировать»)
 
 The text is the knowledge-base file's text (format 8, `FORMAT_VERSION`) — C# `KnowledgeExport.Format.cs`, `.Secrets.cs`,

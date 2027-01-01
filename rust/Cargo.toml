@@ -1,6 +1,6 @@
 [package]
 name = "ticketboard-rs"
-version = "1.23.0"
+version = "1.24.0"
 edition = "2024"
 rust-version = "1.97"
 publish = false
@@ -28,6 +28,8 @@ ureq = { version = "3.5", default-features = false, features = ["native-tls-no-d
 base64 = "0.22"
 # шаблон номера заявки из настроек (IntraserviceIdPattern): маленький движок, +83 КБ; полный regex — +1,44 МБ
 regex-lite = "0.1.9"
+# распаковка .xlsx (`tables/xlsx.rs`); уже в Cargo.lock вместе со slint
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 
 [target.'cfg(windows)'.dependencies]
 global-hotkey = "0.9"

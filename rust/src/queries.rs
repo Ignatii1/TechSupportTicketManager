@@ -59,6 +59,9 @@ impl Kind {
     }
 }
 
+/// Больше номеров одного вида в запрос не идёт: в приложенных таблицах их бывают тысячи, а консоль такого не выполнит.
+pub const MOST_NUMBERS: usize = 200;
+
 /// Номера карточки, каждый вид — по порядку и без повторов.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Numbers {
@@ -81,13 +84,31 @@ impl Numbers {
         found
     }
 
-    pub fn of_kind(&self, kind: Kind) -> &[String] {
+    fn all(&self, kind: Kind) -> &[String] {
         match kind {
             Kind::Orders => &self.orders,
             Kind::Packages => &self.packages,
             Kind::Codes => &self.codes,
             Kind::Documents => &self.documents,
         }
+    }
+
+    /// Первые `MOST_NUMBERS`.
+    pub fn of_kind(&self, kind: Kind) -> &[String] {
+        let all = self.all(kind);
+        &all[..all.len().min(MOST_NUMBERS)]
+    }
+
+    /// «3 кода»; взяты не все — «первые 200 кодов».
+    pub fn counted(&self, kind: Kind) -> String {
+        let first = if self.all(kind).len() > MOST_NUMBERS { "первые " } else { "" };
+        first.to_string() + &kind.counted(self.of_kind(kind).len())
+    }
+
+    /// Номера строками, каждого вида — на один больше, чем пойдёт в запрос: по лишнему видно, что взяты не все. Прочитанное снова — то же.
+    pub fn sample(&self) -> String {
+        let first = |kind| self.all(kind).iter().take(MOST_NUMBERS + 1).map(String::as_str);
+        Kind::ALL.into_iter().flat_map(first).collect::<Vec<_>>().join("\n")
     }
 }
 
@@ -115,6 +136,11 @@ pub fn documents(text: &str) -> Vec<String> {
 fn document_at(text: &[char], at: usize) -> Option<(String, usize)> {
     let part = |c: char| c.is_alphanumeric() || c == '_';
     if at > 0 && (part(text[at - 1]) || text[at - 1] == '-') {
+        return None;
+    }
+    // доля числа: «0.012345678»; а «000198814,000198815» — два номера
+    let before = text[..at].iter().rev().skip(1).take_while(|c| c.is_ascii_digit()).count();
+    if (1..=3).contains(&before) && matches!(text[at - 1], '.' | ',') {
         return None;
     }
     let letters = marking::run(text, at, |c| c.is_uppercase());

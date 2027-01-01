@@ -1,10 +1,11 @@
-//! Текст со снимков и писем заявки (1.12.0; письма — 1.15.0): файл `texts/<месяц>/<номер>.md` в базе — что написано на каждой картинке.
+//! Текст со снимков, из писем и таблиц заявки (1.12.0; письма — 1.15.0, таблицы — 1.24.0): файл `texts/<месяц>/<номер>.md` в базе — что написано на каждой картинке.
 //! Обещания формата. Агенту базы: строка снимка — строка файла, пароли скрыты, ничего с картинки не становится разметкой или
 //! командой. Программе (`Ctrl+K` и очереди): записанное читается обратно, повторная запись файл не меняет, свой файл узнаётся
 //! по свойствам и заголовку, а обрезанный отдаёт только целые снимки.
 
 use super::files::{FILES_FOLDER, is_own, prop, props_of};
 use super::{SOURCE_NAME, containers, escape, mask, md, one_line, read};
+use crate::tables::is_table;
 use std::path::Path;
 
 pub const TEXTS_FOLDER: &str = "texts";
@@ -15,6 +16,7 @@ const NO_TEXT: &str = "_Текста нет._";
 const FAILED: &str = "_Не прочитан: ";
 const LINK_START: &str = "[Снимок](<";
 const LETTER_LINK: &str = "[Письмо](<";
+const TABLE_LINK: &str = "[Таблица](<";
 /// Знаки имени, которые в ссылке пишутся кодом: с ними она рвётся, ведёт не туда или становится командой. «%» — первым.
 const LINK_CODES: [(&str, &str); 6] = [("%", "%25"), ("<", "%3C"), (">", "%3E"), ("`", "%60"), ("&", "%26"), ("$", "%24")];
 
@@ -23,7 +25,12 @@ pub(super) fn is_letter(name: &str) -> bool {
     Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("msg") || e.eq_ignore_ascii_case("eml"))
 }
 
-/// Снимок или письмо, что читали.
+/// Слова файла точны: письмо или таблица, а не распознанный снимок.
+pub(super) fn is_exact(name: &str) -> bool {
+    is_letter(name) || is_table(name)
+}
+
+/// Снимок, письмо или таблица, что читали.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shot {
     /// Номер файла в Интрасервисе — начало имени; у файла заметки номера нет — 0.
@@ -54,7 +61,11 @@ pub fn format(owner: &Owner, shots: &[Shot]) -> String {
     let Owner { id, month } = owner;
     let mut out = format!("---\nid: {id}\nsource: {SOURCE_NAME}\nformat: 1\n---\n\n{TITLE}{id}\n\n{INTRO}\n");
     for shot in shots {
-        let start = if is_letter(&shot.name) { LETTER_LINK } else { LINK_START };
+        let start = match &shot.name {
+            name if is_letter(name) => LETTER_LINK,
+            name if is_table(name) => TABLE_LINK,
+            _ => LINK_START,
+        };
         let link = LINK_CODES.iter().fold(shot.name.clone(), |name, (sign, code)| name.replace(sign, code));
         out.push_str(&format!(
             "\n## {}\n\n{start}{FILES_FOLDER}/{month}/{id}/{link}>) · {} байт\n\n{}\n",
@@ -174,7 +185,7 @@ pub fn parse(text: &str) -> Option<Vec<Shot>> {
 /// Снимок по непустым строкам его раздела: ссылка и под ней текст или пометка; чего-то нет — None.
 fn shot(section: &[&str]) -> Option<Shot> {
     let (link, body) = section.split_first()?;
-    let link = link.strip_prefix(LINK_START).or_else(|| link.strip_prefix(LETTER_LINK))?;
+    let link = [LINK_START, LETTER_LINK, TABLE_LINK].iter().find_map(|start| link.strip_prefix(start))?;
     let (path, size) = link.strip_suffix(" байт")?.split_once(">) · ")?;
     let name = LINK_CODES.iter().rev().fold(path.rsplit('/').next()?.to_string(), |name, (sign, code)| name.replace(code, sign));
     let lines = match body {
@@ -189,9 +200,18 @@ fn shot(section: &[&str]) -> Option<Shot> {
     Some(Shot { file, size: size.parse().ok()?, name, lines })
 }
 
-/// Слова со снимков заявки `id` этого месяца — для поиска и показа; нет файла — None.
+/// Слова всего, что у заявки прочитано, — для поиска и показа; нет файла — None.
 pub fn words_of(dir: &Path, owner: &Owner) -> Option<String> {
-    let shots = parse(&read::text(dir, &file_of(owner))?)?;
-    let words: Vec<String> = shots.into_iter().filter_map(|s| s.lines.ok()).filter(|l| !l.is_empty()).map(|l| l.join("\n")).collect();
+    words(dir, owner, |_| true)
+}
+
+/// Слова писем и таблиц: снимок распознан без проверки, и номеру с него верить нельзя.
+pub fn exact_words_of(dir: &Path, owner: &Owner) -> Option<String> {
+    words(dir, owner, is_exact)
+}
+
+fn words(dir: &Path, owner: &Owner, wanted: fn(&str) -> bool) -> Option<String> {
+    let shots = parse(&read::text(dir, &file_of(owner))?)?.into_iter().filter(|shot| wanted(&shot.name));
+    let words: Vec<String> = shots.filter_map(|s| s.lines.ok()).filter(|l| !l.is_empty()).map(|l| l.join("\n")).collect();
     (!words.is_empty()).then(|| words.join("\n\n"))
 }

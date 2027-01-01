@@ -217,7 +217,7 @@ fn a_work_that_fails_in_a_row_is_a_trouble() {
     }
     assert_eq!(what(&t), Vec::<String>::new(), "два раза — ещё случай");
     t.done("Автообновление", SEC, Err("не ответил за 20 с"), false, now());
-    assert_eq!(words(&t), ["«Автообновление» не выходит 3 раза подряд с 12.01.2027 06:15: не ответил за 20 с"]);
+    assert_eq!(words(&t), ["«Автообновление» — не выходит 3 раза подряд с 12.01.2027 06:15: не ответил за 20 с"]);
     // беда старая, а всё ещё не выходит
     t.last.get_mut("Автообновление").unwrap().since = Some(ago(20));
     assert_eq!(what(&t), ["не выходит: Автообновление"]);
@@ -229,7 +229,7 @@ fn a_work_that_fails_in_a_row_is_a_trouble() {
     // а это не выходило ни разу: видно сразу
     let mut t = Tally::default();
     t.done("Отправка ответа", SEC, Err("HTTP 403"), false, now());
-    assert_eq!(words(&t), ["«Отправка ответа» не выходит 1 раз подряд с 12.01.2027 09:15: HTTP 403"]);
+    assert_eq!(words(&t), ["«Отправка ответа» — не выходит 1 раз подряд с 12.01.2027 09:15: HTTP 403"]);
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn one_line_for_the_settings() {
     let mut t = Tally::default();
     assert_eq!(line(&t, now()), "За неделю всё в порядке");
     t.done("А", SEC, Err("диск полон"), false, now());
-    assert_eq!(line(&t, now()), "«А» не выходит 1 раз подряд с 12.01.2027 09:15: диск полон");
+    assert_eq!(line(&t, now()), "«А» — не выходит 1 раз подряд с 12.01.2027 09:15: диск полон");
     t.done("Б", SEC, Err("два"), true, now());
     assert_eq!(line(&t, now()), "Работа «Б» упала 1 раз за неделю — подробности в errors.log — и ещё 2");
 }
@@ -316,7 +316,7 @@ fn the_report_says_what_runs_what_is_wrong_and_what_is_used() {
         "{report}"
     );
     assert!(report.contains("- **Система:** Win\\\\d \\| 'a' [ [ [b]] &lt;i>\n"), "{report}");
-    let wrong = "- «Отправка в GitHub» не выходит 1 раз подряд с 12.01.2027 09:15: нет доступа …";
+    let wrong = "- «Отправка в GitHub» — не выходит 1 раз подряд с 12.01.2027 09:15: нет доступа …";
     assert_eq!(section(&report, "Что не так"), wrong);
     let works = section(&report, "Работы за неделю");
     assert!(works.contains("| Автообновление | 2 | 0 | 0 | 600 мс | 800 мс | 12.01.2027 09:15 |  |"), "{works}");

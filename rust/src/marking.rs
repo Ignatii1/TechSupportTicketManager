@@ -61,9 +61,11 @@ fn head_at(text: &[char], at: usize) -> Option<(String, usize)> {
         let mark = if brackets { format!("({mark})") } else { mark.to_string() };
         text.get(at..)?.iter().copied().take(mark.len()).eq(mark.chars()).then_some(at + mark.len())
     };
-    let from = mark("01", at)?;
+    // в скобках пишут для человека — и с пробелами между полями
+    let skip = |at: usize| if brackets { at + run(text, at, |c| c == ' ') } else { at };
+    let from = skip(mark("01", at)?);
     let gtin = text.get(from..from + 14).filter(|part| part.iter().all(char::is_ascii_digit))?;
-    let serial = mark("21", from + 14)?;
+    let serial = skip(mark("21", skip(from + 14))?);
     let digit = |i: usize| gtin[i] as u32 - '0' as u32;
     let sum: u32 = (0..13).map(|i| digit(i) * if i % 2 == 0 { 3 } else { 1 }).sum();
     (digit(13) == (10 - sum % 10) % 10).then(|| (gtin.iter().collect(), serial))
@@ -101,7 +103,7 @@ fn bare(sent: &str) -> &str {
 // ponytail: серийный номер короче 20 знаков, а разделитель буфер потерял — начало хвоста сойдёт за номер (до 20 знаков); целым код не будет и так
 pub(crate) fn without_tails(line: &str) -> String {
     let text: Vec<char> = line.chars().collect();
-    let tail = |c: char| c == GS || c.is_ascii_alphanumeric() || "+/=()".contains(c);
+    let tail = |c: char| c.is_ascii_alphanumeric() || "+/=()".contains(c);
     let (mut said, mut at) = (String::new(), 0);
     while at < text.len() {
         let Some((_, from)) = head_at(&text, at) else {
@@ -111,13 +113,36 @@ pub(crate) fn without_tails(line: &str) -> String {
         };
         let end = from + run(&text[..text.len().min(from + SERIAL)], from, |c| c.is_ascii_graphic());
         said.extend(&text[at..end]);
-        at = end;
         // вплотную бывает и следующий код
-        while at < text.len() && tail(text[at]) && head_at(&text, at).is_none() {
-            at += 1;
+        let stop = (end..text.len()).find(|&i| parts(text[i]) || head_at(&text, i).is_some()).unwrap_or(text.len());
+        // есть разделитель — всё до конца слова хвост, какие бы знаки в нём ни были
+        at = if text[end..stop].contains(&GS) { stop } else { end + run(&text[..stop], end, tail) };
+        while let Some((gap, field)) = field_at(&text, at) {
+            said.extend(text[at..gap].iter().filter(|c| **c != GS));
+            at = field;
         }
     }
     said
+}
+
+/// Чем кончается слово: пробел, кавычка, знак между значениями.
+fn parts(c: char) -> bool {
+    c.is_whitespace() || "\"'«»;,|".contains(c)
+}
+
+/// Поле хвоста, что стоит за кодом отдельно — через пробел или в соседней ячейке: «91EE06», «(92) подпись». Где кончается промежуток и где — поле.
+fn field_at(text: &[char], at: usize) -> Option<(usize, usize)> {
+    let gap = |at: usize| at + run(text, at, |c| c == ' ' || c == '|' || c == GS);
+    let word = |at: usize| at + run(text, at, |c| !parts(c) && c != GS);
+    let (from, to) = (gap(at), word(gap(at)));
+    let bare: String = text[from..to].iter().filter(|c| !"()".contains(**c)).collect();
+    let signs = bare.chars().all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c));
+    match (bare.get(..2)?, bare.len()) {
+        // номер поля отдельно, значение — следующим словом
+        ("91" | "92" | "93", 2) if text[from] == '(' => Some((from, word(gap(to)))),
+        ("91" | "93", 6) | ("92", 20..) if signs => Some((from, to)),
+        _ => None,
+    }
 }
 
 /// Разделитель полей GS1.

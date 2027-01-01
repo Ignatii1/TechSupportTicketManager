@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use ticketboard::{conditions, export, intraservice, knowledge, link, mail, marking, pages, reply, rules, search, similar, turns};
+use ticketboard::{conditions, export, intraservice, knowledge, link, mail, marking, pages, reply, rules, search, similar, tables, turns};
 
 /// Где упало: место и слова паники.
 static AT: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
@@ -186,6 +186,7 @@ fn no_parser_falls_or_hangs_on_broken_text() {
         ),
         ("mail eml", Box::new(|s| drop(mail::words("a.eml", s.as_bytes())))),
         ("mail msg", Box::new(|s| drop(mail::words("a.msg", s.as_bytes())))),
+        ("tables csv", Box::new(|s| drop(tables::words("a.csv", s.as_bytes())))),
         ("marking numbers", Box::new(|s| drop(marking::numbers(s)))),
         ("marking answer", Box::new(|s| drop(marking::answer(s.as_bytes())))),
         (

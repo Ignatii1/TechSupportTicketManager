@@ -6,8 +6,9 @@ use super::panel::is_web;
 use super::*;
 use crate::SimilarData;
 use crate::diagnostics::{self, Use};
+use crate::export::texts::{self, Owner};
 use crate::export::{cut_at_word, read, table};
-use crate::queries::Query;
+use crate::queries::{Numbers, Query};
 use crate::similar::{self, Question, Similar as Solved};
 
 /// Сколько последних комментариев показать у раскрытой: чем кончилось — в них, а целиком заявка — в окне поиска.
@@ -29,12 +30,21 @@ struct Asked {
 /// Что поток принёс окну.
 pub(super) enum Answer {
     /// Похожие; None — базы в папке нет; `unread` — а может, и есть, но не прочиталась (сетевой диск отвалился, таблица переписывается).
-    /// `pages` — разбор со статьями (`app/pages.rs`) и шаблоны запросов; None — папки нет.
-    Found { generation: u64, found: Option<Vec<Solved>>, unread: bool, pages: Option<(Fresh, Vec<Query>)> },
+    /// `pages` — разбор со статьями (`app/pages.rs`) и шаблоны запросов; None — папки нет. `attached` — номера из писем и таблиц заявки.
+    Found { generation: u64, found: Option<Vec<Solved>>, unread: bool, pages: Option<(Fresh, Vec<Query>)>, attached: Option<(i32, String)> },
     /// Сказанное в раскрытой — или почему его нет.
     Read { page: u64, said: Result<Said, String> },
     /// Отметка файла разбора сейчас.
     Stamped { run: u64, generation: u64, stamp: Result<Stamp, String> },
+}
+
+/// Номера из писем и таблиц заявки: по ним спрашивают маркировку и 1С. None — у карточки нет заявки.
+fn attached(dir: &Path, id: Option<i32>, rows: &[table::Row]) -> Option<(i32, String)> {
+    let id = id?;
+    // месяц папки говорит таблица базы: «tickets/2026-11/702180 — ….md»
+    let month = rows.iter().find(|row| row.id == id).and_then(|row| row.file.split('/').nth(1));
+    let words = month.and_then(|month| texts::exact_words_of(dir, &Owner { id, month: month.to_string() })).unwrap_or_default();
+    Some((id, Numbers::of(&words).sample()))
 }
 
 pub(super) struct Said {
@@ -238,16 +248,17 @@ impl App {
             let rows = table::read(&asked.dir);
             let fresh = || Fresh::read(&asked.dir, &asked.question, rows.as_deref().unwrap_or_default());
             let pages = asked.dir.is_dir().then(|| (fresh(), crate::queries::look(&asked.dir)));
+            let attached = attached(&asked.dir, asked.question.id, rows.as_deref().unwrap_or_default());
             let found = rows.map(|rows| similar::look(&asked.dir, &rows, &asked.question, &asked.closed));
             let unread = found.is_none() && (!asked.dir.is_dir() || asked.dir.join(table::TABLE_FILE).exists());
             // базы на этом компьютере может и не быть — это не сбой
             let done =
                 if unread && pages.is_some() { Err("таблица базы не прочиталась".to_string()) } else { Ok(()) };
-            tell(Message::Similar(Answer::Found { generation, found, unread, pages }));
+            tell(Message::Similar(Answer::Found { generation, found, unread, pages, attached }));
             done
         };
         // упал — как база, что не прочиталась: показанное остаётся, карточку выберут снова — спросит снова
-        let unread = Answer::Found { generation, found: None, unread: true, pages: None };
+        let unread = Answer::Found { generation, found: None, unread: true, pages: None, attached: None };
         work(Job::Similar, look, move |_| fell(Message::Similar(unread)));
     }
 
@@ -268,9 +279,13 @@ impl App {
     }
 
     /// Ответ потока; о прежнем вопросе — не нужен.
-    pub(super) fn similar_answered(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, answer: Answer) {
+    pub(super) fn similar_answered(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, mut answer: Answer) {
         if let Answer::Stamped { run, generation, stamp } = answer {
             return App::answer_stamped(state, run, generation, stamp);
+        }
+        // не прочиталась база — прежние номера остаются, как и всё показанное
+        if let Answer::Found { attached: Some((id, numbers)), unread: false, .. } = &mut answer {
+            state.borrow_mut().marking.attached.insert(*id, std::mem::take(numbers));
         }
         let mut late = false;
         {
@@ -278,7 +293,7 @@ impl App {
             let similar = &mut *st.similar.borrow_mut();
             match answer {
                 Answer::Found { generation, .. } if similar.reading != Some(generation) => {} // на этот вопрос уже ответили
-                Answer::Found { generation, found, unread, pages } => {
+                Answer::Found { generation, found, unread, pages, .. } => {
                     similar.reading = None;
                     late = generation != similar.generation;
                     if !late {
@@ -328,6 +343,7 @@ impl App {
             App::look_for_similar(w, state, inbox);
         }
         App::show_similar(w, &state.borrow());
+        App::show_marking(w, &state.borrow());
     }
 
     pub(super) fn wire_similar(&self) {

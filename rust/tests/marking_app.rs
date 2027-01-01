@@ -31,6 +31,7 @@ use slint::platform::{Key, WindowEvent};
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use ticketboard::app::PANEL_PAUSE;
 use ticketboard::board::{Date, now};
 use world::card_key;
 
@@ -608,7 +609,62 @@ fn nothing_is_asked_by_itself(jobs: &Jobs) {
     assert_eq!(b.marks.counts(), (1, 1));
 }
 
+/// Номера стоят только в приложенной таблице: строки появляются сами, когда база прочитана, и у другой карточки их нет ни на миг.
+fn the_numbers_of_an_attached_table_are_rows(jobs: &Jobs) {
+    let b = bench("ma-table", jobs, vec![card(A, "Список в файле"), card(B, "Без номеров")]);
+    b.attach(A, &[("экран.png", OTHER), ("отгрузки.xlsx", &format!("Заказ | Упаковка\n{ORDER} | {}", pack(1)))]);
+    b.open(A);
+    let want = list(&[ORDER, &pack(1)]);
+    assert_eq!(b.rows(), Vec::<String>::new(), "проверка сама: база ещё не прочитана");
+    pass_time(PANEL_PAUSE.as_millis() as u64);
+    b.e.wait("номера таблицы — строками", || b.rows() == want);
+    b.open(B);
+    assert_eq!(b.rows(), Vec::<String>::new(), "чужие заказы у другой карточки");
+    b.open(A);
+    assert_eq!(b.rows(), want, "вернулись — номера уже прочитаны");
+}
+
+/// Заказов в таблице бывает сотня: строками — пять, остальные — по кнопке; кодов больше предела — так и сказано.
+fn a_register_does_not_fill_the_panel(jobs: &Jobs) {
+    let orders: Vec<String> = (1..=42).map(|i| format!("АБ{i:06}-ПРИХОД-26")).collect();
+    let codes: Vec<String> = (1..=230).map(code).collect();
+    let b = bench("ma-register", jobs, vec![card(A, "Список в файле")]);
+    b.attach(
+        A,
+        &[
+            ("реестр.xlsx", &orders.join("\n")),
+            ("упаковки.txt", &(1..=7).map(pack).collect::<Vec<_>>().join("\n")),
+            ("коды.csv", &codes.join("\n")),
+        ],
+    );
+    b.open(A);
+    pass_time(PANEL_PAUSE.as_millis() as u64);
+    b.e.wait("номера таблицы — строками", || b.rows().len() == 10);
+    assert_eq!(b.lines("и ещё 37 заказов и 2 упаковки"), 1, "{}", b.section());
+    assert_eq!(b.lines("Кодов в заявке: больше 200 — найдутся в ответе о заказе или упаковке"), 1, "{}", b.section());
+    let (x, y) = look::place(b.w(), "Показать все", look::Role::Button).centre();
+    look::click_at(b.window(), x, y);
+    assert_eq!((b.rows().len(), b.has("и ещё")), (49, false));
+}
+
 // ---------- 7. ответ — своей карточке ----------
+
+/// Пока шёл ответ, открыли другую карточку: в заметке — упаковки из таблицы своей.
+fn the_answer_finds_the_numbers_of_its_own_table(jobs: &Jobs) {
+    let b = bench("ma-table-note", jobs, vec![card(A, &format!("Не приходит {ORDER}, упаковки в файле")), card(B, "Без номеров")]);
+    b.attach(A, &[("упаковки.xlsx", &pack(2))]);
+    b.open(A);
+    pass_time(PANEL_PAUSE.as_millis() as u64);
+    b.e.wait("номер таблицы — строкой", || b.rows().len() == 2);
+    b.marks.say(200, two_packs());
+    b.ask_and_hold(ORDER);
+    b.open(B);
+    pass_time(PANEL_PAUSE.as_millis() as u64);
+    b.e.fence();
+    b.marks.release();
+    b.e.wait("ответ — заметкой своей карточки", || !b.noted(A).is_empty());
+    assert!(b.noted(A).concat().contains(&format!("Упаковка {} — есть", pack(2))), "{:?}", b.noted(A));
+}
 
 fn an_answer_waits_at_its_own_card(jobs: &Jobs) {
     let b = two("ma-own", jobs);
@@ -1053,6 +1109,9 @@ fn marking_app() {
         ("7: номера — строками", the_numbers_of_a_ticket_are_rows),
         ("7: больше пяти упаковок", the_packages_beyond_five_are_counted),
         ("7: показать все упаковки", all_the_packages_are_shown_on_request),
+        ("номера из таблицы", the_numbers_of_an_attached_table_are_rows),
+        ("реестр в таблице", a_register_does_not_fill_the_panel),
+        ("ответ и своя таблица", the_answer_finds_the_numbers_of_its_own_table),
         ("7: образец в словах сервера", a_sample_in_the_answer_is_not_a_row),
         ("7: одни коды", codes_alone_ask_for_a_number),
         ("7: где ищутся номера", numbers_are_looked_for_in_every_text_of_the_card),

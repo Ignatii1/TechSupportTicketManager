@@ -77,7 +77,7 @@ pub fn troubles(tally: &Tally, now: NaiveDateTime) -> Vec<Trouble> {
         // ни разу не вышло — видно с первой неудачи: так бывает с тем, чего на этом компьютере ещё не пробовали
         if fresh && (last.in_a_row >= ROW || last.ok.is_none()) {
             let since = last.since.map_or(String::new(), |since| format!(" с {}", at(since)));
-            say(&format!("не выходит: {name}"), format!("«{name}» не выходит {} подряд{since}: {}", times(last.in_a_row), last.why));
+            say(&format!("не выходит: {name}"), format!("«{name}» — не выходит {} подряд{since}: {}", times(last.in_a_row), last.why));
         }
     }
     let stalls: u32 = recent(tally, now, WEEK).map(|day| day.stalls).sum();

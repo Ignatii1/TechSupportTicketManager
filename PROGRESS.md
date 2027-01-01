@@ -5,12 +5,12 @@ its reasons are in `docs/HISTORY.md`, its rules in `docs/map/`. What stood here 
 
 ## State
 
-- **Product:** the Rust app, `TicketBoard.exe`. Last release **`v1.22.0`** (2026-12-31, 22 528 512 bytes): «Обновить» by a button, the walk through the silent tickets. The C# app is frozen at `v0.26.1`.
+- **Product:** the Rust app, `TicketBoard.exe`. Last release **`v1.24.0`** (2027-01-01, SIZE bytes): words and numbers of attached tables; the same day `v1.23.0` (22 768 640): the report of the program about itself. The C# app is frozen at `v0.26.1`.
 - **What it does now**, by version: 1.1 the base by itself (`OPEN.md`, `git push`) · 1.2 the search window · 1.3 the board's look · 1.4 `Ctrl+K` · 1.5 «База знаний» · 1.6 «Похожие решённые» · 1.7 the personal mode ·
   1.8 `Ctrl+K` in the base · 1.9 the agent's texts on the card · 1.10 whose turn, in `OPEN.md` · 1.11 silent tickets, a new version · 1.12 words on screenshots · 1.13 whose turn, on the board; notes in the ticket's file ·
-  1.14 «Ответить…» — the write to Intraservice · 1.15 files and letters onto a card · 1.16 the marking system is asked · 1.17 the board by turn, «Вернуться…», «Напомнить» · 1.18 phrases · 1.21 queries for the console of 1C · 1.22 «Обновить», «Следующая» among the silent · 1.23 the report about itself (`TICKETBOARD.md`).
+  1.14 «Ответить…» — the write to Intraservice · 1.15 files and letters onto a card · 1.16 the marking system is asked · 1.17 the board by turn, «Вернуться…», «Напомнить» · 1.18 phrases · 1.21 queries for the console of 1C · 1.22 «Обновить», «Следующая» among the silent · 1.23 the report about itself (`TICKETBOARD.md`) · 1.24 words and numbers of attached tables.
 - **Quality of the code — done**, three stages approved 2026-12-31 (`docs/ROADMAP.md` → «Качество кода», `docs/HISTORY.md`): a crash of a background job is an answer, one clock, the shape of the code held by a check (`tests/architecture.rs`), dependencies checked in CI (1.19.0); decisions apart from the window, short documents (1.20.0).
-- **In progress** (approved 2027-01-01, `docs/ROADMAP.md` → «Дальше»): **1.23.0, diagnostics** — the program reports about itself into the base; then **1.24.0, Excel** — words and numbers from attached tables. Work from a chat as a ticket is put off: a new write to Intraservice needs the user's yes.
+- **Nothing is in progress.** The plan of 2027-01-01 (`docs/ROADMAP.md` → «Дальше»: diagnostics, Excel) is done. Work from a chat as a ticket is put off: a new write to Intraservice needs the user's yes.
 - The user is away from the work PC till about 2027-01-11: checks there are not waited for.
 
 ## Waits for the user
@@ -21,6 +21,7 @@ its reasons are in `docs/HISTORY.md`, its rules in `docs/map/`. What stood here 
 |---|---|---|
 | **1д** | 1.14.0 | **The first real write, together with the user**, into a test ticket that only colleagues see: «Настройки» → «Запись в Интрасервис» on; an answer «только сотрудники» without a status; an answer with a status; a ticket changed in the browser while the form is open → must not be sent. Until then no answer has ever gone to the live server from the program |
 | **1ж** | 1.16.0 | «Маркировка»: «Проверить» in the settings; «Спросить» at an order, the numbers against Postman; an order that doesn't exist. No request has gone to the live system yet; better with a read-only account |
+| 1о | 1.24.0 | 10–15 minutes after the start (the tables are read little by little): a ticket with an attached table → are its numbers in «Запросы 1С»; `Ctrl+K` by a number that stands only in a table; «Текст на скриншотах, в письмах и таблицах» at the bottom of the preview |
 | 1н | 1.23.0 | «Настройки» → «Диагностика»: the line, «Скопировать отчёт» — paste it into the chat (is there anything that should not be there?). Turn the PC off and on: «Программа закрылась не сама» must not appear. `TICKETBOARD.md` in the base after the first pass |
 | 1м | 1.22.0 | Put this one in place by hand; the next one — by «Обновить» on the strip (an antivirus or a policy may object: what does the strip say?). «Молчат» → a card → «Следующая · N» |
 | **1л** | 1.21.0 | Unpack `queries/` (sent in the chat 2026-12-31) into the base; a card with a document's number → «Запросы 1С» → «Скопировать» → the console of the test 1C → «Вставить ответ». None of the seven queries has been run yet; the field `Наименование` in «Код — движения» and «Упаковка — движения» is a guess (`queries/_О запросах.md` says how to find out) |

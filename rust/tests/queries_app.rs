@@ -171,6 +171,51 @@ fn more_than_five_are_shown_when_asked(jobs: &Jobs) {
     assert!(titles(&d).len() == 5 && !d.sees("Показать все"), "ровно пять — просить нечего");
 }
 
+/// Номер стоит только в таблице, приложенной к заявке: его берут из слов таблицы, а номеру со снимка не верят.
+fn the_numbers_of_an_attached_table_count_too(jobs: &Jobs) {
+    let d = desk("qa-table", jobs);
+    d.lay("queries/a.md", template("Документы", "", DOCS));
+    let table = "Документ | Склад\n000198814 | 1\nитого | 1\n000198815 | 2";
+    d.attach(A, &[("экран.png", "Отгрузка 000198810"), ("отгрузки.xlsx", table)]);
+    describe(&d, A, "Отгрузка 000198816 и остальные в файле");
+    describe(&d, B, "Отгрузка 000198817");
+    open(&d, A);
+    let (put, _) = clipboard_of(&d);
+    d.click(&button("Документы"), 0);
+    assert!(put.borrow().ends_with("В (\"000198816\", \"000198814\", \"000198815\")"), "{}", put.borrow());
+    // другую карточку выбрали, а база к ней ещё не прочитана: чужих номеров у неё нет и в этот миг
+    open(&d, B);
+    d.click(&button("Документы"), 0);
+    assert!(put.borrow().ends_with("В (\"000198817\")"), "{}", put.borrow());
+
+    // база на миг отвалилась: прочитанное остаётся
+    open(&d, A);
+    fs::remove_file(d.e.base.join("tickets.csv")).unwrap();
+    fs::create_dir_all(d.e.base.join("tickets.csv")).unwrap();
+    d.open(B);
+    d.open(A);
+    pass_time(PANEL_PAUSE.as_millis() as u64);
+    d.e.wait("запросы у карточки", || titles(&d) == ["Документы"]);
+    d.click(&button("Документы"), 0);
+    assert!(put.borrow().contains("000198814"), "{}", put.borrow());
+}
+
+/// Тысячи кодов одного файла не вытесняют документов другого, а что взято не всё — сказано.
+fn a_long_table_gives_the_first_numbers_of_every_kind(jobs: &Jobs) {
+    let d = desk("qa-long", jobs);
+    d.lay("queries/a.md", template("Документы", "", DOCS));
+    let many = (1..=450).map(|i| format!("{i:09}")).collect::<Vec<_>>();
+    d.attach(A, &[("коды.txt", &many.join("\n")), ("заказы.xlsx", "Заказ | WMS0000123456")]);
+    describe(&d, A, "Список в файле");
+    d.lay("queries/b.md", template("Заказы", "", "В ({заказы})"));
+    open(&d, A);
+    assert_eq!(titles(&d), ["Документы", "Заказы"]);
+    let (put, _) = clipboard_of(&d);
+    d.click(&button("Документы"), 0);
+    assert!(d.sees("Скопирован (первые 200 документов)."));
+    assert!(put.borrow().contains("\"000000200\"") && !put.borrow().contains("\"000000201\""));
+}
+
 // ---------- скопировать ----------
 
 fn the_copied_query_has_the_numbers_of_the_ticket(jobs: &Jobs) {
@@ -401,6 +446,8 @@ fn queries_for_the_console_of_1c() {
         ("раздела нет", there_is_no_section_without_queries_or_without_numbers),
         ("свой запрос заявки", the_tickets_own_query_comes_first_and_says_what_it_lacks),
         ("больше пяти", more_than_five_are_shown_when_asked),
+        ("номера из таблицы", the_numbers_of_an_attached_table_count_too),
+        ("номеров в таблице много", a_long_table_gives_the_first_numbers_of_every_kind),
         ("скопировать", the_copied_query_has_the_numbers_of_the_ticket),
         ("другая карточка", the_words_about_a_copy_do_not_come_along_to_another_card),
         ("ответ — заметкой", an_answer_becomes_a_note_named_by_the_query),

@@ -27,7 +27,7 @@ Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every fi
 
 - WPF, .NET 10 (`net10.0-windows`), MVVM via CommunityToolkit.Mvvm (`[ObservableProperty]`, `[RelayCommand]`).
 - Libraries: WPF-UI (Fluent/Mica windows), gong-wpf-dragdrop, H.NotifyIcon.Wpf. Nothing else; don't add packages for
-  what a few lines do. Rust: Slint, ureq, serde, chrono, `windows` — the same rule.
+  what a few lines do. Rust: Slint, ureq, serde, chrono, `windows`, miniz_oxide — the same rule.
 - Rust, held by `tests/architecture.rs` since 1.19.0: rules don't know the window; time comes only from `src/clock.rs`; a thread of the window starts only through `app/work.rs`
   (a crash is an answer); a dropped error says why next to it; a function is at most 100 lines, a file 1000.
 - **Windows only, by decision.** Don't propose Avalonia/MAUI/Tauri/web ports.

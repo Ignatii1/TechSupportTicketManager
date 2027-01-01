@@ -64,6 +64,16 @@ fn works_of_the_window_are_counted(jobs: &Jobs) {
     assert_eq!((runs(SYNC), last(SYNC).in_a_row), ((1, 0, 0), 0));
     let (asked, failed, _) = runs(SERVER);
     assert!(asked >= 3 && failed == 0, "{asked} {failed}");
+    // базы на компьютере нет — это не сбой, а есть, да не читается — сбой
+    const SIMILAR: &str = "похожие заявки";
+    ticketboard::clock::advance(Duration::from_millis(1));
+    e.wait("базу поискали", || runs(SIMILAR).0 >= 1);
+    assert_eq!((runs(SIMILAR).1, e.base().exists()), (0, false));
+    fs::create_dir_all(e.base().join("tickets.csv")).unwrap();
+    e.open_card(70115);
+    e.wait("таблица не прочиталась", || runs(SIMILAR).1 == 1);
+    fs::remove_dir_all(e.base()).unwrap();
+    e.open_card(70114);
 
     // сервер ответил отказом — беда сервера, а не программы
     e.wait("карточка свободна", || !e.app.window.get_syncing());
@@ -201,7 +211,7 @@ fn a_report_by_the_button_has_no_secrets(jobs: &Jobs) {
     diagnostics::done("Автовыгрузка", Duration::ZERO, Ok(()));
     diagnostics::done("Отправка в GitHub", Duration::ZERO, Err("нет доступа"));
     e.app.window.invoke_open_settings();
-    assert!(s.get_diagnosis().starts_with("«Отправка в GitHub» не выходит 1 раз подряд"), "{}", s.get_diagnosis());
+    assert!(s.get_diagnosis().starts_with("«Отправка в GitHub» — не выходит 1 раз подряд"), "{}", s.get_diagnosis());
     assert_eq!(s.get_diagnosis_copied(), "");
     let _ = s.hide();
 }
@@ -245,7 +255,7 @@ fn the_report_goes_to_the_base_even_when_the_server_is_down(_: &Jobs) {
     let report = fs::read_to_string(p.report()).unwrap();
     assert!(report.contains("| База: открытые заявки | 1 | 1 | 0 |"), "{report}");
     assert_eq!(runs("База: текст снимков и писем"), (1, 0, 0), "снимки уже на диске: сервер им не нужен");
-    assert!(report.contains("- «База: открытые заявки» не выходит 1 раз подряд"), "{report}");
+    assert!(report.contains("- «База: открытые заявки» — не выходит 1 раз подряд"), "{report}");
     // пока нового нет, файл не трогают: каждая запись — коммит
     fs::write(p.report(), "нетронут").unwrap();
     p.run();
