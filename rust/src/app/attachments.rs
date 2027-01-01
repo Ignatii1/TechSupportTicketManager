@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::attachments::{cache_path, files_folder, runs, save_name};
+use crate::diagnostics;
 use crate::disk;
 use crate::export::files::size as human;
 use crate::export::{is_html, visible};
@@ -256,7 +257,9 @@ impl App {
         let Some(key) = App::begin(w, state, key) else { return };
         // состояние отпущено: окно выбора крутит своё событийное колесо
         let ask = state.borrow().attachments.shell.ask_save_path.clone();
-        let Some(target) = ask(&save_name(key.1, &key.2)) else { return };
+        let target = ask(&save_name(key.1, &key.2));
+        diagnostics::rest();
+        let Some(target) = target else { return };
         let (cached, busy) = {
             let mut st = state.borrow_mut();
             (Some(cached_path(&st, &key)).filter(|p| p.exists()), st.attachments.row(&key).busy.on())

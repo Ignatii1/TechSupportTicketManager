@@ -1,6 +1,7 @@
 //! Проводка окна поиска: какой вызов окна что делает.
 
 use super::*;
+use crate::diagnostics::{self, Use};
 
 impl App {
     /// Окно поиска: его кнопки и поля, кнопка и Enter доски (`App.OnStartup`: `SearchRequested`, `ServerSearchRequested`).
@@ -9,6 +10,7 @@ impl App {
         // Интрасервис выключен — искать не у кого: ни кнопки, ни пункта трея нет, а Enter в поиске доски окна не открывает
         let show = |s: &SearchWindow, l: &Links, words: Option<&str>| {
             if !l.state.borrow().alone() {
+                diagnostics::used(Use::Finder);
                 App::show_search_in(s, &l.state, &l.finder_inbox, words);
             }
         };

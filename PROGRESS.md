@@ -10,7 +10,7 @@ its reasons are in `docs/HISTORY.md`, its rules in `docs/map/`. What stood here 
   1.8 `Ctrl+K` in the base · 1.9 the agent's texts on the card · 1.10 whose turn, in `OPEN.md` · 1.11 silent tickets, a new version · 1.12 words on screenshots · 1.13 whose turn, on the board; notes in the ticket's file ·
   1.14 «Ответить…» — the write to Intraservice · 1.15 files and letters onto a card · 1.16 the marking system is asked · 1.17 the board by turn, «Вернуться…», «Напомнить» · 1.18 phrases · 1.21 queries for the console of 1C · 1.22 «Обновить», «Следующая» among the silent.
 - **Quality of the code — done**, three stages approved 2026-12-31 (`docs/ROADMAP.md` → «Качество кода», `docs/HISTORY.md`): a crash of a background job is an answer, one clock, the shape of the code held by a check (`tests/architecture.rs`), dependencies checked in CI (1.19.0); decisions apart from the window, short documents (1.20.0).
-- **Nothing is in progress.** The plan of 1.21–1.23 (`docs/ROADMAP.md` → «Дальше») is done but for 1.23.0, work from a chat as a ticket: a new write to Intraservice waits for the user's answer.
+- **In progress** (approved 2027-01-01, `docs/ROADMAP.md` → «Дальше»): **1.23.0, diagnostics** — the program reports about itself into the base; then **1.24.0, Excel** — words and numbers from attached tables. Work from a chat as a ticket is put off: a new write to Intraservice needs the user's yes.
 - The user is away from the work PC till about 2027-01-11: checks there are not waited for.
 
 ## Waits for the user

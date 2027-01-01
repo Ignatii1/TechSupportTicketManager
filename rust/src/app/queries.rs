@@ -4,6 +4,7 @@
 use super::*;
 use crate::QueryRow;
 use crate::clipboard::Pasted;
+use crate::diagnostics::{self, Use};
 use crate::queries::{Kind, Numbers, Query, answer, fitting, is_query};
 
 /// Больше запросов сразу не показываем, пока не попросят.
@@ -88,6 +89,7 @@ impl App {
         let Some(q) = queries.found.iter().find(|q| q.file == file) else { return };
         let Ok(text) = q.filled(&numbers) else { return }; // кнопка погашена, но нажатие могло опередить перерисовку
         let done = if (st.outside.clipboard)(&text) {
+            diagnostics::used(Use::QueryCopied);
             queries.asked.insert(key, q.title.clone());
             copied(q, &numbers)
         } else {
@@ -119,6 +121,7 @@ impl App {
         let in_base = t.intraservice_id.is_some();
         let note = match &text {
             Ok(text) => {
+                diagnostics::used(Use::QueryAnswer);
                 t.add_note(text, now());
                 let rows = text.lines().count() - 1;
                 format!("Ответ записан заметкой: {rows} {}", crate::board::plural(rows as i64, "строка", "строки", "строк"))

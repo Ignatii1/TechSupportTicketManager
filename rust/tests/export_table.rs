@@ -296,6 +296,7 @@ fn schema_agrees_with_csharp() {
         "| `solution` |",
         "| `exported` |",
         "- `OPEN.md` — открытые заявки",
+        "- `TICKETBOARD.md` — как работает сам TicketBoard",
         "- Записи `IntraService`",
         "- Раздел «Мои заметки»",
         "- `answers/<номер>.md` — разбор заявки",

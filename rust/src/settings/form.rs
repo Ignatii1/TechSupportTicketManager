@@ -31,6 +31,7 @@ pub struct Form {
     pub knowledge_image_text: bool,
     pub use_intraservice: bool,
     pub check_updates: bool,
+    pub diagnostics_report: bool,
     pub column_titles: [String; 4],
     /// «Отвечать в заявки из программы».
     pub allow_reply: bool,
@@ -72,6 +73,7 @@ impl Form {
             knowledge_image_text: s.knowledge_image_text,
             use_intraservice: s.use_intraservice,
             check_updates: s.check_updates,
+            diagnostics_report: s.diagnostics_report,
             column_titles: s.column_titles.clone(),
             allow_reply: s.allow_reply(),
             allow_status_offer: s.stored_status_offer(),
@@ -288,6 +290,7 @@ pub fn apply(s: &Settings, form: &Form, protect: &dyn Fn(&str) -> Result<String,
     n.knowledge_image_text = form.knowledge_image_text;
     n.use_intraservice = form.use_intraservice;
     n.check_updates = form.check_updates;
+    n.diagnostics_report = form.diagnostics_report;
     n.column_titles = form.column_titles.each_ref().map(|name| name.trim().to_string());
     // пишется только переключённая: чужое значение в файле («"true"», null) переживает сохранение другого
     if form.allow_reply != s.allow_reply() {

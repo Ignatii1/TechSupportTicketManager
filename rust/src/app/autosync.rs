@@ -7,6 +7,7 @@ use crate::autosync::apply::{self, Context};
 use crate::autosync::news::{self, Click, Note};
 use crate::autosync::skip;
 use crate::autosync::{Fetched, Memory, Snapshot, read};
+use crate::diagnostics::{self, Use};
 
 /// Переписка в памяти живёт столько (`CommentCacheLife`): приложение сутками в трее, а в заявку за это время пишут.
 pub const COMMENT_CACHE: Duration = Duration::from_secs(120);
@@ -168,6 +169,9 @@ impl App {
         let (tell, fell, start) = (teller(inbox, w), teller(inbox, w), started.clone());
         let fetch = move || {
             let fetched = read::fetch(&client, &snap, &closed, &mut memory, now());
+            if !fetched.mine.error.is_empty() {
+                work::failed(&fetched.mine.error);
+            }
             tell(Message::AutoSynced(Box::new((fetched, memory, started))));
         };
         // память захода пропала вместе с потоком: новая, как после запуска, а сам заход — неудачный, как без сервера
@@ -296,6 +300,7 @@ impl App {
     /// Щелчок по уведомлению: о закрытых — тот же вопрос, что у F5 (к щелчку что-то могли перенести руками; идёт F5 — у него
     /// свой такой же вопрос); иначе — показать карточку (`Reveal`): выбрать, открыть панель, «прочитано».
     pub(super) fn clicked(w: &MainWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Message>>>, timer: &Rc<Timer>, lookup: &Timer) {
+        diagnostics::used(Use::News);
         let click = state.borrow().sync.click.clone();
         match click {
             Some(Click::MoveClosed(keys, closed)) => {

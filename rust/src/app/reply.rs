@@ -9,6 +9,7 @@ mod look;
 
 use super::*;
 use crate::conversation::{Row, to_rows};
+use crate::diagnostics::{self, Use};
 use crate::intraservice::{Event, LifetimePage, Outcome};
 use crate::knowledge::Mark;
 use crate::pages;
@@ -116,6 +117,7 @@ impl App {
         if st.replies.on_screen().is_some_and(|f| f.to.same(&to)) {
             return;
         }
+        diagnostics::used(if remind { Use::Reminder } else { Use::Reply });
         App::drop_reply(w, st, "открыли ответ в другую заявку");
         // её ответ ещё в пути — та же форма, запертая
         match st.replies.forms.iter().find(|f| f.to.same(&to)).map(|f| f.id) {
@@ -253,6 +255,7 @@ impl App {
                 .map(|(f, phrase)| put_phrase(&f.form.text, &phrase.text, &greeting(&st, f)))
         };
         let Some(text) = text else { return };
+        diagnostics::used(Use::Phrase);
         w.set_reply_text(text.as_str().into());
         App::edit_reply(w, state, |f| f.form.text = text);
     }
@@ -379,6 +382,9 @@ impl App {
             let outcome = client.change_task(to.number, &change);
             let lost = matches!(outcome, Outcome::Unknown(_));
             let settled = matches!(outcome, Outcome::Refused { conflict: false, .. }); // в заявке ничего не изменилось
+            if let Outcome::Refused { why, .. } | Outcome::Unknown(why) = &outcome {
+                work::failed(why);
+            }
             tell(Answer::Outcome { id, outcome });
             if !settled {
                 let look = look_after(&client, to.number, lost);

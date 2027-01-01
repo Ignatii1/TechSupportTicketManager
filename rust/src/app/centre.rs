@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::centre::{self, Journal, Look, OpenRow, Sent, Tone};
+use crate::diagnostics::{self, Use};
 use crate::export::ask::{Place, files_in_base};
 use crate::export::files::volume;
 use crate::git::{GitOutcome, GitState};
@@ -145,6 +146,7 @@ impl App {
     }
 
     fn open_centre(w: &CentreWindow, state: &Rc<RefCell<State>>) {
+        diagnostics::used(Use::Centre);
         state.borrow_mut().centre.refused.clear();
         repaint::come_forward(w);
         App::look_at_base(state);

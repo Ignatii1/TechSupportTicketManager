@@ -51,13 +51,20 @@ impl App {
 
     /// Окно показано — запомнить, сколько прошло с запуска процесса.
     pub fn mark_shown(&self) {
-        self.state.borrow_mut().header.shown_after = metrics::since_start();
+        let after = metrics::since_start();
+        self.state.borrow_mut().header.shown_after = after;
+        after.into_iter().for_each(crate::diagnostics::shown);
         self.update_metrics();
+        self.note_facts();
     }
 
     /// Внизу «Настроек»: версия и цифры — размер exe, память, запуск, чтение доски.
     pub fn update_metrics(&self) {
-        let st = self.state.borrow();
+        let figures = App::figures(&self.state.borrow());
+        self.settings.set_about(figures.into());
+    }
+
+    pub(super) fn figures(st: &State) -> String {
         let mut parts = vec![concat!("TicketBoard ", env!("CARGO_PKG_VERSION")).to_string()];
         if let Some(size) = st.header.exe_bytes {
             parts.push(format!("exe {}", metrics::megabytes(size)));
@@ -69,7 +76,7 @@ impl App {
             parts.push(metrics::startup_text(d, &st.header.stages));
         }
         parts.push(st.header.loaded.clone());
-        self.settings.set_about(parts.join(" · ").into());
+        parts.join(" · ")
     }
 
     /// Отметка этапа запуска (main.rs): сколько прошло от создания процесса к его концу. Нет данных — нет отметки.

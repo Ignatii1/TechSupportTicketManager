@@ -648,6 +648,18 @@ fn apply_writes_the_new_versions_switch_both_ways() {
     assert_eq!(s.skipped_version, "1.12.0", "пропущенную версию форма не трогает");
 }
 
+// ---------- 1.23.0: отчёт о работе программы ----------
+
+#[test]
+fn the_report_switch_goes_through_the_form_both_ways() {
+    for on in [true, false] {
+        let old = Settings { diagnostics_report: !on, ..Settings::default() };
+        assert_eq!(Form::of(&old).diagnostics_report, !on);
+        let s = apply(&old, &Form { diagnostics_report: on, ..Form::of(&old) }, &no_protect).unwrap();
+        assert_eq!(s.diagnostics_report, on);
+    }
+}
+
 // ---------- 1.12.0: «Читать текст на снимках» (карточка O5) ----------
 
 #[test]

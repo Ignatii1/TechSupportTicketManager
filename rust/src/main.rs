@@ -11,9 +11,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 use ticketboard::Tray;
-use ticketboard::app::{App, show_board};
+use ticketboard::app::{App, LOOKS_EVERY, show_board};
 use ticketboard::autoexport::FIRST_PASS;
 use ticketboard::crash;
+use ticketboard::diagnostics;
 use ticketboard::metrics::since_start;
 use ticketboard::tray::{self, TrayAction};
 
@@ -116,7 +117,11 @@ fn run(started: Option<Duration>) -> Result<Option<std::path::PathBuf>, slint::P
             return Ok(None);
         }
     };
+    // доска своя — и журнал с диагностикой тоже
+    ticketboard::journal::rotate(&dir);
+    diagnostics::start(&dir);
     let app = Rc::new(App::open_with(&dir, true, tickets)?);
+    ticketboard::session::watch(diagnostics::stop); // не вышло — выключение сочтётся обрывом
     app.startup_stage("до main", started);
     app.startup_stage("доска и окна", since_start());
     let _owner = owner; // до конца `run`: после записи доски
@@ -157,18 +162,20 @@ fn run(started: Option<Duration>) -> Result<Option<std::path::PathBuf>, slint::P
     app.startup_stage("трей и клавиша", since_start());
     slint::run_event_loop_until_quit()?;
     app.finish(); // заход бросает работу, пришедшее от потоков разобрано (отметка выгрузки), правки последних 600 мс записаны
+    diagnostics::stop();
     Ok(app.restart())
 }
 
-/// Память — раз в две секунды, день и вопрос о новой версии — раз в минуту. Таймеры живут, пока жив ответ.
+/// Память и ответ окна — раз в две секунды, день, диагностика и вопрос о новой версии — раз в минуту. Таймеры живут, пока жив ответ.
 fn tick(app: &Rc<App>) -> [Timer; 2] {
     let memory = Timer::default();
     let watched = app.clone();
-    memory.start(TimerMode::Repeated, Duration::from_secs(2), move || watched.update_metrics());
+    memory.start(TimerMode::Repeated, LOOKS_EVERY, move || watched.look());
     let day = Timer::default();
     let aged = app.clone();
     day.start(TimerMode::Repeated, Duration::from_secs(60), move || {
         aged.tick();
+        aged.note_facts();
         aged.ask_updates(); // не пора — ничего: раз в сутки, первый вопрос — через минуту после запуска
     });
     [memory, day]
@@ -317,9 +324,17 @@ fn show_news(app: &App) {
 /// Клавиша, пока она занята.
 type Hotkey = Rc<RefCell<Option<hotkey::Held>>>;
 
+/// Клавиша занята — или почему нет: «не заработала» видно и в отчёте.
+fn register_hotkey(app: &Rc<App>) -> Result<hotkey::Held, String> {
+    let registered = hotkey::register(app);
+    let why = registered.as_ref().err().map(String::as_str);
+    diagnostics::done("Клавиша быстрого добавления", Duration::ZERO, why.map_or(Ok(()), Err));
+    registered
+}
+
 /// Клавиша — сейчас и после каждого «Сохранить» в «Настройках»: тогда же таймер заново и предупреждение об http (`App.ApplySettings`).
 fn take_hotkey(app: &Rc<App>, auto: &Rc<Timer>, start_notes: &mut Vec<(String, String)>) -> Hotkey {
-    let hotkey: Hotkey = Rc::new(RefCell::new(match hotkey::register(app) {
+    let hotkey: Hotkey = Rc::new(RefCell::new(match register_hotkey(app) {
         Ok(h) => Some(h),
         Err(e) => {
             start_notes.push(tray::hotkey_failure_note(&e));
@@ -333,7 +348,7 @@ fn take_hotkey(app: &Rc<App>, auto: &Rc<Timer>, start_notes: &mut Vec<(String, S
         arm_auto(&app, &auto);
         // новую берём после того, как прежняя снята: её снимает `Drop`
         hotkey.borrow_mut().take();
-        match hotkey::register(&app) {
+        match register_hotkey(&app) {
             Ok(h) => *hotkey.borrow_mut() = Some(h),
             Err(e) => {
                 let (title, text) = tray::hotkey_failure_note(&e);

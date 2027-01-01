@@ -432,6 +432,15 @@ impl Client {
         if self.is_closed() {
             return Err("Интрасервис выключен".into());
         }
+        let began = crate::clock::instant();
+        let got = self.get_once(path, not_found, call, limit);
+        // «нет такой» и «нельзя» — ответ о заявке, а не беда с сервером
+        let why = got.as_ref().err().filter(|e| !matches!(errors::http_code(e), Some(400 | 403 | 404)));
+        crate::diagnostics::done("Запросы к Интрасервису", began.elapsed(), why.map_or(Ok(()), |e| Err(e)));
+        got
+    }
+
+    fn get_once(&self, path: &str, not_found: &str, call: &str, limit: Duration) -> Result<String, String> {
         let url = format!("{}/{path}", self.base);
         let request = self.agent.get(&url).config().timeout_global(Some(limit)).build();
         let mut resp = match request.header("Authorization", &self.auth).header("Accept", "application/json").call() {

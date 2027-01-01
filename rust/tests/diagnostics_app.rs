@@ -1,0 +1,339 @@
+//! Диагностика на деле (1.23.0, docs/HISTORY.md «1.23.0»): окно и заход базы считаются сами, отчёт ложится в базу, когда пора, и не ложится, когда
+//! нельзя. Правила счёта и слова — `diagnostics.rs`. Счёт у процесса один, и платформа Slint тоже — проверка одна, разделы по порядку.
+
+mod common;
+#[path = "common/board_kit.rs"]
+mod kit;
+#[path = "common/look.rs"]
+mod look;
+
+use common::base::{self, Env};
+use common::serve_paths;
+use common::window::Jobs;
+use kit::run_sections;
+use slint::ComponentHandle;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::time::Duration;
+use ticketboard::app::work::{At, Job, crash_next};
+use ticketboard::autoexport::{AutoExport, OpenWork};
+use ticketboard::diagnostics::report::REPORT_FILE;
+use ticketboard::diagnostics::{self, FILE, Last, Tally, Use, VERSION};
+use ticketboard::export::run::{Options, Turn};
+use ticketboard::intraservice::Client;
+use ticketboard::settings::Settings;
+use ticketboard::{journal, session};
+
+fn folder(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("tb-rs-diagnosis-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn last(name: &str) -> Last {
+    diagnostics::tally().last.get(name).cloned().unwrap_or_default()
+}
+
+/// Сколько раз за сегодня.
+fn used(what: Use) -> u32 {
+    diagnostics::tally().days.values().filter_map(|day| day.used.get(what.name())).sum()
+}
+
+fn runs(name: &str) -> (u32, u32, u32) {
+    let tally = diagnostics::tally();
+    let works = tally.days.values().filter_map(|day| day.works.get(name));
+    works.fold((0, 0, 0), |sum, w| (sum.0 + w.runs, sum.1 + w.failed, sum.2 + w.crashed))
+}
+
+const SYNC: &str = "обновление карточки";
+const SERVER: &str = "Запросы к Интрасервису";
+
+// ---------- окно ----------
+
+fn works_of_the_window_are_counted(jobs: &Jobs) {
+    let e = base::open("works", jobs, true, true);
+    diagnostics::start(&e.dir);
+    e.open_card(70114);
+    let quiet = runs("тихое чтение карточки");
+    assert!(quiet.0 >= 1 && quiet.1 == 0, "{quiet:?}");
+    let synced = |n: u32| e.wait("карточка перечитана", || runs(SYNC).0 == n);
+    e.app.window.invoke_sync();
+    synced(1);
+    assert_eq!((runs(SYNC), last(SYNC).in_a_row), ((1, 0, 0), 0));
+    let (asked, failed, _) = runs(SERVER);
+    assert!(asked >= 3 && failed == 0, "{asked} {failed}");
+
+    // сервер ответил отказом — беда сервера, а не программы
+    e.wait("карточка свободна", || !e.app.window.get_syncing());
+    e.world.card_fails.store(true, SeqCst);
+    e.app.window.invoke_sync();
+    synced(2);
+    assert_eq!(runs(SYNC).2, 0);
+    assert!(runs(SERVER).1 >= 1 && last(SERVER).why.contains("500"), "{:?}", last(SERVER));
+    e.world.card_fails.store(false, SeqCst);
+
+    // заявки нет — ответ о заявке, а не о сервере
+    e.wait("карточка свободна", || !e.app.window.get_syncing());
+    let failed = runs(SERVER).1;
+    let client = Client::new(&e.url, "me", "p", Duration::from_secs(10));
+    assert!(client.get_task(1).is_err());
+    assert_eq!(runs(SERVER).1, failed);
+
+    crash_next(Job::SyncCard, At::Start);
+    e.app.window.invoke_sync();
+    synced(3);
+    assert_eq!(runs(SYNC), (3, 1, 1));
+    assert!(last(SYNC).why.contains("сбой программы"), "{:?}", last(SYNC));
+    assert!(diagnostics::tally().problems.is_empty(), "обработчик паники здесь не стоит — и в журнале ничего");
+}
+
+fn what_is_used_is_counted(jobs: &Jobs) {
+    let e = base::open("used", jobs, true, true);
+    diagnostics::start(&e.dir);
+    let w = &e.app.window;
+    e.open_card(70114);
+    w.invoke_open_palette();
+    w.invoke_open_palette(); // закрыть — не в счёт
+    e.app.show_capture();
+    w.invoke_open_settings();
+    w.invoke_open_settings(); // открытое — вперёд, не в счёт
+    w.invoke_open_centre();
+    w.invoke_open_search();
+    w.invoke_move_to(2);
+    w.invoke_toggle_by_turn();
+    w.invoke_toggle_by_turn(); // обратно — не в счёт
+    w.invoke_add_note("слова".into());
+    let count = |what: Use| used(what);
+    let seen = [Use::Palette, Use::Capture, Use::Settings, Use::Centre, Use::Finder, Use::Moved, Use::ByTurn, Use::Note].map(count);
+    assert_eq!(seen, [1; 8]);
+    assert_eq!(used(Use::PutOff) + used(Use::HandTurn) + used(Use::Reply), 0);
+    let turn = w.global::<ticketboard::CardTurn>();
+    turn.invoke_name(true);
+    let tomorrow = ticketboard::board::now() + chrono::TimeDelta::days(1);
+    assert_eq!(turn.invoke_put_off(tomorrow.format("%d.%m.%Y").to_string().into()), "");
+    assert_eq!((used(Use::HandTurn), used(Use::PutOff)), (1, 1));
+    let _ = e.app.settings.hide();
+    let _ = e.app.centre.hide();
+    let _ = e.app.finder.hide();
+}
+
+fn a_report_by_the_button_has_no_secrets(jobs: &Jobs) {
+    let e = base::open("copy", jobs, true, true);
+    diagnostics::start(&e.dir);
+    e.open_card(70114);
+    let s = &e.app.settings;
+    e.app.window.invoke_open_settings();
+    assert_eq!(s.get_diagnosis(), "За неделю всё в порядке");
+    assert!(s.get_diagnostics_report(), "по умолчанию отчёт в базу кладётся");
+    s.invoke_copy_report();
+    assert!(s.get_diagnosis_copied().starts_with("Скопирован"), "{}", s.get_diagnosis_copied());
+    let report = e.last();
+    assert!(report.starts_with("# TicketBoard о себе\n"), "{report}");
+    for fact in [
+        "**Система:** ",
+        "**Экран:** масштаб 100 %",
+        "**Цифры:** TicketBoard ",
+        "**Доска:** Входящие 0, В работе 4, Ждёт ответа 0, Готово 0",
+    ] {
+        assert!(report.contains(fact), "нет «{fact}»:\n{report}");
+    }
+    assert!(report.contains("закрытые в базу: нет; открытые в базу: да; вложения: моих заявок;"), "{report}");
+    let (host, title) = (e.url.trim_start_matches("http://"), "Заявка с номером");
+    let secret = [host.trim_end_matches('/'), title, "Другая заявка", "AQAA", "Петрова", "пароль:", "70114"];
+    assert_eq!(secret.iter().filter(|s| report.contains(**s)).collect::<Vec<_>>(), Vec::<&&str>::new(), "{report}");
+    e.clip_free.set(false);
+    s.invoke_copy_report();
+    assert!(s.get_diagnosis_copied().starts_with("Буфер обмена занят"), "{}", s.get_diagnosis_copied());
+
+    // открыли снова — прежнее «Скопирован» забыто, а беда видна
+    let _ = s.hide();
+    diagnostics::done("Отправка в GitHub", Duration::ZERO, Err("нет доступа"));
+    e.app.window.invoke_open_settings();
+    assert!(s.get_diagnosis().starts_with("«Отправка в GitHub» не выходит 1 раз подряд"), "{}", s.get_diagnosis());
+    assert_eq!(s.get_diagnosis_copied(), "");
+    let _ = s.hide();
+}
+
+// ---------- заход ----------
+
+struct Pass {
+    dir: PathBuf,
+    export: AutoExport,
+    client: Client,
+    stop: AtomicBool,
+}
+
+impl Pass {
+    /// Сервер лежит: ничего от него не добиться.
+    fn new(tag: &str, journal: bool, change: impl FnOnce(&mut Settings)) -> Pass {
+        let dir = folder(tag);
+        let (url, _) = serve_paths(|_| common::Reply::new(503, "text/plain", ""));
+        let mut settings = Settings { auto_sync_minutes: 15, knowledge_git_push: false, ..Settings::default() };
+        change(&mut settings);
+        let export = AutoExport::new(&settings, &dir, journal.then(|| dir.clone()));
+        Pass { dir, export, client: Client::new(&url, "me", "p", Duration::from_secs(5)), stop: AtomicBool::new(false) }
+    }
+
+    fn report(&self) -> PathBuf {
+        self.dir.join("knowledge").join(REPORT_FILE)
+    }
+
+    fn run(&mut self) {
+        let options = Options { turn: Turn::private(), vanish_wait: Duration::ZERO, retry_delays: Vec::new(), ..Options::default() };
+        let now = ticketboard::board::now();
+        self.export.pass(&self.client, now, &self.stop, &options);
+        self.export.open_pass(&self.client, &OpenWork::default(), now, &self.stop, &options);
+    }
+}
+
+fn the_report_goes_to_the_base_even_when_the_server_is_down(_: &Jobs) {
+    let mut p = Pass::new("down", true, |_| {});
+    diagnostics::start(&p.dir);
+    p.run();
+    let report = fs::read_to_string(p.report()).unwrap();
+    assert!(report.contains("| База: открытые заявки | 1 | 1 | 0 |"), "{report}");
+    assert!(report.contains("- «База: открытые заявки» не выходит 1 раз подряд"), "{report}");
+    // пока нового нет, файл не трогают: каждая запись — коммит
+    fs::write(p.report(), "нетронут").unwrap();
+    p.run();
+    assert_eq!(fs::read_to_string(p.report()).unwrap(), "нетронут");
+    diagnostics::crashed("Поиск", Duration::ZERO, "сбой");
+    p.run();
+    assert!(fs::read_to_string(p.report()).unwrap().contains("Работа «Поиск» упала 1 раз"), "новая беда — новый отчёт");
+    fs::remove_dir_all(&p.dir).unwrap();
+}
+
+fn only_closed_tickets_go_to_the_base_and_the_report_with_them(_: &Jobs) {
+    let mut p = Pass::new("closed", true, |s| (s.auto_export_closed, s.knowledge_open_tickets) = (true, false));
+    diagnostics::start(&p.dir);
+    p.run();
+    let report = fs::read_to_string(p.report()).unwrap();
+    assert!(report.contains("| База: закрытые заявки | 1 | 1 | 0 |"), "{report}");
+    assert!(!report.contains("База: открытые заявки"), "{report}");
+    fs::remove_dir_all(&p.dir).unwrap();
+}
+
+fn there_is_no_report_when_it_is_not_wanted(_: &Jobs) {
+    let run = |tag: &str, journal: bool, ready: bool, change: fn(&mut Settings)| {
+        let mut p = Pass::new(tag, journal, change);
+        fs::create_dir_all(p.dir.join("knowledge")).unwrap();
+        if ready {
+            diagnostics::start(&p.dir);
+        } else {
+            diagnostics::forget();
+        }
+        p.run();
+        let there = p.report().exists();
+        let _ = fs::remove_dir_all(&p.dir);
+        there
+    };
+    assert!(run("on", true, true, |_| {}), "проверка меряет: обычно отчёт есть");
+    assert!(!run("off", true, true, |s| s.diagnostics_report = false), "выключено в настройках");
+    assert!(!run("readonly", false, true, |_| {}), "доска только для чтения");
+    assert!(!run("foreign", true, false, |_| {}), "счёт не начат: доска чужая");
+    assert!(!run("no base", true, true, |s| (s.knowledge_open_tickets, s.auto_export_closed) = (false, false)), "в базу не пишут");
+    assert!(!run("never", true, true, |s| s.auto_sync_minutes = 0), "заходов нет");
+    let mut p = Pass::new("stopped", true, |_| {});
+    fs::create_dir_all(p.dir.join("knowledge")).unwrap();
+    diagnostics::start(&p.dir);
+    p.stop.store(true, SeqCst);
+    p.run();
+    assert!(!p.report().exists(), "заход остановили");
+    fs::remove_dir_all(&p.dir).unwrap();
+}
+
+// ---------- файл счёта и журнал ----------
+
+fn what_is_counted_lives_from_start_to_start(_: &Jobs) {
+    let dir = folder("file");
+    diagnostics::forget();
+    diagnostics::save();
+    assert!(!dir.join(FILE).exists());
+    // журнал сказал о беде раньше, чем счёт начался
+    journal::append(&dir, "Файл испорчен\nподробности");
+    diagnostics::start(&dir);
+    let problems = |dir: &Path| Tally::read(dir).0.problems.iter().map(|p| (p.words.clone(), p.count)).collect::<Vec<_>>();
+    assert_eq!(problems(&dir), [("Файл испорчен".to_string(), 1)]);
+    assert!(Tally::read(&dir).0.running.is_some());
+    diagnostics::used(Use::Note);
+    assert_eq!(Tally::read(&dir).0.days.values().next().unwrap().used.len(), 0, "пишется не на каждое нажатие");
+    diagnostics::stop();
+    let (left, _) = Tally::read(&dir);
+    assert_eq!((left.running, left.days.values().next().unwrap().used["заметка"]), (None, 1));
+
+    // второй запуск помнит первый; третий видит, что второй оборвался
+    diagnostics::start(&dir);
+    diagnostics::start(&dir);
+    let day = Tally::read(&dir).0.days.into_values().next().unwrap();
+    assert_eq!((day.starts, day.torn, day.version.as_str()), (3, 1, VERSION));
+    assert_eq!(problems(&dir), [("Файл испорчен".to_string(), 1)]);
+
+    // испорченный — отложен, счёт начат заново
+    fs::write(dir.join(FILE), "не json").unwrap();
+    diagnostics::forget();
+    diagnostics::start(&dir);
+    assert_eq!(fs::read_to_string(dir.join(format!("{FILE}.corrupt"))).unwrap(), "не json");
+    assert_eq!(Tally::read(&dir).0.days.values().next().unwrap().starts, 1);
+
+    // папка пропала: посчитанное остаётся и запишется, когда она вернётся
+    fs::remove_dir_all(&dir).unwrap();
+    diagnostics::used(Use::Note);
+    diagnostics::save();
+    assert!(!dir.exists());
+    fs::create_dir_all(&dir).unwrap();
+    diagnostics::save();
+    assert_eq!(Tally::read(&dir).0.days.values().next().unwrap().used["заметка"], 1);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+fn a_big_journal_is_put_aside_once(_: &Jobs) {
+    let dir = folder("journal");
+    journal::rotate(&dir);
+    let (file, old) = (dir.join(journal::FILE), dir.join(journal::OLD_FILE));
+    fs::write(&file, vec![b'x'; 1_000_000]).unwrap();
+    journal::rotate(&dir);
+    assert!(file.exists() && !old.exists(), "ровно миллион — ещё не много");
+    fs::write(&old, "прежний").unwrap();
+    fs::write(&file, vec![b'x'; 1_000_001]).unwrap();
+    journal::rotate(&dir);
+    assert!(!file.exists() && fs::metadata(&old).unwrap().len() == 1_000_001);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+fn a_window_that_does_not_answer_is_noticed(jobs: &Jobs) {
+    let e: Env = base::open("stall", jobs, true, false);
+    diagnostics::start(&e.dir);
+    let stalls = || diagnostics::tally().days.values().map(|day| day.stalls).sum::<u32>();
+    let pass = |secs| ticketboard::clock::advance(Duration::from_secs(secs));
+    e.app.look();
+    pass(2);
+    e.app.look();
+    assert_eq!(stalls(), 0);
+    pass(10);
+    e.app.look();
+    assert_eq!(stalls(), 1);
+    // окно «Сохранить как» держит поток сколько угодно
+    pass(10);
+    diagnostics::rest();
+    e.app.look();
+    assert_eq!(stalls(), 1);
+    assert!(diagnostics::tally().days.values().all(|day| day.most_memory > 1_000_000), "память — тем же взглядом");
+}
+
+#[test]
+fn the_program_reports_about_itself() {
+    assert!(cfg!(windows) || session::watch(|| {}).is_none());
+    run_sections(&[
+        ("работы окна", works_of_the_window_are_counted),
+        ("чем пользуются", what_is_used_is_counted),
+        ("отчёт по кнопке", a_report_by_the_button_has_no_secrets),
+        ("сервер лежит", the_report_goes_to_the_base_even_when_the_server_is_down),
+        ("одни закрытые", only_closed_tickets_go_to_the_base_and_the_report_with_them),
+        ("отчёта не хотят", there_is_no_report_when_it_is_not_wanted),
+        ("от запуска к запуску", what_is_counted_lives_from_start_to_start),
+        ("большой журнал", a_big_journal_is_put_aside_once),
+        ("окно молчит", a_window_that_does_not_answer_is_noticed),
+    ]);
+}

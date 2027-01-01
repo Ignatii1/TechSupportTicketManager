@@ -76,17 +76,25 @@ fn try_fields(text: &str) -> Result<Vec<(String, Value)>, String> {
     serde_json::from_str::<Ordered>(text).map(|o| o.0).map_err(|e| format!("не JSON-объект ({e}): {text:?}"))
 }
 
-/// Свои поля 1.1.0 (`KnowledgeOpenTickets`, `KnowledgeGitPush`), 1.7.0 (`UseIntraservice`) , 1.11.0 (`SilentDays`, `CheckUpdates`) и 1.12.0 (`KnowledgeImageText`): C# их не знает,
+/// Свои поля 1.1.0 (`KnowledgeOpenTickets`, `KnowledgeGitPush`), 1.7.0 (`UseIntraservice`) , 1.11.0 (`SilentDays`, `CheckUpdates`), 1.12.0 (`KnowledgeImageText`) и 1.23.0 (`DiagnosticsReport`): C# их не знает,
 /// Rust пишет сразу после 25 полей C#. Сверка с C# — по остальному: эта функция требует их ровно там и убирает.
 fn csharp_part(mut fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
-    let ours: Vec<&str> = fields.iter().skip(25).take(6).map(|(k, _)| k.as_str()).collect();
+    let ours: Vec<&str> = fields.iter().skip(25).take(7).map(|(k, _)| k.as_str()).collect();
     assert_eq!(
         ours,
-        ["KnowledgeOpenTickets", "KnowledgeGitPush", "UseIntraservice", "SilentDays", "CheckUpdates", "KnowledgeImageText"],
+        [
+            "KnowledgeOpenTickets",
+            "KnowledgeGitPush",
+            "UseIntraservice",
+            "SilentDays",
+            "CheckUpdates",
+            "KnowledgeImageText",
+            "DiagnosticsReport"
+        ],
         "свои поля — сразу после полей C#: {:?}",
         names(&fields)
     );
-    fields.drain(25..31);
+    fields.drain(25..32);
     fields
 }
 
@@ -178,7 +186,8 @@ fn the_written_file_looks_like_csharp_pretty_json() {
         "  \"UseIntraservice\": true,",
         "  \"SilentDays\": 5,",
         "  \"CheckUpdates\": true,",
-        "  \"KnowledgeImageText\": true",
+        "  \"KnowledgeImageText\": true,",
+        "  \"DiagnosticsReport\": true",
         "    \"Закрыта\",",
     ] {
         assert!(text.lines().any(|l| l == line), "нет строки «{line}»:\n{text}");
@@ -223,6 +232,17 @@ fn image_text_is_on_unless_switched_off() {
     assert!(!read(r#"{"KnowledgeImageText": false}"#));
     let off = settings_json(&Settings { knowledge_image_text: false, ..Settings::default() });
     assert!(off.contains("\"KnowledgeImageText\": false") && !read(&off), "{off}");
+}
+
+/// То же — у своего поля 1.23.0.
+#[test]
+fn the_report_is_on_unless_switched_off() {
+    let read = |text: &str| parse_settings(text).unwrap().diagnostics_report;
+    for usual in ["{}", r#"{"DiagnosticsReport": null}"#, r#"{"DiagnosticsReport": 0}"#, r#"{"DiagnosticsReport": true}"#] {
+        assert!(read(usual), "{usual}");
+    }
+    let off = settings_json(&Settings { diagnostics_report: false, ..Settings::default() });
+    assert!(off.contains("\"DiagnosticsReport\": false") && !read(&off), "{off}");
 }
 
 #[test]

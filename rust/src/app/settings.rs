@@ -4,6 +4,7 @@
 //! (кнопка, Esc, крестик) забывает правки: следующее открытие заполняет форму заново из сохранённого.
 
 use super::*;
+use crate::diagnostics::{self, Use};
 use crate::export::AttachmentScope;
 use crate::export::closed::{BUDGET, ExportReach};
 use crate::reply::{lines, usual};
@@ -119,6 +120,7 @@ fn read_form(w: &SettingsWindow) -> Form {
         knowledge_image_text: w.get_knowledge_image_text(),
         use_intraservice: w.get_use_intraservice(),
         check_updates: w.get_check_updates(),
+        diagnostics_report: w.get_diagnostics_report(),
         column_titles: [w.get_title_inbox(), w.get_title_work(), w.get_title_waiting(), w.get_title_done()].map(String::from),
         allow_reply: w.get_allow_reply(),
         allow_status_offer: w.get_allow_status_offer(),
@@ -197,6 +199,7 @@ fn fill(w: &SettingsWindow, st: &State) {
     w.set_knowledge_image_text(f.knowledge_image_text);
     w.set_use_intraservice(f.use_intraservice);
     w.set_check_updates(f.check_updates);
+    w.set_diagnostics_report(f.diagnostics_report);
     w.set_allow_reply(f.allow_reply);
     w.set_allow_status_offer(f.allow_status_offer);
     let [inbox, work, waiting, done] = f.column_titles;
@@ -229,6 +232,8 @@ fn show_in(w: &SettingsWindow, state: &Rc<RefCell<State>>) {
         st.checks.connection += 1; // ответ проверки из прежнего открытия уже не сюда
         st.checks.marking += 1;
         fill(w, &st);
+        App::show_diagnosis(w);
+        diagnostics::used(Use::Settings);
     }
     repaint::come_forward(w);
     if fresh {
@@ -415,6 +420,7 @@ impl App {
     }
 
     pub(super) fn wire_settings(&self) {
+        self.wire_diagnostics();
         let weak = self.settings.as_weak();
         self.settings.on_latin_key(move |text| weak.upgrade().is_some_and(|w| keys::press_latin(w.window(), &text)));
         let (sw, state) = (self.settings.as_weak(), self.state.clone());

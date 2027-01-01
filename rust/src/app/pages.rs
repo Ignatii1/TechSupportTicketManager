@@ -3,6 +3,7 @@
 
 use super::similar::Answer;
 use super::*;
+use crate::diagnostics::{self, Use};
 use crate::export::table::Row;
 use crate::pages::{self, Page};
 use crate::queries;
@@ -158,6 +159,7 @@ impl App {
         let open = pages.open != file && pages.page(file).is_some();
         pages.close();
         if open {
+            diagnostics::used(Use::Page);
             pages.open = file.to_string();
         }
         pages.show(w);

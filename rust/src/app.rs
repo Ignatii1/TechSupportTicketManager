@@ -8,6 +8,7 @@ use crate::board::{
     AgeState, Board, Columns, Date, Filter, Priority, Status, Step, Ticket, age_label, delete_question, neighbour_in, now, one_line, plural,
 };
 use crate::capture::{self, Capture};
+use crate::diagnostics::{self, Use};
 use crate::keys;
 use crate::knowledge::Mark as Turn;
 use crate::link::LinkParser;
@@ -27,6 +28,7 @@ mod attachments;
 mod autosync;
 mod centre;
 mod conversations;
+mod diagnosis;
 mod dialog;
 mod exports;
 mod finder;
@@ -52,6 +54,7 @@ mod wire;
 pub mod work;
 pub use adding::toggle_capture_of;
 use chrono::Local;
+pub use diagnosis::LOOKS_EVERY;
 use dialog::Ask;
 use exports::*;
 use header::*;
@@ -518,6 +521,10 @@ impl App {
                 Some(Naming::Forget) => st.board.forget_turn(key),
                 None => false,
             };
+            moved.iter().for_each(|_| diagnostics::used(Use::Moved));
+            if named {
+                diagnostics::used(if matches!(turn, Some(Naming::Wait(Some(_)))) { Use::PutOff } else { Use::HandTurn });
+            }
             if named && open_can_run(&st) && st.board.find(key).is_some_and(|t| t.intraservice_id.is_some()) {
                 App::pass_after_notes(&st, Rc::downgrade(state), inbox.clone());
             }

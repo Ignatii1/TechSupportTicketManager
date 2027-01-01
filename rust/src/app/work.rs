@@ -1,7 +1,9 @@
 //! Все фоновые работы окна идут через одну обёртку (1.19.0): упала — это ответ, как любой другой: раздел говорит о сбое, «занято» снято, то же
 //! действие ещё раз работает. Потоки окна запускаются только здесь (`tests/architecture.rs`).
 
+use crate::diagnostics;
 use slint::ComponentHandle;
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
@@ -216,6 +218,16 @@ pub fn crash_next(job: Job, at: At) {
 /// Система не дала потока: как у `thread::spawn`, это паника того, кто просил, — программе без потоков жить нечем.
 const NO_THREAD: &str = "поток не запустился";
 
+thread_local! {
+    /// Почему не вышла работа этого потока, если она сама это сказала.
+    static WHY: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Сказать диагностике, что работа этого потока не вышла: у тела, чей ответ — не `Result`, иначе этого не видно.
+pub(super) fn failed(why: &str) {
+    WHY.with_borrow_mut(|said| *said = Some(why.to_string()));
+}
+
 /// Запустить тело в именованном потоке; паника — `fell(CRASHED)`. Упасть тело может и после своего ответа, так что ответ `fell` должен быть
 /// безвреден, когда работа уже кончена: окно сверяет его с тем, что идёт сейчас (`Runs`, поколение, ступень). Сбой в самом `fell` — только
 /// строка в журнале.
@@ -228,9 +240,13 @@ pub(super) fn work(job: Job, body: impl FnOnce() + Send + 'static, fell: impl Fn
         crash(At::End);
     };
     let guarded = move || {
+        let began = crate::clock::instant();
         if catch_unwind(AssertUnwindSafe(run)).is_err() {
-            fell(CRASHED.to_string());
+            diagnostics::crashed(job.name(), began.elapsed(), CRASHED);
+            return fell(CRASHED.to_string());
         }
+        let why = WHY.take();
+        diagnostics::done(job.name(), began.elapsed(), why.as_deref().map_or(Ok(()), Err));
     };
     thread::Builder::new().name(job.name().into()).spawn(guarded).expect(NO_THREAD);
 }
@@ -242,7 +258,14 @@ pub(super) fn ask<T>(
     tell: impl Fn(Result<T, String>) + Clone + Send + 'static,
 ) {
     let told = tell.clone();
-    work(job, move || tell(read()), move |why| told(Err(why)));
+    let body = move || {
+        let got = read();
+        if let Err(why) = &got {
+            failed(why);
+        }
+        tell(got);
+    };
+    work(job, body, move |why| told(Err(why)));
 }
 
 /// Поток внутри работы: зовётся так же, а его сбой — дело того, кто его ждёт.

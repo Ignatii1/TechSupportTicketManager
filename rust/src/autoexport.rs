@@ -2,6 +2,7 @@
 //! Сам заход — `export::pass::run_pass`, правила — `export::closed`; окно только зовёт `AutoExport::pass` в потоке и показывает
 //! строку итога в подсказке трея (`app.rs`).
 
+use crate::diagnostics;
 use crate::export::ask::{Place, file_in_base};
 use crate::export::closed::{BUDGET, ExportFailures, ExportMark, ExportReach, ExportScope, due, mark_serves, took};
 use crate::export::files::ignore_temps_in_git;
@@ -222,7 +223,11 @@ impl AutoExport {
     /// `now` — часы: время в итоге и отдых зеркала считаются по ним.
     pub fn pass(&mut self, client: &Client, now: Date, stop: &AtomicBool, options: &Options) -> Option<String> {
         let start = Instant::now();
-        self.pass_at(client, now, &|| start.elapsed(), stop, options)
+        let line = self.pass_at(client, now, &|| start.elapsed(), stop, options);
+        if let Some(part) = &self.report.closed {
+            part_done("База: закрытые заявки", start, &part.error);
+        }
+        line
     }
 
     /// То же, но сколько прошло с начала захода — от `lapse` (шов часов: проверка не ждёт минуту по-настоящему); время в строке
@@ -503,6 +508,12 @@ pub struct OpenWork {
     pub notes: Vec<CardNotes>,
 }
 
+/// Часть захода кончилась: в диагностику. Пустая причина — вышло.
+fn part_done(name: &str, start: Instant, why: &str) {
+    diagnostics::done(name, start.elapsed(), if why.is_empty() { Ok(()) } else { Err(why) });
+}
+
+const SENDING: &str = "Отправка в GitHub";
 const OPEN_FAILED: &str = "открытые: не удалось — подробности в errors.log";
 
 impl AutoExport {
@@ -537,21 +548,28 @@ impl AutoExport {
         }
         let dir = self.settings.knowledge_path(&self.data_dir);
         let board: Vec<i32> = work.cards.iter().map(|c| c.id).collect();
-        self.report.texts = Some(texts_queue::run(&dir, &board, &options.reader, options.texts, &stopped));
+        let start = Instant::now();
+        let texts = self.report.texts.insert(texts_queue::run(&dir, &board, &options.reader, options.texts, &stopped));
+        part_done("База: текст снимков и писем", start, &texts.problem);
     }
 
     fn open_and_push(&mut self, client: &Client, work: &OpenWork, now: Date, stop: &AtomicBool, options: &Options) -> Option<String> {
+        let dir = self.settings.knowledge_path(&self.data_dir);
         if stop.load(Ordering::SeqCst) || !self.open_can_run(true) {
+            self.keep_diagnostics(&dir, stop);
             return None;
         }
-        let dir = self.settings.knowledge_path(&self.data_dir);
         let mut parts = Vec::new();
         if self.settings.knowledge_open_tickets {
+            let start = Instant::now();
             parts.push(self.open_part(client, work, &dir, now, stop, options)?);
+            part_done("База: открытые заявки", start, self.report.open.as_ref().map_or("", |part| &part.error));
         }
         if stop.load(Ordering::SeqCst) {
             return None;
         }
+        // до отправки: о себе программа докладывает и тогда, когда Интрасервис не отвечает
+        self.keep_diagnostics(&dir, stop);
         // ошибка открытой части отправку не отменяет: в папке могло измениться и другое
         if self.settings.knowledge_git_push {
             let outcome = self.send(now);
@@ -559,6 +577,21 @@ impl AutoExport {
             self.report.git = Some(outcome);
         }
         (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
+    /// Отчёт программы о себе — в базу, когда пора (`diagnostics::report_due`). Не записался — скажет он же в следующий раз.
+    fn keep_diagnostics(&self, dir: &Path, stop: &AtomicBool) {
+        let wanted = self.settings.diagnostics_report && self.any_can_run(true) && !stop.load(Ordering::SeqCst);
+        if !wanted || !dir.is_dir() || !diagnostics::report_due() {
+            return;
+        }
+        let start = Instant::now();
+        let written = crate::disk::write_atomic(&dir.join(diagnostics::report::REPORT_FILE), &diagnostics::report());
+        part_done("База: отчёт о программе", start, &written.as_ref().err().map(ToString::to_string).unwrap_or_default());
+        if written.is_ok() {
+            diagnostics::reported();
+        }
+        diagnostics::save();
     }
 
     /// Открытая часть: текст для трея или None, если остановили.
@@ -716,11 +749,17 @@ impl AutoExport {
 
     /// Отправить папку базы (`Git::sync`); сбой — в лог, если он новый.
     fn send(&mut self, now: Date) -> GitOutcome {
+        let start = Instant::now();
         let message = format!("TicketBoard: база знаний {}", now.format("%d.%m.%Y %H:%M"));
         let outcome = match git_folder(&self.settings, &self.data_dir) {
             Ok((dir, subfolder_ok)) => self.git.sync(&dir, &message, subfolder_ok),
             Err(why) => GitOutcome::Failed(why),
         };
+        match &outcome {
+            GitOutcome::NotRepo => {}
+            GitOutcome::Failed(why) => part_done(SENDING, start, why),
+            _ => part_done(SENDING, start, ""),
+        }
         match &outcome {
             GitOutcome::Pushed { .. } | GitOutcome::Nothing => self.last_git_error.clear(),
             GitOutcome::NotRepo => {}

@@ -2,6 +2,7 @@
 //! слышало в переписке. Место, отметку и дни решает `turns::place`; здесь — по чему ей судить. Живёт запуск: на диск ничего не пишется.
 
 use super::*;
+use crate::diagnostics::{self, Use};
 use crate::export::read::Comment;
 use crate::intraservice::{Event, LifetimePage};
 use crate::knowledge::{Heard, InBase, Mark, Named, newer};
@@ -154,6 +155,7 @@ impl App {
                 next
             };
             if let Some(next) = next {
+                diagnostics::used(Use::NextSilent);
                 App::reveal(&w, &state, &inbox, &timer, &lookup, &next.key);
             }
         });

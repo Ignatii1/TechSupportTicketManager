@@ -19,6 +19,7 @@ pub fn install(journal: Option<PathBuf>, show: fn(&str)) {
             return write(format!("Сбой в фоне ({}): {what}", thread.name().unwrap_or("без имени")));
         }
         write(format!("Программа упала: {what}"));
+        crate::diagnostics::save_if_free();
         show(&format!("Ошибка — программа закроется:\n{what}"));
         // с раскруткой стека winit понёс бы панику дальше — через окно, изменённое наполовину
         std::process::abort();

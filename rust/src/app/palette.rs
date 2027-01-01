@@ -6,6 +6,7 @@ use super::ask::{Command, Job};
 use super::finder::{ADD_READ_ONLY, Found as FinderAnswer, Looked, Page, Query, TextJob};
 use super::*;
 use crate::conditions;
+use crate::diagnostics::{self, Use};
 use crate::export::ask::{Place, places_in_base};
 use crate::intraservice::query::DEFAULT_SORT;
 use crate::search::{self, Results, SearchFilter};
@@ -101,6 +102,7 @@ impl Desk {
             return;
         }
         w.set_palette_open(true);
+        diagnostics::used(Use::Palette);
         {
             let mut st = self.state.borrow_mut();
             let ttl = st.finder.text_ttl();

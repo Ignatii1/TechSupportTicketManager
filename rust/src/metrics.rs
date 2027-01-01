@@ -14,6 +14,43 @@ pub fn exe_size() -> Option<u64> {
     std::fs::metadata(std::env::current_exe().ok()?).ok().map(|m| m.len())
 }
 
+/// «Windows 11 25H2, сборка 26200»: в реестре и у одиннадцатой написано «Windows 10», её выдаёт сборка.
+#[cfg(windows)]
+pub fn system() -> String {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::HSTRING;
+    let read = |name: &str| -> Option<String> {
+        let (mut text, mut size) = ([0u16; 64], 128u32);
+        // SAFETY: буфер и его размер в байтах живут до конца вызова
+        let read = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                &HSTRING::from(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"),
+                &HSTRING::from(name),
+                RRF_RT_REG_SZ,
+                None,
+                Some(text.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        read.is_ok().then(|| String::from_utf16_lossy(&text).trim_end_matches('\0').to_string())
+    };
+    let build = read("CurrentBuildNumber").unwrap_or_default();
+    windows_name(&build, &read("DisplayVersion").unwrap_or_default())
+}
+
+#[cfg(not(windows))]
+pub fn system() -> String {
+    std::env::consts::OS.into()
+}
+
+/// Система по номеру сборки: одиннадцатая началась с 22000.
+pub fn windows_name(build: &str, release: &str) -> String {
+    let name = if build.parse::<u32>().is_ok_and(|build| build >= 22_000) { "11" } else { "10" };
+    let release = if release.is_empty() { String::new() } else { format!(" {release}") };
+    format!("Windows {name}{release}, сборка {build}")
+}
+
 /// «65,6 МБ» — мегабайты по 10⁶, как размер выпуска на GitHub.
 pub fn megabytes(bytes: u64) -> String {
     let tenths = (bytes + 50_000) / 100_000;

@@ -949,6 +949,25 @@ fn the_picture_switch_is_saved_and_applied(jobs: &Jobs) {
     }
 }
 
+// ---------- «Диагностика» (1.23.0) ----------
+
+const REPORT: &str = "Класть в базу отчёт о работе программы";
+
+/// Нового поля в файле нет — включено. Щелчок, «Сохранить» — записано и показано при следующем открытии.
+fn the_report_switch_is_shown_saved_and_applied(jobs: &Jobs) {
+    let e = Env::open("report-switch", jobs, Opts::default());
+    let w = tall(&e);
+    assert!(ticked(w, REPORT), "по умолчанию — класть");
+    assert!(look::place(w, UPDATES, look::Role::Checkbox).y < look::place(w, REPORT, look::Role::Checkbox).y, "свой раздел — последним");
+    for left in [false, true] {
+        look::click(w.window(), w, REPORT, look::Role::Checkbox);
+        w.invoke_save();
+        assert_eq!((e.visible(), e.settings_file()["DiagnosticsReport"].as_bool()), (false, Some(left)));
+        e.gear();
+        assert_eq!(ticked(w, REPORT), left, "открыли снова");
+    }
+}
+
 #[test]
 fn the_settings_window() {
     let (windows, jobs) = install();
@@ -991,5 +1010,6 @@ fn the_settings_window() {
     section("«Текст на скриншотах»: сохранённое", &|| the_picture_switch_is_shown_as_saved(&jobs));
     section("«Текст на скриншотах»: место", &|| the_picture_switch_is_in_the_knowledge_section(&jobs));
     section("«Текст на скриншотах»: сохранение", &|| the_picture_switch_is_saved_and_applied(&jobs));
+    section("«Диагностика»: отчёт в базу", &|| the_report_switch_is_shown_saved_and_applied(&jobs));
     assert!(failed.is_empty(), "не прошли разделы:\n{}", failed.join("\n"));
 }

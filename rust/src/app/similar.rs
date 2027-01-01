@@ -5,6 +5,7 @@ use super::pages::{Fresh, Pages, Stamp};
 use super::panel::is_web;
 use super::*;
 use crate::SimilarData;
+use crate::diagnostics::{self, Use};
 use crate::export::{cut_at_word, read, table};
 use crate::queries::Query;
 use crate::similar::{self, Question, Similar as Solved};
@@ -254,6 +255,7 @@ impl App {
             let again = similar.opened.as_ref().is_some_and(|o| o.id == id);
             similar.close();
             if !again && similar.solved(id).is_some() {
+                diagnostics::used(Use::Similar);
                 similar.opened = Some(Opened { id, note: "читаю…".into(), ..Opened::default() });
                 similar.read_opened(w, inbox);
             }

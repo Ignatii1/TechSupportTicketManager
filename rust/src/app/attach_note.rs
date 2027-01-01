@@ -8,6 +8,7 @@ use super::*;
 use crate::attachments::runs;
 use crate::board::Note;
 use crate::clipboard::Pasted;
+use crate::diagnostics::{self, Use};
 use crate::export::files::{FILES_FOLDER, shard_of};
 use crate::export::notes::{self, NoteFile};
 use crate::export::visible;
@@ -390,7 +391,11 @@ impl App {
         st.pastes.done = Default::default();
         App::show_note_message(w, st);
         let (tell, fell) = (teller(inbox, w), teller(inbox, w));
-        let store = move || tell(Message::Stored(lay(id, &client, &dir, ticket, at, given)));
+        let store = move || {
+            let stored = lay(id, &client, &dir, ticket, at, given);
+            stored.failed.first().into_iter().for_each(|why| work::failed(why));
+            tell(Message::Stored(stored));
+        };
         let nothing = move |why| Stored { id, names: Vec::new(), failed: vec![why] };
         work(work::Job::NoteFiles, store, move |why| fell(Message::Stored(nothing(why))));
     }
@@ -481,6 +486,7 @@ impl App {
             let typed = words_of(text.strip_prefix(held).unwrap_or(text));
             if !typed.is_empty() {
                 st.pastes.said = Default::default();
+                diagnostics::used(Use::Note);
             }
             (held, typed)
         };

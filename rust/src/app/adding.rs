@@ -1,6 +1,7 @@
 //! Быстрое добавление: окно, название по номеру, новая карточка на доске.
 
 use super::*;
+use crate::diagnostics::{self, Use};
 
 /// Хоткей над окнами: добавление видно — спрятать, нет — показать, как «N» (поле пустое). Отдельно от `App` — обработчик
 /// хоткея держит только слабые ссылки на окна.
@@ -32,6 +33,7 @@ impl App {
         if state.borrow().store.is_none() {
             return;
         }
+        diagnostics::used(Use::Capture);
         {
             let mut st = state.borrow_mut();
             let parser = st.parser.clone();

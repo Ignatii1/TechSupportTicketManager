@@ -131,6 +131,11 @@ export component SettingsWindow inherits Window {
     in-out property <bool> knowledge-image-text;
     in-out property <bool> use-intraservice: true;
     in-out property <bool> check-updates;
+    in-out property <bool> diagnostics-report;
+    // что не так с программой — на миг открытия окна; что сказала «Скопировать отчёт»
+    in property <string> diagnosis;
+    in property <string> diagnosis-copied;
+    callback copy-report();
     in-out property <bool> allow-reply;
     in-out property <bool> allow-status-offer;
     // свои фразы формы «Ответить…»: «Название: текст» на строке; `usual-phrases` — что ставит «Вернуть обычные»
@@ -614,6 +619,36 @@ export component SettingsWindow inherits Window {
                         toggled => { root.edited(); }
                     }
                     FieldNote { text: "Раз в день программа спрашивает GitHub, какой выпуск последний; о вас в вопросе ничего нет. Сама она ничего не скачивает. Без Интрасервиса не спрашивает."; }
+
+                    SectionTitle { text: "Диагностика"; }
+                    Text {
+                        text: root.diagnosis;
+                        font-size: 13px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+
+                    CheckBox {
+                        text: "Класть в базу отчёт о работе программы";
+                        checked <=> root.diagnostics-report;
+                        toggled => { root.edited(); }
+                    }
+                    FieldNote { text: "TICKETBOARD.md в папке базы, раз в сутки: версия, что сломалось, сколько длятся работы, чем вы пользуетесь. Текстов заявок, имён и паролей в нём нет."; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        Button {
+                            text: "Скопировать отчёт";
+                            clicked => { root.copy-report(); }
+                        }
+
+                        Text {
+                            text: root.diagnosis-copied;
+                            font-size: 13px;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
             }
 

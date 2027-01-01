@@ -20,7 +20,7 @@ C# exe in the same folder; full releases `v1.*` from `rust.yml`; the user's reas
 C# 0.26.1 does **without the Claude relay** (its settings stay in `settings.json` untouched). **The C# app (`TicketBoard/`) is frozen at v0.26.1 and stays the oracle**: no new features there; a change to a
 rule the two share keeps the C# behaviour rule by rule, and its answers come from the parity tables and SelfCheck. The
 Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every field kept, plus its own fields after them)
-`base-index.tsv` (1.8.0: an index of the base for Ctrl+K; deleted — built again) and the knowledge base's files (the C# export's layout; since 1.1.0 also the board's open tickets and `OPEN.md`, and a
+`base-index.tsv` (1.8.0: an index of the base for Ctrl+K; deleted — built again), `diagnostics.json` (1.23.0: what it counted about itself) and the knowledge base's files (the C# export's layout; since 1.1.0 also the board's open tickets and `OPEN.md`, and a
 `git commit` + `git push` of that folder by the user's own git — `docs/map/rust-base.md` § 1.1.0) only while it holds the single-instance mutex (held → it exits quietly; a broken
 `tickets.json` is set aside, an unreadable one is a message and an exit — as C#); Intraservice — only from the form «Ответить…» (1.14.0, below)
 (`docs/map/rust.md`, `rust/README.md`). **One app at a time**: both apps share the files in turn, never at once.
@@ -53,6 +53,7 @@ Rust app writes `tickets.json`, `settings.json` (as C#'s `AppSettings`, every fi
   A second one only by the button «Обновить» (1.22.0, approved 2026-12-31): the exe of that release, from GitHub alone, checked against its SHA-256 before it takes the place of the running one.
 - The marking system (1.16.0) is only asked: one `POST` by the button «Спросить» of the card, or «Проверить» in the settings, one path (from the settings), one body with `"test": true` always; never by itself, never repeated.
   Its other methods change stock — a second question is the user's decision first. The raw answer, whole codes and the password stay out of files, logs and notes; the repository is public: no address, method name or real number of it here.
+- The report of the program about itself (`TICKETBOARD.md`, 1.23.0) holds no texts, titles, names, logins or addresses: words of errors go there only through `diagnostics::public`.
 - Credentials: the password stays DPAPI-encrypted; anything that can carry server text, a header or a URL goes through
   `Redact` / `redact` before it reaches a message, a log or a file. Contacts are never exported.
 - Committed samples are anonymized: no real logins, passwords, names or server addresses. Before a release `python3 tools/names.py <the base>` finds nobody.

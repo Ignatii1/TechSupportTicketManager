@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::autosync::news::{Click, Note, one_line};
+use crate::diagnostics::{self, Use};
 use crate::turns::{self, Act, Side};
 use crate::{DayData, TurnData};
 use chrono::NaiveDate;
@@ -176,6 +177,9 @@ impl App {
         let state = self.state.clone();
         self.window.on_toggle_by_turn(move || {
             let on = !state.borrow().settings.board_by_turn;
+            if on {
+                diagnostics::used(Use::ByTurn);
+            }
             App::show_by_turn(&state, on);
         });
 
@@ -271,6 +275,7 @@ impl App {
         let moved = st.board.place(key, to, at, now(), st.settings.rules(), &st.filter);
         drop(guard);
         if moved {
+            diagnostics::used(Use::Moved);
             App::changed(w, state, timer, Scope::Board, key);
             // переставили внутри колонки — предлагать нечего
             if from != to {

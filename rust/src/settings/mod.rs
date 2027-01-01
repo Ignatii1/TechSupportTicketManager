@@ -43,7 +43,7 @@ const CS_ORDER: [&str; 25] = [
 
 /// Свои поля (с 1.1.0), которых у C# нет: пишутся после его полей; C# читает мимо них, а записав файл, теряет — тогда снова
 /// «включено» (нет поля = включено), а названия колонок и запомненные поиски пропадают.
-const OURS: [&str; 14] = [
+const OURS: [&str; 15] = [
     "KnowledgeOpenTickets",
     "KnowledgeGitPush",
     "UseIntraservice",
@@ -58,6 +58,7 @@ const OURS: [&str; 14] = [
     "MarkingPasswordProtected",
     "BoardByTurn",
     "ReplyPhrases",
+    "DiagnosticsReport",
 ];
 
 /// Первые 20 полей CS_ORDER и `LastSearch` — их прототип понимает; остальное лежит в `Settings::kept`.
@@ -125,6 +126,8 @@ pub struct Settings {
     pub silent_days: i64,
     /// Спрашивать GitHub о новой версии (`CheckUpdates`, своё); по умолчанию — да.
     pub check_updates: bool,
+    /// Класть в базу отчёт программы о себе (`DiagnosticsReport`, своё); по умолчанию — да.
+    pub diagnostics_report: bool,
     /// Читать текст на снимках из базы (`KnowledgeImageText`, своё); по умолчанию — да.
     pub knowledge_image_text: bool,
     /// Версия, о которой просили не напоминать (`SkippedVersion`, своё); пусто — такой нет.
@@ -179,6 +182,7 @@ impl Default for Settings {
             use_intraservice: true,
             silent_days: 5,
             check_updates: true,
+            diagnostics_report: true,
             skipped_version: String::new(),
             knowledge_image_text: true,
             column_titles: Default::default(),
@@ -402,6 +406,7 @@ pub fn settings_json(s: &Settings) -> String {
     fields.push((OURS[5], Field::Plain(Value::from(s.silent_days))));
     fields.push((OURS[6], Field::Plain(Value::from(s.check_updates))));
     fields.push((OURS[8], Field::Plain(Value::from(s.knowledge_image_text))));
+    fields.push((OURS[14], Field::Plain(Value::from(s.diagnostics_report))));
     if !s.skipped_version.is_empty() {
         fields.push((OURS[7], Field::Plain(Value::from(s.skipped_version.clone()))));
     }
@@ -516,6 +521,7 @@ struct File {
     use_intraservice: Option<Value>,
     silent_days: Option<Value>,
     check_updates: Option<Value>,
+    diagnostics_report: Option<Value>,
     skipped_version: Option<Value>,
     knowledge_image_text: Option<Value>,
     /// Своё же: не массив — своих названий нет, короче — остальные обычные, не строка — обычное
@@ -562,6 +568,7 @@ impl Default for File {
             use_intraservice: None,
             silent_days: None,
             check_updates: None,
+            diagnostics_report: None,
             skipped_version: None,
             knowledge_image_text: None,
             column_titles: None,
@@ -686,6 +693,7 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
         use_intraservice: f.use_intraservice.as_ref().and_then(Value::as_bool).unwrap_or(true),
         silent_days: f.silent_days.as_ref().and_then(Value::as_i64).filter(|days| *days > 0).unwrap_or(Settings::default().silent_days),
         check_updates: f.check_updates.as_ref().and_then(Value::as_bool).unwrap_or(true),
+        diagnostics_report: f.diagnostics_report.as_ref().and_then(Value::as_bool).unwrap_or(true),
         knowledge_image_text: f.knowledge_image_text.as_ref().and_then(Value::as_bool).unwrap_or(true),
         skipped_version: words(f.skipped_version),
         column_titles: std::array::from_fn(|i| f.column_titles.as_ref().and_then(|v| v.get(i)?.as_str()).unwrap_or_default().to_string()),
