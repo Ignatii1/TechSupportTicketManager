@@ -420,6 +420,11 @@ fn a_window_that_does_not_answer_is_noticed(jobs: &Jobs) {
     diagnostics::memory(1);
     diagnostics::save();
     assert_eq!(most(), 0, "меньшая — не новость: файл не переписан");
+    // не новость и не повод забыть о новости, что ещё не записана
+    diagnostics::shown(Duration::from_millis(1_500));
+    diagnostics::memory(1);
+    diagnostics::save();
+    assert!(Tally::read(&e.dir).0.days.values().any(|day| day.slowest_start_ms == 1_500 && day.most_memory > 1_000_000));
 }
 
 #[test]
