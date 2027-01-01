@@ -75,7 +75,7 @@ pub fn troubles(tally: &Tally, now: NaiveDateTime) -> Vec<Trouble> {
         // давно и не пробовали (отправку выключили, проверку нажали однажды) — уже не беда
         let fresh = last.failed.is_some_and(|failed| now - failed < chrono::TimeDelta::days(WEEK as i64));
         // ни разу не вышло — видно с первой неудачи: так бывает с тем, чего на этом компьютере ещё не пробовали
-        if fresh && (last.in_a_row >= ROW || last.in_a_row > 0 && last.ok.is_none()) {
+        if fresh && (last.in_a_row >= ROW || last.ok.is_none()) {
             let since = last.since.map_or(String::new(), |since| format!(" с {}", at(since)));
             say(&format!("не выходит: {name}"), format!("«{name}» не выходит {} подряд{since}: {}", times(last.in_a_row), last.why));
         }

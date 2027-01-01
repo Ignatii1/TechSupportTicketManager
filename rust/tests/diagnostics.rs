@@ -294,6 +294,8 @@ fn full() -> Tally {
     t.started(VERSION, ago(1));
     t.shown(Duration::from_millis(1_250), ago(1));
     t.memory(66_000_000, ago(1));
+    t.done("Поиск", Duration::from_millis(1_000), Ok(()), false, ago(1));
+    t.done("Поиск", Duration::from_millis(998), Ok(()), false, ago(1));
     t.done("Автообновление", Duration::from_millis(400), Ok(()), false, ago(1));
     t.done("Автообновление", Duration::from_millis(800), Ok(()), false, now());
     t.done("Отправка в GitHub", 3 * SEC, Err("нет доступа | <b>"), false, now());
@@ -319,6 +321,7 @@ fn the_report_says_what_runs_what_is_wrong_and_what_is_used() {
     let works = section(&report, "Работы за неделю");
     assert!(works.contains("| Автообновление | 2 | 0 | 0 | 600 мс | 800 мс | 12.01.2027 09:15 |  |"), "{works}");
     assert!(works.contains("| Отправка в GitHub | 1 | 1 | 0 | 3,0 с | 3,0 с | ни разу | 12.01.2027 09:15: нет доступа … |"), "{works}");
+    assert!(works.contains("| Поиск | 2 | 0 | 0 | 999 мс | 1,0 с |"), "{works}");
     let errors = section(&report, "Ошибки из errors.log");
     assert!(
         errors.contains(&format!("| 1 | 12.01.2027 09:15 | 12.01.2027 09:15 | {VERSION} | Отправка базы в GitHub: нет доступа |")),
@@ -354,6 +357,26 @@ fn windows_is_named_by_its_build() {
     assert_eq!(windows_name("26200", "25H2"), "Windows 11 25H2, сборка 26200");
     assert_eq!(windows_name("22000", ""), "Windows 11, сборка 22000");
     assert_eq!(windows_name("19045", "22H2"), "Windows 10 22H2, сборка 19045");
+}
+
+/// Антивирус держит файл при запуске: подождать, а не начать счёт заново. Файла нет — ждать нечего.
+#[test]
+fn a_busy_file_is_read_a_little_later() {
+    use std::cell::Cell;
+    use std::io::{Error, ErrorKind};
+    let whole = serde_json::to_vec(&full()).unwrap();
+    for (kind, busy, calls, read) in [
+        (ErrorKind::PermissionDenied, 2, 3, (full(), false)),
+        (ErrorKind::PermissionDenied, 9, 4, (Tally::default(), true)),
+        (ErrorKind::NotFound, 9, 1, (Tally::default(), false)),
+    ] {
+        let asked = Cell::new(0);
+        let got = Tally::read_by(|| {
+            asked.set(asked.get() + 1);
+            if asked.get() > busy { Ok(whole.clone()) } else { Err(Error::from(kind)) }
+        });
+        assert_eq!((got, asked.get()), (read, calls), "{kind:?}");
+    }
 }
 
 #[test]

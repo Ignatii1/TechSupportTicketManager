@@ -172,15 +172,7 @@ pub const ASLEEP: Duration = Duration::from_secs(120);
 
 /// Одинаковы ли две ошибки: номера заявок, сроки и порты в них разные, а беда одна.
 fn same_problem(a: &str, b: &str) -> bool {
-    let bare = |text: &str| -> Vec<char> {
-        let mut out: Vec<char> = Vec::new();
-        for c in text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }) {
-            if c != '0' || out.last() != Some(&'0') {
-                out.push(c);
-            }
-        }
-        out
-    };
+    let bare = |text: &str| -> String { text.chars().filter(|c| !c.is_ascii_digit()).collect() };
     bare(a) == bare(b)
 }
 
@@ -275,23 +267,26 @@ impl Tally {
 
     /// Посчитанное раньше; файла нет — пусто. Второе — файл есть, да не наш, испорчен или не читается.
     pub fn read(dir: &Path) -> (Tally, bool) {
-        match read_patiently(&dir.join(FILE)) {
-            Err(e) => (Tally::default(), e.kind() != std::io::ErrorKind::NotFound),
-            Ok(bytes) => serde_json::from_slice(&bytes).map_or((Tally::default(), true), |tally| (tally, false)),
-        }
+        Tally::read_by(|| std::fs::read(dir.join(FILE)))
     }
-}
 
-/// Файл на миг занят другой программой (антивирус при запуске) — это не «файла нет»: 60 дней счёта пропали бы.
-fn read_patiently(path: &Path) -> std::io::Result<Vec<u8>> {
-    let busy = |e: &std::io::Error| e.kind() != std::io::ErrorKind::NotFound;
-    for pause in [50, 100, 200] {
-        match std::fs::read(path) {
-            Err(e) if busy(&e) => std::thread::sleep(Duration::from_millis(pause)),
-            read => return read,
+    /// То же; `read` — прочесть файл. На миг занятый другой программой (антивирус при запуске) — это не «файла нет»: 60 дней счёта пропали бы.
+    pub fn read_by(read: impl Fn() -> std::io::Result<Vec<u8>>) -> (Tally, bool) {
+        let missing = |got: &std::io::Result<Vec<u8>>| got.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let mut got = read();
+        for pause in [50, 100, 200] {
+            if got.is_ok() || missing(&got) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(pause));
+            got = read();
         }
+        if missing(&got) {
+            return (Tally::default(), false);
+        }
+        let tally = got.ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        tally.map_or((Tally::default(), true), |tally| (tally, false))
     }
-    std::fs::read(path)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
