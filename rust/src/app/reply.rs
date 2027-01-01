@@ -224,11 +224,13 @@ impl App {
         let (tell, fell) = (answers(inbox, w), answers(inbox, w));
         let read = move || {
             let read = client.get_statuses().and_then(|statuses| Ok((statuses, look(&client, to.number)?)));
+            let done = work::first([read.as_ref().err()]);
             tell(Answer::Read { id, read });
             let text = pages::answer(&dir, Some(to.number)).ok().flatten().map(|page| hint(&page)).unwrap_or_default();
             if !text.is_empty() {
                 tell(Answer::Hint { to, text });
             }
+            done
         };
         work(Job::ReplyRead, read, move |why| fell(Answer::Read { id, read: Err(why) }));
     }
@@ -382,14 +384,16 @@ impl App {
             let outcome = client.change_task(to.number, &change);
             let lost = matches!(outcome, Outcome::Unknown(_));
             let settled = matches!(outcome, Outcome::Refused { conflict: false, .. }); // в заявке ничего не изменилось
-            if let Outcome::Refused { why, .. } | Outcome::Unknown(why) = &outcome {
-                work::failed(why);
-            }
+            let done = match &outcome {
+                Outcome::Done => Ok(()),
+                Outcome::Refused { why, .. } | Outcome::Unknown(why) => Err(why.clone()),
+            };
             tell(Answer::Outcome { id, outcome });
             if !settled {
                 let look = look_after(&client, to.number, lost);
                 tell(Answer::After { id, to, look });
             }
+            done
         };
         // запрос мог уйти: исход неизвестен, как при обрыве. Смотрит заявку своя работа: упадёт и она — форма не останется запертой
         work(Job::ReplySend, send, move |why| {

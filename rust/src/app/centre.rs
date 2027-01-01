@@ -173,6 +173,7 @@ impl App {
                     git: autoexport::git_state(&settings, &data_dir),
                 };
                 tell(Looked { generation, look });
+                Ok(())
             };
             work(Job::CentreLook, look, |_| {}); // числа — какими были: откроют окно снова — прочтутся
         }
@@ -241,9 +242,11 @@ impl App {
             let (fell, start) = (ended.clone(), began.clone());
             let push = move || {
                 let outcome = export.lock().unwrap_or_else(|e| e.into_inner()).push(now());
+                let done = if let Some(GitOutcome::Failed(why)) = &outcome { Err(why.clone()) } else { Ok(()) };
                 if let Some(outcome) = outcome {
                     (ended.tell)(Message::Pushed { run, outcome, started: began });
                 }
+                done
             };
             let job = Job::Push;
             work(job, push, move |why| (fell.tell)(Message::ExportFell(Fell { run, job, why, started: start })));

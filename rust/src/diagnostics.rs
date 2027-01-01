@@ -7,7 +7,7 @@
 pub mod report;
 mod words;
 
-pub use words::public;
+pub use words::{UNKNOWN, public};
 
 use chrono::{NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
@@ -192,11 +192,12 @@ impl Tally {
     /// Сегодняшний день; лишние старые забываются.
     fn day(&mut self, now: NaiveDateTime) -> &mut Day {
         let today = now.date();
-        if !self.days.contains_key(&today) {
-            self.days.insert(today, Day::default());
-            while self.days.len() > DAYS {
-                self.days.pop_first();
-            }
+        // программа живёт в трее днями: версия — та же, пока её не запустят заново
+        let version = self.days.range(..today).next_back().map_or(String::new(), |(_, day)| day.version.clone());
+        self.days.entry(today).or_insert_with(|| Day { version, ..Day::default() });
+        while self.days.len() > DAYS {
+            let oldest = self.days.keys().copied().find(|day| *day != today);
+            oldest.and_then(|day| self.days.remove(&day));
         }
         self.days.entry(today).or_default()
     }
@@ -272,13 +273,25 @@ impl Tally {
         day.most_memory = day.most_memory.max(bytes);
     }
 
-    /// Посчитанное раньше; файла нет — пусто. Второе — файл есть, да не наш или испорчен.
+    /// Посчитанное раньше; файла нет — пусто. Второе — файл есть, да не наш, испорчен или не читается.
     pub fn read(dir: &Path) -> (Tally, bool) {
-        match std::fs::read(dir.join(FILE)) {
-            Err(_) => (Tally::default(), false), // нет файла — первый запуск, не прочёлся — начнём заново: терять здесь нечего
+        match read_patiently(&dir.join(FILE)) {
+            Err(e) => (Tally::default(), e.kind() != std::io::ErrorKind::NotFound),
             Ok(bytes) => serde_json::from_slice(&bytes).map_or((Tally::default(), true), |tally| (tally, false)),
         }
     }
+}
+
+/// Файл на миг занят другой программой (антивирус при запуске) — это не «файла нет»: 60 дней счёта пропали бы.
+fn read_patiently(path: &Path) -> std::io::Result<Vec<u8>> {
+    let busy = |e: &std::io::Error| e.kind() != std::io::ErrorKind::NotFound;
+    for pause in [50, 100, 200] {
+        match std::fs::read(path) {
+            Err(e) if busy(&e) => std::thread::sleep(Duration::from_millis(pause)),
+            read => return read,
+        }
+    }
+    std::fs::read(path)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -340,6 +353,12 @@ pub fn start(dir: &Path) {
     save();
 }
 
+/// Только для проверок: сбой посреди счёта.
+pub fn fall_while_counting() {
+    let _held = keeper();
+    panic!("посреди счёта");
+}
+
 /// Только для проверок: счёт — как до запуска.
 pub fn forget() {
     *keeper() = None;
@@ -351,26 +370,47 @@ pub fn stop() {
     save();
 }
 
+/// Запись идёт без замка счёта: диск бывает медленным, а считает и поток окна.
+static WRITING: Mutex<()> = Mutex::new(());
+
 /// Записать, если что-то изменилось: раз в минуту, в конце захода и при выходе.
 pub fn save() {
-    write(&mut keeper());
-}
-
-/// Программа падает: записать, если счёт свободен. Упасть она могла и посреди него — ждать своего же замка значило бы повиснуть.
-pub fn save_if_free() {
-    if let Ok(mut keeper) = KEEPER.try_lock() {
-        write(&mut keeper);
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let file = unwritten(&mut keeper());
+    let Some((path, text)) = file else { return };
+    // не записалось — посчитанное в памяти, через минуту ещё раз; ждать здесь нельзя: зовёт и поток окна. В журнал об этом — тоже: он сам
+    // считается здесь
+    let written = crate::disk::write_atomic_with(
+        &path,
+        text.as_bytes(),
+        |tmp, bytes| std::fs::write(tmp, bytes),
+        |from, to| std::fs::rename(from, to),
+        &[],
+    );
+    if written.is_err() {
+        keeper().iter_mut().for_each(|keeper| keeper.dirty = true);
     }
 }
 
-fn write(keeper: &mut Option<Keeper>) {
-    let Some(Keeper { tally, dir: Some(dir), dirty, .. }) = keeper.as_mut() else { return };
-    if !std::mem::take(dirty) {
-        return;
+/// Что и куда записать; None — нечего.
+fn unwritten(keeper: &mut Option<Keeper>) -> Option<(PathBuf, String)> {
+    let keeper = keeper.as_mut()?;
+    let path = keeper.dir.as_ref()?.join(FILE);
+    std::mem::take(&mut keeper.dirty).then(|| (path, serde_json::to_string(&keeper.tally).unwrap_or_default()))
+}
+
+/// Программа упала: посчитать и записать — если счёт свободен. Упасть она могла и посреди него, и ждать своего же замка значило бы повиснуть без
+/// единого слова.
+pub fn fell(text: &str) {
+    let now = crate::clock::now().naive_local();
+    let Ok(mut keeper) = KEEPER.try_lock() else { return };
+    let Some(known) = keeper.as_mut() else { return };
+    known.tally.problem(text, VERSION, now);
+    known.dirty = true;
+    if let Some((path, text)) = unwritten(&mut keeper) {
+        // и так падаем: не записалось — говорит журнал
+        let _ = std::fs::write(path, text);
     }
-    let text = serde_json::to_string(tally).unwrap_or_default();
-    // не записалось — посчитанное останется в памяти до следующего раза; в журнал об этом нельзя: он и сам считается здесь
-    *dirty = crate::disk::write_atomic(&dir.join(FILE), &text).is_err();
 }
 
 /// Посчитанное сейчас.
@@ -383,12 +423,12 @@ pub fn know(facts: Vec<(String, String)>) {
     keeper().get_or_insert_default().facts = facts;
 }
 
-/// Отчёт о том, что посчитано к этому мигу.
-pub fn report() -> String {
+/// Отчёт о том, что посчитано к этому мигу, и по чему узнают, что он устарел (`report::print`).
+pub fn report() -> (String, String) {
     let now = crate::clock::now().naive_local();
     let mut keeper = keeper();
     let keeper = keeper.get_or_insert_default();
-    report::text(&keeper.tally, &keeper.facts, now)
+    (report::text(&keeper.tally, &keeper.facts, now), report::print(&keeper.tally, now))
 }
 
 /// Пора ли переписать отчёт в базе. Счёт никуда не пишется (доска чужая, проверка) — не пора никогда.
@@ -397,9 +437,9 @@ pub fn report_due() -> bool {
     keeper().as_ref().is_some_and(|keeper| keeper.dir.is_some() && report::due(&keeper.tally, now))
 }
 
-/// Отчёт записан в базу.
-pub fn reported() {
-    count(|tally, now| (tally.reported_as, tally.reported) = (report::print(tally, now), Some(now)));
+/// Отчёт записан в базу: чем он был, сказал `report`.
+pub fn reported(print: String) {
+    count(|tally, now| (tally.reported_as, tally.reported) = (print, Some(now)));
 }
 
 pub fn done(name: &str, took: Duration, outcome: Result<(), &str>) {
@@ -425,11 +465,6 @@ pub fn look(every: Duration) {
     if let Some(before) = before {
         glance(|tally, at| tally.looked(now.saturating_duration_since(before), every, at));
     }
-}
-
-/// Окно занято не собой: открыто окно Windows («Сохранить как»), и ждать ответа не надо.
-pub fn rest() {
-    keeper().get_or_insert_default().alive = None;
 }
 
 pub fn shown(after: Duration) {

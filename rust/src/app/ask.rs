@@ -210,6 +210,14 @@ impl Job {
     }
 }
 
+/// Вышла ли команда: запрос готов или заявка в базе; иначе ответ — почему нет. Занятая другой выгрузкой — не сбой.
+pub(super) fn went(answer: &Answer) -> work::Done {
+    match answer {
+        Answer::Text(text) if !text.starts_with(IN_BASE) && text != BUSY => Err(text.clone()),
+        Answer::Text(_) | Answer::Request(_) => Ok(()),
+    }
+}
+
 /// Что сказать: готовое — как есть; запрос агенту — в буфер, если там с мига нажатия (`clipboard` — счётчик буфера тогда) не появилось чужое, и
 /// сказать, что вышло. Запись идёт без занятого состояния: писатель (буфер Windows с повторами) может к нему обратиться.
 pub(super) fn said(state: &Rc<RefCell<State>>, clipboard: u32, answer: Answer) -> String {
@@ -260,7 +268,13 @@ impl App {
         };
         let fell = answer.clone();
         let which = if command == Command::Ask { work::Job::AskBase } else { work::Job::ExportCard };
-        work(which, move || answer(job.run(command)), move |why| fell((None, Answer::Text(why), None)));
+        let run = move || {
+            let did = job.run(command);
+            let done = went(&did.1);
+            answer(did);
+            done
+        };
+        work(which, run, move |why| fell((None, Answer::Text(why), None)));
     }
 
     /// Ответ потока: «кто я» — в память доски; запрос — в буфер, если там не появилось чужое; сообщение — карточке, если она

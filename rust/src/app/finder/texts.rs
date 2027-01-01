@@ -97,15 +97,16 @@ pub(super) fn put_and_tell(state: &Rc<RefCell<State>>, texts: &[String], errors:
     state.borrow_mut().finder.work_message = summary(put, texts, errors);
 }
 
+/// Текст строки: уже есть или его читать.
+enum Text {
+    Ready(String),
+    Read(Box<TextJob>),
+}
+
 impl App {
     /// «Копировать» (`Copy`): тексты выбранных заявок — в буфер обмена, одна за другой, не больше 30. Текст в просмотре
     /// (заявка с тех пор не менялась) берётся как есть, остальные читаются в потоке — по 4 разом, «кто я» — один раз.
     pub(super) fn copy(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>) {
-        /// Текст строки: уже есть или его читать.
-        enum Text {
-            Ready(String),
-            Read(Box<TextJob>),
-        }
         let ready = {
             let mut guard = state.borrow_mut();
             let st = &mut *guard;
@@ -195,7 +196,9 @@ impl App {
             let texts = results.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().flatten().collect();
             let errors = errors.into_inner().unwrap_or_else(|e| e.into_inner());
             let read = read.into_inner().unwrap_or_else(|e| e.into_inner());
+            let done = work::first([errors.first()]);
             tell(Found::Copied { generation, me, texts, read, errors });
+            done
         };
         let nothing = move |why| Found::Copied { generation, me: None, texts: Vec::new(), read: Vec::new(), errors: vec![why] };
         work(Job::FindCopy, read, move |why| fell(nothing(why)));

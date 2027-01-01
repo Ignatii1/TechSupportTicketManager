@@ -240,7 +240,11 @@ impl App {
             let pages = asked.dir.is_dir().then(|| (fresh(), crate::queries::look(&asked.dir)));
             let found = rows.map(|rows| similar::look(&asked.dir, &rows, &asked.question, &asked.closed));
             let unread = found.is_none() && (!asked.dir.is_dir() || asked.dir.join(table::TABLE_FILE).exists());
+            // базы на этом компьютере может и не быть — это не сбой
+            let done =
+                if unread && pages.is_some() { Err("таблица базы не прочиталась".to_string()) } else { Ok(()) };
             tell(Message::Similar(Answer::Found { generation, found, unread, pages }));
+            done
         };
         // упал — как база, что не прочиталась: показанное остаётся, карточку выберут снова — спросит снова
         let unread = Answer::Found { generation, found: None, unread: true, pages: None };

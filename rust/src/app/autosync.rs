@@ -169,10 +169,9 @@ impl App {
         let (tell, fell, start) = (teller(inbox, w), teller(inbox, w), started.clone());
         let fetch = move || {
             let fetched = read::fetch(&client, &snap, &closed, &mut memory, now());
-            if !fetched.mine.error.is_empty() {
-                work::failed(&fetched.mine.error);
-            }
+            let done = work::first([Some(&fetched.mine.error).filter(|e| !e.is_empty())]);
             tell(Message::AutoSynced(Box::new((fetched, memory, started))));
+            done
         };
         // память захода пропала вместе с потоком: новая, как после запуска, а сам заход — неудачный, как без сервера
         work(Job::AutoSync, fetch, move |why| {

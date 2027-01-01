@@ -69,7 +69,13 @@ impl App {
         };
         let (tell, fell) = (answers(inbox, s), answers(inbox, s));
         let of = move |(me, page)| Found::Preview { generation, id, changed, me, page: Box::new(page) };
-        work(Job::FindPreview, move || tell(of(job.run())), move |why| fell(of((None, Err(why)))));
+        let read = move || {
+            let got = job.run();
+            let done = work::first([got.1.as_ref().err()]);
+            tell(of(got));
+            done
+        };
+        work(Job::FindPreview, read, move |why| fell(of((None, Err(why)))));
     }
 
     /// Просмотр: заявка целиком — описание, переписка, вложения и текст для агента.

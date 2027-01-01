@@ -72,8 +72,10 @@ pub fn troubles(tally: &Tally, now: NaiveDateTime) -> Vec<Trouble> {
         say(&format!("упала: {name}"), format!("Работа «{name}» упала {} за неделю — подробности в errors.log", times(work.crashed)));
     }
     for (name, last) in &tally.last {
+        // давно и не пробовали (отправку выключили, проверку нажали однажды) — уже не беда
+        let fresh = last.failed.is_some_and(|failed| now - failed < chrono::TimeDelta::days(WEEK as i64));
         // ни разу не вышло — видно с первой неудачи: так бывает с тем, чего на этом компьютере ещё не пробовали
-        if last.in_a_row >= ROW || last.in_a_row > 0 && last.ok.is_none() {
+        if fresh && (last.in_a_row >= ROW || last.in_a_row > 0 && last.ok.is_none()) {
             let since = last.since.map_or(String::new(), |since| format!(" с {}", at(since)));
             say(&format!("не выходит: {name}"), format!("«{name}» не выходит {} подряд{since}: {}", times(last.in_a_row), last.why));
         }
@@ -81,14 +83,7 @@ pub fn troubles(tally: &Tally, now: NaiveDateTime) -> Vec<Trouble> {
     let stalls: u32 = recent(tally, now, WEEK).map(|day| day.stalls).sum();
     if stalls > 0 {
         let longest = recent(tally, now, WEEK).map(|day| day.longest_stall_ms).max().unwrap_or_default();
-        say(
-            "замирало",
-            format!(
-                "Окно не отвечало {} за неделю, дольше всего {} (в счёт идёт и время, пока его тащат мышью)",
-                times(stalls),
-                lasted(longest)
-            ),
-        );
+        say("замирало", format!("Окно не отвечало {} за неделю, дольше всего {}", times(stalls), lasted(longest)));
     }
     found
 }
@@ -107,7 +102,7 @@ pub fn due(tally: &Tally, now: NaiveDateTime) -> bool {
 
 /// Слова в ячейке таблицы: разметки и границ в них нет.
 fn cell(words: &str) -> String {
-    words.replace('\\', "\\\\").replace('|', "\\|").replace('<', "&lt;").replace('`', "'").replace("[[", "[ [")
+    words.replace('\\', "\\\\").replace('|', "\\|").replace('<', "&lt;").replace('`', "'").replace("[[", "[ [").replace("[[", "[ [")
 }
 
 /// Отчёт целиком; `facts` — что программа знает о себе и компьютере сейчас.

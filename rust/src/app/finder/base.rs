@@ -102,6 +102,7 @@ impl App {
         let look = move || {
             let (file, place) = file_in_base(&dir, &row);
             tell(of(ask::Answer::Request(request(row.id, &row.name, &url, &file, place, &text))));
+            Ok(())
         };
         work(Job::FindAsk, look, move |why| fell(of(ask::Answer::Text(why))));
     }

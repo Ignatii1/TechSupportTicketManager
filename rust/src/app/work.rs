@@ -3,7 +3,6 @@
 
 use crate::diagnostics;
 use slint::ComponentHandle;
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
@@ -218,35 +217,40 @@ pub fn crash_next(job: Job, at: At) {
 /// Система не дала потока: как у `thread::spawn`, это паника того, кто просил, — программе без потоков жить нечем.
 const NO_THREAD: &str = "поток не запустился";
 
-thread_local! {
-    /// Почему не вышла работа этого потока, если она сама это сказала.
-    static WHY: RefCell<Option<String>> = const { RefCell::new(None) };
+/// Чем работа кончилась — для диагностики: её ответ окну бывает любым, а вышла ли она, каждая обязана сказать.
+pub(super) type Done = Result<(), String>;
+
+/// Вышла ли работа, когда отказов могло быть несколько: первый из них.
+pub(super) fn first<'e>(errors: impl IntoIterator<Item = Option<&'e String>>) -> Done {
+    errors.into_iter().flatten().next().map_or(Ok(()), |why| Err(why.clone()))
 }
 
-/// Сказать диагностике, что работа этого потока не вышла: у тела, чей ответ — не `Result`, иначе этого не видно.
-pub(super) fn failed(why: &str) {
-    WHY.with_borrow_mut(|said| *said = Some(why.to_string()));
+/// Такой заявки нет или её нельзя читать — ответ о заявке: работа сделана. Ответ в заявку и проверки в настройках — наоборот, не вышли.
+fn about_the_ticket(job: Job, why: &str) -> bool {
+    let asked_to = matches!(job, Job::ReplySend | Job::CheckConnection | Job::CheckMarking | Job::Marking);
+    !asked_to && matches!(crate::intraservice::http_code(why), Some(403 | 404))
 }
 
 /// Запустить тело в именованном потоке; паника — `fell(CRASHED)`. Упасть тело может и после своего ответа, так что ответ `fell` должен быть
 /// безвреден, когда работа уже кончена: окно сверяет его с тем, что идёт сейчас (`Runs`, поколение, ступень). Сбой в самом `fell` — только
 /// строка в журнале.
-pub(super) fn work(job: Job, body: impl FnOnce() + Send + 'static, fell: impl FnOnce(String) + Send + 'static) {
+pub(super) fn work(job: Job, body: impl FnOnce() -> Done + Send + 'static, fell: impl FnOnce(String) + Send + 'static) {
     let planted = PLANTED.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(planted, _)| *planted == job).map(|(_, at)| at);
     let crash = move |at| assert!(planted != Some(at), "сбой устроен проверкой");
     let run = move || {
         crash(At::Start);
-        body();
+        let done = body();
         crash(At::End);
+        done
     };
     let guarded = move || {
         let began = crate::clock::instant();
-        if catch_unwind(AssertUnwindSafe(run)).is_err() {
+        let Ok(done) = catch_unwind(AssertUnwindSafe(run)) else {
             diagnostics::crashed(job.name(), began.elapsed(), CRASHED);
             return fell(CRASHED.to_string());
-        }
-        let why = WHY.take();
-        diagnostics::done(job.name(), began.elapsed(), why.as_deref().map_or(Ok(()), Err));
+        };
+        let why = done.as_ref().err().filter(|why| !about_the_ticket(job, why));
+        diagnostics::done(job.name(), began.elapsed(), why.map_or(Ok(()), |why| Err(why)));
     };
     thread::Builder::new().name(job.name().into()).spawn(guarded).expect(NO_THREAD);
 }
@@ -260,10 +264,9 @@ pub(super) fn ask<T>(
     let told = tell.clone();
     let body = move || {
         let got = read();
-        if let Err(why) = &got {
-            failed(why);
-        }
+        let done = first([got.as_ref().err()]);
         tell(got);
+        done
     };
     work(job, body, move |why| told(Err(why)));
 }

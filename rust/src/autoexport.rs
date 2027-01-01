@@ -224,7 +224,8 @@ impl AutoExport {
     pub fn pass(&mut self, client: &Client, now: Date, stop: &AtomicBool, options: &Options) -> Option<String> {
         let start = Instant::now();
         let line = self.pass_at(client, now, &|| start.elapsed(), stop, options);
-        if let Some(part) = &self.report.closed {
+        // остановленный о себе не говорит: ни «вышло», ни «не вышло»
+        if let Some(part) = self.report.closed.as_ref().filter(|_| !stop.load(Ordering::SeqCst)) {
             part_done("База: закрытые заявки", start, &part.error);
         }
         line
@@ -513,7 +514,6 @@ fn part_done(name: &str, start: Instant, why: &str) {
     diagnostics::done(name, start.elapsed(), if why.is_empty() { Ok(()) } else { Err(why) });
 }
 
-const SENDING: &str = "Отправка в GitHub";
 const OPEN_FAILED: &str = "открытые: не удалось — подробности в errors.log";
 
 impl AutoExport {
@@ -550,7 +550,9 @@ impl AutoExport {
         let board: Vec<i32> = work.cards.iter().map(|c| c.id).collect();
         let start = Instant::now();
         let texts = self.report.texts.insert(texts_queue::run(&dir, &board, &options.reader, options.texts, &stopped));
-        part_done("База: текст снимков и писем", start, &texts.problem);
+        if !stop.load(Ordering::SeqCst) || !texts.problem.is_empty() {
+            part_done("База: текст снимков и писем", start, &texts.problem);
+        }
     }
 
     fn open_and_push(&mut self, client: &Client, work: &OpenWork, now: Date, stop: &AtomicBool, options: &Options) -> Option<String> {
@@ -572,24 +574,28 @@ impl AutoExport {
         self.keep_diagnostics(&dir, stop);
         // ошибка открытой части отправку не отменяет: в папке могло измениться и другое
         if self.settings.knowledge_git_push {
+            let start = Instant::now();
             let outcome = self.send(now);
+            match &outcome {
+                GitOutcome::NotRepo => {}
+                GitOutcome::Failed(why) => part_done("База: отправка в GitHub", start, why),
+                GitOutcome::Pushed { .. } | GitOutcome::Nothing => part_done("База: отправка в GitHub", start, ""),
+            }
             parts.extend(git_part(&outcome).map(String::from));
             self.report.git = Some(outcome);
         }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
 
-    /// Отчёт программы о себе — в базу, когда пора (`diagnostics::report_due`). Не записался — скажет он же в следующий раз.
+    /// Отчёт программы о себе — в базу, когда пора (`diagnostics::report_due`). Не записался — следующим заходом.
     fn keep_diagnostics(&self, dir: &Path, stop: &AtomicBool) {
         let wanted = self.settings.diagnostics_report && self.any_can_run(true) && !stop.load(Ordering::SeqCst);
         if !wanted || !dir.is_dir() || !diagnostics::report_due() {
             return;
         }
-        let start = Instant::now();
-        let written = crate::disk::write_atomic(&dir.join(diagnostics::report::REPORT_FILE), &diagnostics::report());
-        part_done("База: отчёт о программе", start, &written.as_ref().err().map(ToString::to_string).unwrap_or_default());
-        if written.is_ok() {
-            diagnostics::reported();
+        let (text, print) = diagnostics::report();
+        if crate::disk::write_atomic(&dir.join(diagnostics::report::REPORT_FILE), &text).is_ok() {
+            diagnostics::reported(print);
         }
         diagnostics::save();
     }
@@ -749,17 +755,11 @@ impl AutoExport {
 
     /// Отправить папку базы (`Git::sync`); сбой — в лог, если он новый.
     fn send(&mut self, now: Date) -> GitOutcome {
-        let start = Instant::now();
         let message = format!("TicketBoard: база знаний {}", now.format("%d.%m.%Y %H:%M"));
         let outcome = match git_folder(&self.settings, &self.data_dir) {
             Ok((dir, subfolder_ok)) => self.git.sync(&dir, &message, subfolder_ok),
             Err(why) => GitOutcome::Failed(why),
         };
-        match &outcome {
-            GitOutcome::NotRepo => {}
-            GitOutcome::Failed(why) => part_done(SENDING, start, why),
-            _ => part_done(SENDING, start, ""),
-        }
         match &outcome {
             GitOutcome::Pushed { .. } | GitOutcome::Nothing => self.last_git_error.clear(),
             GitOutcome::NotRepo => {}

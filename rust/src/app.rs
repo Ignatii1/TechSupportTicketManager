@@ -54,7 +54,6 @@ mod wire;
 pub mod work;
 pub use adding::toggle_capture_of;
 use chrono::Local;
-pub use diagnosis::LOOKS_EVERY;
 use dialog::Ask;
 use exports::*;
 use header::*;

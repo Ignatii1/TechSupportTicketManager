@@ -91,6 +91,22 @@ pub(super) struct Desk {
     tools: Rc<Tools>,
 }
 
+impl Answer {
+    /// Вышла ли работа, что принесла этот ответ.
+    fn done(&self) -> work::Done {
+        match self {
+            Answer::Looked { looked, .. } => looked.done(),
+            Answer::Page { page, .. } => work::first([page.as_ref().as_ref().err()]),
+            Answer::Base { answer, .. } => ask::went(answer),
+            Answer::OfBase(BaseAnswer::Found { found, .. }) => work::first([found.as_ref().err()]),
+            // нет файла заявки — ответ о заявке; об указателе его работа говорит сама
+            Answer::Bases { .. } | Answer::OfBase(BaseAnswer::Reading { .. } | BaseAnswer::Refreshed { .. } | BaseAnswer::File { .. }) => {
+                Ok(())
+            }
+        }
+    }
+}
+
 impl Desk {
     /// Ctrl+K: открыть (под вопросом — нет) или закрыть. Строка и найденное — с прошлого раза; доска за это время могла измениться.
     fn toggle(&self) {
@@ -233,7 +249,13 @@ impl Desk {
     /// В поток; ответ — в очередь и разбудить окно; упал — ответит `fell`.
     fn spawn(&self, job: work::Job, read: impl FnOnce() -> Answer + Send + 'static, fell: impl FnOnce(String) -> Answer + Send + 'static) {
         let (out, told) = (self.outbox(), self.outbox());
-        work(job, move || out.send(read()), move |why| told.send(fell(why)));
+        let run = move || {
+            let answer = read();
+            let done = answer.done();
+            out.send(answer);
+            done
+        };
+        work(job, run, move |why| told.send(fell(why)));
     }
 
     fn outbox(&self) -> Outbox {

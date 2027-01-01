@@ -1,7 +1,7 @@
 //! Паника: что из неё идёт в журнал и на экран (1.19.0). Сбой в потоке окна — журнал, окно, выход: состояние могло остаться наполовину изменённым.
 //! В фоне — только строка журнала: разделу о сбое скажет обёртка работы (`app/work.rs`), программа жива.
 
-use crate::journal;
+use crate::{diagnostics, journal};
 use std::path::PathBuf;
 
 /// Столько знаков из слов паники идёт в журнал.
@@ -13,13 +13,15 @@ pub fn install(journal: Option<PathBuf>, show: fn(&str)) {
     std::panic::set_hook(Box::new(move |info| {
         let place = info.location().map_or_else(|| "?".to_string(), |at| format!("{}:{}", at.file(), at.line()));
         let what = format!("{place}: {}", words(info.payload_as_str().unwrap_or_default()));
-        let write = |line: String| journal.iter().for_each(|dir| journal::append(dir, &line));
+        let write = |line: String| {
+            journal.iter().for_each(|dir| journal::write(dir, &line));
+            diagnostics::fell(&line);
+        };
         let thread = std::thread::current();
         if thread.id() != window {
             return write(format!("Сбой в фоне ({}): {what}", thread.name().unwrap_or("без имени")));
         }
         write(format!("Программа упала: {what}"));
-        crate::diagnostics::save_if_free();
         show(&format!("Ошибка — программа закроется:\n{what}"));
         // с раскруткой стека winit понёс бы панику дальше — через окно, изменённое наполовину
         std::process::abort();

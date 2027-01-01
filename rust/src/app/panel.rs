@@ -94,6 +94,11 @@ impl State {
     }
 }
 
+/// Чем кончилось чтение карточки и переписки.
+fn unread(card: Option<&Card>, life: Option<&Life>) -> work::Done {
+    work::first([card.and_then(|card| card.as_ref().err()), life.and_then(|life| life.as_ref().err())])
+}
+
 impl App {
     pub(super) fn show_panel(&self, fields: bool) {
         App::show_panel_in(&self.window, &self.state.borrow(), fields);
@@ -259,7 +264,10 @@ impl App {
         let fell = answer.clone();
         let read = move || {
             let card = read_card.then(|| client.get_task(n).map(Box::new));
-            answer(card, read_life.then(|| client.get_lifetime_page(n, 1)));
+            let life = read_life.then(|| client.get_lifetime_page(n, 1));
+            let done = unread(card.as_ref(), life.as_ref());
+            answer(card, life);
+            done
         };
         work(Job::QuietRead, read, move |why| fell(read_card.then(|| Err(why.clone())), read_life.then_some(Err(why))));
         true
@@ -278,13 +286,15 @@ impl App {
                 let Some(mark) = st.start_reading(key) else { return };
                 let answer = App::card_answer(w, &st, inbox, &client);
                 let (fell, card, asked) = (answer.clone(), (key.to_string(), n, mark), crate::clock::instant());
-                let unread = card.clone();
+                let card_unread = card.clone();
                 let read = move || {
                     let read = client.get_task(n).map(Box::new);
                     let life = (new_card || read.is_ok()).then(|| client.get_lifetime_page(n, 1));
+                    let done = unread(Some(&read), life.as_ref());
                     answer(card, asked, read, life);
+                    done
                 };
-                work(Job::SyncCard, read, move |why| fell(unread, asked, Err(why.clone()), new_card.then_some(Err(why))));
+                work(Job::SyncCard, read, move |why| fell(card_unread, asked, Err(why.clone()), new_card.then_some(Err(why))));
                 "обновляю…".to_string()
             }
         };
@@ -310,17 +320,21 @@ impl App {
             }
         }
         let answer = App::card_answer(w, st, inbox, &client);
-        let (fell, unread) = (answer.clone(), cards.clone());
+        let (fell, all) = (answer.clone(), cards.clone());
         let read = move || {
+            let mut done = Ok(());
             for card in cards {
                 let (n, asked) = (card.1, crate::clock::instant());
                 let read = client.get_task(n).map(Box::new);
-                answer(card, asked, read, Some(client.get_lifetime_page(n, 1)));
+                let life = Some(client.get_lifetime_page(n, 1));
+                done = done.and(unread(Some(&read), life.as_ref()));
+                answer(card, asked, read, life);
             }
+            done
         };
         // о прочитанных до сбоя уже отвечено (`end_reading`): он — об остальных
         work(Job::SyncNew, read, move |why| {
-            unread.into_iter().for_each(|card| fell(card.clone(), card.2.at, Err(why.clone()), Some(Err(why.clone()))));
+            all.into_iter().for_each(|card| fell(card.clone(), card.2.at, Err(why.clone()), Some(Err(why.clone()))));
         });
     }
 

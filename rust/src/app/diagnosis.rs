@@ -6,20 +6,15 @@ use crate::diagnostics::{self, report};
 use crate::export::{AttachmentScope, closed::ExportReach};
 use crate::{SettingsWindow, metrics};
 use slint::ComponentHandle;
-use std::time::Duration;
-
-/// Раз в столько таймер смотрит, отвечает ли окно.
-pub const LOOKS_EVERY: Duration = Duration::from_secs(2);
 
 fn yes(on: bool) -> &'static str {
     if on { "да" } else { "нет" }
 }
 
-/// Сколько карточек в каждой колонке.
+/// Сколько карточек в каждой колонке. Названия — обычные: свои бывают и с именем («Ждёт Петрову»).
 fn board_line(st: &State) -> String {
-    let columns = st.settings.columns();
     let count = |status| st.board.all().filter(|t| t.status == status).count();
-    Status::ALL.map(|status| format!("{} {}", columns.title(status), count(status))).join(", ")
+    Status::ALL.map(|status| format!("{} {}", status.title(), count(status))).join(", ")
 }
 
 /// Что включено; адресов, имён входа и паролей здесь нет.
@@ -77,9 +72,8 @@ impl App {
         facts.into_iter().filter(|(_, value)| !value.is_empty()).map(|(name, value)| (name.to_string(), value)).collect()
     }
 
-    /// Каждые две секунды: отвечало ли окно, сколько занято памяти — и цифры внизу «Настроек».
+    /// Каждые две секунды: сколько занято памяти — и цифры внизу «Настроек».
     pub fn look(&self) {
-        diagnostics::look(LOOKS_EVERY);
         if let Some(memory) = metrics::memory() {
             diagnostics::memory(memory.private);
         }
@@ -103,7 +97,7 @@ impl App {
         self.settings.on_copy_report(move || {
             let Some(app) = app.upgrade() else { return };
             diagnostics::know(app.facts());
-            let copied = (app.state.borrow().outside.clipboard)(&diagnostics::report());
+            let copied = (app.state.borrow().outside.clipboard)(&diagnostics::report().0);
             let said = if copied {
                 "Скопирован — можно вставить в чат или письмо"
             } else {

@@ -15,6 +15,7 @@ mod wire;
 use super::attachments::RowKey;
 use super::*;
 use crate::conditions::{self, Kind};
+use crate::diagnostics::{self, Use};
 use crate::export::{self, ask::Place};
 use crate::intraservice::Ref;
 use crate::search::{self, Resolved, Results, SearchFilter, SearchStatus};
@@ -344,6 +345,27 @@ pub(super) enum Looked {
     },
 }
 
+/// Не загрузился хоть один из спрошенных справочников.
+fn references_done(read: &Found) -> work::Done {
+    let Found::References { statuses, services, types, filters, .. } = read else { return Ok(()) };
+    work::first([
+        statuses.as_ref().and_then(|got| got.as_ref().err()),
+        services.as_ref().map(|got| &got.error).filter(|e| !e.is_empty()),
+        types.as_ref().and_then(|got| got.as_ref().err()),
+        filters.as_ref().and_then(|got| got.as_ref().err()),
+    ])
+}
+
+impl Looked {
+    /// Условие, которого сервер не понял, — дело человека, а не сбой: в счёт идёт только страница.
+    pub(super) fn done(&self) -> work::Done {
+        match self {
+            Looked::Number(_) => Ok(()),
+            Looked::Page { page, .. } => work::first([page.as_ref().and_then(|page| page.as_ref().err())]),
+        }
+    }
+}
+
 impl Query {
     pub(super) fn of(
         st: &State,
@@ -400,6 +422,7 @@ impl App {
     /// Показать окно поиска. С доски (`words`) — слова из поля, остальное по умолчанию, поиск сразу; кнопкой и из трея —
     /// окно как было, а спрятанное после быстрого поиска — с прежними условиями (`ShowSearch`/`OpenAsync(restoreQuick)`).
     pub(super) fn show_search_in(s: &SearchWindow, state: &Rc<RefCell<State>>, inbox: &Arc<Mutex<Vec<Found>>>, words: Option<&str>) {
+        diagnostics::used(Use::Finder);
         {
             let mut st = state.borrow_mut();
             // папка выгрузки — из настроек (`KnowledgePath`); правка в окне живёт до выхода, в настройки её кладёт выгрузка
@@ -455,7 +478,7 @@ impl App {
         let (tell, fell) = (answers(inbox, s), answers(inbox, s));
         let read = move || {
             let c = &client;
-            tell(std::thread::scope(|scope| {
+            let read = std::thread::scope(|scope| {
                 let statuses = statuses.then(|| work::beside(JOB, scope, || c.get_statuses()));
                 let services = services.then(|| work::beside(JOB, scope, || c.get_services()));
                 let types = types.then(|| work::beside(JOB, scope, || c.get_task_types()));
@@ -469,7 +492,10 @@ impl App {
                     types: types.map(|h| h.join().unwrap_or_else(|_| Err(fell()))),
                     filters: filters.map(|h| h.join().unwrap_or_else(|_| Err(fell()))),
                 }
-            }))
+            });
+            let done = references_done(&read);
+            tell(read);
+            done
         };
         work(JOB, read, move |why| {
             fell(Found::References {
@@ -536,10 +562,13 @@ impl App {
         let Some((query, generation)) = ready else { return };
         let (tell, fell) = (answers(inbox, s), answers(inbox, s));
         let look = move || {
-            tell(match query.run() {
+            let looked = query.run();
+            let done = looked.done();
+            tell(match looked {
                 Looked::Number(row) => Found::Number { generation, row },
                 Looked::Page { statuses, resolved, page } => Found::Page { generation, statuses, resolved: Some(resolved), page },
-            })
+            });
+            done
         };
         work(Job::Find, look, move |why| fell(Found::Page { generation, statuses: None, resolved: Some(Err(why)), page: None }));
     }

@@ -198,7 +198,10 @@ impl Desk {
         let (out, fell) = (self.outbox(), done.clone());
         let read = move || {
             let mut told = |progress| out.send(Answer::OfBase(BaseAnswer::Reading { dir: dir.clone(), progress }));
-            done(index::refresh(&dir, &index, &mut told, &|| stop.load(Ordering::Relaxed)));
+            let refreshed = index::refresh(&dir, &index, &mut told, &|| stop.load(Ordering::Relaxed));
+            let went = if let Refreshed::Failed(why) = &refreshed { Err(why.clone()) } else { Ok(()) };
+            done(refreshed);
+            went
         };
         work(work::Job::PaletteIndex, read, move |why| fell(Refreshed::Failed(why)));
     }

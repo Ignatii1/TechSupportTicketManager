@@ -49,7 +49,13 @@ impl App {
         let answer = move |mine| tell(Message::Imported { run, mine: Box::new(mine), client: asked.clone() });
         let fell = answer.clone();
         let nothing = |error| intraservice::MyOpen { error, ..Default::default() };
-        work(Job::Import, move || answer(client.my_open(&closed)), move |why| fell(nothing(why)));
+        let read = move || {
+            let mine = client.my_open(&closed);
+            let done = work::first([Some(&mine.error).filter(|e| !e.is_empty())]);
+            answer(mine);
+            done
+        };
+        work(Job::Import, read, move |why| fell(nothing(why)));
     }
 
     /// Ответ импорта: новые — на доску, итог — окном.
@@ -121,7 +127,9 @@ impl App {
                 let life = card.is_ok().then(|| client.get_lifetime_page(*n, 1))?;
                 Some((key, life))
             });
+            let done = work::first(results.iter().map(|(.., card)| card.as_ref().err()).chain([statuses.as_ref().err()]));
             tell(Message::Refreshed(Box::new(Refreshed { run, client, account, results, statuses, life })));
+            done
         };
         // не прочитана ни одна — как при отказе сервера; о справочнике говорить уже не о чем
         work(Job::Refresh, read, move |why| {

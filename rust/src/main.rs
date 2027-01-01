@@ -11,7 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 use ticketboard::Tray;
-use ticketboard::app::{App, LOOKS_EVERY, show_board};
+use ticketboard::app::{App, show_board};
 use ticketboard::autoexport::FIRST_PASS;
 use ticketboard::crash;
 use ticketboard::diagnostics;
@@ -88,6 +88,9 @@ fn fail(text: &str) {
     eprintln!("{text}");
 }
 
+/// Раз в столько окно показывает, что отвечает.
+const LOOKS_EVERY: Duration = Duration::from_secs(2);
+
 fn main() {
     // запуск по этапам (строка цифр): до `main` — загрузка exe и библиотек, проверка антивирусом
     let started = since_start();
@@ -121,7 +124,8 @@ fn run(started: Option<Duration>) -> Result<Option<std::path::PathBuf>, slint::P
     ticketboard::journal::rotate(&dir);
     diagnostics::start(&dir);
     let app = Rc::new(App::open_with(&dir, true, tickets)?);
-    ticketboard::session::watch(diagnostics::stop); // не вышло — выключение сочтётся обрывом
+    // не вышло — выключение сочтётся обрывом, а замираний не видно
+    ticketboard::session::watch(LOOKS_EVERY, || diagnostics::look(LOOKS_EVERY), diagnostics::stop);
     app.startup_stage("до main", started);
     app.startup_stage("доска и окна", since_start());
     let _owner = owner; // до конца `run`: после записи доски
@@ -166,11 +170,11 @@ fn run(started: Option<Duration>) -> Result<Option<std::path::PathBuf>, slint::P
     Ok(app.restart())
 }
 
-/// Память и ответ окна — раз в две секунды, день, диагностика и вопрос о новой версии — раз в минуту. Таймеры живут, пока жив ответ.
+/// Память — раз в две секунды, день, диагностика и вопрос о новой версии — раз в минуту. Таймеры живут, пока жив ответ.
 fn tick(app: &Rc<App>) -> [Timer; 2] {
     let memory = Timer::default();
     let watched = app.clone();
-    memory.start(TimerMode::Repeated, LOOKS_EVERY, move || watched.look());
+    memory.start(TimerMode::Repeated, Duration::from_secs(2), move || watched.look());
     let day = Timer::default();
     let aged = app.clone();
     day.start(TimerMode::Repeated, Duration::from_secs(60), move || {

@@ -169,7 +169,7 @@ impl App {
                 Err(TryLockError::Poisoned(e)) => e.into_inner(),
                 Err(TryLockError::WouldBlock) => {
                     let _ = started.send(false); // вызвавший уже не ждёт — и говорить некому
-                    return;
+                    return Ok(());
                 }
             };
             let _ = started.send(export.any_can_run(true)); // то же
@@ -180,6 +180,7 @@ impl App {
             drop(export);
             // и когда сказать нечего: что знает автообновление, могло измениться — свежи ли файлы, окно смотрит заново
             (ended.tell)(Message::AutoExport(Passed { run, line, mark, started: began, ran, stop, report: Box::new(report) }));
+            Ok(()) // чем кончилась каждая часть захода, она сказала сама (`autoexport::part_done`)
         };
         let job = Job::AutoExport;
         work::work(job, pass, move |why| (fell.tell)(Message::ExportFell(centre::Fell { run, job, why, started: start })));

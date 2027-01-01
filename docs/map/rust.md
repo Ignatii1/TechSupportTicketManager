@@ -47,18 +47,19 @@ A check that reads markup as text reads all of it: `common::markup()`, `common::
 
 ## 1.23.0: the program reports about itself (`src/diagnostics.rs`, `src/diagnostics/report.rs`, `src/app/diagnosis.rs`, `src/session.rs`)
 
-- **Counted where everything passes**, so a new feature is counted by itself: every background job — in `app/work.rs` (`ask` knows a refusal; a body whose answer isn't a `Result` says it with `work::failed`), every line of `errors.log` —
-  in `journal::append`, every request to Intraservice — in `Client::get_within` (400, 403 and 404 are about a ticket, not a failure), the parts of a pass — `part_done` in `autoexport.rs`, the hot key — `main.rs`.
+- **Counted where everything passes**, so a new feature is counted by itself: every background job — in `app/work.rs` (its body returns `Done`: it won't compile without saying whether it went well; 403 and 404 are answers about a ticket, not
+  failures — `about_the_ticket`), every line of `errors.log` — in `journal::append`, every request to Intraservice — in `Client::get_within`, the parts of a pass — `part_done` in `autoexport.rs` (a stopped one says nothing), the hot key — `main.rs`.
   Marked by hand is only what the user presses: `diagnostics::used(Use::…)`. **A new button worth knowing about → a new `Use`** (name + `ALL`; the name is the key in the file: don't rename).
-- One count per process (`KEEPER`, a static behind a lock). Until `start(dir)` it counts and writes nothing — so a read-only board and the checks leave no file. `diagnostics.json`: written once a minute, after the report, on exit and on a crash
-  (`save_if_free`: the lock may be held by the very code that fell). Broken — set aside as `.corrupt`, begun anew.
+- One count per process (`KEEPER`, a static behind a lock). Until `start(dir)` it counts and writes nothing — so a read-only board and the checks leave no file. `diagnostics.json`: once a minute, after the report, on exit; the lock is not held while
+  writing, nothing is retried (the window's thread calls it). The panic hook uses `fell` (`try_lock`): the lock may be held by the very code that fell. Broken or unreadable — set aside as `.corrupt`, begun anew.
+- **Words of errors: a whitelist** (`diagnostics/words.rs`). Hiding what is foreign was tried first and leaked in six places (titles in file names, attachments, the server's answer, GitHub logins, hosts). Now only the phrases in `PHRASES` and codes (`HTTP 500`, `os error 5`,
+  `#702180`, `src/….rs:12`) get through, the rest is «…». **A new line of the journal → its beginning into `PHRASES`** (a check reads `src` and is red without it). Column titles are the user's words: the report names the usual ones.
 - **A torn run** = `running` was still set at the next start. A shutdown of Windows is not one: `session.rs` holds an invisible top-level window for `WM_ENDSESSION` (a message-only window, the tray's, doesn't get it).
-- **A stall** = the 2-second timer came late by 2–120 s; more — the PC slept. A dialog of Windows opened from the window's thread → `diagnostics::rest()` after it.
+- **A stall** = `WM_TIMER` of that window came late by 2–120 s; more — the PC slept. Not a Slint timer: those stand still while the tray's menu, «Сохранить как» or a drag of the title bar runs its own message loop, and every opened menu would be a stall.
 - **The report** `TICKETBOARD.md` in the root of the base: written by the pass before the push, also when Intraservice is down; only when `report_due`: a day has passed, or `print` (the version and the names of the troubles, no numbers) has changed —
-  each rewriting is a commit. Headings and order are fixed; a change of them → `FORM` + 1 (the agent of the base reads it).
-- **What never gets there:** texts and titles of tickets, names, logins, addresses, passwords. Words of errors go through `public`: first line, `redact`, `C:\Users\<name>` → `%USERPROFILE%`, 300 characters.
+  each rewriting is a commit. «Не выходит» goes away when nobody has tried for a week. Headings and order are fixed; a change of them → `FORM` + 1 (the agent of the base reads it).
 - `errors.log` over 1 MB becomes `errors.old.log` at start (`journal::rotate`).
-- Checks: `tests/diagnostics.rs` (the rules and the text), `tests/diagnostics_app.rs` (the window and the pass; one test, sections in order: the count is one per process), `tests/session.rs` (Windows CI).
+- Checks: `tests/diagnostics.rs` (the rules and the text), `tests/diagnostics_app.rs` (the window and the pass; one test, sections in order: the count is one per process), `tests/crash.rs`, `tests/session.rs` (Windows CI).
 
 ## Notes and gotchas
 

@@ -257,7 +257,8 @@ impl App {
                 Ok(me) => me,
                 Err(e) => {
                     let summary = format!("Выгрузка не начата: {e}");
-                    return tell(Found::Exported { generation, client: epoch, me: None, summary, failed: true });
+                    tell(Found::Exported { generation, client: epoch, me: None, summary: summary.clone(), failed: true });
+                    return Err(summary);
                 }
             };
             // «Вложения в базу знаний» — из settings.json, как у C# `ContextAsync`
@@ -280,7 +281,10 @@ impl App {
                 ),
             };
             let (summary, failed) = (export::run::summary(&r, what) + &tail, r.failed > 0 || !r.complete);
+            // остановленная человеком — не сбой
+            let done = if failed && !stop.load(Ordering::SeqCst) { Err(summary.clone()) } else { Ok(()) };
             tell(Found::Exported { generation, client: epoch, me: Some(me), summary, failed });
+            done
         };
         work::work(Job::FindExport, export, move |why| {
             let summary = format!("Выгрузка прервана: {why}");

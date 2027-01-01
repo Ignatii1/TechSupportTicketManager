@@ -24,6 +24,11 @@ pub fn rotate(dir: &Path) {
 
 pub fn append(dir: &Path, text: &str) {
     crate::diagnostics::problem(text);
+    write(dir, text);
+}
+
+/// Только строка журнала, без счёта: для обработчика паники (`diagnostics::fell`).
+pub fn write(dir: &Path, text: &str) {
     append_at(dir, text, crate::clock::now().naive_local());
 }
 

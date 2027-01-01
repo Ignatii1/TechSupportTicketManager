@@ -393,8 +393,10 @@ impl App {
         let (tell, fell) = (teller(inbox, w), teller(inbox, w));
         let store = move || {
             let stored = lay(id, &client, &dir, ticket, at, given);
-            stored.failed.first().into_iter().for_each(|why| work::failed(why));
+            // в словах отказа — имя файла: в отчёт оно не пройдёт, а коды пройдут
+            let done = stored.failed.first().map_or(Ok(()), |why| Err(format!("файл в базу не лёг: {why}")));
             tell(Message::Stored(stored));
+            done
         };
         let nothing = move |why| Stored { id, names: Vec::new(), failed: vec![why] };
         work(work::Job::NoteFiles, store, move |why| fell(Message::Stored(nothing(why))));
@@ -526,9 +528,10 @@ impl App {
         let drop_files = move || {
             let dropped = months(&dir, ticket).map(|month| notes::drop_files(&dir, ticket, &month, &names, &still));
             let failed = dropped.fold(Ok(()), Result::and);
-            if let (Err(e), Some(journal)) = (failed, journal) {
+            if let (Err(e), Some(journal)) = (&failed, journal) {
                 journal::append(&journal, &format!("Файл остался в базе знаний, хотя заметки с ним уже нет: {e}"));
             }
+            failed.map_err(|e| e.to_string())
         };
         work(work::Job::NoteDrop, drop_files, |_| {}); // строка о сбое в журнале уже есть, а человеку тут сказать нечего
     }

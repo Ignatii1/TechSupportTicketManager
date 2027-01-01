@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::attachments::{cache_path, files_folder, runs, save_name};
-use crate::diagnostics;
 use crate::disk;
 use crate::export::files::size as human;
 use crate::export::{is_html, visible};
@@ -175,7 +174,12 @@ impl App {
         let (generation, tell, of) = (st.attachments.generation, teller(inbox, w), row.clone());
         let answer = move |size| tell(Message::Probed { row: of.clone(), generation, size });
         let fell = answer.clone();
-        let ask = move || answer(client.file_size(row.1, is_html(&visible(&row.2))).map_err(Failure::Server));
+        let ask = move || {
+            let size = client.file_size(row.1, is_html(&visible(&row.2)));
+            let done = work::first([size.as_ref().err()]);
+            answer(size.map_err(Failure::Server));
+            done
+        };
         work(work::Job::Probe, ask, move |why| fell(Err(Failure::Crashed(why))));
     }
 
@@ -258,7 +262,6 @@ impl App {
         // состояние отпущено: окно выбора крутит своё событийное колесо
         let ask = state.borrow().attachments.shell.ask_save_path.clone();
         let target = ask(&save_name(key.1, &key.2));
-        diagnostics::rest();
         let Some(target) = target else { return };
         let (cached, busy) = {
             let mut st = state.borrow_mut();
@@ -297,7 +300,12 @@ impl App {
                 Kind::Open(path) => download(&client, &job.row, path, true, length, &shell_delays, move_file, &said).map(Some),
             };
             let result = result.map_err(|failure| if client.is_closed() { Failure::Cut } else { failure });
+            let done = match &result {
+                Ok(_) | Err(Failure::Cut) => Ok(()),
+                Err(Failure::Server(why) | Failure::Disk(why) | Failure::Placing(_, why) | Failure::Crashed(why)) => Err(why.clone()),
+            };
             tell(Message::Fetched { job, result });
+            done
         };
         work(work::Job::Attachment, fetch, move |why| fell(Message::Fetched { job: failed, result: Err(Failure::Crashed(why)) }));
     }

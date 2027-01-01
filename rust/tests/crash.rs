@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use ticketboard::crash;
+use ticketboard::diagnostics::{self, Tally};
 
 const CASE: &str = "TB_CRASH_CASE";
 const DIR: &str = "TB_CRASH_DIR";
@@ -76,6 +77,19 @@ fn child() {
             // пойманная паника не должна вернуть управление: окно могло остаться наполовину изменённым
             let _ = std::panic::catch_unwind(with_words);
             mark(&dir, "survived", "пережил");
+        }
+        "counted" | "counting" => {
+            crash::install(Some(dir.clone()), show);
+            diagnostics::start(&dir);
+            // обработчик, что ждёт своего же замка, не кончился бы никогда
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(20));
+                std::process::exit(9)
+            });
+            if case == "counted" {
+                with_words();
+            }
+            diagnostics::fall_while_counting();
         }
         other => panic!("нет такого случая: {other}"),
     }
@@ -161,6 +175,25 @@ fn a_background_panic_without_a_journal_writes_nothing() {
     let ran = Ran::new("quiet");
     assert!(ran.status.success() && ran.read("alive").is_some(), "программа жива: {}", ran.out);
     assert_eq!((ran.read("errors.log"), ran.read("shown.txt")), (None, None), "ни журнала, ни окна");
+}
+
+/// Упавшая программа попадает в счёт сразу: другого раза записать не будет.
+#[test]
+fn a_crash_is_counted_before_the_end() {
+    let ran = Ran::new("counted");
+    aborted(&ran);
+    let (tally, _) = Tally::read(&ran.dir);
+    assert_eq!(tally.problems.iter().map(|p| (p.words.as_str(), p.count)).collect::<Vec<_>>(), [("Программа упала …", 1)]);
+    assert!(tally.running.is_some(), "следующий запуск увидит, что этот оборвался");
+}
+
+/// Упали, держа сам счёт: программа не виснет, журнал и окно — как всегда.
+#[test]
+fn a_crash_inside_the_count_does_not_hang() {
+    let ran = Ran::new("counting");
+    aborted(&ran);
+    assert!(ran.read("shown.txt").is_some_and(|text| text.contains("посреди счёта")), "{}", ran.out);
+    assert_eq!(ran.journal().len(), 1, "{:?}", ran.journal());
 }
 
 #[test]
