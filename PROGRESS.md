@@ -5,7 +5,7 @@ its reasons are in `docs/HISTORY.md`, its rules in `docs/map/`. What stood here 
 
 ## State
 
-- **Product:** the Rust app, `TicketBoard.exe`. Last release **`v1.24.0`** (2027-01-01, SIZE bytes): words and numbers of attached tables; the same day `v1.23.0` (22 768 640): the report of the program about itself. The C# app is frozen at `v0.26.1`.
+- **Product:** the Rust app, `TicketBoard.exe`. Last release **`v1.24.0`** (2027-01-02, 22 852 096 bytes): words and numbers of attached tables; the day before `v1.23.0` (22 768 640): the report of the program about itself. The C# app is frozen at `v0.26.1`.
 - **What it does now**, by version: 1.1 the base by itself (`OPEN.md`, `git push`) · 1.2 the search window · 1.3 the board's look · 1.4 `Ctrl+K` · 1.5 «База знаний» · 1.6 «Похожие решённые» · 1.7 the personal mode ·
   1.8 `Ctrl+K` in the base · 1.9 the agent's texts on the card · 1.10 whose turn, in `OPEN.md` · 1.11 silent tickets, a new version · 1.12 words on screenshots · 1.13 whose turn, on the board; notes in the ticket's file ·
   1.14 «Ответить…» — the write to Intraservice · 1.15 files and letters onto a card · 1.16 the marking system is asked · 1.17 the board by turn, «Вернуться…», «Напомнить» · 1.18 phrases · 1.21 queries for the console of 1C · 1.22 «Обновить», «Следующая» among the silent · 1.23 the report about itself (`TICKETBOARD.md`) · 1.24 words and numbers of attached tables.
